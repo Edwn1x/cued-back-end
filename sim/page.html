@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cued coach simulation</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #f6f5f2; --panel: #ffffff; --ink: #1c1b19; --muted: #6d6a64; --line: #e3e0d9;
+    --them: #e9e8e4; --cued: #1f6feb; --cued-ink: #ffffff; --code: #7a5af8; --team: #b54708;
+    --accent: #0f766e; --warn: #b42318; --radius: 10px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161513; --panel: #201f1c; --ink: #ecebe7; --muted: #a09c94; --line: #34322d;
+            --them: #33312c; --cued: #2f6fd0; --accent: #2dd4bf; --warn: #f97066; --team: #f79009; --code: #a48afb; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+  header { display: flex; gap: 14px; align-items: center; padding: 10px 18px; border-bottom: 1px solid var(--line);
+           background: var(--panel); position: sticky; top: 0; z-index: 5; }
+  header h1 { font-size: 15px; margin: 0; font-weight: 650; }
+  header select { font: inherit; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line);
+                  background: var(--panel); color: var(--ink); }
+  header .progress { color: var(--muted); margin-left: auto; font-variant-numeric: tabular-nums; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; padding: 16px 18px;
+         height: calc(100vh - 50px); }
+  @media (max-width: 980px) { main { grid-template-columns: 1fr; height: auto; } }
+  .col { overflow-y: auto; min-height: 0; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+          padding: 14px 16px; margin-bottom: 14px; }
+  .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+             margin: 0 0 8px; font-weight: 650; }
+  .day { text-align: center; color: var(--muted); font-size: 12px; margin: 16px 0 8px; }
+  .row { display: flex; margin: 3px 0; }
+  .row.in { justify-content: flex-start; } .row.out { justify-content: flex-end; }
+  .bubble { max-width: 78%; padding: 7px 11px; border-radius: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .in .bubble { background: var(--them); border-bottom-left-radius: 5px; }
+  .out .bubble { background: var(--cued); color: var(--cued-ink); border-bottom-right-radius: 5px; }
+  .out.code .bubble { background: transparent; color: var(--ink); border: 1.5px solid var(--code); }
+  .out.human .bubble { background: transparent; color: var(--ink); border: 1.5px dashed var(--team); }
+  .out.unknown .bubble { background: transparent; color: var(--ink); border: 1.5px dotted var(--muted); }
+  .meta { font-size: 11px; color: var(--muted); margin: 0 6px 6px; }
+  .row.out + .meta { text-align: right; }
+  .sys { text-align: center; font-size: 12px; color: var(--muted); margin: 6px 0; }
+  .sys b { font-weight: 600; color: var(--ink); }
+  .point { border-left: 4px solid var(--accent); }
+  .point .when { font-size: 20px; font-weight: 650; }
+  .point .types { color: var(--accent); font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
+  details { margin: 4px 0; } summary { cursor: pointer; color: var(--muted); }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 6px 0 0; font-size: 13px; }
+  dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 3px; }
+  textarea, input[type=text], input[type=datetime-local], select.f {
+    width: 100%; font: inherit; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--ink); }
+  textarea { min-height: 70px; resize: vertical; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .actions label { margin: 0; color: var(--ink); border: 1px solid var(--line); border-radius: 7px;
+                   padding: 6px 10px; cursor: pointer; }
+  .actions input { margin-right: 6px; }
+  button { font: inherit; padding: 8px 14px; border-radius: 7px; border: 1px solid var(--line);
+           background: var(--panel); color: var(--ink); cursor: pointer; }
+  button.primary { background: var(--accent); color: #fff; border-color: transparent; font-weight: 600; }
+  button.link { border: none; background: none; color: var(--muted); padding: 4px 0; text-decoration: underline; }
+  .noterow { display: grid; grid-template-columns: 170px 1fr; gap: 6px; margin-bottom: 6px; }
+  .note { font-size: 13px; padding: 5px 0; border-top: 1px solid var(--line); display: grid;
+          grid-template-columns: 1fr max-content; gap: 8px; align-items: center; }
+  .note .k { color: var(--accent); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+  .note.closed { opacity: .55; text-decoration: line-through; }
+  .error { color: var(--warn); margin-top: 8px; min-height: 1.2em; }
+  .legend { font-size: 11px; color: var(--muted); display: flex; gap: 12px; flex-wrap: wrap; margin-top: 8px; }
+  .legend i { display: inline-block; width: 16px; height: 10px; border-radius: 4px; vertical-align: middle; margin-right: 4px; }
+  .tags { display: flex; gap: 8px; margin-top: 12px; }
+  .commit { border-top: 1px solid var(--line); padding: 10px 0; display: grid; grid-template-columns: 24px 1fr 230px; gap: 10px; align-items: start; }
+  .small { font-size: 12px; color: var(--muted); }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Cued coach simulation</h1>
+  <select id="threadSel" aria-label="Thread"></select>
+  <span class="small" id="approx"></span>
+  <span class="progress" id="progress"></span>
+</header>
+<main>
+  <section class="col" id="left"><div class="card"><h2>Thread, up to this moment</h2><div id="thread"></div>
+    <div class="legend">
+      <span><i style="background:var(--them)"></i>them</span>
+      <span><i style="background:var(--cued)"></i>Cued, model reply or heartbeat</span>
+      <span><i style="border:1.5px solid var(--code)"></i>Cued, code-timed or template</span>
+      <span><i style="border:1.5px dashed var(--team)"></i>typed by the team</span>
+      <span><i style="border:1.5px dotted var(--muted)"></i>sender unknown</span>
+    </div></div></section>
+  <section class="col" id="right"></section>
+</main>
+<script>
+"use strict";
+const $ = (sel, root = document) => root.querySelector(sel);
+function el(tag, attrs = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") n.className = v; else if (k === "text") n.textContent = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v); else if (v !== null && v !== undefined) n.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) if (kid !== null && kid !== undefined) n.append(kid);
+  return n;
+}
+async function api(path, body) {
+  const res = await fetch(path, body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+let META = null, TID = null;
+const MODEL_SENDERS = new Set(["reply", "heartbeat", "onboarding"]);
+
+function senderClass(e) {
+  if (e.sender === "human") return "human";
+  if (e.sender === "unknown") return "unknown";
+  return MODEL_SENDERS.has(e.sender) ? "" : "code";
+}
+function renderEvents(events, into) {
+  into.replaceChildren();
+  let day = null, sets = 0;
+  const flushSets = () => { if (sets) { into.append(el("div", {class: "sys", text: `${sets} set${sets > 1 ? "s" : ""} tapped on the card`})); sets = 0; } };
+  const samePing = (a, b) => a && b && a.kind === "outbound" && b.kind === "outbound" && a.sender === "water" && b.sender === "water";
+  for (let i = 0; i < events.length; i++) {
+    const e = events[i];
+    let run = 1;
+    while (samePing(e, events[i + run])) run += 1;
+    if (run >= 3) {      // a long run of stickers reads as one line, not a wall
+      flushSets();
+      const last = events[i + run - 1];
+      into.append(el("div", {class: "sys"}, el("b", {text: `${run} water pings`}), ` · ${e.local} to ${last.local} · code clock, nothing else in between`));
+      day = last.day; i += run - 1; continue;
+    }
+    if (e.day !== day) { flushSets(); day = e.day; into.append(el("div", {class: "day", text: day})); }
+    if (e.kind === "set") { sets += 1; continue; }
+    flushSets();
+    if (e.kind === "inbound" || e.kind === "outbound") {
+      const out = e.kind === "outbound";
+      if (out && e.sender === "tapback") { into.append(el("div", {class: "sys", text: `${e.local} · Cued ${e.text.replace(/^\[|\]$/g, "")}`})); continue; }
+      into.append(el("div", {class: `row ${out ? "out " + senderClass(e) : "in"}`}, el("div", {class: "bubble", text: e.text})));
+      const who = out ? (e.sender_label || "Cued") : "them";
+      const extra = e.status === "failed" ? " · FAILED TO DELIVER" : "";
+      const m = el("div", {class: "meta", text: `${e.local} · ${who}${extra}`});
+      if (out) m.style.textAlign = "right";
+      into.append(m);
+    } else {
+      const label = {signup: "signed up", milestone: e.text, meal: `meal logged: ${e.text}${e.calories ? ` (${e.calories} cal, ${e.protein_g ?? "?"}g protein)` : ""}`,
+        session_start: e.text, session_end: e.text, workout_logged: e.text, weigh_in: e.text,
+        reminder_set: `reminder set: “${e.text}” ${e.every_hours ? `every ${e.every_hours}h` : `at ${e.local_time}${e.recur_days ? " on " + e.recur_days : ""}`} (${e.source || "?"})`,
+        reminder_cancelled: `reminder cancelled: “${e.text}”`, task_set: `task scheduled: ${e.text}`,
+        event_logged: `calendar item added (${e.source || "?"}): ${e.text}`, target_change: e.text,
+        activity: `they ${String(e.signal).replace(/_/g, " ")}`}[e.kind] || `${e.kind}: ${e.text || ""}`;
+      into.append(el("div", {class: "sys"}, `${e.local} · `, el("b", {text: label})));
+    }
+  }
+  flushSets();
+}
+function dl(obj) {
+  const d = el("dl");
+  for (const [k, v] of Object.entries(obj || {})) {
+    if (v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length) || (typeof v === "object" && !Array.isArray(v) && !Object.keys(v).length)) continue;
+    d.append(el("dt", {text: k.replace(/_/g, " ")}), el("dd", {text: typeof v === "object" ? JSON.stringify(v) : String(v)}));
+  }
+  return d;
+}
+function stateCard(s) {
+  const card = el("div", {class: "card"}, el("h2", {text: "What Cued had then (approximate)"}));
+  const top = {"their last text": s.since_their_last_text ? s.since_their_last_text + " ago" : "never texted",
+    "last outbound": s.since_last_outbound ? s.since_last_outbound + " ago" : null,
+    "sent since their last text": Object.entries(s.sent_since_their_last_text || {}).map(([k, v]) => `${v} × ${k}`).join("; "),
+    "setup finished": s.setup_finished ? "yes" : "no",
+    "targets": s.targets ? `${s.targets.calories ?? "?"} cal, ${s.targets.protein_g ?? "?"}g protein (${s.targets.from || s.targets.source || ""})` : null,
+    "today so far": `${s.today.calories} cal, ${s.today.protein_g}g protein, ${s.today.meals.length} meals`,
+    "last 7 days": `${s.last_7_days.sessions_done} training days; food logged on ${s.last_7_days.days_with_food_logged} days` + (s.last_7_days.avg_calories_on_logged_days ? `, avg ${s.last_7_days.avg_calories_on_logged_days} cal` : ""),
+    "training days logged, ever": s.sessions_total + (s.last_session ? ` (last: ${s.last_session.what || "?"}, ${s.last_session.when})` : ""),
+    "weigh-ins": s.weigh_ins.count + (s.weigh_ins.last ? ` (last ${s.weigh_ins.last.lbs} lb, ${s.weigh_ins.last.when})` : "")};
+  card.append(dl(top));
+  if ((s.they_said_they_would || []).length)
+    card.append(el("details", {open: ""}, el("summary", {text: "They said they would"}), ...s.they_said_they_would.map(c => el("div", {class: "small", text: `“${c.quote}” — said ${c.said}${c.due ? ", due " + c.due : ""}`}))));
+  const sect = (title, body, open) => card.append(el("details", open ? {open: ""} : {}, el("summary", {text: title}), body));
+  sect("Profile", dl(s.profile));
+  if (s.program) sect("Program", dl(s.program));
+  if (s.reminders_active.length) sect(`Reminders set (${s.reminders_active.length})`, el("div", {}, ...s.reminders_active.map(r => el("div", {class: "small", text: `“${r.text}” ${r.every_hours ? `every ${r.every_hours}h` : `at ${r.local_time}${r.days ? " on " + r.days : ""}`} · ${r.source || "?"}`}))));
+  if (s.upcoming_events.length) sect(`Next 7 days on their calendar (${s.upcoming_events.length})`, el("div", {}, ...s.upcoming_events.map(e => el("div", {class: "small", text: `${e.when} · ${e.title} (${e.source})`}))));
+  if (Object.keys(s.memory).length) sect("What Cued had remembered", el("div", {}, ...Object.entries(s.memory).map(([k, v]) => el("div", {class: "small"}, el("b", {text: k + ": "}), v.join(" · ")))));
+  if (s.today.meals.length) sect("Today's meals", el("div", {}, ...s.today.meals.map(m => el("div", {class: "small", text: `${m.text} — ${m.calories ?? "?"} cal, ${m.protein_g ?? "?"}g`}))));
+  return card;
+}
+function notebookCard(notes, closable) {
+  const card = el("div", {class: "card"}, el("h2", {text: "Your notebook for this thread"}));
+  if (!notes.length) card.append(el("div", {class: "small", text: "Nothing written down yet."}));
+  for (const n of notes) {
+    const row = el("div", {class: "note" + (n.status ? " closed" : "")},
+      el("div", {}, el("span", {class: "k", text: n.kind + (n.due ? ` · due ${n.due}` : "")}), el("div", {text: n.text}),
+        el("div", {class: "small", text: `written ${n.written}` + (n.status ? ` · ${n.status} ${n.closed_at}` : "")})));
+    if (closable && !n.status) {
+      const sel = el("select", {class: "f closeSel", "data-id": n.id, "aria-label": "Close this note"}, el("option", {value: "", text: "still open"}), ...META.note_statuses.map(s => el("option", {value: s, text: s})));
+      sel.style.width = "120px"; row.append(sel);
+    }
+    card.append(row);
+  }
+  return card;
+}
+function noteRow() {
+  return el("div", {class: "noterow"},
+    el("select", {class: "f nk", "aria-label": "Kind"}, ...META.note_kinds.map(k => el("option", {value: k, text: k}))),
+    el("input", {type: "text", class: "nt", placeholder: "what you'd write down (add a due time in words if it has one)"}));
+}
+function decideForm(d) {
+  const card = el("div", {class: "card"}, el("h2", {text: "Your call as the coach"}));
+  const acts = el("div", {class: "actions"}, ...[["send", "Send a message"], ["silent", "Stay silent"], ["other", "Do something else, no message"]].map(([v, t]) =>
+    el("label", {}, el("input", {type: "radio", name: "action", value: v}), t)));
+  const msgLabel = el("label", {for: "msg", text: "The message, exactly as you'd send it"});
+  const msg = el("textarea", {id: "msg"});
+  const sync = () => { const a = $("input[name=action]:checked", card)?.value;
+    msg.classList.toggle("hidden", !a || a === "silent"); msgLabel.classList.toggle("hidden", !a || a === "silent");
+    msgLabel.textContent = a === "other" ? "What you'd do (change the plan, set a follow-up, ...)" : "The message, exactly as you'd send it"; };
+  acts.addEventListener("change", sync);
+  const notesBox = el("div", {}, noteRow());
+  const err = el("div", {class: "error", role: "alert"});
+  const collect = (action) => ({point_id: d.point.id, action, message: msg.value, why: $("#why", card).value, missing: $("#missing", card).value,
+    notes: [...notesBox.querySelectorAll(".noterow")].map(r => ({kind: $(".nk", r).value, text: $(".nt", r).value})),
+    closed: [...document.querySelectorAll(".closeSel")].filter(s => s.value).map(s => ({id: s.dataset.id, status: s.value}))});
+  const submit = async (action) => { err.textContent = ""; try { render(await api(`/api/thread/${TID}/decision`, collect(action))); } catch (e) { err.textContent = e.message; } };
+  card.append(acts, msgLabel, msg,
+    el("label", {for: "why", text: "Why, in one line"}), el("input", {type: "text", id: "why"}),
+    el("label", {for: "missing", text: "What you needed to know but couldn't see"}), el("input", {type: "text", id: "missing"}),
+    el("label", {text: "What you'd write down for later (goes in the notebook)"}), notesBox,
+    el("button", {class: "link", type: "button", text: "+ another note", onclick: () => notesBox.append(noteRow())}),
+    el("div", {style: "display:flex;gap:12px;align-items:center;margin-top:12px"},
+      el("button", {class: "primary", type: "button", text: "Record, then show what Cued did", onclick: () => submit($("input[name=action]:checked", card)?.value)}),
+      el("button", {class: "link", type: "button", text: "skip, this point makes no sense", onclick: () => submit("skip")})),
+    err);
+  sync();
+  return card;
+}
+function revealCard(d) {
+  const r = d.reveal, dec = d.decision;
+  const card = el("div", {class: "card"}, el("h2", {text: "You said"}));
+  card.append(el("div", {text: {send: "Send:", silent: "Stay silent.", other: "Do something else:"}[dec.action] || dec.action}));
+  if (dec.message) card.append(el("div", {class: "row out"}, el("div", {class: "bubble", text: dec.message})));
+  card.append(el("div", {class: "small", text: "Why: " + dec.why}));
+  const what = el("div", {class: "card"}, el("h2", {text: `What Cued did (until ${r.window_end_local})`}));
+  const head = {sent: "Cued sent:", tapback_only: "Cued only tapped back.", silent: "Cued sent nothing."}[r.action];
+  what.append(el("div", {text: head}));
+  const box = el("div"); renderEvents(r.sent, box); what.append(box);
+  if (r.team_sent.length) { what.append(el("div", {class: "small", text: "Typed by the team in the same window:"})); const b2 = el("div"); renderEvents(r.team_sent, b2); what.append(b2); }
+  if (r.silent_look_count) what.append(el("details", {open: ""}, el("summary", {text: `The heartbeat looked ${r.silent_look_count} time${r.silent_look_count > 1 ? "s" : ""} and stayed silent`}),
+    ...r.silent_looks.map(l => el("div", {class: "small", text: `${l.local}${l.count > 1 ? ` (×${l.count})` : ""}: ${l.reason || "no reason recorded"}`}))));
+  if (r.rows_written.length) { what.append(el("div", {class: "small", text: "Rows it wrote:"})); const b3 = el("div"); renderEvents(r.rows_written, b3); what.append(b3); }
+  const err = el("div", {class: "error", role: "alert"});
+  const tag = async (t) => { err.textContent = ""; try { render(await api(`/api/thread/${TID}/tag`, {point_id: d.point.id, tag: t})); } catch (e) { err.textContent = e.message; } };
+  what.append(el("div", {class: "tags"},
+    el("button", {type: "button", text: "Same as mine", onclick: () => tag("same")}),
+    el("button", {type: "button", text: "Different", onclick: () => tag("different")}),
+    el("button", {type: "button", text: "Cued was better", onclick: () => tag("cued_better")})), err);
+  return [card, what];
+}
+function commitmentsView(d) {
+  const card = el("div", {class: "card"}, el("h2", {text: "Before this thread: confirm what they committed to"}),
+    el("div", {class: "small", text: `Found by ${d.source}. Keep the real ones, fix the due time, untick the rest. Each kept commitment with a due time becomes two decision points: 15 minutes before, and the next morning. You only see the quotes here, not the thread.`}));
+  if (!d.commitments.length) card.append(el("div", {text: "None found."}));
+  for (const c of d.commitments) card.append(el("div", {class: "commit", "data-id": c.id},
+    el("input", {type: "checkbox", class: "keep", "aria-label": "Keep", ...(c.confidence >= 0.5 ? {checked: ""} : {})}),
+    el("div", {}, el("div", {text: `“${c.quote}”`}), el("div", {class: "small", text: `said ${c.said_local}${c.what ? " · " + c.what : ""} · ${c.due_basis || ""}`})),
+    el("input", {type: "datetime-local", class: "due", value: c.due_local || "", "aria-label": "Due, their local time"})));
+  const err = el("div", {class: "error", role: "alert"});
+  card.append(el("button", {class: "primary", type: "button", text: "Confirm and start this thread", style: "margin-top:12px", onclick: async () => {
+    const items = [...card.querySelectorAll(".commit")].map(r => ({id: r.dataset.id, keep: $(".keep", r).checked, due_local: $(".due", r).value}));
+    try { render(await api(`/api/thread/${TID}/commitments`, {items})); await loadIndex(); } catch (e) { err.textContent = e.message; } }}), err);
+  return card;
+}
+function render(d) {
+  const right = $("#right"); right.replaceChildren();
+  $("#progress").textContent = (d.progress && d.phase !== "done" ? `point ${d.progress.index} · ` : "") + (META ? `${META.decisions_recorded} decisions recorded` : "");
+  $("#left").classList.toggle("hidden", d.phase === "commitments" || d.phase === "done");
+  if (d.phase === "commitments") { right.append(commitmentsView(d)); return; }
+  if (d.phase === "done") { right.append(el("div", {class: "card"}, el("h2", {text: "Thread finished"}), el("div", {text: "Every point in this thread is recorded. Pick the next thread above."})), notebookCard(d.notebook, false)); loadIndex(); return; }
+  renderEvents(d.events, $("#thread"));
+  right.append(el("div", {class: "card point"}, el("div", {class: "types", text: d.point.types.join(" · ").replace(/_/g, " ")}),
+    el("div", {class: "when", text: d.point.local}), el("div", {text: d.point.why})));
+  if (d.phase === "reveal") { right.append(...revealCard(d)); loadIndex(); }
+  right.append(stateCard(d.state), notebookCard(d.notebook, d.phase === "decide"));
+  if (d.phase === "decide") right.insertBefore(decideForm(d), right.children[1]);
+  const left = $("#left"); left.scrollTop = left.scrollHeight; right.scrollTop = 0;
+}
+async function loadIndex() {
+  META = await api("/api/index");
+  const sel = $("#threadSel"); sel.replaceChildren();
+  for (const t of META.threads) sel.append(el("option", {value: t.id, text: `${t.id} — ${t.finished ? "finished" : t.done ? `${t.done} done` : "not started"}`}));
+  if (!TID) TID = (META.threads.find(t => !t.finished) || META.threads[0] || {}).id;
+  if (TID) sel.value = TID;
+  $("#approx").textContent = "State shown for a past moment is approximate. Photos are not kept.";
+}
+async function openThread(tid) { TID = tid; render(await api(`/api/thread/${tid}/current`)); }
+$("#threadSel").addEventListener("change", e => openThread(e.target.value));
+loadIndex().then(() => TID ? openThread(TID) : $("#right").append(el("div", {class: "card", text: "No threads exported yet. Run: python -m sim.export_thread --users ..."})));
+</script>
+</body>
+</html>

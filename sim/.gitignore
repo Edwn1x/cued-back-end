@@ -1,0 +1,5 @@
+# Real thread exports, session files and the synthesis are never committed.
+# A pseudonym does not anonymise these threads, and at least one is a minor's.
+threads/
+sessions/
+SYNTHESIS.md

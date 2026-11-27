@@ -1,0 +1,323 @@
+"""Tests for the offline simulation. Pure files, no database, no network.
+
+    python -m pytest sim/tests -q
+
+Each test maps to a line of the spec's "done when".
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import shutil
+import subprocess
+import threading
+import urllib.error
+import urllib.request
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+
+from sim import capture, decision_points as dp, synthesize, timeline as tl
+from sim.fixtures.build_synthetic import build as build_synthetic
+
+SIM = Path(tl.SIM_DIR)
+
+
+@pytest.fixture()
+def data(tmp_path):
+    (tmp_path / "threads").mkdir()
+    shutil.copy(tl.FIXTURE, tmp_path / "threads" / "synthetic.json")
+    tl.save_json(tmp_path / "threads" / "index.json", {"order": ["synthetic"]})
+    return tmp_path
+
+
+def confirm_all(store: capture.Store, tid="synthetic"):
+    cur = store.current(tid)
+    assert cur["phase"] == "commitments"
+    items = [{"id": c["id"], "keep": bool(c["due_local"]), "due_local": c["due_local"] or ""}
+             for c in cur["commitments"]]
+    return store.review_commitments(tid, {"items": items})
+
+
+# ---- fixture and export shape
+
+def test_committed_fixture_matches_its_builder():
+    assert json.loads(tl.FIXTURE.read_text()) == json.loads(json.dumps(build_synthetic()))
+
+
+def test_fixture_tags_senders_and_keeps_silent_looks():
+    t = tl.load_json(tl.FIXTURE)
+    outs = [e for e in t["events"] if e["kind"] == "outbound"]
+    assert all(e.get("sender") and e.get("sender_label") for e in outs)
+    assert {"reply", "heartbeat", "water", "reminder", "human", "onboarding"} <= {e["sender"] for e in outs}
+    assert any(e["kind"] == "tick_silent" and e.get("reason") for e in t["events"])
+    assert all("followed" in e for e in outs)
+
+
+# ---- decision points
+
+def test_rule_detection_finds_the_commitment_with_a_due_time():
+    t = tl.load_json(tl.FIXTURE)
+    found = dp.detect_commitments_rule(t)
+    hit = [c for c in found if "tomorrow at 6" in c["quote"]]
+    assert hit and hit[0]["due_local"] == "2026-03-04T18:00"
+
+
+def test_points_cover_commitment_silence_and_sunday(data):
+    store = capture.Store(data)
+    confirm_all(store)
+    pts = store.points("synthetic")
+    kinds = {t for p in pts for t in p["types"]}
+    assert {"signup", "inbound", "commitment_due", "commitment_followup", "sunday"} <= kinds
+    assert {"silence_24h_lapse", "silence_3d", "silence_7d"} <= kinds
+    due = [p for p in pts if "commitment_due" in p["types"]][0]
+    assert due["local"].endswith("5:45 pm")                      # 15 minutes before 6
+    follow = [p for p in pts if "commitment_followup" in p["types"]][0]
+    assert "Thu" in follow["local"]                              # the next morning
+    assert len(pts) <= dp.HARD_MAX
+    assert [p["t"] for p in pts] == sorted(p["t"] for p in pts)
+
+
+def test_unconfirmed_commitments_make_no_points():
+    t = tl.load_json(tl.FIXTURE)
+    cands = dp.detect_commitments_rule(t)                        # all still 'candidate'
+    kinds = {x for p in dp.generate(t, cands)["points"] for x in p["types"]}
+    assert not {"commitment_due", "commitment_followup"} & kinds
+
+
+def test_model_pass_drops_ids_that_are_not_user_messages():
+    t = tl.load_json(tl.FIXTURE)
+    real = next(e for e in t["events"] if e["kind"] == "inbound" and "tomorrow at 6" in e["text"])
+
+    class Block:
+        type = "text"
+        text = json.dumps({"commitments": [
+            {"msg_id": real["msg_id"], "quote": "i'll go tomorrow at 6", "what": "gym session",
+             "due_local": "2026-03-04T18:00", "due_basis": "tomorrow at 6", "confidence": 0.9},
+            {"msg_id": 424242, "quote": "made up", "what": "x", "due_local": "", "due_basis": "", "confidence": 0.9}]})
+
+    class Resp:
+        stop_reason, content = "end_turn", [Block()]
+
+    class Client:
+        class beta:  # noqa: N801
+            class messages:  # noqa: N801
+                @staticmethod
+                def create(**kw):
+                    assert "Sam" not in kw["messages"][0]["content"]      # the name is redacted
+                    return Resp()
+
+    got = dp.detect_commitments_model(t, client=Client())
+    assert [c["msg_id"] for c in got] == [real["msg_id"]]
+    assert got[0]["quote"] == real["text"]                                 # the real text, not the model's
+
+
+# ---- the two guarantees of the capture tool
+
+def test_nothing_after_the_point_and_no_cued_action_before_a_decision(data):
+    store = capture.Store(data)
+    confirm_all(store)
+    thread = store.thread("synthetic")
+    seen = 0
+    while True:
+        cur = store.current("synthetic")
+        if cur["phase"] == "done":
+            break
+        point = next(p for p in store.points("synthetic") if p["id"] == cur["point"]["id"])
+        cut = tl.parse_t(point["t"])
+        assert cur["phase"] == "decide"
+        assert "reveal" not in cur and "decision" not in cur
+        assert all(tl.parse_t(e["t"]) <= cut for e in cur["events"])
+        assert all("followed" not in e for e in cur["events"])              # outcomes are future
+        assert all(e["kind"] not in ("tick_silent", "memory_fact") for e in cur["events"])
+        blob = json.dumps(cur)
+        later = [e for e in thread["events"] if tl.parse_t(e["t"]) > cut and e["kind"] in tl.MESSAGE_KINDS
+                 and len(e.get("text") or "") > 25]
+        assert not any(e["text"] in blob for e in later)
+        rev = store.submit_decision("synthetic", {"point_id": point["id"], "action": "silent", "why": "test"})
+        assert rev["phase"] == "reveal"
+        until = tl.parse_t(point["reveal_until"])
+        assert all(cut < tl.parse_t(e["t"]) <= until for e in rev["reveal"]["sent"])
+        store.submit_tag("synthetic", {"point_id": point["id"], "tag": "different"})
+        seen += 1
+    assert seen == len(store.points("synthetic"))
+
+
+def test_reveal_shows_the_ping_and_the_heartbeats_reason(data):
+    store = capture.Store(data)
+    confirm_all(store)
+    target = next(p for p in store.points("synthetic") if "commitment_due" in p["types"])
+    while store.current("synthetic")["point"]["id"] != target["id"]:
+        pid = store.current("synthetic")["point"]["id"]
+        store.submit_decision("synthetic", {"point_id": pid, "action": "silent", "why": "advance"})
+        store.submit_tag("synthetic", {"point_id": pid, "tag": "same"})
+    cur = store.current("synthetic")
+    assert any("tomorrow at 6" in c["quote"] for c in cur["state"]["they_said_they_would"])
+    rev = store.submit_decision("synthetic", {"point_id": target["id"], "action": "send",
+                                              "message": "walking over? 30 min and ur done", "why": "own the hour"})
+    r = rev["reveal"]
+    assert r["action"] == "sent" and r["sent"][0]["text"] == "gym time sam"
+    assert "program gym ping" in r["sent"][0]["sender_label"]
+    assert any("unanswered proactive" in look["reason"] for look in r["silent_looks"])
+
+
+def test_wrong_point_or_empty_why_is_refused(data):
+    store = capture.Store(data)
+    confirm_all(store)
+    pid = store.current("synthetic")["point"]["id"]
+    with pytest.raises(capture.Conflict):
+        store.submit_decision("synthetic", {"point_id": "p99", "action": "silent", "why": "x"})
+    with pytest.raises(ValueError):
+        store.submit_decision("synthetic", {"point_id": pid, "action": "send", "message": "", "why": "x"})
+    with pytest.raises(ValueError):
+        store.submit_decision("synthetic", {"point_id": pid, "action": "silent", "why": " "})
+    with pytest.raises(capture.Conflict):
+        store.submit_tag("synthetic", {"point_id": pid, "tag": "same"})    # no decision yet
+
+
+def test_points_freeze_once_a_decision_exists(data):
+    store = capture.Store(data)
+    confirm_all(store)
+    pid = store.current("synthetic")["point"]["id"]
+    store.submit_decision("synthetic", {"point_id": pid, "action": "silent", "why": "x"})
+    with pytest.raises(capture.Conflict):
+        store.review_commitments("synthetic", {"items": []})
+
+
+# ---- notebook
+
+def test_notebook_persists_across_points_and_a_restart(data):
+    store = capture.Store(data)
+    confirm_all(store)
+    pid = store.current("synthetic")["point"]["id"]
+    store.submit_decision("synthetic", {"point_id": pid, "action": "other", "message": "set the goal",
+                                        "why": "need a number", "missing": "what he weighs now",
+                                        "notes": [{"kind": "goal", "text": "182 -> 170 by june"},
+                                                  {"kind": "commitment", "text": "first session wed 6pm"}]})
+    store.submit_tag("synthetic", {"point_id": pid, "tag": "different"})
+
+    again = capture.Store(data)                                   # a new sitting
+    cur = again.current("synthetic")
+    assert [n["text"] for n in cur["notebook"]] == ["182 -> 170 by june", "first session wed 6pm"]
+    note = cur["notebook"][1]
+    again.submit_decision("synthetic", {"point_id": cur["point"]["id"], "action": "silent", "why": "wait",
+                                        "closed": [{"id": note["id"], "status": "missed"}]})
+    assert capture.Store(data).notebook("synthetic")[1]["status"] == "missed"
+
+
+# ---- synthesis
+
+def test_synthesis_builds_from_session_files_with_no_manual_steps(data):
+    store = capture.Store(data)
+    confirm_all(store)
+    # three reasons against a two-way action cycle: the same reason lands on both actions
+    whys = ["he said a time so i show up at that time", "silence after a miss, ask once then leave it",
+            "one small ask, not a recap"]
+    i = 0
+    while store.current("synthetic")["phase"] == "decide":
+        pid = store.current("synthetic")["point"]["id"]
+        act = "send" if i % 2 == 0 else "silent"
+        store.submit_decision("synthetic", {"point_id": pid, "action": act, "message": "u heading over?" if act == "send" else "",
+                                            "why": whys[i % len(whys)], "missing": "whether he has class till 5",
+                                            "notes": [{"kind": "current focus", "text": "get one session done"}]})
+        store.submit_tag("synthetic", {"point_id": pid, "tag": ("same", "different", "cued_better")[i % 3]})
+        i += 1
+    assert synthesize.main(["--data", str(data), "--rules-only"]) == 0
+    text = (data / "SYNTHESIS.md").read_text()
+    for heading in ("## 1. Divergence", "## 2. Reference transcripts", "## 3. Candidate philosophy",
+                    "## 4. What the coach needed", "## 5. Draft schema"):
+        assert heading in text
+    assert "Edwin silent, Cued sent" in text and "### commitment_due" in text
+    assert f"**{i}×** whether he has class till 5" in text
+    assert "Against it" in text                                  # same reason, different action is listed
+
+
+# ---- the page over http, bound to loopback
+
+def test_http_roundtrip_is_local_and_json_only(data):
+    httpd = capture.serve(data, port=0)
+    assert httpd.server_address[0] == "127.0.0.1"
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{port}"
+    try:
+        def get(path, headers=None):
+            return urllib.request.urlopen(urllib.request.Request(base + path, headers=headers or {}), timeout=5)
+
+        assert b"Cued coach simulation" in get("/").read()
+        assert json.load(get("/api/index"))["threads"][0]["id"] == "synthetic"
+        assert json.load(get("/api/thread/synthetic/current"))["phase"] == "commitments"
+        with pytest.raises(urllib.error.HTTPError) as e:
+            get("/api/index", {"Origin": "https://example.com"})
+        assert e.value.code == 403
+        req = urllib.request.Request(base + "/api/thread/synthetic/commitments", data=b"items=1",
+                                     headers={"Content-Type": "application/x-www-form-urlencoded"}, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(req, timeout=5)
+        assert e.value.code == 415
+        with pytest.raises(urllib.error.HTTPError) as e:
+            get("/api/thread/nope/current")
+        assert e.value.code == 404
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+# ---- nothing here can send, or write to prod, and no real data is tracked
+
+FORBIDDEN = {"sms", "app", "photon", "photon_cards", "twilio", "models", "agent_loop", "agent_tools",
+             "heartbeat", "reminders", "scheduler", "onboarding_agent", "config", "llm_client", "requests",
+             "sqlalchemy", "flask", "outbound_images", "water_gif", "stat_cards"}
+
+
+def _imports(path: Path) -> set[str]:
+    out = set()
+    for node in ast.walk(ast.parse(path.read_text())):
+        if isinstance(node, ast.Import):
+            out |= {a.name.split(".")[0] for a in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            out.add(node.module.split(".")[0])
+    return out
+
+
+def test_no_module_imports_the_app_or_a_send_path():
+    for path in SIM.rglob("*.py"):
+        bad = _imports(path) & FORBIDDEN
+        assert not bad, f"{path.name} imports {bad}"
+
+
+def test_only_the_exporter_opens_a_database_and_only_read_only():
+    users = [p.name for p in SIM.rglob("*.py") if "psycopg" in _imports(p)]
+    assert users == ["export_thread.py"]
+    src = (SIM / "export_thread.py").read_text()
+    assert "default_transaction_read_only=on" in src and "conn.read_only = True" in src
+    assert "show transaction_read_only" in src and "conn.rollback()" in src
+    assert "conn.commit" not in src
+    # no SQL that could change a row; every statement is built from these verbs only
+    sql_words = {w.lower() for w in ("insert", "update ", "delete ", "truncate", "alter ", "drop ", "create ")}
+    statements = [n.value for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Constant)
+                  and isinstance(n.value, str) and n.value.lstrip().lower().startswith(("select", "show"))]
+    assert statements
+    assert not any(w in s.lower() for s in statements for w in sql_words)
+
+
+def test_real_data_paths_are_git_ignored():
+    for rel in ("sim/threads/u1.json", "sim/threads/index.json", "sim/sessions/u1.jsonl", "sim/SYNTHESIS.md"):
+        r = subprocess.run(["git", "check-ignore", "-q", rel], cwd=SIM.parent)
+        assert r.returncode == 0, f"{rel} is not ignored"
+    r = subprocess.run(["git", "check-ignore", "-q", "sim/fixtures/synthetic_thread.json"], cwd=SIM.parent)
+    assert r.returncode == 1                                      # the synthetic fixture is tracked
+
+
+def test_state_is_built_only_from_rows_before_the_moment():
+    t = tl.load_json(tl.FIXTURE)
+    meal = next(e for e in t["events"] if e["kind"] == "meal")
+    before = tl.iso(tl.parse_t(meal["t"]) - timedelta(minutes=1))
+    assert tl.state_at(t, before)["today"]["meals"] == []
+    after = tl.state_at(t, tl.iso(tl.parse_t(meal["t"]) + timedelta(minutes=1)))
+    assert after["today"]["calories"] == 745 and after["setup_finished"] is True
+    day0 = tl.state_at(t, t["user"]["signup_at"])
+    assert day0["setup_finished"] is False and "weight_lbs" not in day0["profile"]
+    assert day0["profile"]["experience"] == "none"               # the form is known from day 0

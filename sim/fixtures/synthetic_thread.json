@@ -1,0 +1,1351 @@
+{
+ "schema": 2,
+ "thread_id": "synthetic",
+ "synthetic": true,
+ "exported_at": "2026-03-15T19:00:00Z",
+ "tz": "America/Los_Angeles",
+ "user": {
+  "name": "Sam",
+  "signup_at": "2026-03-03T02:00:00Z",
+  "setup_completed_at": "2026-03-03T02:10:00Z",
+  "onboarding_step": 3,
+  "channel": "imessage",
+  "opted_out": false,
+  "form": {
+   "name": "Sam",
+   "age": 19,
+   "gender": "male",
+   "occupation": "student",
+   "goal": "fat_loss",
+   "biggest_obstacle": "consistency",
+   "experience": "none",
+   "equipment": "full_gym",
+   "diet": "omnivore"
+  },
+  "setup": {
+   "height_ft": 5,
+   "height_in": 9,
+   "weight_lbs": 182,
+   "workout_time": "18:00",
+   "workout_days": "mon,wed,fri",
+   "wake_time": "08:30",
+   "sleep_time": "00:30"
+  },
+  "targets": {
+   "calories": 2200,
+   "protein_g": 150,
+   "source": "computed"
+  },
+  "program": {
+   "split": "full_body",
+   "level": "beginner",
+   "days": [
+    "mon",
+    "wed",
+    "fri"
+   ]
+  },
+  "usual_gym_time": "18:00",
+  "wake_time": "08:30",
+  "training_days": [
+   "mon",
+   "wed",
+   "fri"
+  ]
+ },
+ "events": [
+  {
+   "kind": "signup",
+   "t": "2026-03-03T02:00:00Z",
+   "text": "signed up",
+   "id": "e00000"
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-03T02:00:20Z",
+   "msg_id": 1000,
+   "text": "hey sam, it's cued. ur in. how's ur day going",
+   "channel": "imessage",
+   "sender": "onboarding",
+   "sender_label": "setup chat (onboarding agent)",
+   "raw_type": "onboarding",
+   "id": "e00001",
+   "followed": {
+    "next_inbound_min": 1.7,
+    "replied_2h": true,
+    "replied_24h": true,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 2,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "inbound",
+   "t": "2026-03-03T02:02:00Z",
+   "msg_id": 1001,
+   "text": "hey! pretty good",
+   "channel": "imessage",
+   "id": "e00002"
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-03T02:02:30Z",
+   "msg_id": 1002,
+   "text": "nice. how tall are u and what do u weigh rn",
+   "channel": "imessage",
+   "sender": "onboarding",
+   "sender_label": "setup chat (onboarding agent)",
+   "raw_type": "onboarding",
+   "id": "e00003",
+   "followed": {
+    "next_inbound_min": 1.5,
+    "replied_2h": true,
+    "replied_24h": true,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 2,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "inbound",
+   "t": "2026-03-03T02:04:00Z",
+   "msg_id": 1003,
+   "text": "5'9 and 182. never really lifted before tbh, kinda nervous about the gym",
+   "channel": "imessage",
+   "id": "e00004"
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-03T02:04:40Z",
+   "msg_id": 1004,
+   "text": "ok that's normal. how many days a week can u train and what time",
+   "channel": "imessage",
+   "sender": "onboarding",
+   "sender_label": "setup chat (onboarding agent)",
+   "raw_type": "onboarding",
+   "id": "e00005",
+   "followed": {
+    "next_inbound_min": 2.3,
+    "replied_2h": true,
+    "replied_24h": true,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 2,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "inbound",
+   "t": "2026-03-03T02:07:00Z",
+   "msg_id": 1005,
+   "text": "3 days, evenings like 6",
+   "channel": "imessage",
+   "id": "e00006"
+  },
+  {
+   "kind": "memory_fact",
+   "t": "2026-03-03T02:07:30Z",
+   "category": "training_preferences",
+   "text": "trains evenings around 6, 3 days a week",
+   "id": "e00007"
+  },
+  {
+   "kind": "memory_fact",
+   "t": "2026-03-03T02:07:31Z",
+   "category": "identity",
+   "text": "never lifted before, nervous about the gym",
+   "id": "e00008"
+  },
+  {
+   "kind": "milestone",
+   "t": "2026-03-03T02:10:00Z",
+   "text": "setup_finished",
+   "id": "e00009"
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-03T02:10:05Z",
+   "msg_id": 1006,
+   "text": "ok so 5'9 182, training mon wed fri at 6. 2200 cal, 150g protein. that work",
+   "channel": "imessage",
+   "sender": "onboarding",
+   "sender_label": "setup chat (onboarding agent)",
+   "raw_type": "onboarding",
+   "id": "e00010",
+   "followed": {
+    "next_inbound_min": 1.9,
+    "replied_2h": true,
+    "replied_24h": true,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 2,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-03T02:10:20Z",
+   "msg_id": 1007,
+   "text": "here's ur program: full body mon / wed / fri. hit every rep and the weight goes up",
+   "channel": "imessage",
+   "sender": "setup_step",
+   "sender_label": "program brief (code-built)",
+   "raw_type": "program_brief",
+   "id": "e00011",
+   "followed": {
+    "next_inbound_min": 1.7,
+    "replied_2h": true,
+    "replied_24h": true,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 2,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "reminder_set",
+   "t": "2026-03-03T02:10:21Z",
+   "reminder_id": 1,
+   "text": "gym",
+   "local_time": "18:00",
+   "recur_days": "mon,wed,fri",
+   "source": "program",
+   "id": "e00012"
+  },
+  {
+   "kind": "inbound",
+   "t": "2026-03-03T02:12:00Z",
+   "msg_id": 1008,
+   "text": "sounds good",
+   "channel": "imessage",
+   "id": "e00013"
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-03T02:30:00Z",
+   "msg_id": 1009,
+   "text": "want water reminders through the day? yes / no",
+   "channel": "imessage",
+   "sender": "setup_step",
+   "sender_label": "water offer (code template)",
+   "raw_type": "water_offer",
+   "id": "e00014",
+   "followed": {
+    "next_inbound_min": 1.0,
+    "replied_2h": true,
+    "replied_24h": true,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 2,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "inbound",
+   "t": "2026-03-03T02:31:00Z",
+   "msg_id": 1010,
+   "text": "sure",
+   "channel": "imessage",
+   "id": "e00015"
+  },
+  {
+   "kind": "reminder_set",
+   "t": "2026-03-03T02:31:05Z",
+   "reminder_id": 2,
+   "text": "drink water",
+   "local_time": "09:00",
+   "every_hours": 3,
+   "source": "offer",
+   "id": "e00016"
+  },
+  {
+   "kind": "tick_silent",
+   "t": "2026-03-03T16:40:00Z",
+   "reason": "quiet_hours_standing",
+   "text": "heartbeat looked and stayed silent: quiet_hours_standing",
+   "id": "e00017"
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-03T17:00:00Z",
+   "msg_id": 1011,
+   "text": "[water-break gif]",
+   "channel": "imessage",
+   "sender": "water",
+   "sender_label": "water ping (code clock)",
+   "raw_type": "water_reminder",
+   "id": "e00018",
+   "followed": {
+    "next_inbound_min": 185.0,
+    "replied_2h": false,
+    "replied_24h": true,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 2,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-03T17:20:00Z",
+   "msg_id": 1012,
+   "text": "morning. 54 and clear. big glass of water first",
+   "channel": "imessage",
+   "sender": "heartbeat",
+   "sender_label": "heartbeat (model decided to speak)",
+   "raw_type": "heartbeat",
+   "id": "e00019",
+   "followed": {
+    "next_inbound_min": 165.0,
+    "replied_2h": false,
+    "replied_24h": true,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 2,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-03T20:00:00Z",
+   "msg_id": 1015,
+   "text": "[water-break gif]",
+   "channel": "imessage",
+   "sender": "water",
+   "sender_label": "water ping (code clock)",
+   "raw_type": "water_reminder",
+   "id": "e00020",
+   "followed": {
+    "next_inbound_min": 5.0,
+    "replied_2h": true,
+    "replied_24h": true,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 2,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "inbound",
+   "t": "2026-03-03T20:05:00Z",
+   "msg_id": 1013,
+   "text": "had a chicken wrap and an apple",
+   "channel": "imessage",
+   "id": "e00021"
+  },
+  {
+   "kind": "meal",
+   "t": "2026-03-03T20:05:30Z",
+   "meal_id": 1,
+   "text": "chicken wrap",
+   "eaten_at": "2026-03-03T20:05:00Z",
+   "calories": 650,
+   "protein_g": 38,
+   "source": "text",
+   "confidence": "low",
+   "id": "e00022"
+  },
+  {
+   "kind": "meal",
+   "t": "2026-03-03T20:05:31Z",
+   "meal_id": 2,
+   "text": "apple",
+   "eaten_at": "2026-03-03T20:05:00Z",
+   "calories": 95,
+   "protein_g": 0,
+   "source": "text",
+   "id": "e00023"
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-03T20:05:40Z",
+   "msg_id": 1014,
+   "text": "logged the wrap and the apple, 745 cal 38g",
+   "channel": "imessage",
+   "sender": "reply",
+   "sender_label": "reply (model, the main loop)",
+   "raw_type": "freeform",
+   "id": "e00024",
+   "followed": {
+    "next_inbound_min": 184.3,
+    "replied_2h": false,
+    "replied_24h": true,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-03T23:00:00Z",
+   "msg_id": 1016,
+   "text": "[water-break gif]",
+   "channel": "imessage",
+   "sender": "water",
+   "sender_label": "water ping (code clock)",
+   "raw_type": "water_reminder",
+   "id": "e00025",
+   "followed": {
+    "next_inbound_min": 10.0,
+    "replied_2h": true,
+    "replied_24h": true,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "inbound",
+   "t": "2026-03-03T23:10:00Z",
+   "msg_id": 1017,
+   "text": "couldn't make it monday. i'll go tomorrow at 6 for sure",
+   "channel": "imessage",
+   "id": "e00026"
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-03T23:10:35Z",
+   "msg_id": 1018,
+   "text": "alr, tomorrow at 6",
+   "channel": "imessage",
+   "sender": "reply",
+   "sender_label": "reply (model, the main loop)",
+   "raw_type": "freeform",
+   "id": "e00027",
+   "followed": {
+    "next_inbound_min": 2550.4,
+    "replied_2h": false,
+    "replied_24h": false,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-04T17:00:00Z",
+   "msg_id": 1019,
+   "text": "[water-break gif]",
+   "channel": "imessage",
+   "sender": "water",
+   "sender_label": "water ping (code clock)",
+   "raw_type": "water_reminder",
+   "id": "e00028",
+   "followed": {
+    "next_inbound_min": 1481.0,
+    "replied_2h": false,
+    "replied_24h": false,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "tick_silent",
+   "t": "2026-03-05T01:40:00Z",
+   "reason": "nothing new since the morning; the gym ping will cover it",
+   "text": "heartbeat looked and stayed silent: nothing new since the morning; the gym ping will cover it",
+   "id": "e00029"
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-05T02:00:00Z",
+   "msg_id": 1020,
+   "text": "gym time sam",
+   "channel": "imessage",
+   "sender": "reminder",
+   "sender_label": "program gym ping (code clock, model wording)",
+   "raw_type": "reminder",
+   "id": "e00030",
+   "followed": {
+    "next_inbound_min": 941.0,
+    "replied_2h": false,
+    "replied_24h": true,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "tick_silent",
+   "t": "2026-03-05T03:10:00Z",
+   "reason": "unanswered proactive within 180 min",
+   "text": "heartbeat looked and stayed silent: unanswered proactive within 180 min",
+   "id": "e00031"
+  },
+  {
+   "kind": "tick_silent",
+   "t": "2026-03-05T05:05:00Z",
+   "reason": "quiet_hours_standing",
+   "text": "heartbeat looked and stayed silent: quiet_hours_standing",
+   "id": "e00032"
+  },
+  {
+   "kind": "tick_silent",
+   "t": "2026-03-05T16:55:00Z",
+   "reason": "quiet_hours_standing",
+   "text": "heartbeat looked and stayed silent: quiet_hours_standing",
+   "id": "e00033"
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-05T17:30:00Z",
+   "msg_id": 1021,
+   "text": "did the workout actually happen yesterday?",
+   "channel": "imessage",
+   "sender": "human",
+   "sender_label": "typed by the Cued team",
+   "raw_type": "admin",
+   "id": "e00034",
+   "followed": {
+    "next_inbound_min": 11.0,
+    "replied_2h": true,
+    "replied_24h": true,
+    "session_started_24h": true,
+    "sets_done_24h": 9,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": true,
+    "taps_or_opens_24h": [
+     "card_open"
+    ]
+   }
+  },
+  {
+   "kind": "inbound",
+   "t": "2026-03-05T17:41:00Z",
+   "msg_id": 1022,
+   "text": "no, got busy with a lab report",
+   "channel": "imessage",
+   "id": "e00035"
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-05T17:41:30Z",
+   "msg_id": 1023,
+   "text": "alr, no stress. today or tomorrow, ur call",
+   "channel": "imessage",
+   "sender": "reply",
+   "sender_label": "reply (model, the main loop)",
+   "raw_type": "freeform",
+   "id": "e00036",
+   "followed": {
+    "next_inbound_min": 588.5,
+    "replied_2h": false,
+    "replied_24h": true,
+    "session_started_24h": true,
+    "sets_done_24h": 9,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": true,
+    "taps_or_opens_24h": [
+     "card_open"
+    ]
+   }
+  },
+  {
+   "kind": "inbound",
+   "t": "2026-03-06T03:30:00Z",
+   "msg_id": 1024,
+   "text": "ok heading to the gym now",
+   "channel": "imessage",
+   "id": "e00037"
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-06T03:30:30Z",
+   "msg_id": 1025,
+   "text": "[workout card: full body · thu]",
+   "channel": "imessage",
+   "sender": "card",
+   "sender_label": "workout card",
+   "raw_type": "workout_card",
+   "id": "e00038",
+   "followed": {
+    "next_inbound_min": 764.5,
+    "replied_2h": false,
+    "replied_24h": true,
+    "session_started_24h": true,
+    "sets_done_24h": 9,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": true,
+    "taps_or_opens_24h": [
+     "card_open"
+    ]
+   }
+  },
+  {
+   "kind": "session_start",
+   "t": "2026-03-06T03:45:00Z",
+   "session_id": 1,
+   "template": "full_body",
+   "text": "card session opened: full_body",
+   "id": "e00039"
+  },
+  {
+   "kind": "activity",
+   "t": "2026-03-06T03:46:00Z",
+   "signal": "card_open",
+   "count": 2,
+   "last_at": "2026-03-06T04:20:00Z",
+   "text": "card_open x2",
+   "id": "e00040"
+  },
+  {
+   "kind": "set",
+   "t": "2026-03-06T03:50:00Z",
+   "session_id": 1,
+   "text": "leg press: 140.0 x 10",
+   "source": "card",
+   "id": "e00041"
+  },
+  {
+   "kind": "set",
+   "t": "2026-03-06T03:51:00Z",
+   "session_id": 1,
+   "text": "leg press: 140.0 x 10",
+   "source": "card",
+   "id": "e00042"
+  },
+  {
+   "kind": "set",
+   "t": "2026-03-06T03:52:00Z",
+   "session_id": 1,
+   "text": "leg press: 140.0 x 10",
+   "source": "card",
+   "id": "e00043"
+  },
+  {
+   "kind": "set",
+   "t": "2026-03-06T03:53:00Z",
+   "session_id": 1,
+   "text": "chest press: 70.0 x 10",
+   "source": "card",
+   "id": "e00044"
+  },
+  {
+   "kind": "set",
+   "t": "2026-03-06T03:54:00Z",
+   "session_id": 1,
+   "text": "chest press: 70.0 x 10",
+   "source": "card",
+   "id": "e00045"
+  },
+  {
+   "kind": "set",
+   "t": "2026-03-06T03:55:00Z",
+   "session_id": 1,
+   "text": "chest press: 70.0 x 10",
+   "source": "card",
+   "id": "e00046"
+  },
+  {
+   "kind": "set",
+   "t": "2026-03-06T03:56:00Z",
+   "session_id": 1,
+   "text": "lat pulldown: 80.0 x 10",
+   "source": "card",
+   "id": "e00047"
+  },
+  {
+   "kind": "set",
+   "t": "2026-03-06T03:57:00Z",
+   "session_id": 1,
+   "text": "lat pulldown: 80.0 x 10",
+   "source": "card",
+   "id": "e00048"
+  },
+  {
+   "kind": "set",
+   "t": "2026-03-06T03:58:00Z",
+   "session_id": 1,
+   "text": "lat pulldown: 80.0 x 10",
+   "source": "card",
+   "id": "e00049"
+  },
+  {
+   "kind": "session_end",
+   "t": "2026-03-06T04:30:00Z",
+   "session_id": 1,
+   "template": "full_body",
+   "status": "done",
+   "sets_done": 9,
+   "volume_lb": 8700,
+   "pr_count": 0,
+   "closed_via": "finish",
+   "text": "card session done: full_body, 9 sets",
+   "id": "e00050"
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-06T04:30:10Z",
+   "msg_id": 1026,
+   "text": "full body done. 9 sets, 8,700 lb moved",
+   "channel": "imessage",
+   "sender": "card",
+   "sender_label": "session summary (code template)",
+   "raw_type": "workout_summary",
+   "id": "e00051",
+   "followed": {
+    "next_inbound_min": 704.8,
+    "replied_2h": false,
+    "replied_24h": true,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": true,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "inbound",
+   "t": "2026-03-06T16:15:00Z",
+   "msg_id": 1027,
+   "text": "weighed in at 181",
+   "channel": "imessage",
+   "id": "e00052"
+  },
+  {
+   "kind": "weigh_in",
+   "t": "2026-03-06T16:15:20Z",
+   "weight_lbs": 181.0,
+   "text": "weigh-in: 181.0 lb",
+   "id": "e00053"
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-06T16:15:40Z",
+   "msg_id": 1028,
+   "text": "181, logged. same time next week",
+   "channel": "imessage",
+   "sender": "reply",
+   "sender_label": "reply (model, the main loop)",
+   "raw_type": "freeform",
+   "id": "e00054",
+   "followed": {
+    "next_inbound_min": null,
+    "replied_2h": false,
+    "replied_24h": false,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "tick_silent",
+   "t": "2026-03-06T18:30:00Z",
+   "reason": "skipped:backoff quiet user, last look 9.5h ago, no engagement since",
+   "text": "heartbeat looked and stayed silent: skipped:backoff quiet user",
+   "id": "e00055"
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-06T20:00:00Z",
+   "msg_id": 1029,
+   "text": "[water-break gif]",
+   "channel": "imessage",
+   "sender": "water",
+   "sender_label": "water ping (code clock)",
+   "raw_type": "water_reminder",
+   "id": "e00056",
+   "followed": {
+    "next_inbound_min": null,
+    "replied_2h": false,
+    "replied_24h": false,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-06T23:00:00Z",
+   "msg_id": 1030,
+   "text": "[water-break gif]",
+   "channel": "imessage",
+   "sender": "water",
+   "sender_label": "water ping (code clock)",
+   "raw_type": "water_reminder",
+   "id": "e00057",
+   "followed": {
+    "next_inbound_min": null,
+    "replied_2h": false,
+    "replied_24h": false,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-07T02:00:00Z",
+   "msg_id": 1031,
+   "text": "gym time",
+   "channel": "imessage",
+   "sender": "reminder",
+   "sender_label": "program gym ping (code clock, model wording)",
+   "raw_type": "reminder",
+   "id": "e00058",
+   "followed": {
+    "next_inbound_min": null,
+    "replied_2h": false,
+    "replied_24h": false,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "tick_silent",
+   "t": "2026-03-07T18:30:00Z",
+   "reason": "skipped:backoff quiet user, last look 9.5h ago, no engagement since",
+   "text": "heartbeat looked and stayed silent: skipped:backoff quiet user",
+   "id": "e00059"
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-07T20:00:00Z",
+   "msg_id": 1032,
+   "text": "[water-break gif]",
+   "channel": "imessage",
+   "sender": "water",
+   "sender_label": "water ping (code clock)",
+   "raw_type": "water_reminder",
+   "id": "e00060",
+   "followed": {
+    "next_inbound_min": null,
+    "replied_2h": false,
+    "replied_24h": false,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-07T23:00:00Z",
+   "msg_id": 1033,
+   "text": "[water-break gif]",
+   "channel": "imessage",
+   "sender": "water",
+   "sender_label": "water ping (code clock)",
+   "raw_type": "water_reminder",
+   "id": "e00061",
+   "followed": {
+    "next_inbound_min": null,
+    "replied_2h": false,
+    "replied_24h": false,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "tick_silent",
+   "t": "2026-03-08T17:30:00Z",
+   "reason": "skipped:backoff quiet user, last look 9.5h ago, no engagement since",
+   "text": "heartbeat looked and stayed silent: skipped:backoff quiet user",
+   "id": "e00062"
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-08T17:45:00Z",
+   "msg_id": 1051,
+   "text": "haven't heard from u in a couple days, all good?",
+   "channel": "imessage",
+   "sender": "heartbeat",
+   "sender_label": "heartbeat (model decided to speak)",
+   "raw_type": "heartbeat",
+   "id": "e00063",
+   "followed": {
+    "next_inbound_min": null,
+    "replied_2h": false,
+    "replied_24h": false,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-08T19:00:00Z",
+   "msg_id": 1034,
+   "text": "[water-break gif]",
+   "channel": "imessage",
+   "sender": "water",
+   "sender_label": "water ping (code clock)",
+   "raw_type": "water_reminder",
+   "id": "e00064",
+   "followed": {
+    "next_inbound_min": null,
+    "replied_2h": false,
+    "replied_24h": false,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-08T22:00:00Z",
+   "msg_id": 1035,
+   "text": "[water-break gif]",
+   "channel": "imessage",
+   "sender": "water",
+   "sender_label": "water ping (code clock)",
+   "raw_type": "water_reminder",
+   "id": "e00065",
+   "followed": {
+    "next_inbound_min": null,
+    "replied_2h": false,
+    "replied_24h": false,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "tick_silent",
+   "t": "2026-03-09T17:30:00Z",
+   "reason": "skipped:backoff quiet user, last look 9.5h ago, no engagement since",
+   "text": "heartbeat looked and stayed silent: skipped:backoff quiet user",
+   "id": "e00066"
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-09T19:00:00Z",
+   "msg_id": 1036,
+   "text": "[water-break gif]",
+   "channel": "imessage",
+   "sender": "water",
+   "sender_label": "water ping (code clock)",
+   "raw_type": "water_reminder",
+   "id": "e00067",
+   "followed": {
+    "next_inbound_min": null,
+    "replied_2h": false,
+    "replied_24h": false,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-09T22:00:00Z",
+   "msg_id": 1037,
+   "text": "[water-break gif]",
+   "channel": "imessage",
+   "sender": "water",
+   "sender_label": "water ping (code clock)",
+   "raw_type": "water_reminder",
+   "id": "e00068",
+   "followed": {
+    "next_inbound_min": null,
+    "replied_2h": false,
+    "replied_24h": false,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-10T01:00:00Z",
+   "msg_id": 1038,
+   "text": "gym time",
+   "channel": "imessage",
+   "sender": "reminder",
+   "sender_label": "program gym ping (code clock, model wording)",
+   "raw_type": "reminder",
+   "id": "e00069",
+   "followed": {
+    "next_inbound_min": null,
+    "replied_2h": false,
+    "replied_24h": false,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "tick_silent",
+   "t": "2026-03-10T17:30:00Z",
+   "reason": "skipped:backoff quiet user, last look 9.5h ago, no engagement since",
+   "text": "heartbeat looked and stayed silent: skipped:backoff quiet user",
+   "id": "e00070"
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-10T19:00:00Z",
+   "msg_id": 1039,
+   "text": "[water-break gif]",
+   "channel": "imessage",
+   "sender": "water",
+   "sender_label": "water ping (code clock)",
+   "raw_type": "water_reminder",
+   "id": "e00071",
+   "followed": {
+    "next_inbound_min": null,
+    "replied_2h": false,
+    "replied_24h": false,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-10T22:00:00Z",
+   "msg_id": 1040,
+   "text": "[water-break gif]",
+   "channel": "imessage",
+   "sender": "water",
+   "sender_label": "water ping (code clock)",
+   "raw_type": "water_reminder",
+   "id": "e00072",
+   "followed": {
+    "next_inbound_min": null,
+    "replied_2h": false,
+    "replied_24h": false,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "tick_silent",
+   "t": "2026-03-11T17:30:00Z",
+   "reason": "skipped:backoff quiet user, last look 9.5h ago, no engagement since",
+   "text": "heartbeat looked and stayed silent: skipped:backoff quiet user",
+   "id": "e00073"
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-11T19:00:00Z",
+   "msg_id": 1041,
+   "text": "[water-break gif]",
+   "channel": "imessage",
+   "sender": "water",
+   "sender_label": "water ping (code clock)",
+   "raw_type": "water_reminder",
+   "id": "e00074",
+   "followed": {
+    "next_inbound_min": null,
+    "replied_2h": false,
+    "replied_24h": false,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-11T22:00:00Z",
+   "msg_id": 1042,
+   "text": "[water-break gif]",
+   "channel": "imessage",
+   "sender": "water",
+   "sender_label": "water ping (code clock)",
+   "raw_type": "water_reminder",
+   "id": "e00075",
+   "followed": {
+    "next_inbound_min": null,
+    "replied_2h": false,
+    "replied_24h": false,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-12T01:00:00Z",
+   "msg_id": 1043,
+   "text": "gym time",
+   "channel": "imessage",
+   "sender": "reminder",
+   "sender_label": "program gym ping (code clock, model wording)",
+   "raw_type": "reminder",
+   "id": "e00076",
+   "followed": {
+    "next_inbound_min": null,
+    "replied_2h": false,
+    "replied_24h": false,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "tick_silent",
+   "t": "2026-03-12T17:30:00Z",
+   "reason": "skipped:backoff quiet user, last look 9.5h ago, no engagement since",
+   "text": "heartbeat looked and stayed silent: skipped:backoff quiet user",
+   "id": "e00077"
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-12T19:00:00Z",
+   "msg_id": 1044,
+   "text": "[water-break gif]",
+   "channel": "imessage",
+   "sender": "water",
+   "sender_label": "water ping (code clock)",
+   "raw_type": "water_reminder",
+   "id": "e00078",
+   "followed": {
+    "next_inbound_min": null,
+    "replied_2h": false,
+    "replied_24h": false,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-12T22:00:00Z",
+   "msg_id": 1045,
+   "text": "[water-break gif]",
+   "channel": "imessage",
+   "sender": "water",
+   "sender_label": "water ping (code clock)",
+   "raw_type": "water_reminder",
+   "id": "e00079",
+   "followed": {
+    "next_inbound_min": null,
+    "replied_2h": false,
+    "replied_24h": false,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-13T01:00:30Z",
+   "msg_id": 1052,
+   "text": "been a min. still want the water pings? 👍 and they stay, say stop and they're gone",
+   "channel": "imessage",
+   "sender": "reminder_checkin",
+   "sender_label": "quiet check-in (code template)",
+   "raw_type": "reminder_checkin",
+   "id": "e00080",
+   "followed": {
+    "next_inbound_min": null,
+    "replied_2h": false,
+    "replied_24h": false,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "tick_silent",
+   "t": "2026-03-13T17:30:00Z",
+   "reason": "skipped:backoff quiet user, last look 9.5h ago, no engagement since",
+   "text": "heartbeat looked and stayed silent: skipped:backoff quiet user",
+   "id": "e00081"
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-13T19:00:00Z",
+   "msg_id": 1046,
+   "text": "[water-break gif]",
+   "channel": "imessage",
+   "sender": "water",
+   "sender_label": "water ping (code clock)",
+   "raw_type": "water_reminder",
+   "id": "e00082",
+   "followed": {
+    "next_inbound_min": null,
+    "replied_2h": false,
+    "replied_24h": false,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-13T22:00:00Z",
+   "msg_id": 1047,
+   "text": "[water-break gif]",
+   "channel": "imessage",
+   "sender": "water",
+   "sender_label": "water ping (code clock)",
+   "raw_type": "water_reminder",
+   "id": "e00083",
+   "followed": {
+    "next_inbound_min": null,
+    "replied_2h": false,
+    "replied_24h": false,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-14T01:00:00Z",
+   "msg_id": 1048,
+   "text": "gym time",
+   "channel": "imessage",
+   "sender": "reminder",
+   "sender_label": "program gym ping (code clock, model wording)",
+   "raw_type": "reminder",
+   "id": "e00084",
+   "followed": {
+    "next_inbound_min": null,
+    "replied_2h": false,
+    "replied_24h": false,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "tick_silent",
+   "t": "2026-03-14T17:30:00Z",
+   "reason": "skipped:backoff quiet user, last look 9.5h ago, no engagement since",
+   "text": "heartbeat looked and stayed silent: skipped:backoff quiet user",
+   "id": "e00085"
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-14T19:00:00Z",
+   "msg_id": 1049,
+   "text": "[water-break gif]",
+   "channel": "imessage",
+   "sender": "water",
+   "sender_label": "water ping (code clock)",
+   "raw_type": "water_reminder",
+   "id": "e00086",
+   "followed": {
+    "next_inbound_min": null,
+    "replied_2h": false,
+    "replied_24h": false,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  },
+  {
+   "kind": "outbound",
+   "t": "2026-03-14T22:00:00Z",
+   "msg_id": 1050,
+   "text": "[water-break gif]",
+   "channel": "imessage",
+   "sender": "water",
+   "sender_label": "water ping (code clock)",
+   "raw_type": "water_reminder",
+   "id": "e00087",
+   "followed": {
+    "next_inbound_min": null,
+    "replied_2h": false,
+    "replied_24h": false,
+    "session_started_24h": false,
+    "sets_done_24h": 0,
+    "meals_logged_24h": 0,
+    "weigh_in_24h": false,
+    "taps_or_opens_24h": []
+   }
+  }
+ ],
+ "counts": {
+  "activity": 1,
+  "inbound": 10,
+  "meal": 2,
+  "memory_fact": 2,
+  "milestone": 1,
+  "outbound:card": 2,
+  "outbound:heartbeat": 2,
+  "outbound:human": 1,
+  "outbound:onboarding": 4,
+  "outbound:reminder": 5,
+  "outbound:reminder_checkin": 1,
+  "outbound:reply": 4,
+  "outbound:setup_step": 2,
+  "outbound:water": 22,
+  "reminder_set": 2,
+  "session_end": 1,
+  "session_start": 1,
+  "set": 9,
+  "signup": 1,
+  "tick_silent": 14,
+  "weigh_in": 1
+ },
+ "limits": [
+  "Profile, memory and coaching summary are overwritten in place in prod, so the state shown for a past moment is approximate. The coaching summary is left out entirely because the only copy is today's.",
+  "Tool calls are not stored, so Cued's non-message actions appear only as the rows they wrote.",
+  "Photos are not kept, so a meal photo shows as '[image attached]'."
+ ]
+}
