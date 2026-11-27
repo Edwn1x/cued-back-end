@@ -80,6 +80,28 @@ def test_points_cover_commitment_silence_and_sunday(data):
     assert [p["t"] for p in pts] == sorted(p["t"] for p in pts)
 
 
+def test_many_commitments_do_not_crowd_out_silence_or_sundays():
+    t = tl.load_json(tl.FIXTURE)
+    said = next(e for e in t["events"] if e["kind"] == "inbound" and "tomorrow at 6" in e["text"])
+    many = [{"id": f"c{i:02d}", "msg_id": said["msg_id"], "said_at": said["t"], "quote": f"plan {i}",
+             "due_local": f"2026-03-{4 + i // 3:02d}T{9 + (i % 3) * 4:02d}:00", "state": "confirmed"}
+            for i in range(24)]
+    pts = dp.generate(t, many)["points"]
+    kinds = [x for p in pts for x in p["types"]]
+    assert kinds.count("commitment_followup") >= 8
+    assert sum(k.startswith("silence") or k == "sunday" for k in kinds) >= 4
+    assert "inbound" in kinds
+
+
+def test_two_texts_about_one_due_time_are_one_commitment():
+    t = tl.load_json(tl.FIXTURE)
+    a = next(e for e in t["events"] if e["kind"] == "inbound" and "tomorrow at 6" in e["text"])
+    twice = [{"id": "c01", "msg_id": a["msg_id"], "said_at": a["t"], "quote": "first", "due_local": "2026-03-04T18:00", "state": "confirmed"},
+             {"id": "c02", "msg_id": a["msg_id"], "said_at": a["t"], "quote": "second", "due_local": "2026-03-04T18:00", "state": "confirmed"}]
+    due = [p for p in dp.generate(t, twice)["points"] if "commitment_due" in p["types"]]
+    assert len(due) == 1 and "second" in due[0]["why"] and "first" not in due[0]["why"]
+
+
 def test_unconfirmed_commitments_make_no_points():
     t = tl.load_json(tl.FIXTURE)
     cands = dp.detect_commitments_rule(t)                        # all still 'candidate'

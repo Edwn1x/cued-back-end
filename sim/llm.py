@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from pathlib import Path
 
 MODEL = os.environ.get("SIM_MODEL", "claude-opus-5-5")
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
@@ -18,8 +19,19 @@ _PHONE = re.compile(r"\+?\d[\d\-\s().]{8,}\d")
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 
 
+KEY_FILE = Path("~/.cache/cued/.anthropic_key").expanduser()   # beside the database url, outside the repo
+
+
+def _key() -> str | None:
+    """The environment first, then the local key file. Never logged."""
+    key = os.environ.get("ANTHROPIC_API_KEY")
+    if not key and KEY_FILE.exists():
+        key = "".join(KEY_FILE.read_text().split())
+    return key or None
+
+
 def available() -> bool:
-    return bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"))
+    return bool(_key() or os.environ.get("ANTHROPIC_AUTH_TOKEN"))
 
 
 def redact(text: str, name: str | None = None) -> str:
@@ -35,7 +47,7 @@ def json_call(system: str, user: str, schema: dict, *, client=None, effort: str 
     a truncated reply or an API error, so the caller falls back to its rule path."""
     import anthropic
 
-    client = client or anthropic.Anthropic()
+    client = client or (anthropic.Anthropic(api_key=_key()) if _key() else anthropic.Anthropic())
     try:
         resp = client.beta.messages.create(
             model=MODEL,

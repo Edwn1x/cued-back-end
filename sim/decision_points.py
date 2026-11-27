@@ -366,12 +366,19 @@ def generate(thread: dict, commitments: list[dict] | None = None, *,
     else:
         morning = (9, 0)
     no_due = 0
+    # Several texts can confirm one plan ("alright", then "yeahhh", for the same 10:30).
+    # One due time is one commitment: the last thing they said about it stands.
+    by_due: dict[str, dict] = {}
     for c in commitments or []:
         if c.get("state") != "confirmed":
             continue
         if not c.get("due_local"):
             no_due += 1
             continue
+        prev = by_due.get(c["due_local"])
+        if prev is None or c["said_at"] >= prev["said_at"]:
+            by_due[c["due_local"]] = c
+    for c in sorted(by_due.values(), key=lambda c: c["said_at"]):
         due = tl.from_local(thread, c["due_local"])
         said = tl.parse_t(c["said_at"])
         due_label = tl.local_label(thread, due)
@@ -500,14 +507,16 @@ def _select(merged: list[dict], target: int, hard_max: int) -> tuple[list[dict],
         # the rest evenly across the thread.
         core = [c for c in must if {"signup", "commitment_due", "commitment_followup"} & set(c["types"])]
         rest = [c for c in must if c not in core]
-        keep_n = max(room - len(core), 0)
+        # Many confirmed commitments must not crowd out silence and Sundays: always keep
+        # at least 6 of those, even if the thread then runs past the cap.
+        keep_n = min(max(room - len(core), 6), len(rest))
         step = len(rest) / keep_n if keep_n else 0
         thinned = [rest[int(i * step)] for i in range(keep_n)] if keep_n else []
         dropped["must_thinned"] = len(rest) - len(thinned)
         must = sorted(core + thinned, key=lambda c: c["t"])
 
     slots = max(target - len(must), MIN_ROUTINE)
-    slots = min(slots, hard_max - len(must))
+    slots = max(min(slots, hard_max - len(must)), MIN_ROUTINE)
     picked: list[dict] = []
     seen: dict[str, int] = {}
     for c in sorted(routine, key=lambda c: (-c["score"], c["t"])):

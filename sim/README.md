@@ -14,8 +14,8 @@ are git-ignored (`sim/.gitignore`); only code and one synthetic fixture are comm
 python -m sim.export_thread --users 88,86,89
 
 # 2. Find commitment candidates and build decision points.
-#    Uses a model pass when ANTHROPIC_API_KEY is set, rules otherwise.
-python -m sim.decision_points
+#    Uses a model pass when a key is available, rules otherwise.
+python -m sim.decision_points            # add --redetect to run detection again
 
 # 3. Coach. One local page on 127.0.0.1.
 python -m sim.capture                # http://127.0.0.1:8765
@@ -27,7 +27,8 @@ python -m sim.synthesize
 python -m pytest sim/tests -q        # not part of the tier-1 run (pytest.ini testpaths=tests)
 ```
 
-The database URL comes from `SIM_DATABASE_URL`, else `~/.cache/cued/.pgurl`.
+The database URL comes from `SIM_DATABASE_URL`, else `~/.cache/cued/.pgurl`. The model passes
+use `ANTHROPIC_API_KEY`, else `~/.cache/cued/.anthropic_key`; `--rules-only` skips them.
 
 ## What each step writes (all git-ignored)
 

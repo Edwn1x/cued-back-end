@@ -263,7 +263,7 @@ function revealCard(d) {
 }
 function commitmentsView(d) {
   const card = el("div", {class: "card"}, el("h2", {text: "Before this thread: confirm what they committed to"}),
-    el("div", {class: "small", text: `Found by ${d.source}. Keep the real ones, fix the due time, untick the rest. Each kept commitment with a due time becomes two decision points: 15 minutes before, and the next morning. You only see the quotes here, not the thread.`}));
+    el("div", {class: "small", text: `Found by ${d.source}. Keep the real ones, fix the due time, untick the rest. Each kept commitment with a due time becomes two decision points: 15 minutes before, and the next morning, so keep the ones a coach would follow up on (more than about eight makes a long thread). Texts about the same due time count once. You only see the quotes here, not the thread.`}));
   if (!d.commitments.length) card.append(el("div", {text: "None found."}));
   for (const c of d.commitments) card.append(el("div", {class: "commit", "data-id": c.id},
     el("input", {type: "checkbox", class: "keep", "aria-label": "Keep", ...(c.confidence >= 0.5 ? {checked: ""} : {})}),
