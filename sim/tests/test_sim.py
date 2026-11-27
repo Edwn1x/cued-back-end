@@ -19,10 +19,25 @@ from pathlib import Path
 
 import pytest
 
-from sim import capture, decision_points as dp, synthesize, timeline as tl
+from sim import capture, decision_points as dp, llm, synthesize, timeline as tl
 from sim.fixtures.build_synthetic import build as build_synthetic
 
 SIM = Path(tl.SIM_DIR)
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch, tmp_path):
+    """Tests never reach the API, even on a machine that has a key in the environment or
+    in the local key file. A model call from a test fails loudly instead of going out."""
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    monkeypatch.setattr(llm, "KEY_FILE", tmp_path / "no-key-here")
+
+    def refuse(*a, **kw):
+        raise AssertionError("a test tried to construct a real Anthropic client")
+
+    import anthropic
+    monkeypatch.setattr(anthropic, "Anthropic", refuse)
 
 
 @pytest.fixture()
@@ -39,6 +54,11 @@ def confirm_all(store: capture.Store, tid="synthetic"):
     items = [{"id": c["id"], "keep": bool(c["due_local"]), "due_local": c["due_local"] or ""}
              for c in cur["commitments"]]
     return store.review_commitments(tid, {"items": items})
+
+
+def test_tests_cannot_see_a_key():
+    assert llm.available() is False
+    assert dp.detect_commitments(tl.load_json(tl.FIXTURE))["source"] == "rule"
 
 
 # ---- fixture and export shape
