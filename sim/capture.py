@@ -34,6 +34,9 @@ TAGS = ("same", "different", "cued_better", "skipped")
 NOTE_KINDS = ("goal", "commitment", "this week's plan", "plan change", "current focus",
               "injury or constraint", "about the person", "other")
 NOTE_STATUSES = ("done", "missed", "dropped", "replaced")
+# What the action is about: the coaching loop, or the student assistant (school, calendar,
+# life admin). Asked whenever Edwin acts; a silent point has nothing to label.
+AREAS = ("coaching", "assistant", "both")
 HIDDEN_BEFORE_DECISION = ("tick_silent", "memory_fact")   # Cued's reasoning / state, not the thread
 
 
@@ -129,7 +132,7 @@ class Store:
             out.append({"id": tid, "done": len(tags),
                         "finished": bool(pts and decisions and len(tags) >= len(pts["points"]))})
         return {"threads": out, "decisions_recorded": total, "limits": tl.LIMITS,
-                "note_kinds": NOTE_KINDS, "note_statuses": NOTE_STATUSES}
+                "note_kinds": NOTE_KINDS, "note_statuses": NOTE_STATUSES, "areas": AREAS}
 
     def _label(self, thread: dict, e: dict) -> dict:
         d = tl.to_local(thread, e["t"])
@@ -212,6 +215,11 @@ class Store:
                 raise ValueError("write the message you would send")
             if action != "skip" and not why:
                 raise ValueError("say why, in one line")
+            area = body.get("area") if body.get("area") in AREAS else None
+            if action in ("send", "other") and area is None:
+                raise ValueError("say what this is about: coaching, assistant or both")
+            if action not in ("send", "other"):
+                area = None
             n_prev = sum(1 for ln in self.lines(tid) if ln.get("type") == "decision")
             notes = []
             for k, n in enumerate(body.get("notes") or []):
@@ -228,7 +236,7 @@ class Store:
             self._append(tid, {
                 "type": "decision", "thread": tid, "point_id": point["id"], "point_types": point["types"],
                 "t": point["t"], "local": point["local"], "point_why": point["why"],
-                "action": action, "message": message, "why": why,
+                "action": action, "area": area, "message": message, "why": why,
                 "missing": (body.get("missing") or "").strip(),
                 "notes": notes, "closed": closed,
                 # What Cued did, stored with the decision so the synthesis needs no second lookup.

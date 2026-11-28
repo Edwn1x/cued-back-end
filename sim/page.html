@@ -215,19 +215,23 @@ function decideForm(d) {
   const card = el("div", {class: "card"}, el("h2", {text: "Your call as the coach"}));
   const acts = el("div", {class: "actions"}, ...[["send", "Send a message"], ["silent", "Stay silent"], ["other", "Do something else, no message"]].map(([v, t]) =>
     el("label", {}, el("input", {type: "radio", name: "action", value: v}), t)));
+  const areaText = {coaching: "Coaching (training, food, sleep, the plan)", assistant: "Assistant (school, calendar, life admin)", both: "Both"};
+  const areaLabel = el("label", {text: "This is about"});
+  const areas = el("div", {class: "actions"}, ...META.areas.map(a => el("label", {}, el("input", {type: "radio", name: "area", value: a}), areaText[a] || a)));
   const msgLabel = el("label", {for: "msg", text: "The message, exactly as you'd send it"});
   const msg = el("textarea", {id: "msg"});
   const sync = () => { const a = $("input[name=action]:checked", card)?.value;
     msg.classList.toggle("hidden", !a || a === "silent"); msgLabel.classList.toggle("hidden", !a || a === "silent");
+    areas.classList.toggle("hidden", !a || a === "silent"); areaLabel.classList.toggle("hidden", !a || a === "silent");
     msgLabel.textContent = a === "other" ? "What you'd do (change the plan, set a follow-up, ...)" : "The message, exactly as you'd send it"; };
   acts.addEventListener("change", sync);
   const notesBox = el("div", {}, noteRow());
   const err = el("div", {class: "error", role: "alert"});
-  const collect = (action) => ({point_id: d.point.id, action, message: msg.value, why: $("#why", card).value, missing: $("#missing", card).value,
+  const collect = (action) => ({point_id: d.point.id, action, area: $("input[name=area]:checked", card)?.value || null, message: msg.value, why: $("#why", card).value, missing: $("#missing", card).value,
     notes: [...notesBox.querySelectorAll(".noterow")].map(r => ({kind: $(".nk", r).value, text: $(".nt", r).value})),
     closed: [...document.querySelectorAll(".closeSel")].filter(s => s.value).map(s => ({id: s.dataset.id, status: s.value}))});
   const submit = async (action) => { err.textContent = ""; try { render(await api(`/api/thread/${TID}/decision`, collect(action))); } catch (e) { err.textContent = e.message; } };
-  card.append(acts, msgLabel, msg,
+  card.append(acts, areaLabel, areas, msgLabel, msg,
     el("label", {for: "why", text: "Why, in one line"}), el("input", {type: "text", id: "why"}),
     el("label", {for: "missing", text: "What you needed to know but couldn't see"}), el("input", {type: "text", id: "missing"}),
     el("label", {text: "What you'd write down for later (goes in the notebook)"}), notesBox,
@@ -244,7 +248,7 @@ function revealCard(d) {
   const card = el("div", {class: "card"}, el("h2", {text: "You said"}));
   card.append(el("div", {text: {send: "Send:", silent: "Stay silent.", other: "Do something else:"}[dec.action] || dec.action}));
   if (dec.message) card.append(el("div", {class: "row out"}, el("div", {class: "bubble", text: dec.message})));
-  card.append(el("div", {class: "small", text: "Why: " + dec.why}));
+  card.append(el("div", {class: "small", text: (dec.area ? `About: ${dec.area}. ` : "") + "Why: " + dec.why}));
   const what = el("div", {class: "card"}, el("h2", {text: `What Cued did (until ${r.window_end_local})`}));
   const head = {sent: "Cued sent:", tapback_only: "Cued only tapped back.", silent: "Cued sent nothing."}[r.action];
   what.append(el("div", {text: head}));

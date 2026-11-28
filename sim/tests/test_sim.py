@@ -197,7 +197,7 @@ def test_reveal_shows_the_ping_and_the_heartbeats_reason(data):
         store.submit_tag("synthetic", {"point_id": pid, "tag": "same"})
     cur = store.current("synthetic")
     assert any("tomorrow at 6" in c["quote"] for c in cur["state"]["they_said_they_would"])
-    rev = store.submit_decision("synthetic", {"point_id": target["id"], "action": "send",
+    rev = store.submit_decision("synthetic", {"point_id": target["id"], "action": "send", "area": "coaching",
                                               "message": "walking over? 30 min and ur done", "why": "own the hour"})
     r = rev["reveal"]
     assert r["action"] == "sent" and r["sent"][0]["text"] == "gym time sam"
@@ -219,6 +219,29 @@ def test_wrong_point_or_empty_why_is_refused(data):
         store.submit_tag("synthetic", {"point_id": pid, "tag": "same"})    # no decision yet
 
 
+def test_an_action_must_say_coaching_or_assistant_and_silence_carries_none(data):
+    store = capture.Store(data)
+    confirm_all(store)
+    pid = store.current("synthetic")["point"]["id"]
+    with pytest.raises(ValueError, match="coaching, assistant or both"):
+        store.submit_decision("synthetic", {"point_id": pid, "action": "send", "message": "hi", "why": "x"})
+    store.submit_decision("synthetic", {"point_id": pid, "action": "silent", "area": "assistant", "why": "x"})
+    assert store.lines("synthetic")[-1]["area"] is None           # nothing was done, so nothing to label
+
+
+def test_decisions_recorded_before_the_tag_still_load(data):
+    store = capture.Store(data)
+    confirm_all(store)
+    pid = store.current("synthetic")["point"]["id"]
+    store.session_path("synthetic").parent.mkdir(parents=True, exist_ok=True)
+    store.session_path("synthetic").write_text(json.dumps({          # the shape written before the tag existed
+        "type": "decision", "thread": "synthetic", "point_id": pid, "point_types": ["signup"], "t": "2026-03-03T02:00:00Z",
+        "local": "Mon Mar 2, 6:00 pm", "action": "send", "message": "hey", "why": "say hi", "notes": [], "closed": [],
+        "cued": {"action": "sent", "sent": []}}) + "\n" + json.dumps({"type": "tag", "point_id": pid, "tag": "same"}) + "\n")
+    assert capture.Store(data).current("synthetic")["point"]["id"] != pid      # it counts as done
+    assert "untagged 1" in synthesize.build(data, use_model=False)
+
+
 def test_points_freeze_once_a_decision_exists(data):
     store = capture.Store(data)
     confirm_all(store)
@@ -234,7 +257,7 @@ def test_notebook_persists_across_points_and_a_restart(data):
     store = capture.Store(data)
     confirm_all(store)
     pid = store.current("synthetic")["point"]["id"]
-    store.submit_decision("synthetic", {"point_id": pid, "action": "other", "message": "set the goal",
+    store.submit_decision("synthetic", {"point_id": pid, "action": "other", "area": "coaching", "message": "set the goal",
                                         "why": "need a number", "missing": "what he weighs now",
                                         "notes": [{"kind": "goal", "text": "182 -> 170 by june"},
                                                   {"kind": "commitment", "text": "first session wed 6pm"}]})
@@ -261,7 +284,8 @@ def test_synthesis_builds_from_session_files_with_no_manual_steps(data):
     while store.current("synthetic")["phase"] == "decide":
         pid = store.current("synthetic")["point"]["id"]
         act = "send" if i % 2 == 0 else "silent"
-        store.submit_decision("synthetic", {"point_id": pid, "action": act, "message": "u heading over?" if act == "send" else "",
+        store.submit_decision("synthetic", {"point_id": pid, "action": act, "area": ("coaching", "assistant")[i % 4 == 0],
+                                            "message": "u heading over?" if act == "send" else "",
                                             "why": whys[i % len(whys)], "missing": "whether he has class till 5",
                                             "notes": [{"kind": "current focus", "text": "get one session done"}]})
         store.submit_tag("synthetic", {"point_id": pid, "tag": ("same", "different", "cued_better")[i % 3]})
@@ -274,6 +298,8 @@ def test_synthesis_builds_from_session_files_with_no_manual_steps(data):
     assert "Edwin silent, Cued sent" in text and "### commitment_due" in text
     assert f"**{i}×** whether he has class till 5" in text
     assert "Against it" in text                                  # same reason, different action is listed
+    assert "### What Edwin chose to act on" in text and "Spoke about school or life admin alone: synthetic/p01" in text
+    assert "**Edwin sent** [assistant]: u heading over?" in text
 
 
 # ---- the page over http, bound to loopback

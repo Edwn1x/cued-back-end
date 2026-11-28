@@ -257,6 +257,29 @@ def build(data=None, *, use_model: bool | None = None, client=None) -> str:
           f"{sum(d.get('tag') == 'same' for d in ds)} |")
     w("")
 
+    # 1b. coaching or assistant
+    acted = [d for d in decisions if d["action"] in ("send", "other")]
+    area = Counter(d.get("area") or "untagged" for d in acted)
+    w("### What Edwin chose to act on")
+    w("")
+    w(f"Of {len(acted)} decisions where he sent or did something: "
+      + (", ".join(f"{k} {v}" for k, v in area.most_common()) or "none yet") + ". "
+      "\"Assistant\" is school, calendar or life admin with no coaching in it; decisions recorded before "
+      "this tag existed show as untagged.")
+    w("")
+    if acted:
+        w("| decision-point type | coaching | assistant | both | untagged |")
+        w("|---|---|---|---|---|")
+        for t in ordered:
+            row = Counter(d.get("area") or "untagged" for d in by_type[t] if d["action"] in ("send", "other"))
+            if row:
+                w(f"| {t} | {row['coaching']} | {row['assistant']} | {row['both']} | {row['untagged']} |")
+        w("")
+        alone = [d for d in acted if d.get("area") == "assistant"]
+        if alone:
+            w("Spoke about school or life admin alone: " + ", ".join(d["key"] for d in alone) + ".")
+            w("")
+
     # 2. reference transcripts
     w("## 2. Reference transcripts, by decision-point type")
     w("")
@@ -272,7 +295,8 @@ def build(data=None, *, use_model: bool | None = None, client=None) -> str:
                 w("  - The thread just before:")
                 L.extend(sit)
             act = {"send": "sent", "silent": "stayed silent", "other": "did something else"}.get(d["action"], d["action"])
-            w(f"  - **Edwin {act}**" + (f": {d['message']}" if d.get("message") else "") + f" — why: {d.get('why')}")
+            about = f" [{d['area']}]" if d.get("area") else ""
+            w(f"  - **Edwin {act}**{about}" + (f": {d['message']}" if d.get("message") else "") + f" — why: {d.get('why')}")
             if cued.get("sent"):
                 said = " / ".join(f"[{s.get('sender_label') or s.get('sender')}] {(s.get('text') or '').replace(chr(10), ' ')}"
                                   for s in cued["sent"])
