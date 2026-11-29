@@ -71,7 +71,7 @@ def new_client():
     return anthropic.Anthropic(api_key=_key()) if _key() else anthropic.Anthropic()
 
 
-def json_call(system, user, schema: dict, *, client=None, effort: str = "medium") -> dict | None:
+def json_call(system, user, schema: dict, *, client=None, effort: str = "medium", stream: bool = False) -> dict | None:
     """One request that must return JSON matching `schema`. Returns None on a refusal,
     a truncated reply or an API error, so the caller falls back to its rule path.
 
@@ -80,16 +80,21 @@ def json_call(system, user, schema: dict, *, client=None, effort: str = "medium"
     import anthropic
 
     client = client or new_client()
+    kwargs = dict(
+        model=MODEL,
+        max_tokens=32000 if stream else 16000,
+        betas=[FALLBACK_BETA],
+        fallbacks="default",              # a safety decline re-runs on the fallback model
+        system=system,
+        messages=[{"role": "user", "content": user}],
+        output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}},
+    )
     try:
-        resp = client.beta.messages.create(
-            model=MODEL,
-            max_tokens=16000,
-            betas=[FALLBACK_BETA],
-            fallbacks="default",          # a safety decline re-runs on the fallback model
-            system=system,
-            messages=[{"role": "user", "content": user}],
-            output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}},
-        )
+        if stream:                        # a long reply: stream it so the request cannot time out
+            with client.beta.messages.stream(**kwargs) as s:
+                resp = s.get_final_message()
+        else:
+            resp = client.beta.messages.create(**kwargs)
         _count(resp)
     except anthropic.RateLimitError as e:
         print(f"model pass skipped (rate limited): {e}", flush=True)

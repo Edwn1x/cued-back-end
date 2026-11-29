@@ -51,23 +51,23 @@ SCHEMA = {
         "type": "object",
         "properties": {
             "theme": {"type": "string"},
-            "ids": {"type": "array", "items": {"type": "string"}},
+            "lines": {"type": "array", "items": {"type": "integer"}},
             "example": {"type": "string"},
             "stored": {"type": "string", "enum": ["stored", "partly stored", "not stored"]},
             "where": {"type": "string"},
         },
-        "required": ["theme", "ids", "example", "stored", "where"],
+        "required": ["theme", "lines", "example", "stored", "where"],
         "additionalProperties": False}}},
     "required": ["themes"],
     "additionalProperties": False,
 }
-SYSTEM = f"""Each line below is something a coach said it needed to know at one moment and could not see. Each has an id.
+SYSTEM = f"""Each numbered line below is something a coach said it needed to know at one moment and could not see.
 
 Group the lines into themes: the distinct KINDS of missing information, at the level a product team would act on
 ("whether the session actually happened", not "what happened on Thursday"). A line that names two things goes under
 the one it leans on most. Aim for 10 to 20 themes; put the true one-offs in a final theme called "other".
 
-For each theme give: a short name; every id that belongs to it; one line copied from the list as an example; and
+For each theme give: a short name; the number of every line that belongs to it; one line copied from the list as an example; and
 whether Cued stores that information today, judged ONLY against this inventory:
 
 {STORED_TODAY}
@@ -93,13 +93,14 @@ def build(data=None, run: str = coach.DEFAULT_RUN, client=None) -> dict | None:
     lines = lines_of(data, run)
     if not lines:
         return None
-    user = "\n".join(f"{k} | {llm.redact(t)}" for k, t in lines)
-    out = llm.json_call(SYSTEM, user, SCHEMA, client=client, effort="high")
+    user = "\n".join(f"{n}. {llm.redact(t)}" for n, (_, t) in enumerate(lines, 1))
+    out = llm.json_call(SYSTEM, user, SCHEMA, client=client, effort="medium", stream=client is None)
     if out is None:
         return None
     known, seen, themes = {k for k, _ in lines}, set(), []
     for t in out["themes"]:
-        ids = [i for i in t["ids"] if i in known and i not in seen]      # each line counted once, real ids only
+        ids = [lines[n - 1][0] for n in t["lines"] if 1 <= n <= len(lines)]
+        ids = [i for i in dict.fromkeys(ids) if i not in seen]            # each line counted once
         seen.update(ids)
         if ids:
             themes.append({"theme": t["theme"], "count": len(ids), "ids": ids, "example": t["example"],
