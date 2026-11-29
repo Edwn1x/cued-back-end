@@ -272,6 +272,106 @@ def build(data=None, run: str = coach.DEFAULT_RUN) -> str:
     return "".join(H)
 
 
+def markdown(data=None, run: str = coach.DEFAULT_RUN, tids: list[str] | None = None) -> str:
+    """The same comparison as plain markdown, for handing to a reader without the page: no
+    images, every point in order, with what the user texted since the previous point."""
+    from sim import review
+    index = tl.load_json(tl.threads_dir(data) / "index.json", {"order": []})
+    tids = tids or index["order"]
+    cfg = tl.load_json(coach.ai_dir(data, run) / "config.json") or coach.run_config(run)
+    L: list[str] = []
+    w = L.append
+    one = lambda t: " ".join((t or "").split())  # noqa: E731
+    w(f"# Old versus new, run {run}: threads {', '.join(tids)}")
+    w("")
+    w(f"Built {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}. Real thread text; keep it out of git and off shared drives.")
+    w("")
+    w("- **Old** is what Cued actually sent in the window after each point (up to the next point or the user's next text).")
+    w("- **New** is a model coach's decision under the written philosophy. It is a reading of the philosophy, not a tested coach.")
+    w("- The user's texts are real and were written in reply to the old system. Nobody was simulated.")
+    w(f"- Model {cfg.get('model')}; philosophy {cfg.get('philosophy')}; what the coach can see: {cfg.get('visibility_rule')}.")
+    w(f"- Voice: {'; '.join(cfg.get('voice_files') or [])}.")
+    w(f"- Points: {cfg.get('point_caps')}. Commitments: {cfg.get('commitments')}.")
+    w("")
+    for tid in tids:
+        rows = _load_ai(tid, data, run)
+        if not rows:
+            continue
+        thread = tl.load_thread(tid, data)
+        _, hidden = coach.coach_thread(thread, coach.RUNS[run]["visibility"])
+        st = thread_stats(thread, rows)
+        w(f"## {tid}")
+        w("")
+        w(f"{st['inbound']} texts from the user; Cued sent {st['thread_out']} over the whole thread, {st['thread_timer']} from a timer "
+          f"or template. {st['points']} points: old texted at {st['old_sent']}, new at {st['new_sent']}.")
+        w("")
+        still_open = [n for n in coach.notebook(tid, data, run) if not n.get("status")]
+        if still_open:
+            w("**The coach's notebook at the end (still open)**")
+            w("")
+            for n in still_open:
+                w(f"- {n['kind']}" + (f" (due {n['due']})" if n.get("due") else "") + f": {one(n['text'])}")
+            w("")
+        prev = None
+        events = tl.events(thread)
+        for d in rows:
+            cut = tl.parse_t(d["t"])
+            since = [e for e in events if (prev is None or tl.parse_t(e["t"]) > prev) and tl.parse_t(e["t"]) <= cut]
+            tags = f" [{', '.join(d.get('point_tags') or [])}]" if d.get("point_tags") else ""
+            w(f"### {tid}/{d['point_id']} · {d.get('local')} · {' + '.join(d['point_types']).replace('_', ' ')}{tags}")
+            w("")
+            w(f"{d.get('point_why', '')}")
+            w("")
+            texts = [e for e in since if e["kind"] == "inbound"]
+            if texts:
+                w("They texted since the last point:")
+                for e in texts[-14:]:
+                    w(f"> {tl.local_label(thread, e['t'])}: {one(e.get('text'))[:400]}")
+                if len(texts) > 14:
+                    w(f"> (and {len(texts) - 14} earlier texts)")
+                w("")
+            n_hidden = sum(1 for e in since if e["kind"] == "outbound" and e["id"] in hidden)
+            if n_hidden:
+                w(f"({n_hidden} of Cued's sends since the last point were hidden from the coach.)")
+                w("")
+            cued = d.get("cued") or {}
+            words = [x for x in cued.get("sent") or [] if x.get("sender") != "tapback"]
+            if words:
+                w("**Old, Cued sent:**")
+                for x in words:
+                    w(f"- [{x.get('sender_label') or x.get('sender')}] {one(x.get('text'))}")
+            else:
+                reasons = list(dict.fromkeys(r for r in cued.get("silent_reasons") or [] if r))
+                w("**Old, Cued sent nothing.**" + (f" Heartbeat: {one('; '.join(reasons[:2]))[:260]}" if reasons else ""))
+            for text in cued.get("team_sent") or []:
+                w(f"- [typed by the team] {one(text)}")
+            w("")
+            if d["action"] == "send":
+                w("**New, the coach sends:**")
+                for m in d.get("messages") or []:
+                    w(f"- {one(m)}")
+            elif d["action"] == "other":
+                w("**New, the coach sends nothing and acts instead.**")
+            else:
+                w("**New, the coach stays silent.**")
+            for a in d.get("also_do") or []:
+                w(f"- also: {one(a)}")
+            w(f"- why: {one(d.get('why'))}")
+            if d.get("positions"):
+                w("- positions: " + ", ".join(f"{p} ({POSITIONS.get(p, '')})" for p in d["positions"]))
+            if d.get("missing"):
+                w(f"- couldn't see: {one(d['missing'])}")
+            said = review.coach_said_answering_other(d)
+            blind = coach.half_blind(thread, {"t": d["t"], "types": d["point_types"]}, hidden)
+            if said or blind:
+                w("- **half blind:** " + ("the coach said their text was answering another message" if said
+                                         else "their text looks like an answer to a message the coach could not see")
+                  + (f" (“{one(blind['hidden_text'])[:160]}”)" if blind else ""))
+            w("")
+            prev = cut
+    return "\n".join(L) + "\n"
+
+
 PRINT_CSS = """
 :root{color-scheme:light}
 @page{size:letter landscape;margin:11mm}
@@ -298,7 +398,17 @@ def main(argv=None) -> int:
     ap.add_argument("--run", default=coach.DEFAULT_RUN, choices=sorted(coach.RUNS))
     ap.add_argument("--print", action="store_true", dest="for_print",
                     help="also write the unfolded print layout, for turning into a PDF")
+    ap.add_argument("--markdown", metavar="THREADS", default=None,
+                    help="write COMPARE.<run>.<name>.md for these threads (comma-separated), text only")
+    ap.add_argument("--name", default="threads", help="name for the markdown file")
     args = ap.parse_args(argv)
+    if args.markdown:
+        tids = [t.strip() for t in args.markdown.split(",") if t.strip()]
+        md = tl.data_dir(args.data) / f"COMPARE.{args.run}.{args.name}.md"
+        text = markdown(args.data, args.run, tids)
+        md.write_text(text, encoding="utf-8")
+        print(f"wrote {md} ({len(text) // 1024} KB, {len(text.splitlines())} lines)")
+        return 0
     out = tl.data_dir(args.data) / f"COMPARE.{args.run}.html"
     text = build(args.data, args.run)
     out.write_text(text, encoding="utf-8")

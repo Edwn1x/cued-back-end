@@ -435,7 +435,8 @@ def points_for(thread: dict, data=None, run: str = DEFAULT_RUN) -> tuple[list[di
 _WRITE_LOCK = threading.Lock()
 
 
-def run_thread(tid: str, data=None, *, client=None, limit: int | None = None, run: str = DEFAULT_RUN) -> dict:
+def run_thread(tid: str, data=None, *, client=None, limit: int | None = None, run: str = DEFAULT_RUN,
+               budget: "Budget | None" = None) -> dict:
     thread = tl.load_thread(tid, data)
     points, commitments = points_for(thread, data, run)
     _, hidden = coach_thread(thread, RUNS[run]["visibility"])
@@ -448,6 +449,8 @@ def run_thread(tid: str, data=None, *, client=None, limit: int | None = None, ru
             continue
         if limit is not None and made >= limit:
             break
+        if budget is not None and budget.stop.is_set():
+            break
         notes = notebook(tid, data, run)
         system, user = build_request(thread, point, commitments, notes, _lines(tid, data, run), run)
         out = None
@@ -459,6 +462,9 @@ def run_thread(tid: str, data=None, *, client=None, limit: int | None = None, ru
         if out is None:
             failed += 1
             break                                   # keep order: the notebook depends on it
+        cost = llm.last_call_cost()
+        if budget is not None:
+            budget.record(f"{tid}/{point['id']}", cost)
         n_prev = len(_lines(tid, data, run))
         new_notes = [{"id": f"a{n_prev + 1:03d}-{k + 1}", "kind": n["kind"], "text": n["text"].strip(),
                       "due": (n.get("due") or "").strip() or None}
@@ -484,6 +490,7 @@ def run_thread(tid: str, data=None, *, client=None, limit: int | None = None, ru
                      "team_sent": [e.get("text") for e in rev["team_sent"]],
                      "silent_reasons": [x["reason"] for x in rev["silent_looks"]],
                      "silent_look_count": rev["silent_look_count"]},
+            "cost_usd": round(cost, 5) if cost is not None else None,
             "recorded_at": tl.iso(datetime.now(timezone.utc)),
         }
         with _WRITE_LOCK:
@@ -496,25 +503,116 @@ def run_thread(tid: str, data=None, *, client=None, limit: int | None = None, ru
             "done": len({ln["point_id"] for ln in _lines(tid, data, run)})}
 
 
-def estimate(data=None, run: str = DEFAULT_RUN, ids: list[str] | None = None) -> int:
-    """Size every request without sending it. Tokens are guessed at 3.3 characters each; the
-    first run's real figure for output (about 680 tokens a call) is used for the reply."""
+# ---------------------------------------------------------------------------- cost: estimate and guard
+#
+# The first estimate for step 1 said $13 and the run cost about $22: it sized each request
+# with an empty notebook, and on a 60-point thread the notebook and the list of earlier
+# actions are most of what is sent fresh. The estimate below sizes each request with what a
+# finished reference run really carried at that point, and CALIBRATION is the ratio of
+# step 1's measured cost to this estimate over the same 315 calls.
+
+OUTPUT_TOKENS = 750            # per call, measured on step 1 (235,603 over 315 calls)
+CALIBRATION = 1.0              # set by `--calibrate`; see calibration() below
+CHECK_AFTER = 50               # calls before the first budget check
+CHECK_EVERY = 25
+
+
+def _carried(tid: str, point_id: str, data, ref_run: str | None) -> tuple[list[dict], list[dict]]:
+    """The notebook and earlier actions a reference run had on hand at this point."""
+    if not ref_run:
+        return [], []
+    before = []
+    for ln in _lines(tid, data, ref_run):
+        if ln["point_id"] == point_id:
+            break
+        before.append(ln)
+    notes, closed = [], {}
+    for ln in before:
+        notes += [{**n, "written": ln.get("local")} for n in ln.get("notes") or []]
+        for c in ln.get("closed") or []:
+            closed[c["id"]] = c["status"]
+    for n in notes:
+        if n["id"] in closed:
+            n["status"] = closed[n["id"]]
+    return notes, before
+
+
+def call_estimates(data=None, run: str = DEFAULT_RUN, ids: list[str] | None = None, ref_run: str | None = None) -> dict:
+    """Estimated dollars for every call of a run, before calibration. Keys are thread/point."""
     index = tl.load_json(tl.threads_dir(data) / "index.json", {"order": []})
-    calls = fresh = cached = 0
+    if ref_run and not ai_dir(data, ref_run).exists():
+        ref_run = None
+    out = {}
     for tid in ids or index["order"]:
         thread = tl.load_thread(tid, data)
         points, commitments = points_for(thread, data, run)
-        for point in points:
-            system, user = build_request(thread, point, commitments, [], [], run)
+        for i, point in enumerate(points):
+            notes, earlier = _carried(tid, point["id"], data, ref_run)
+            system, user = build_request(thread, point, commitments, notes, earlier, run)
             stable = sum(len(b["text"]) for b in user[:-2]) if len(user) >= 3 else 0
-            cached += len(system[0]["text"]) + stable
-            fresh += sum(len(b["text"]) for b in user) - stable + 1500     # notebook and earlier actions grow
-            calls += 1
-    tok = lambda chars: chars / 3.3  # noqa: E731
-    cost = (tok(fresh) * 4.0 + tok(cached) * 0.20 + tok(cached) * 0.12 * 5.0 + calls * 680 * 20.0) / 1_000_000
-    print(f"{run}: {calls} calls, about {tok(fresh) / 1e6:.2f}M fresh and {tok(cached) / 1e6:.2f}M cached input tokens, "
-          f"about ${cost:.0f} (the first run was 253 calls and about $10)")
+            cached = len(system[0]["text"]) + stable
+            fresh = sum(len(b["text"]) for b in user) - stable + (0 if ref_run else 450 * i)
+            tok = lambda chars: chars / 3.3  # noqa: E731
+            out[f"{tid}/{point['id']}"] = (tok(fresh) * 4.0 + tok(cached) * 0.20 + tok(cached) * 0.12 * 5.0
+                                           + OUTPUT_TOKENS * 20.0) / 1_000_000
+    return out
+
+
+def calibration(data=None) -> float:
+    """Measured over estimated for step 1's 315 measured calls ($20.24), if that run is on disk."""
+    measured = {"u88", "u86", "u53", "u56", "u42", "u32", "u40", "u77"}
+    if not all(session_path(t, data, "step1").exists() for t in measured):
+        return CALIBRATION
+    est = call_estimates(data, "step1", sorted(measured), ref_run="step1")
+    return 20.24 / sum(est.values()) if est else CALIBRATION
+
+
+def estimate(data=None, run: str = DEFAULT_RUN, ids: list[str] | None = None) -> int:
+    """Size every request without sending it, using what step 1 carried at each point."""
+    k = calibration(data)
+    est = call_estimates(data, run, ids, ref_run="step1")
+    print(f"{run}: {len(est)} calls, estimated ${sum(est.values()) * k:.2f} "
+          f"(raw ${sum(est.values()):.2f} x {k:.2f}, calibrated on step 1's measured $20.24 for 315 calls)")
     return 0
+
+
+class Budget:
+    """Stops a run that is heading past its budget. After CHECK_AFTER calls, and every
+    CHECK_EVERY after that, the remaining calls are projected from what the finished ones
+    actually cost against what they were estimated to cost."""
+
+    def __init__(self, limit: float | None, estimates: dict[str, float], done: set[str], spent_before: float = 0.0):
+        self.limit, self.est = limit, estimates
+        self.done_keys, self.spent_before = set(done), spent_before
+        self.calls = 0
+        self.actual = self.est_done = 0.0
+        self.stop = threading.Event()
+        self.message = ""
+        self.lock = threading.Lock()
+
+    def projected(self) -> float:
+        remaining = sum(v for k, v in self.est.items() if k not in self.done_keys)
+        ratio = (self.actual / self.est_done) if self.est_done else 1.0
+        return self.spent_before + self.actual + ratio * remaining
+
+    def record(self, key: str, cost: float | None) -> None:
+        with self.lock:
+            self.calls += 1
+            self.done_keys.add(key)
+            self.actual += cost or 0.0
+            self.est_done += self.est.get(key, 0.0)
+            if self.limit is None or self.stop.is_set():
+                return
+            due = self.calls >= CHECK_AFTER and (self.calls - CHECK_AFTER) % CHECK_EVERY == 0
+            if due or self.spent_before + self.actual > self.limit:
+                proj = self.projected()
+                print(f"budget check after {self.calls} calls: spent ${self.spent_before + self.actual:.2f}, "
+                      f"projected ${proj:.2f} of a ${self.limit:.0f} limit", flush=True)
+                if proj > self.limit:
+                    self.message = (f"STOPPED: after {self.calls} calls the run has cost ${self.spent_before + self.actual:.2f} "
+                                    f"and is heading for about ${proj:.2f}, past the ${self.limit:.0f} limit. "
+                                    "Nothing is lost; run again with a higher --budget to resume.")
+                    self.stop.set()
 
 
 def main(argv=None) -> int:
@@ -525,6 +623,8 @@ def main(argv=None) -> int:
     ap.add_argument("--workers", type=int, default=4, help="threads run side by side; points stay in order")
     ap.add_argument("--run", default=DEFAULT_RUN, choices=sorted(RUNS), help="which configuration, and its folder under sim/ai/")
     ap.add_argument("--estimate", action="store_true", help="no model calls: count the requests and estimate the cost")
+    ap.add_argument("--budget", type=float, default=None,
+                    help=f"dollars; after {CHECK_AFTER} calls and every {CHECK_EVERY} after, stop if the run is heading past it")
     args = ap.parse_args(argv)
     if args.estimate:
         return estimate(args.data, args.run, [args.thread] if args.thread else None)
@@ -534,13 +634,28 @@ def main(argv=None) -> int:
     index = tl.load_json(tl.threads_dir(args.data) / "index.json", {"order": []})
     ids = [args.thread] if args.thread else index["order"]
     client = llm.new_client()
+    k = calibration(args.data)
+    est = {key: v * k for key, v in call_estimates(args.data, args.run, ids, ref_run="step1").items()}
+    done, spent_before = set(), 0.0
+    for tid in ids:
+        for ln in _lines(tid, args.data, args.run):
+            done.add(f"{tid}/{ln['point_id']}")
+            spent_before += ln.get("cost_usd") or est.get(f"{tid}/{ln['point_id']}", 0.0)
+    budget = Budget(args.budget, est, done, spent_before)
+    print(f"{args.run}: {len(est) - len(done)} calls to make, estimated ${sum(v for q, v in est.items() if q not in done):.2f}"
+          + (f" on top of ${spent_before:.2f} already spent" if done else "")
+          + (f"; budget ${args.budget:.0f}" if args.budget else ""), flush=True)
     with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
-        for r in pool.map(lambda t: run_thread(t, args.data, client=client, limit=args.limit, run=args.run), ids):
+        for r in pool.map(lambda t: run_thread(t, args.data, client=client, limit=args.limit, run=args.run,
+                                               budget=budget), ids):
             print(f"{r['thread']}: {r['done']}/{r['points']} points decided"
                   + (", STOPPED on a failed call; run again to resume" if r["failed"] else ""), flush=True)
     u = llm.USAGE
     print(f"calls {u['calls']}, input {u['input']:,}, cache write {u['cache_write']:,}, "
           f"cache read {u['cache_read']:,}, output {u['output']:,} tokens, about ${llm.cost_usd():.2f}")
+    if budget.stop.is_set():
+        print(budget.message, flush=True)
+        return 3
     return 0
 
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import threading
 from datetime import datetime, timezone
 
@@ -44,6 +45,39 @@ BUCKETS = [
     ("morning", 1, lambda p: p["types"] == ["morning"]),
 ]
 _LOCK = threading.Lock()
+
+# The coach's own words, in its "couldn't see" note, that the user's text was written to
+# someone else: a message hidden from it, or the old system's message where its own
+# would have been. Such a decision is made half blind and is reported apart.
+_REPLY = r"(?:answers?|answering|repl(?:y|ies|ying) to|in reply to|responding to|reads (?:like|as) a reply|looks like a reply)"
+_OTHER = (r"(?:old system|old-system|existing system|other system|onboarding agent|system messages?|the team'?s|"
+          r"(?:message|question|text|offer|line|ping|heartbeat)s? (?:that )?i (?:never|didn'?t|did not) send|i never sent|i didn'?t send|"
+          r"i can'?t see|i cannot see|isn'?t shown|is not shown|not shown here|doesn'?t show|does not show)")
+ANSWERING_OTHER_RE = re.compile(rf"{_REPLY}[^.]{{0,110}}{_OTHER}|{_OTHER}[^.]{{0,60}}{_REPLY}", re.I)
+
+
+def coach_said_answering_other(decision: dict) -> str | None:
+    """The sentence where the coach says so, or None."""
+    for sentence in re.split(r"(?<=[.;])\s+", decision.get("missing") or ""):
+        if ANSWERING_OTHER_RE.search(sentence):
+            return sentence.strip()
+    return None
+
+
+def label_sample(data=None, run: str = coach.DEFAULT_RUN) -> list[dict]:
+    """Mark, on the saved sample, the points where the coach said the user seemed to be
+    answering a message that was not its own. The ids and their order do not change."""
+    saved = tl.load_json(sample_path(data))
+    if not saved:
+        return []
+    for p in saved["points"]:
+        d = next((x for x in coach._lines(p["thread"], data, run) if x["point_id"] == p["point_id"]), None)
+        said = coach_said_answering_other(d) if d else None
+        p["answering_other"] = bool(said)
+        p["coach_said"] = said
+    saved["labelled_from_run"] = run
+    tl.save_json(sample_path(data), saved)
+    return [p for p in saved["points"] if p["answering_other"]]
 
 
 def sample_path(data=None):
@@ -122,9 +156,19 @@ def status(data=None, run: str = coach.DEFAULT_RUN) -> dict:
     in_sample = [i for i in items if i["verdict"]]
     counts = {v: sum(1 for i in in_sample if i["verdict"] == v) for v in VERDICTS}
     runs = sorted(r for r in coach.RUNS if coach.ai_dir(data, r).exists())
+
+    def split(flag: bool) -> dict:
+        part = [i for i in items if bool(i.get("answering_other")) == flag]
+        done = [i for i in part if i["verdict"]]
+        agree = sum(1 for i in done if i["verdict"] == "agree")
+        return {"points": len(part), "graded": len(done), "agree": agree,
+                "agree_rate": round(100 * agree / len(done)) if done else None}
+
     return {"run": run, "runs": runs, "sample": items, "graded": len(in_sample), "total": len(items),
             "counts": counts, "graded_beyond_sample": len(got) - len(in_sample),
-            "agree_rate": (round(100 * counts["agree"] / len(in_sample)) if in_sample else None)}
+            "agree_rate": (round(100 * counts["agree"] / len(in_sample)) if in_sample else None),
+            # reported apart: points where the coach said the user was answering someone else
+            "answering_other": split(True), "clean": split(False)}
 
 
 def thread_points(tid: str, data=None, run: str = coach.DEFAULT_RUN) -> list[dict]:
@@ -192,12 +236,17 @@ def main(argv=None) -> int:
     ap.add_argument("--run", default=coach.DEFAULT_RUN)
     ap.add_argument("--pick", action="store_true", help="choose the sample (once; --force to choose again)")
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--label", action="store_true",
+                    help="mark the sample points where the coach said the user was answering a message not its own")
     args = ap.parse_args(argv)
     if args.pick:
         pick_sample(args.data, args.run, force=args.force)
+    if args.label:
+        label_sample(args.data, args.run)
     st = status(args.data, args.run)
     for i, p in enumerate(st["sample"], 1):
-        print(f"{i:2d}. {p['thread']}/{p['point_id']}  {p['picked_as']:28s} {p['local']:22s} {p['verdict'] or ''}")
+        mark = "  [answering another message]" if p.get("answering_other") else ""
+        print(f"{i:2d}. {p['thread']}/{p['point_id']}  {p['picked_as']:28s} {p['local']:22s} {p['verdict'] or ''}{mark}")
     print(f"graded {st['graded']} of {st['total']} on {st['run']}"
           + (f", agree rate {st['agree_rate']}%" if st["agree_rate"] is not None else ""))
     return 0

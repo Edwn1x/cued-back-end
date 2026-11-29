@@ -83,7 +83,7 @@
   .samplelist button { padding: 2px 8px; font-size: 12px; } .samplelist button.cur { outline: 2px solid var(--accent); }
   .samplelist button.agree { background: color-mix(in oklab, var(--accent) 25%, transparent); }
   .samplelist button.disagree, .samplelist button.cued_better { background: color-mix(in oklab, var(--warn) 22%, transparent); }
-  .warnbox { border-left: 4px solid var(--warn); }
+  .warnbox { border-left: 4px solid var(--warn); } .samplelist button.other { border-style: dashed; border-color: var(--warn); }
 </style>
 </head>
 <body>
@@ -331,6 +331,8 @@ function reviewView(d) {
     el("div", {class: "when", text: d.point.local}), el("div", {text: d.point.why}),
     el("div", {class: "small", text: `${d.thread.id} · ${d.hidden_count} of Cued's earlier sends were hidden from the new coach (dimmed on the left)`})));
   const dec = d.decision, nc = el("div", {class: "card"}, el("h2", {text: `What the new coach would do (${d.run})`}));
+  const lab = RSTATUS.sample.find(p => p.thread === d.thread.id && p.point_id === d.point.id && p.answering_other);
+  if (lab) nc.append(el("div", {class: "card warnbox small"}, el("b", {text: "Reported apart: the coach said their text was answering another message. "}), `“${lab.coach_said}”`));
   if (dec.half_blind) nc.append(el("div", {class: "card warnbox small", text: `Half blind: their text looks like an answer to a message the coach could not see (“${dec.half_blind.hidden_text}”).`}));
   if (dec.action === "send") for (const m of dec.messages) nc.append(el("div", {class: "row out newb"}, el("div", {class: "bubble", text: m})));
   else nc.append(el("div", {class: "small", text: dec.action === "other" ? "No message; it acts instead." : "It stays silent."}));
@@ -356,7 +358,9 @@ function reviewView(d) {
 }
 function sampleCard() {
   const c = el("div", {class: "card"}, el("h2", {text: `The fixed sample: ${RSTATUS.graded} of ${RSTATUS.total} graded` + (RSTATUS.agree_rate !== null ? `, agree ${RSTATUS.agree_rate}%` : "")}));
-  c.append(el("div", {class: "samplelist"}, ...RSTATUS.sample.map((p, i) => el("button", {type: "button", title: `${p.picked_as} · ${p.local}`, class: (p.verdict || "") + (RCUR && RCUR.thread === p.thread && RCUR.point_id === p.point_id ? " cur" : ""), text: `${i + 1}`, onclick: () => openReview(p.thread, p.point_id)}))));
+  c.append(el("div", {class: "samplelist"}, ...RSTATUS.sample.map((p, i) => el("button", {type: "button", title: `${p.picked_as} · ${p.local}` + (p.answering_other ? " · answering another message" : ""), class: (p.verdict || "") + (p.answering_other ? " other" : "") + (RCUR && RCUR.thread === p.thread && RCUR.point_id === p.point_id ? " cur" : ""), text: `${i + 1}` + (p.answering_other ? " ◐" : ""), onclick: () => openReview(p.thread, p.point_id)}))));
+  const ao = RSTATUS.answering_other, cl = RSTATUS.clean, rate = x => x.agree_rate === null ? "none graded yet" : `agree ${x.agree}/${x.graded}`;
+  if (ao && ao.points) c.append(el("div", {class: "small", style: "margin-top:8px", text: `◐ ${ao.points} points where the coach said the user was answering another message, reported apart: ${rate(ao)}. The other ${cl.points}: ${rate(cl)}.`}));
   const tsel = el("select", {class: "f", "aria-label": "Review beyond the sample: thread"}, el("option", {value: "", text: "review beyond the sample: pick a thread"}), ...META.threads.map(t => el("option", {value: t.id, text: t.id})));
   const plist = el("div", {class: "samplelist"});
   tsel.addEventListener("change", async () => { plist.replaceChildren(); if (!tsel.value) return; const r = await api(`/api/review/${RUN}/thread/${tsel.value}`);

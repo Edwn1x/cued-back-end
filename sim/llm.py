@@ -54,10 +54,22 @@ def cost_usd() -> float:
     return sum(USAGE[k] * _PRICE[k] for k in _PRICE) / 1_000_000
 
 
+_LAST = threading.local()
+
+
+def last_call_cost() -> float | None:
+    """Dollars for this thread's most recent call, or None if it had no usage on it."""
+    return getattr(_LAST, "cost", None)
+
+
 def _count(resp) -> None:
     u = getattr(resp, "usage", None)
+    _LAST.cost = None
     if u is None:
         return
+    one = {"input": getattr(u, "input_tokens", 0) or 0, "cache_write": getattr(u, "cache_creation_input_tokens", 0) or 0,
+           "cache_read": getattr(u, "cache_read_input_tokens", 0) or 0, "output": getattr(u, "output_tokens", 0) or 0}
+    _LAST.cost = sum(one[k] * _PRICE[k] for k in _PRICE) / 1_000_000
     with _USAGE_LOCK:
         USAGE["calls"] += 1
         USAGE["input"] += getattr(u, "input_tokens", 0) or 0

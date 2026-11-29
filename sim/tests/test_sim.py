@@ -588,3 +588,61 @@ def test_review_routes_over_http(data):
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_sample_points_answering_another_message_are_labelled_and_reported_apart(data):
+    from sim import coach, review
+    coach.run_thread("synthetic", data, client=_FakeCoachClient(), run="step1")
+    sample = review.pick_sample(data, "step1")
+    ids = [(p["thread"], p["point_id"]) for p in sample]
+    # make the coach say so at the first sample point
+    path = coach.session_path("synthetic", data, "step1")
+    lines = [json.loads(x) for x in path.read_text().splitlines()]
+    for ln in lines:
+        if ln["point_id"] == sample[0]["point_id"]:
+            ln["missing"] = "Unsure of his gym days. His 'yeah' answers a question that I never sent."
+    path.write_text("\n".join(json.dumps(x) for x in lines) + "\n")
+    labelled = review.label_sample(data, "step1")
+    assert [(p["thread"], p["point_id"]) for p in labelled] == [ids[0]]
+    assert labelled[0]["coach_said"] == "His 'yeah' answers a question that I never sent."
+    assert [(p["thread"], p["point_id"]) for p in tl.load_json(review.sample_path(data))["points"]] == ids   # ids fixed
+    review.grade({"thread": ids[0][0], "point_id": ids[0][1], "verdict": "disagree", "why": "half blind"}, data, "step1")
+    st = review.grade({"thread": ids[1][0], "point_id": ids[1][1], "verdict": "agree"}, data, "step1")
+    assert st["answering_other"] == {"points": 1, "graded": 1, "agree": 0, "agree_rate": 0}
+    assert st["clean"]["graded"] == 1 and st["clean"]["agree_rate"] == 100 and st["agree_rate"] == 50
+    assert review.coach_said_answering_other({"missing": "Whether the 5pm card actually went out."}) is None
+
+
+def test_markdown_export_is_text_only_and_git_ignored(data):
+    from sim import coach, compare
+    coach.run_thread("synthetic", data, client=_FakeCoachClient(), run="step1")
+    assert compare.main(["--data", str(data), "--run", "step1", "--markdown", "synthetic", "--name", "engaged"]) == 0
+    md = (data / "COMPARE.step1.engaged.md").read_text()
+    assert "## synthetic" in md and "**New, the coach sends:**" in md and "**Old, Cued sent" in md
+    assert "> " in md and "couldn't make it monday" in md           # what they texted, quoted
+    assert "<" not in md.replace("<run>", "") and "![" not in md and "data:image" not in md   # no markup, no images
+    assert subprocess.run(["git", "check-ignore", "-q", "sim/COMPARE.step1.engaged.md"], cwd=SIM.parent).returncode == 0
+
+
+def test_budget_stops_a_run_that_is_heading_past_the_limit(data, monkeypatch):
+    from sim import coach
+    est = {f"t/p{i:03d}": 0.05 for i in range(200)}                      # estimated $10 in all
+    b = coach.Budget(30.0, est, set())
+    for i in range(49):
+        b.record(f"t/p{i:03d}", 0.05)                                    # on estimate: no check before 50 calls
+    assert not b.stop.is_set()
+    b.record("t/p049", 0.05)                                             # the check at 50: heading for $10, fine
+    assert not b.stop.is_set() and abs(b.projected() - 10.0) < 0.01
+    hot = coach.Budget(30.0, est, set())
+    for i in range(50):
+        hot.record(f"t/p{i:03d}", 0.20)                                  # four times the estimate: heading for $40
+    assert hot.stop.is_set() and "heading for about $40" in hot.message and "$30 limit" in hot.message
+    assert coach.Budget(None, est, set()).projected() == 10.0           # no limit: it only projects
+    # a stopped budget halts the thread before its next call, and a later run resumes
+    client = _FakeCoachClient()
+    stopped = coach.Budget(30.0, {}, set())
+    stopped.stop.set()
+    assert coach.run_thread("synthetic", data, client=client, run="step1", budget=stopped)["made"] == 0 and not client.requests
+    r = coach.run_thread("synthetic", data, client=client, run="step1", budget=coach.Budget(30.0, {}, set()))
+    assert r["done"] == r["points"]
+    assert all("cost_usd" in ln for ln in coach._lines("synthetic", data, "step1"))   # each call's cost is kept
