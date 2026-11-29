@@ -646,3 +646,40 @@ def test_budget_stops_a_run_that_is_heading_past_the_limit(data, monkeypatch):
     r = coach.run_thread("synthetic", data, client=client, run="step1", budget=coach.Budget(30.0, {}, set()))
     assert r["done"] == r["points"]
     assert all("cost_usd" in ln for ln in coach._lines("synthetic", data, "step1"))   # each call's cost is kept
+
+
+def test_deidentified_export_replaces_names_and_contact_details():
+    from sim import deidentify as dz
+    md = ("# Old versus new\n\nBuilt 2026-11-29 21:02 UTC.\n\n> hey Sam its me, call 209-555-0142 or sam.r@example.com\n"
+          "> samm says maya and Maya's roommate go to Lincoln High in Hemet. bench 3x8 @135. code SAM4821\n"
+          "- [reply] ok SAM, see https://example.edu/feeds/user_abc123 and @sam_lifts\n")
+
+    class Client:                                   # lists two names on the first pass, nothing on the second
+        calls = 0
+
+        class beta:  # noqa: N801
+            class messages:  # noqa: N801
+                @staticmethod
+                def create(**kw):
+                    Client.calls += 1
+                    items = ([{"text": "maya", "kind": "person"}, {"text": "Maya", "kind": "person"},
+                              {"text": "Lincoln High", "kind": "school"}, {"text": "Hemet", "kind": "town"},
+                              {"text": "cued", "kind": "person"}, {"text": "not in the text", "kind": "person"}]
+                             if Client.calls == 1 else [])
+
+                    class Block:
+                        type, text = "text", json.dumps({"items": items})
+
+                    class Resp:
+                        stop_reason, content, usage = "end_turn", [Block()], None
+
+                    return Resp()
+
+    out, report = dz.deidentify(md, "u99", ["Sam"], client=Client())
+    for gone in ("Sam", "sam.r@", "209-555", "maya", "Maya", "Lincoln", "Hemet", "example.edu", "@sam_lifts", "SAM4821"):
+        assert gone not in out, gone
+    assert "[u99]" in out and "[phone]" in out and "[email]" in out and "[link]" in out and "[handle]" in out and "[code]" in out
+    assert out.count("[person 1]") == 2 and "[school 1]" in out and "[town 1]" in out     # one person, one placeholder
+    assert "2026-11-29 21:02" in out and "@135" in out                                    # a date and a weight are left alone
+    assert report["left_after_last_pass"] == 0 and report["user_name_left"] == []
+    assert subprocess.run(["git", "check-ignore", "-q", "sim/COMPARE.step1.deid.u99.md"], cwd=SIM.parent).returncode == 0
