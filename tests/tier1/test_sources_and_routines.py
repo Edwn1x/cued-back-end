@@ -231,7 +231,9 @@ def test_unchanged_source_makes_no_model_call_and_retries_inside_the_cycle_then_
     assert fire_due() == 0
     t = _task(db, tid)
     local = t.run_at.replace(tzinfo=timezone.utc).astimezone(LA)
-    assert local.weekday() == 0 and t.run_at > before + timedelta(hours=12) and t.cycle_at == t.run_at
+    # Monday 09:30 their time, ahead of now. NOT "more than 12 hours away": on a Sunday night the
+    # next Monday is hours off, and this failed on the clock (CI, Sunday 2026-11-29).
+    assert local.weekday() == 0 and (local.hour, local.minute) == (9, 30) and t.run_at > before and t.cycle_at == t.run_at
 
 
 def test_unreachable_source_retries_quietly(db, anthropic_stub, sms_capture, monkeypatch):
@@ -294,7 +296,9 @@ def test_changed_source_runs_the_model_with_propose_tools_and_the_ask_goes_out(d
     # the row remembered the fingerprint and re-armed for the NEXT Monday
     t = _task(db, tid)
     assert t.status == "pending" and t.watch_last and t.watch_last != "old-fingerprint"
-    assert t.run_at.replace(tzinfo=timezone.utc).astimezone(LA).weekday() == 0 and t.run_at > before + timedelta(days=1)
+    local = t.run_at.replace(tzinfo=timezone.utc).astimezone(LA)
+    assert local.weekday() == 0 and (local.hour, local.minute) == (9, 30) and t.run_at > before, \
+        "the next Monday 09:30, however near — from Sunday 09:30 PT it is less than a day off"
     # …and their yes next turn is actionable: the WAITING block names the exact confirming call
     from agent_tools import render_pending_block
     blk = render_pending_block(u.id)
