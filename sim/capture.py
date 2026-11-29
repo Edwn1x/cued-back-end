@@ -297,6 +297,8 @@ def make_handler(store: Store):
                     return self._send(200, html=PAGE.read_bytes())
                 if method == "GET" and parts == ["api", "index"]:
                     return self._send(200, store.index())
+                if len(parts) >= 3 and parts[:2] == ["api", "review"]:
+                    return self._review(method, parts[2], parts[3:])
                 if len(parts) == 4 and parts[:2] == ["api", "thread"]:
                     tid, verb = parts[2], parts[3]
                     if method == "GET" and verb == "current":
@@ -311,12 +313,31 @@ def make_handler(store: Store):
                         if fn:
                             return self._send(200, fn(tid, body))
                 return self._send(404, {"error": "not found"})
-            except KeyError:
-                return self._send(404, {"error": "no such thread"})
+            except (KeyError, FileNotFoundError):
+                return self._send(404, {"error": "no such thread or point"})
             except Conflict as e:
                 return self._send(409, {"error": str(e)})
             except ValueError as e:
                 return self._send(400, {"error": str(e)})
+
+        def _review(self, method: str, run: str, rest: list[str]):
+            """Review mode: Edwin grades the model coach's decisions. /api/review/<run>/..."""
+            from sim import coach, review
+            if run not in coach.RUNS:
+                return self._send(404, {"error": "no such run"})
+            data = store.data
+            if method == "GET" and rest == ["status"]:
+                return self._send(200, review.status(data, run))
+            if method == "GET" and len(rest) == 2 and rest[0] == "thread":
+                return self._send(200, {"points": review.thread_points(rest[1], data, run)})
+            if method == "GET" and len(rest) == 3 and rest[0] == "point":
+                return self._send(200, review.payload(rest[1], rest[2], data, run))
+            if method == "POST" and rest == ["grade"]:
+                if "application/json" not in (self.headers.get("Content-Type") or ""):
+                    return self._send(415, {"error": "json only"})
+                raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                return self._send(200, review.grade(json.loads(raw or b"{}"), data, run))
+            return self._send(404, {"error": "not found"})
 
         def do_GET(self):  # noqa: N802
             self._route("GET")

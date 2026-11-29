@@ -28,10 +28,14 @@ MIN_ROUTINE = 5
 MERGE_MIN = 20
 CROWD_MIN = 10                                  # routine points closer than this are thinned
 REPEAT_CAP = {"morning": 3, "gym_time": 3, "missed_session": 3}   # the same scheduled ask, at most this often
+ENGAGED_INBOUND = 100                           # a thread with this many user texts gets the deeper cut
+ENGAGED_POINTS = 60
+FOOD_ONLY_CAP = 12                              # food reports are the bulk of a chatty thread; don't let them fill it
+FALLBACK_MIN = 10                               # ONBOARDING_HOOK_FALLBACK_MINUTES: the SMS hook when an iMessage sign-up never texts
 
-MUST_TYPES = {"signup", "commitment_due", "commitment_followup", "silence_3d", "silence_7d",
+MUST_TYPES = {"signup", "first_contact_fallback", "commitment_due", "commitment_followup", "silence_3d", "silence_7d",
               "silence_24h_lapse", "sunday"}
-REVEAL_MIN = {"signup": 24 * 60, "inbound": 45, "commitment_due": 105, "commitment_followup": 240,
+REVEAL_MIN = {"signup": 24 * 60, "first_contact_fallback": 24 * 60, "inbound": 45, "commitment_due": 105, "commitment_followup": 240,
               "silence_24h": 24 * 60, "silence_24h_lapse": 24 * 60, "silence_3d": 24 * 60,
               "silence_7d": 24 * 60, "morning": 180, "gym_time": 180, "sunday": 300,
               "missed_session": 180, "session_logged": 120, "weigh_in": 120, "first_meal": 120}
@@ -297,8 +301,9 @@ def _inbound_turns(ev: list[dict]) -> list[dict]:
             t = tl.parse_t(e["t"])
             if cur and (t - cur["last"]) <= timedelta(seconds=180):
                 cur["last"], cur["text"] = t, cur["text"] + " / " + (e.get("text") or "")
+                cur["ids"].add(e.get("msg_id"))
             else:
-                cur = {"first": t, "last": t, "text": e.get("text") or ""}
+                cur = {"first": t, "last": t, "text": e.get("text") or "", "ids": {e.get("msg_id")}}
                 turns.append(cur)
         elif e["kind"] == "outbound" and e.get("sender") != "tapback":
             cur = None
@@ -309,8 +314,44 @@ _HOT_RE = re.compile(r"\b(don'?t want|dont wanna|skip|hurts?|pain|sore|give up|q
                      r"tired|how do i|what should|why|stop|too much|slow|confus|lost|nervous|scared)\b", re.I)
 
 
+# What a user's text is doing, for picking inbound moments on the engaged threads and for
+# drawing the grading sample. Keyword rules: good enough to choose points, not to judge them.
+_TAG_RES = {
+    "goal": re.compile(r"\b(my goal|goal is|i (?:want|wanna|need) to (?:lose|gain|get|be|hit|bench|squat|cut|bulk|look)|"
+                       r"tryna (?:lose|gain|get|cut|bulk)|lose (?:weight|fat|the weight|\d+)|gain (?:weight|muscle)|"
+                       r"bulk(?:ing)?|cutting|recomp|shredded|jacked|visceral|by (?:summer|spring|june|july|december|the end of))\b", re.I),
+    "broke_commitment": re.compile(r"\b(can'?t (?:go|make)|couldn'?t (?:go|make)|didn'?t (?:go|make it|end up)|not going|"
+                                   r"skip(?:ped|ping)?|i don'?t (?:wanna|want to)|i dont (?:wanna|want to)|maybe (?:tomorrow|tmrw|monday)|"
+                                   r"too tired|got busy|no time|not happening|not today)\b", re.I),
+    "weight": re.compile(r"\b(weigh(?:ed|ing|t)?(?: in)?|scale)\b.*\d|\b\d{2,3}(?:\.\d)? ?(?:lbs?|pounds)\b", re.I),
+    "injury": re.compile(r"\b(hurts?|hurting|pain|injur\w*|sprain\w*|fractur\w*|x-?ray|doctor|sick|cough|dizzy|"
+                         r"(?:thumb|wrist|knee|shoulder|back|ankle) (?:hurts?|is|feels|still))\b", re.I),
+    "pushback": re.compile(r"\b(that'?s (?:wrong|not right|a lot|too (?:much|many|high))|too (?:much|many|high|slow)|"
+                           r"i (?:told|said) (?:you|u)|already (?:told|said)|wym|what do (?:you|u) mean|why (?:are|is|do|did|would)|"
+                           r"no shot|not right|i don'?t think that'?s|did (?:you|u) even|can'?t (?:you|u)|stop (?:sending|texting|asking)|"
+                           r"this is so|nah (?:that|i|bro)|isn'?t that|bro really|come on)\b", re.I),
+    "food": re.compile(r"\b(ate|eating|had (?:a|an|some|the|two|\d)|breakfast|lunch|dinner|snack|cal(?:s|ories)?|protei?n|protien|"
+                       r"macros?|meal)\b|\[image attached\]", re.I),
+}
+
+
+def tags_of(text: str) -> list[str]:
+    return [name for name, pat in _TAG_RES.items() if pat.search(text or "")]
+
+
+def first_channel(thread: dict) -> str:
+    """The channel the thread opened on, from its first message (a user can change later)."""
+    for e in tl.events(thread):
+        if e["kind"] in tl.MESSAGE_KINDS and e.get("channel"):
+            return e["channel"]
+    return (thread.get("user") or {}).get("channel") or "imessage"
+
+
 def generate(thread: dict, commitments: list[dict] | None = None, *,
-             target: int = TARGET_POINTS, hard_max: int = HARD_MAX) -> dict:
+             target: int | None = None, hard_max: int | None = None, signup_rule: str = "always") -> dict:
+    """signup_rule: "always" puts a point at sign-up (the first run); "by_channel" follows what
+    Cued can do: on SMS it texts first, on iMessage the user texts first, and only if they
+    have not texted FALLBACK_MIN minutes after signing up does an SMS fallback open."""
     ev = tl.events(thread)
     user = thread.get("user") or {}
     tz = tl.tz_of(thread)
@@ -321,11 +362,17 @@ def generate(thread: dict, commitments: list[dict] | None = None, *,
     training_days = set(user.get("training_days") or [])
     inbound_ts = [tl.parse_t(e["t"]) for e in ev if e["kind"] == "inbound"]
     turns = _inbound_turns(ev)
+    engaged = len(inbound_ts) >= ENGAGED_INBOUND
+    if target is None:
+        target = ENGAGED_POINTS if engaged else TARGET_POINTS
+    if hard_max is None:
+        hard_max = max(ENGAGED_POINTS, HARD_MAX) if engaged else HARD_MAX
+    said_ids = {c.get("msg_id") for c in commitments or [] if c.get("state") == "confirmed"}
     cands: list[dict] = []
 
-    def add(t: datetime, typ: str, why: str, score: int | None = None, **ref):
+    def add(t: datetime, typ: str, why: str, score: int | None = None, tags: list[str] | None = None, **ref):
         if signup <= t <= end:
-            cands.append({"t": t, "types": [typ], "why": [why], "ref": ref,
+            cands.append({"t": t, "types": [typ], "why": [why], "ref": ref, "tags": list(tags or []),
                           "score": score if score is not None else ROUTINE_SCORE.get(typ, 30)})
 
     def last_inbound_before(t: datetime) -> datetime | None:
@@ -341,7 +388,14 @@ def generate(thread: dict, commitments: list[dict] | None = None, *,
         return datetime(day.year, day.month, day.day, hm[0], hm[1], tzinfo=tz).astimezone(timezone.utc)
 
     # 1. sign-up
-    cands.append({"t": signup, "types": ["signup"], "why": ["They just signed up."], "ref": {}, "score": 100})
+    channel = first_channel(thread)
+    first_in = inbound_ts[0] if inbound_ts else None
+    if signup_rule == "always" or channel == "sms":
+        cands.append({"t": signup, "types": ["signup"], "why": ["They just signed up."], "ref": {}, "tags": [], "score": 100})
+    elif first_in is None or first_in > signup + timedelta(minutes=FALLBACK_MIN):
+        cands.append({"t": signup + timedelta(minutes=FALLBACK_MIN), "types": ["first_contact_fallback"],
+                      "why": [f"{FALLBACK_MIN} minutes after sign-up and they have not texted. On iMessage they text "
+                              "first; from now an SMS can go out."], "ref": {}, "tags": [], "score": 100})
 
     # 2. inbound turns
     sitting_gap = timedelta(hours=6)          # a new sitting starts after 6 quiet hours
@@ -355,9 +409,20 @@ def generate(thread: dict, commitments: list[dict] | None = None, *,
             score = max(score, 65)
         if _HOT_RE.search(turn["text"]):
             score = max(score, 70)
+        tags = tags_of(turn["text"])
+        if turn["ids"] & said_ids:
+            tags.append("made_commitment")
+        if engaged:                               # the deeper cut: moments that exercise the loop
+            if {"goal", "pushback", "injury", "broke_commitment", "made_commitment"} & set(tags):
+                score = max(score, 82)
+            elif "weight" in tags:
+                score = max(score, 78)
+            elif "food" in tags:
+                score = max(score, 58)
         if i == 0:
             score = 95
-        add(turn["last"], "inbound", "They texted.", score)
+            tags.append("first_contact")
+        add(turn["last"], "inbound", "They texted.", score, tags)
 
     # 3. commitments: 15 minutes before, and the next morning
     if wake:                                  # 20 minutes after they usually wake
@@ -472,6 +537,7 @@ def generate(thread: dict, commitments: list[dict] | None = None, *,
         until = min(until, end)
         points.append({"id": f"p{i + 1:02d}", "t": tl.iso(c["t"]), "local": tl.local_label(thread, c["t"]),
                        "types": c["types"], "why": " ".join(dict.fromkeys(c["why"])),
+                       "tags": sorted(set(c.get("tags") or [])),
                        "ref": c["ref"], "reveal_until": tl.iso(until)})
     return {"thread_id": thread["thread_id"], "points": points,
             "stats": {"candidates": len(merged), "selected": len(points), "dropped": dropped,
@@ -489,9 +555,11 @@ def _merge(cands: list[dict]) -> list[dict]:
             prev["types"] = list(dict.fromkeys(prev["types"] + c["types"]))
             prev["why"] = prev["why"] + c["why"]
             prev["ref"] = {**prev["ref"], **c["ref"]}
+            prev["tags"] = prev.get("tags", []) + c.get("tags", [])
             prev["score"] = max(prev["score"], c["score"])
         else:
-            out.append({**c, "types": list(c["types"]), "why": list(c["why"]), "ref": dict(c["ref"])})
+            out.append({**c, "types": list(c["types"]), "why": list(c["why"]), "ref": dict(c["ref"]),
+                        "tags": list(c.get("tags") or [])})
     return out
 
 
@@ -501,11 +569,16 @@ def _select(merged: list[dict], target: int, hard_max: int) -> tuple[list[dict],
     routine = [c for c in merged if not is_must(c)]
     dropped = {"must_thinned": 0, "routine": 0}
 
+    is_first = lambda c: "first_contact" in (c.get("tags") or [])  # noqa: E731
+    must += [c for c in routine if is_first(c)]         # the first thing they ever said is always a point
+    routine = [c for c in routine if not is_first(c)]
+    must.sort(key=lambda c: c["t"])
     room = hard_max - MIN_ROUTINE
     if len(must) > room:
         # Too many to coach in a sitting: keep every commitment and the sign-up, then thin
         # the rest evenly across the thread.
-        core = [c for c in must if {"signup", "commitment_due", "commitment_followup"} & set(c["types"])]
+        core = [c for c in must if {"signup", "first_contact_fallback", "commitment_due", "commitment_followup"} & set(c["types"])
+                or is_first(c)]
         rest = [c for c in must if c not in core]
         # Many confirmed commitments must not crowd out silence and Sundays: always keep
         # at least 6 of those, even if the thread then runs past the cap.
@@ -525,6 +598,11 @@ def _select(merged: list[dict], target: int, hard_max: int) -> tuple[list[dict],
         capped = [t for t in c["types"] if t in REPEAT_CAP]
         if capped and all(seen.get(t, 0) >= REPEAT_CAP[t] for t in capped):
             continue
+        food_only = set(c.get("tags") or []) == {"food"}
+        if food_only and seen.get("#food", 0) >= FOOD_ONLY_CAP:
+            continue
+        if food_only:
+            seen["#food"] = seen.get("#food", 0) + 1
         crowded = any(abs((c["t"] - p["t"]).total_seconds()) < CROWD_MIN * 60 for p in picked)
         if crowded and c["score"] < 65:
             continue

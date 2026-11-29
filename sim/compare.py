@@ -41,6 +41,7 @@ details.thread>summary span{font-weight:400;color:var(--muted)}.inner{padding:0 
 .b.new{background:color-mix(in oklab,var(--new) 16%,transparent);border:1.5px solid var(--new)}
 .lab{font-size:11px;color:var(--muted);margin:0 0 6px 4px}.silent{color:var(--muted);font-style:italic}.tag{display:inline-block;font-size:11px;border:1px solid var(--line);border-radius:99px;padding:1px 8px;margin:2px 4px 0 0;color:var(--muted)}
 ul.do{margin:6px 0 0 18px;padding:0;font-size:13px}.legend{font-size:12px;color:var(--muted);margin:8px 0}.legend .b{font-size:11px;padding:2px 8px}
+.blind{border-left:3px solid var(--warn);padding-left:8px;margin-top:6px}.cfg td:first-child{width:22%;color:var(--muted)}
 .nb{font-size:13px;margin:6px 0 12px}.nb li{margin:2px 0}.closed{opacity:.55;text-decoration:line-through}
 """
 
@@ -49,8 +50,8 @@ def _e(s) -> str:
     return html.escape(str(s if s is not None else ""))
 
 
-def _load_ai(tid: str, data=None) -> list[dict]:
-    path = coach.session_path(tid, data)
+def _load_ai(tid: str, data=None, run: str = coach.DEFAULT_RUN) -> list[dict]:
+    path = coach.session_path(tid, data, run)
     if not path.exists():
         return []
     with open(path, encoding="utf-8") as f:
@@ -98,6 +99,9 @@ def _new_cell(d: dict) -> str:
         out.append("<div class='silent'>stays silent</div>")
     if d.get("also_do"):
         out.append("<ul class='do'>" + "".join(f"<li>{_e(a)}</li>" for a in d["also_do"]) + "</ul>")
+    if d.get("half_blind"):
+        out.append(f"<div class='small blind'><b>half blind:</b> their text looks like an answer to a message the coach "
+                   f"could not see (“{_e((d['half_blind'].get('hidden_text') or '')[:160])}”)</div>")
     out.append(f"<div class='small' style='margin-top:6px'><b>why:</b> {_e(d.get('why'))}</div>")
     tags = "".join(f"<span class='tag'>{p}. {_e(POSITIONS.get(p, ''))}</span>" for p in d.get("positions") or [])
     if d.get("area"):
@@ -123,18 +127,35 @@ def thread_stats(thread: dict, rows: list[dict]) -> dict:
         "old_sent_new_silent": sum(1 for d in rows if old_words(d) and d["action"] != "send"),
         "new_sent_old_silent": sum(1 for d in rows if not old_words(d) and d["action"] == "send"),
         "stops": sum(1 for d in rows if any("pause" in a.lower() and "send" in a.lower() for a in d.get("also_do") or [])),
+        "half_blind": sum(1 for d in rows if d.get("half_blind")),
         "thread_out": total_out, "thread_timer": timer, "inbound": counts.get("inbound", 0),
     }
 
 
-def build(data=None) -> str:
+CHANGED = {
+    "step1": ("<b>What changed in the measurement since the first run</b> (the philosophy is the same, draft 4)<ul>"
+              "<li><b>\"New: texted at\" and \"New bubbles\"</b> are now decided without the coach seeing Cued's unanswered "
+              "automated sends. It sees the user's texts, Cued's direct replies and anything the user answered within two hours. "
+              "The old side still shows everything Cued sent.</li>"
+              "<li><b>\"Points\"</b> are a different set, so totals do not line up with the first run one for one: the sign-up "
+              "point is gone on iMessage (the user texts first there), and the four threads with 100 or more user texts have up to 60 points.</li>"
+              "<li>The coach now writes in Cued's voice (identity.md and the style parts of voice.md).</li>"
+              "<li>A row marked <b>half blind</b> is one where the user's text looks like an answer to a message the coach could not see.</li></ul>"),
+}
+
+
+def build(data=None, run: str = coach.DEFAULT_RUN) -> str:
     index = tl.load_json(tl.threads_dir(data) / "index.json", {"order": []})
     threads, stats, all_rows = {}, {}, []
     for tid in index["order"]:
-        rows = _load_ai(tid, data)
+        rows = _load_ai(tid, data, run)
         if not rows:
             continue
         threads[tid] = tl.load_thread(tid, data)
+        # The half-blind flag is worked out here, from the same rule the run used for what it hid.
+        _, hidden = coach.coach_thread(threads[tid], coach.RUNS[run]["visibility"])
+        for r in rows:
+            r["half_blind"] = coach.half_blind(threads[tid], {"t": r["t"], "types": r["point_types"]}, hidden)
         stats[tid] = thread_stats(threads[tid], rows)
         all_rows += [(tid, r) for r in rows]
 
@@ -158,14 +179,25 @@ def build(data=None) -> str:
     if not all_rows:
         w("<p>No model-coach decisions yet. Run <code>python -m sim.coach</code>.</p></main></body></html>")
         return "".join(H)
+    cfg = tl.load_json(coach.ai_dir(data, run) / "config.json") or coach.run_config(run)
+    w(f"<h2>This run: {_e(run)}</h2><table class='cfg'>")
+    for label, key in (("Model", "model"), ("Philosophy", "philosophy"), ("What the coach can see", "visibility_rule"),
+                       ("Voice", "voice_files"), ("Point caps", "point_caps"), ("Sign-up point", "signup_rule"),
+                       ("Commitments used", "commitments")):
+        val = cfg.get(key)
+        val = "; ".join(val) if isinstance(val, list) else val
+        w(f"<tr><td>{_e(label)}</td><td>{_e(val)}</td></tr>")
+    w("</table>")
+    if run in CHANGED:
+        w(f"<div class='note'>{CHANGED[run]}</div>")
 
     # ---- summary
     w("<h2>Summary by thread</h2><table><tr><th>Thread</th><th class='n'>Their texts</th><th class='n'>Cued texts, whole thread</th>"
       "<th class='n'>of those, timer or template</th><th class='n'>Points</th><th class='n'>Old: texted at</th>"
       "<th class='n'>New: texted at</th><th class='n'>Old bubbles</th><th class='n'>New bubbles</th>"
-      "<th class='n'>Old texted, new silent</th><th class='n'>New texted, old silent</th></tr>")
+      "<th class='n'>Old texted, new silent</th><th class='n'>New texted, old silent</th><th class='n'>Half blind</th></tr>")
     keys = ("inbound", "thread_out", "thread_timer", "points", "old_sent", "new_sent", "old_bubbles", "new_bubbles",
-            "old_sent_new_silent", "new_sent_old_silent")
+            "old_sent_new_silent", "new_sent_old_silent", "half_blind")
     for tid, s in stats.items():
         w(f"<tr><td>{_e(tid)}</td>" + "".join(f"<td class='n'>{s[k]}</td>" for k in keys) + "</tr>")
     w("<tr class='total'><td>All</td>" + "".join(f"<td class='n'>{sum(s[k] for s in stats.values())}</td>" for k in keys) + "</tr></table>")
@@ -192,6 +224,17 @@ def build(data=None) -> str:
     area = Counter((r.get("area") or "none (silent)") for _, r in all_rows)
     w("<p class='small'>What the coach's actions were about: " + ", ".join(f"{_e(k)} {v}" for k, v in area.most_common()) + ".</p>")
 
+    # ---- what it could not see, clustered (written by sim.missing)
+    themes = tl.load_json(coach.ai_dir(data, run) / "missing.json")
+    if themes:
+        w(f"<h2>What the coach couldn't see</h2><p class='small'>{themes['lines']} of {len(all_rows)} decisions named something. "
+          "Grouped by a model; whether Cued stores it today is from the repo check.</p>"
+          "<table><tr><th>What it wanted to know</th><th class='n'>Times</th><th>Stored today?</th><th>Where, or why not</th></tr>")
+        for t in themes["themes"]:
+            w(f"<tr><td><b>{_e(t['theme'])}</b><div class='small'>{_e(t.get('example', ''))}</div></td>"
+              f"<td class='n'>{t['count']}</td><td>{_e(t['stored'])}</td><td class='small'>{_e(t.get('where', ''))}</td></tr>")
+        w("</table>")
+
     # ---- threads
     w("<h2>Threads</h2><div class='legend'>Old side: <span class='b model'>model reply or heartbeat</span> "
       "<span class='b code'>code timer or template</span> <span class='b human'>typed by the team</span> "
@@ -203,7 +246,7 @@ def build(data=None) -> str:
                 else f"you have recorded {mine} decision{'s' if mine != 1 else ''} on it")
         w(f"<details class='thread'><summary>{_e(tid)} <span>· {s['points']} points · old texted at {s['old_sent']}, "
           f"new at {s['new_sent']} · {warn}</span></summary><div class='inner'>")
-        notes = coach.notebook(tid, data)
+        notes = coach.notebook(tid, data, run)
         def note_li(n: dict) -> str:
             due = f" (due {_e(n['due'])})" if n.get("due") else ""
             st = f" — {_e(n['status'])}" if n.get("status") else ""
@@ -252,15 +295,16 @@ def for_print(page: str) -> str:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Build the old-versus-new page.")
     ap.add_argument("--data", default=None)
+    ap.add_argument("--run", default=coach.DEFAULT_RUN, choices=sorted(coach.RUNS))
     ap.add_argument("--print", action="store_true", dest="for_print",
-                    help="also write COMPARE.print.html, unfolded, for turning into a PDF")
+                    help="also write the unfolded print layout, for turning into a PDF")
     args = ap.parse_args(argv)
-    out = tl.data_dir(args.data) / "COMPARE.html"
-    text = build(args.data)
+    out = tl.data_dir(args.data) / f"COMPARE.{args.run}.html"
+    text = build(args.data, args.run)
     out.write_text(text, encoding="utf-8")
     print(f"wrote {out} ({len(text) // 1024} KB)")
     if args.for_print:
-        printable = out.with_name("COMPARE.print.html")
+        printable = out.with_name(f"COMPARE.{args.run}.print.html")
         printable.write_text(for_print(text), encoding="utf-8")
         print(f"wrote {printable}")
     return 0

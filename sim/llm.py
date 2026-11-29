@@ -92,16 +92,16 @@ def json_call(system, user, schema: dict, *, client=None, effort: str = "medium"
         )
         _count(resp)
     except anthropic.RateLimitError as e:
-        print(f"model pass skipped (rate limited): {e}")
+        print(f"model pass skipped (rate limited): {e}", flush=True)
         return None
     except anthropic.APIStatusError as e:
-        print(f"model pass skipped (API error {e.status_code}): {e.message}")
+        print(f"model pass skipped (API error {e.status_code}): {e.message}", flush=True)
         return None
     except anthropic.APIConnectionError as e:
-        print(f"model pass skipped (network): {e}")
+        print(f"model pass skipped (network): {e}", flush=True)
         return None
     if resp.stop_reason in ("refusal", "max_tokens"):
-        print(f"model pass skipped (stop_reason={resp.stop_reason})")
+        print(f"model pass skipped (stop_reason={resp.stop_reason})", flush=True)
         return None
     text = next((b.text for b in resp.content if b.type == "text"), None)
     if not text:

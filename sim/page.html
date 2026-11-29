@@ -75,12 +75,23 @@
   .commit { border-top: 1px solid var(--line); padding: 10px 0; display: grid; grid-template-columns: 24px 1fr 230px; gap: 10px; align-items: start; }
   .small { font-size: 12px; color: var(--muted); }
   .hidden { display: none !important; }
+  .modes button { border-radius: 0; padding: 5px 12px; } .modes button:first-child { border-radius: 7px 0 0 7px; }
+  .modes button:last-child { border-radius: 0 7px 7px 0; border-left: none; } .modes button.on { background: var(--accent); color: #fff; border-color: transparent; }
+  .dim { opacity: .45; } .newb .bubble { background: transparent; color: var(--ink); border: 1.5px solid var(--accent); }
+  .pill { display: inline-block; font-size: 11px; border: 1px solid var(--line); border-radius: 99px; padding: 1px 8px; margin: 2px 4px 0 0; color: var(--muted); }
+  .samplelist { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+  .samplelist button { padding: 2px 8px; font-size: 12px; } .samplelist button.cur { outline: 2px solid var(--accent); }
+  .samplelist button.agree { background: color-mix(in oklab, var(--accent) 25%, transparent); }
+  .samplelist button.disagree, .samplelist button.cued_better { background: color-mix(in oklab, var(--warn) 22%, transparent); }
+  .warnbox { border-left: 4px solid var(--warn); }
 </style>
 </head>
 <body>
 <header>
   <h1>Cued coach simulation</h1>
+  <span class="modes"><button type="button" id="modeCoach" class="on">Coach it yourself</button><button type="button" id="modeReview">Review the model coach</button></span>
   <select id="threadSel" aria-label="Thread"></select>
+  <select id="runSel" aria-label="Run" class="hidden"></select>
   <span class="small" id="approx"></span>
   <span class="progress" id="progress"></span>
 </header>
@@ -302,8 +313,80 @@ async function loadIndex() {
   $("#approx").textContent = "State shown for a past moment is approximate. Photos are not kept.";
 }
 async function openThread(tid) { TID = tid; render(await api(`/api/thread/${tid}/current`)); }
+// ---------------------------------------------------------------- review mode
+let RUN = null, RSTATUS = null, RCUR = null;
+const POS = {1: "the plan they'll follow", 2: "busy: restructure", 3: "their destination, coach's milestones", 4: "honest, with the cost", 5: "anchors are the floor", 6: "into silence", 7: "prompting fades", 8: "one change at a time", 9: "push follows commitment", 10: "no reliable data, no message"};
+function renderReviewThread(events, into) {
+  renderEvents(events, into);
+  // mark what the coach could not see: walk the rendered rows in step with the outbound events
+  const rows = [...into.querySelectorAll(".row.out")], outs = events.filter(e => e.kind === "outbound" && e.sender !== "tapback");
+  let k = 0;
+  for (const e of outs) { const r = rows[k++]; if (!r) break; if (e.hidden_from_coach) { r.classList.add("dim"); const m = r.nextElementSibling; if (m) { m.classList.add("dim"); m.textContent += " · hidden from the new coach"; } } }
+}
+function reviewView(d) {
+  const right = $("#right"); right.replaceChildren();
+  $("#left").classList.remove("hidden");
+  renderReviewThread(d.events, $("#thread"));
+  right.append(el("div", {class: "card point"}, el("div", {class: "types", text: d.point.types.join(" · ").replace(/_/g, " ") + (d.point.tags?.length ? "  ·  " + d.point.tags.join(", ").replace(/_/g, " ") : "")}),
+    el("div", {class: "when", text: d.point.local}), el("div", {text: d.point.why}),
+    el("div", {class: "small", text: `${d.thread.id} · ${d.hidden_count} of Cued's earlier sends were hidden from the new coach (dimmed on the left)`})));
+  const dec = d.decision, nc = el("div", {class: "card"}, el("h2", {text: `What the new coach would do (${d.run})`}));
+  if (dec.half_blind) nc.append(el("div", {class: "card warnbox small", text: `Half blind: their text looks like an answer to a message the coach could not see (“${dec.half_blind.hidden_text}”).`}));
+  if (dec.action === "send") for (const m of dec.messages) nc.append(el("div", {class: "row out newb"}, el("div", {class: "bubble", text: m})));
+  else nc.append(el("div", {class: "small", text: dec.action === "other" ? "No message; it acts instead." : "It stays silent."}));
+  if (dec.also_do?.length) nc.append(el("ul", {}, ...dec.also_do.map(a => el("li", {class: "small", text: a}))));
+  nc.append(el("div", {class: "small", text: "Why: " + dec.why}), el("div", {}, ...(dec.positions || []).map(p => el("span", {class: "pill", text: `${p}. ${POS[p] || ""}`}))));
+  if (dec.missing) nc.append(el("div", {class: "small", text: "Couldn't see: " + dec.missing}));
+  if (d.coach_earlier.length) nc.append(el("details", {}, el("summary", {text: `Its earlier actions on this thread (last ${d.coach_earlier.length})`}),
+    ...d.coach_earlier.map(a => el("div", {class: "small", text: `${a.local}: ${a.action === "send" ? a.messages.join(" / ") : a.action === "other" ? "acted, no message" : "silent"}${a.also_do.length ? " · also: " + a.also_do.join("; ") : ""}`}))));
+  const r = d.cued, oc = el("div", {class: "card"}, el("h2", {text: `What Cued did (until ${r.window_end_local})`}));
+  oc.append(el("div", {text: {sent: "Cued sent:", tapback_only: "Cued only tapped back.", silent: "Cued sent nothing."}[r.action]}));
+  const ob = el("div"); renderEvents(r.sent, ob); oc.append(ob);
+  if (r.team_sent.length) { oc.append(el("div", {class: "small", text: "Typed by the team in the same window:"})); const b2 = el("div"); renderEvents(r.team_sent, b2); oc.append(b2); }
+  if (r.silent_look_count) oc.append(el("details", {}, el("summary", {text: `The heartbeat looked ${r.silent_look_count}× and stayed silent`}), ...r.silent_looks.map(l => el("div", {class: "small", text: `${l.local}: ${l.reason || ""}`}))));
+  const g = el("div", {class: "card"}, el("h2", {text: "Your verdict on the new coach's decision"}));
+  const why = el("input", {type: "text", id: "gwhy", placeholder: "one line on why (needed unless you agree)", value: d.grade?.why || ""});
+  const err = el("div", {class: "error", role: "alert"});
+  const send = async (verdict) => { err.textContent = ""; try { RSTATUS = await api(`/api/review/${RUN}/grade`, {thread: d.thread.id, point_id: d.point.id, verdict, why: why.value}); nextUngraded(d); } catch (e) { err.textContent = e.message; } };
+  g.append(why, el("div", {class: "tags"}, el("button", {class: "primary", type: "button", text: "Agree", onclick: () => send("agree")}),
+    el("button", {type: "button", text: "Disagree", onclick: () => send("disagree")}), el("button", {type: "button", text: "Cued was better", onclick: () => send("cued_better")})),
+    ...(d.grade ? [el("div", {class: "small", text: `Already graded: ${d.grade.verdict.replace("_", " ")}`})] : []), err);
+  right.append(g, nc, oc, sampleCard());
+  right.scrollTop = 0; const left = $("#left"); left.scrollTop = left.scrollHeight;
+}
+function sampleCard() {
+  const c = el("div", {class: "card"}, el("h2", {text: `The fixed sample: ${RSTATUS.graded} of ${RSTATUS.total} graded` + (RSTATUS.agree_rate !== null ? `, agree ${RSTATUS.agree_rate}%` : "")}));
+  c.append(el("div", {class: "samplelist"}, ...RSTATUS.sample.map((p, i) => el("button", {type: "button", title: `${p.picked_as} · ${p.local}`, class: (p.verdict || "") + (RCUR && RCUR.thread === p.thread && RCUR.point_id === p.point_id ? " cur" : ""), text: `${i + 1}`, onclick: () => openReview(p.thread, p.point_id)}))));
+  const tsel = el("select", {class: "f", "aria-label": "Review beyond the sample: thread"}, el("option", {value: "", text: "review beyond the sample: pick a thread"}), ...META.threads.map(t => el("option", {value: t.id, text: t.id})));
+  const plist = el("div", {class: "samplelist"});
+  tsel.addEventListener("change", async () => { plist.replaceChildren(); if (!tsel.value) return; const r = await api(`/api/review/${RUN}/thread/${tsel.value}`);
+    plist.append(...r.points.map(p => el("button", {type: "button", class: p.verdict || "", title: `${p.types.join(", ")} · ${p.local}`, text: p.point_id, onclick: () => openReview(tsel.value, p.point_id)}))); });
+  c.append(el("div", {style: "margin-top:10px"}, tsel), plist);
+  return c;
+}
+async function openReview(tid, pid) { RCUR = {thread: tid, point_id: pid}; reviewView(await api(`/api/review/${RUN}/point/${tid}/${pid}`)); }
+function nextUngraded(after) {
+  const s = RSTATUS.sample, i = after ? s.findIndex(p => p.thread === after.thread.id && p.point_id === after.point.id) : -1;
+  const order = [...s.slice(i + 1), ...s.slice(0, i + 1)], nxt = order.find(p => !p.verdict);
+  if (nxt) return openReview(nxt.thread, nxt.point_id);
+  const right = $("#right"); right.replaceChildren(el("div", {class: "card"}, el("h2", {text: "Sample finished"}), el("div", {text: `All ${RSTATUS.total} graded on ${RUN}: agree ${RSTATUS.counts.agree}, disagree ${RSTATUS.counts.disagree}, Cued was better ${RSTATUS.counts.cued_better}.`})), sampleCard());
+  $("#left").classList.add("hidden");
+}
+async function enterReview() {
+  $("#modeReview").classList.add("on"); $("#modeCoach").classList.remove("on"); $("#threadSel").classList.add("hidden"); $("#progress").textContent = "";
+  const rs = $("#runSel"); rs.classList.remove("hidden");
+  RSTATUS = await api(`/api/review/${RUN || "step1"}/status`);
+  if (!RUN) { RUN = RSTATUS.runs.includes("step1") ? "step1" : RSTATUS.runs[RSTATUS.runs.length - 1]; RSTATUS = await api(`/api/review/${RUN}/status`); }
+  rs.replaceChildren(...RSTATUS.runs.map(r => el("option", {value: r, text: "run: " + r}))); rs.value = RUN;
+  if (!RSTATUS.total) { $("#right").replaceChildren(el("div", {class: "card", text: "No sample picked yet. Run: python -m sim.review --pick"})); return; }
+  nextUngraded(null);
+}
+$("#runSel").addEventListener("change", async e => { RUN = e.target.value; RSTATUS = await api(`/api/review/${RUN}/status`); nextUngraded(null); });
+$("#modeReview").addEventListener("click", enterReview);
+$("#modeCoach").addEventListener("click", () => { $("#modeCoach").classList.add("on"); $("#modeReview").classList.remove("on"); $("#threadSel").classList.remove("hidden"); $("#runSel").classList.add("hidden"); if (TID) openThread(TID); });
+if (location.hash === "#review") loadIndex().then(enterReview);
 $("#threadSel").addEventListener("change", e => openThread(e.target.value));
-loadIndex().then(() => TID ? openThread(TID) : $("#right").append(el("div", {class: "card", text: "No threads exported yet. Run: python -m sim.export_thread --users ..."})));
+if (location.hash !== "#review") loadIndex().then(() => TID ? openThread(TID) : $("#right").append(el("div", {class: "card", text: "No threads exported yet. Run: python -m sim.export_thread --users ..."})));
 </script>
 </body>
 </html>

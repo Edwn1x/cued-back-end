@@ -461,7 +461,7 @@ def test_old_versus_new_page_builds_and_escapes(data):
     path = coach.session_path("synthetic", data)
     path.write_text(path.read_text().replace("walking over?", "<script>alert(1)</script> walking over?"))
     assert compare.main(["--data", str(data)]) == 0
-    page = (data / "COMPARE.html").read_text()
+    page = (data / "COMPARE.step1.html").read_text()
     assert "<script>alert(1)" not in page and "&lt;script&gt;alert(1)" in page
     assert "Summary by thread" in page and "gym time sam" in page          # the old side
     assert "you have not coached this thread yourself yet" in page
@@ -473,3 +473,118 @@ def test_old_versus_new_page_builds_and_escapes(data):
 def test_model_coach_outputs_are_git_ignored():
     for rel in ("sim/ai/u1.jsonl", "sim/ai/u1.points.json", "sim/COMPARE.html", "sim/COMPARE.print.html", "sim/COMPARE.pdf"):
         assert subprocess.run(["git", "check-ignore", "-q", rel], cwd=SIM.parent).returncode == 0, rel
+
+
+# ---- step 1 of the second round: what the coach may see, the sign-up point, review mode
+
+def test_the_coach_does_not_see_sends_the_user_never_answered():
+    from sim import coach
+    t = tl.load_json(tl.FIXTURE)
+    hidden = coach.hidden_outbound(t)
+    by_text = {e["text"]: e["id"] in hidden for e in t["events"] if e["kind"] == "outbound"}
+    assert by_text["gym time sam"] is True                               # a timer ping nobody answered
+    assert by_text["haven't heard from u in a couple days, all good?"] is True
+    assert by_text["logged the wrap and the apple, 745 cal 38g"] is False   # a direct reply
+    assert by_text["did the workout actually happen yesterday?"] is False   # team-typed, answered in 11 minutes
+    assert by_text["want water reminders through the day? yes / no"] is False   # an offer they said yes to
+    assert all(e["id"] in hidden for e in t["events"] if e["kind"] == "outbound" and e["sender"] == "water"
+               and not any(0 < (tl.parse_t(i["t"]) - tl.parse_t(e["t"])).total_seconds() <= 7200
+                           for i in t["events"] if i["kind"] == "inbound"))
+    # the request built for step 1 leaves them out, state included; the first run's still shows them
+    point = {"t": t["exported_at"], "why": "x", "types": ["silence_7d"]}
+    new = "\n".join(b["text"] for b in coach.build_request(t, point, [], [], [], "step1")[1])
+    old = "\n".join(b["text"] for b in coach.build_request(t, point, [], [], [], "run1")[1])
+    assert "gym time" not in new and "gym time" in old
+    # Two stickers stay: he happened to text within two hours of each. The rule is loose there, and says so.
+    assert new.count("[water-break gif]") == 2 and "water pings from a code timer" in old
+
+
+def test_a_reply_to_a_hidden_message_is_flagged_half_blind():
+    from sim import coach
+    t = json.loads(json.dumps(tl.load_json(tl.FIXTURE)))
+    ask = next(e for e in t["events"] if e.get("text", "").startswith("haven't heard from u"))
+    late = tl.iso(tl.parse_t(ask["t"]) + timedelta(hours=5))               # they answer five hours later
+    t["events"].append({"id": "e9001", "kind": "inbound", "t": late, "text": "yeah all good", "msg_id": 999999})
+    t["events"].sort(key=lambda e: e["t"])
+    hidden = coach.hidden_outbound(t)
+    assert ask["id"] in hidden
+    flag = coach.half_blind(t, {"t": late, "types": ["inbound"]}, hidden)
+    assert flag and flag["hidden_text"].startswith("haven't heard")
+    assert coach.half_blind(t, {"t": late, "types": ["sunday"]}, hidden) is None
+
+
+def test_sign_up_point_follows_the_channel():
+    t = tl.load_json(tl.FIXTURE)                                             # opens on iMessage; they text within 2 minutes
+    by_channel = dp.generate(t, [], signup_rule="by_channel")["points"]
+    assert by_channel[0]["types"] == ["inbound"] and "first_contact" in by_channel[0]["tags"]
+    assert dp.generate(t, [])["points"][0]["types"] == ["signup"]           # the first run's rule is unchanged
+    sms = json.loads(json.dumps(t))
+    for e in sms["events"]:
+        if e.get("channel"):
+            e["channel"] = "sms"
+    assert dp.generate(sms, [], signup_rule="by_channel")["points"][0]["types"] == ["signup"]
+    quiet = json.loads(json.dumps(t))                                        # an iMessage sign-up who never texts
+    quiet["events"] = [e for e in quiet["events"] if e["kind"] != "inbound"]
+    first = dp.generate(quiet, [], signup_rule="by_channel")["points"][0]
+    assert first["types"] == ["first_contact_fallback"] and "10 minutes after sign-up" in first["why"]
+
+
+def test_voice_for_the_coach_has_no_tool_rules():
+    from sim import coach
+    text, used = coach.voice_text()
+    assert "How you talk" in text and "Situational tone" in text
+    assert not __import__("re").findall(r"\b[a-z]+_[a-z_]+\b", text)         # no tool names
+    assert "Accountability is the job" not in text and "Engagement-aware" not in text   # decision rules stay out
+    assert any("Discipline" in u for u in used)
+    assert "VOICE" in coach.system_prompt("step1") and "VOICE" not in coach.system_prompt("run1")
+
+
+def test_review_mode_grades_the_fixed_sample(data):
+    from sim import coach, review
+    coach.run_thread("synthetic", data, client=_FakeCoachClient(), run="step1")
+    sample = review.pick_sample(data, "step1")
+    assert sample and review.pick_sample(data, "step1") == sample           # fixed: picking again changes nothing
+    first = sample[0]
+    view = review.payload(first["thread"], first["point_id"], data, "step1")
+    cut = tl.parse_t(next(p for p in coach.points_for(tl.load_thread("synthetic", data), data, "step1")[0]
+                          if p["id"] == first["point_id"])["t"])
+    assert all(tl.parse_t(e["t"]) <= cut for e in view["events"])
+    assert view["decision"]["point_id"] == first["point_id"] and "cued" in view
+    with pytest.raises(ValueError):
+        review.grade({"thread": first["thread"], "point_id": first["point_id"], "verdict": "disagree"}, data, "step1")
+    with pytest.raises(ValueError):
+        review.grade({"thread": first["thread"], "point_id": first["point_id"], "verdict": "great"}, data, "step1")
+    st = review.grade({"thread": first["thread"], "point_id": first["point_id"], "verdict": "agree"}, data, "step1")
+    assert st["graded"] == 1 and st["agree_rate"] == 100
+    st = review.grade({"thread": first["thread"], "point_id": first["point_id"], "verdict": "cued_better",
+                       "why": "the ping was enough"}, data, "step1")     # a later grade replaces the earlier one
+    assert st["graded"] == 1 and st["counts"]["cued_better"] == 1 and st["agree_rate"] == 0
+    assert not (data / "sessions" / "synthetic.jsonl").exists()            # his own replay file is not touched
+
+
+def test_review_routes_over_http(data):
+    from sim import coach, review
+    coach.run_thread("synthetic", data, client=_FakeCoachClient(), run="step1")
+    sample = review.pick_sample(data, "step1")
+    httpd = capture.serve(data, port=0)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{port}/api/review/step1"
+    try:
+        st = json.load(urllib.request.urlopen(base + "/status", timeout=5))
+        assert st["total"] == len(sample) and st["graded"] == 0 and "step1" in st["runs"]
+        p = sample[0]
+        view = json.load(urllib.request.urlopen(f"{base}/point/{p['thread']}/{p['point_id']}", timeout=5))
+        assert view["decision"]["action"] in ("send", "silent", "other")
+        req = urllib.request.Request(base + "/grade", method="POST", headers={"Content-Type": "application/json"},
+                                     data=json.dumps({"thread": p["thread"], "point_id": p["point_id"], "verdict": "agree"}).encode())
+        assert json.load(urllib.request.urlopen(req, timeout=5))["graded"] == 1
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(f"{base}/point/synthetic/p999", timeout=5)
+        assert e.value.code == 404
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen("http://127.0.0.1:%d/api/review/nope/status" % port, timeout=5)
+        assert e.value.code == 404
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
