@@ -3287,11 +3287,13 @@ def admin_water_gif_send():
     them to krla and ed, i want to see what they look like in action"). Bypasses
     WATER_GIF_ENABLED — not the channel router, the archive guard or opt-out. Form:
     user_id, name = one file in static/water, 'all' for every GIF in order (1.5 s
-    apart), 'polished' for every file of the polished set (static/water/polished), one
-    of those by name ('polished/water-ring.png'), or empty for the first. Logged as
+    apart), 'polished' for every file of the polished set (static/water/polished), 'clay'
+    for the clay-mascot set in the format the user's channel gets (animated PNG on
+    iMessage, GIF on SMS), one file of any set by name ('polished/water-ring.png',
+    'clay/water-clay-sip.png'), or empty for the first. Logged as
     message_type 'admin' so the heartbeat and the ack window don't read a preview as a
     ping."""
-    from water_gif import gif_files, polished_files, send_gif
+    from water_gif import clay_files, gif_files, polished_files, send_gif
     session = get_session()
     try:
         user = session.get(User, int(request.form.get("user_id") or 0))
@@ -3312,9 +3314,15 @@ def admin_water_gif_send():
             if not polished:
                 return jsonify({"status": "error", "message": "No polished set in static/water/polished."}), 404
             names = polished
+        elif name == "clay":
+            import sms as _sms
+            names = clay_files(".png" if _sms._resolve_channel(user.id) == "imessage" else ".gif")
+            if not names:
+                return jsonify({"status": "error", "message": "No clay set in static/water/clay."}), 404
         elif name:
-            if name not in files + polished:
-                return jsonify({"status": "error", "message": "Unknown GIF.", "available": files + polished}), 404
+            known = files + polished + clay_files(".png") + clay_files(".gif")
+            if name not in known:
+                return jsonify({"status": "error", "message": "Unknown GIF.", "available": known}), 404
             names = [name]
         else:
             names = files[:1]

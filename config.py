@@ -1248,7 +1248,11 @@ WATER_GIF_BASE_URL = os.getenv("WATER_GIF_BASE_URL", "")
 # "polished" = the polished animated-PNG set (static/water/polished/*.png: ring, porthole, ripple,
 # glass, type, logo drip, 3D figure — founder 2026-11-05: 60% size, fully transparent, "i like
 # them all") for iMessage users; SMS users keep the GIFs (an MMS flattens the animation and the
-# alpha). "both" = one shuffle over the two.
+# alpha). "both" = one shuffle over the two. "clay" = the final mascot, the clay figure
+# (static/water/clay/: sip, bottle, thirsty, sleepy — founder 2026-11-29: "update them with how
+# our actual final mascot design looks like"), as animated PNGs for iMessage and GIFs for SMS, and
+# nothing else: the sketch loops and the polished set's 3D ball are the OLD mascot. Names join
+# with "+": "clay+polished" = the clay four plus the polished six that are not a mascot.
 WATER_STICKER_SET = os.getenv("WATER_STICKER_SET", "sketch").strip().lower()
 # One line under the FIRST polished sticker each user gets, then never again
 # (water_gif.announce_new_stickers_once; founder 2026-11-05: "next time the water stickers go

@@ -17,6 +17,21 @@ makes it land smaller on screen. iMessage only — an MMS flattens the animation
 alpha, so an SMS user keeps the GIF loops. Which pool a ping draws from is
 config.WATER_STICKER_SET: "sketch" (default — nothing changes on deploy), "polished", "both".
 
+The clay set (founder 2026-11-29: "we need to update them with how our actual final mascot
+design looks like"). The mascot is now the soft clay figure — a white rounded cube with two
+blue button eyes, floating gloves, and the blue ball that reshapes into whatever it is
+holding — so the two older figures (the sketch ball of static/water/*.gif and the 3D ball of
+polished/water-mascot.png) are the old design. static/water/clay/ holds four loops of the
+new one, cut from clips made the same way as the founder's own (same start image, same
+prompt frame): sip (the ball becomes a glass with a straw), bottle (a wave, a thumbs-up, a
+long drink), thirsty (wilting → a full glass → a cheer) and sleepy (a yawn, one sip, dozing
+off — the bed loop, see BED_GIF_HINT). Each comes twice: a .png (animated PNG, the figure
+cut off its cream backdrop, same 640x384 canvas with the art in the left 384) for iMessage,
+and a .gif on a flat cream card for SMS (a white figure with GIF's 1-bit edge would be
+jagged on a dark thread). WATER_STICKER_SET "clay" = these four alone, on both channels;
+"clay+polished" = these plus the polished set's six that are not a mascot. With clay in
+the setting the old figures never go out.
+
 Where it sits: reminders._fire_one calls send_water_gif() for an interval (every_hours)
 row that is about water, BEFORE composing the line. True → the GIF landed and the row
 is logged as a water_reminder (same message_type as the line, so the 👍/"drank" ack
@@ -45,6 +60,8 @@ GIF_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "wa
 MARKER = "[water-break gif]"
 MIME = "image/gif"
 POLISHED_DIR = "polished"      # static/water/polished/*.png — the polished set (animated PNG)
+CLAY_DIR = "clay"              # static/water/clay/*.{png,gif} — the final mascot (clay figure)
+OLD_MASCOT_POLISHED = f"{POLISHED_DIR}/water-mascot.png"   # the 3D ball: the mascot before the clay one
 _MIME_BY_EXT = {".gif": "image/gif", ".png": "image/png"}
 
 
@@ -79,13 +96,44 @@ def polished_files() -> list[str]:
         return []
 
 
+def clay_files(ext: str = ".png") -> list[str]:
+    """The clay-mascot set in one format, as names relative to GIF_DIR
+    ('clay/water-clay-sip.png'). '.png' = the animated PNGs (iMessage), '.gif' = the GIFs
+    (SMS). Empty when the folder isn't there."""
+    try:
+        d = os.path.join(GIF_DIR, CLAY_DIR)
+        return sorted(f"{CLAY_DIR}/{f}" for f in os.listdir(d) if f.lower().endswith(ext))
+    except FileNotFoundError:
+        return []
+
+
+def _sets() -> set[str]:
+    """config.WATER_STICKER_SET as the set of names it asks for: one name, or several joined
+    with '+' or ','. 'both' is the older spelling of sketch+polished."""
+    raw = (getattr(config, "WATER_STICKER_SET", "sketch") or "sketch").strip().lower()
+    names = {t.strip() for t in raw.replace(",", "+").split("+") if t.strip()}
+    if "both" in names:
+        names = (names - {"both"}) | {"sketch", "polished"}
+    return names or {"sketch"}
+
+
 def _pool(channel: str | None) -> list[str]:
     """The files this ping may draw from. The polished set needs iMessage (see the module
-    docstring) and config.WATER_STICKER_SET to ask for it; anything else is the GIF loops."""
+    docstring) and config.WATER_STICKER_SET to ask for it; anything else is the GIF loops.
+    With 'clay' asked for, the pool is the clay mascot in the channel's format — plus, for
+    an iMessage user and only if 'polished' is asked for too, the polished stickers that
+    are not the old mascot. The sketch loops are the old mascot throughout, so they are
+    never mixed in; they stay the fallback if the clay folder is missing."""
+    sets = _sets()
+    imessage = channel == "imessage"
+    if "clay" in sets:
+        clay = clay_files(".png" if imessage else ".gif")
+        if clay:
+            extra = polished_files() if (imessage and "polished" in sets) else []
+            return clay + [f for f in extra if f != OLD_MASCOT_POLISHED]
     files = gif_files()
-    mode = (getattr(config, "WATER_STICKER_SET", "sketch") or "sketch").strip().lower()
-    polished = polished_files() if (channel == "imessage" and mode in ("polished", "both")) else []
-    if polished and mode == "polished":
+    polished = polished_files() if (imessage and "polished" in sets) else []
+    if polished and "sketch" not in sets:
         return polished
     return files + polished
 
@@ -108,7 +156,7 @@ def _slot(user_id: int, n: int, count: int) -> int:
     return idx
 
 
-BED_GIF_HINT = "sleepy"      # the "sip before bed" loop (water-04-sleepy-stretch.gif, #270)
+BED_GIF_HINT = "sleepy"      # the bed loops: water-04-sleepy-stretch.gif (#270), clay/water-clay-sleepy.*
 
 
 def _bed_window_open(user, now=None) -> bool:
