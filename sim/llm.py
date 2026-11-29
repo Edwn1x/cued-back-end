@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 from pathlib import Path
 
 MODEL = os.environ.get("SIM_MODEL", "claude-opus-5-5")
@@ -42,12 +43,43 @@ def redact(text: str, name: str | None = None) -> str:
     return text
 
 
-def json_call(system: str, user: str, schema: dict, *, client=None, effort: str = "medium") -> dict | None:
+# Token counts for everything this process has asked for, so a long run can report its cost.
+USAGE = {"calls": 0, "input": 0, "cache_write": 0, "cache_read": 0, "output": 0}
+_USAGE_LOCK = threading.Lock()
+# $ per million tokens for claude-opus-5-5 (cache write 1.25x input, cache read $0.20).
+_PRICE = {"input": 4.0, "cache_write": 5.0, "cache_read": 0.20, "output": 20.0}
+
+
+def cost_usd() -> float:
+    return sum(USAGE[k] * _PRICE[k] for k in _PRICE) / 1_000_000
+
+
+def _count(resp) -> None:
+    u = getattr(resp, "usage", None)
+    if u is None:
+        return
+    with _USAGE_LOCK:
+        USAGE["calls"] += 1
+        USAGE["input"] += getattr(u, "input_tokens", 0) or 0
+        USAGE["cache_write"] += getattr(u, "cache_creation_input_tokens", 0) or 0
+        USAGE["cache_read"] += getattr(u, "cache_read_input_tokens", 0) or 0
+        USAGE["output"] += getattr(u, "output_tokens", 0) or 0
+
+
+def new_client():
+    import anthropic
+    return anthropic.Anthropic(api_key=_key()) if _key() else anthropic.Anthropic()
+
+
+def json_call(system, user, schema: dict, *, client=None, effort: str = "medium") -> dict | None:
     """One request that must return JSON matching `schema`. Returns None on a refusal,
-    a truncated reply or an API error, so the caller falls back to its rule path."""
+    a truncated reply or an API error, so the caller falls back to its rule path.
+
+    `system` and `user` are a string, or a list of content blocks when the caller wants
+    cache breakpoints (a stable prefix first, the part that changes last)."""
     import anthropic
 
-    client = client or (anthropic.Anthropic(api_key=_key()) if _key() else anthropic.Anthropic())
+    client = client or new_client()
     try:
         resp = client.beta.messages.create(
             model=MODEL,
@@ -58,6 +90,7 @@ def json_call(system: str, user: str, schema: dict, *, client=None, effort: str 
             messages=[{"role": "user", "content": user}],
             output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}},
         )
+        _count(resp)
     except anthropic.RateLimitError as e:
         print(f"model pass skipped (rate limited): {e}")
         return None

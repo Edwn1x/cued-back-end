@@ -1,0 +1,244 @@
+"""Old versus new: what Cued did at each decision point, beside what the model coach would do.
+
+    python -m sim.compare            # writes sim/COMPARE.html (git-ignored)
+
+One self-contained page built from the thread exports and sim/ai/. It holds real thread
+text, so it is git-ignored and never leaves the machine. Threads are folded shut: opening
+one before coaching it yourself will colour your own replay.
+"""
+
+from __future__ import annotations
+
+import argparse
+import html
+import json
+from collections import Counter
+from datetime import datetime, timezone
+
+from sim import coach, timeline as tl
+
+MODEL_SENDERS = {"reply", "heartbeat", "onboarding"}
+POSITIONS = {1: "the plan they'll follow", 2: "busy: restructure", 3: "their destination, coach's milestones",
+             4: "honest, with the cost", 5: "anchors are the floor", 6: "into silence: later, lighter, stop",
+             7: "prompting fades", 8: "one change at a time", 9: "push follows commitment",
+             10: "no reliable data, no message"}
+
+CSS = """
+:root{color-scheme:light dark;--bg:light-dark(#f6f5f2,#161513);--panel:light-dark(#fff,#201f1c);--ink:light-dark(#1c1b19,#ecebe7);
+--muted:light-dark(#6d6a64,#a09c94);--line:light-dark(#e3e0d9,#34322d);--them:light-dark(#e9e8e4,#33312c);--cued:#2f6fd0;
+--code:light-dark(#7a5af8,#a48afb);--team:light-dark(#b54708,#f79009);--new:light-dark(#0f766e,#2dd4bf);--warn:light-dark(#b42318,#f97066)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
+main{max-width:1280px;margin:0 auto;padding:24px 20px 80px}h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:28px 0 8px}
+.sub{color:var(--muted);margin:0 0 14px}.note{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--warn);border-radius:8px;padding:10px 14px;margin:12px 0}
+.note li{margin:3px 0}table{border-collapse:collapse;width:100%;background:var(--panel);border:1px solid var(--line);border-radius:8px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:650}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}tr.total td{font-weight:650}
+details.thread{background:var(--panel);border:1px solid var(--line);border-radius:10px;margin:12px 0}details.thread>summary{cursor:pointer;padding:12px 16px;font-weight:650}
+details.thread>summary span{font-weight:400;color:var(--muted)}.inner{padding:0 16px 16px}.cmp{table-layout:fixed}.cmp th:first-child{width:19%}
+.when{font-weight:650}.types{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--new)}.small{font-size:12.5px;color:var(--muted)}
+.b{display:inline-block;max-width:100%;padding:6px 10px;border-radius:14px;margin:2px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.b.model{background:var(--cued);color:#fff}.b.code{border:1.5px solid var(--code)}.b.human{border:1.5px dashed var(--team)}.b.unknown{border:1.5px dotted var(--muted)}
+.b.new{background:color-mix(in oklab,var(--new) 16%,transparent);border:1.5px solid var(--new)}
+.lab{font-size:11px;color:var(--muted);margin:0 0 6px 4px}.silent{color:var(--muted);font-style:italic}.tag{display:inline-block;font-size:11px;border:1px solid var(--line);border-radius:99px;padding:1px 8px;margin:2px 4px 0 0;color:var(--muted)}
+ul.do{margin:6px 0 0 18px;padding:0;font-size:13px}.legend{font-size:12px;color:var(--muted);margin:8px 0}.legend .b{font-size:11px;padding:2px 8px}
+.nb{font-size:13px;margin:6px 0 12px}.nb li{margin:2px 0}.closed{opacity:.55;text-decoration:line-through}
+"""
+
+
+def _e(s) -> str:
+    return html.escape(str(s if s is not None else ""))
+
+
+def _load_ai(tid: str, data=None) -> list[dict]:
+    path = coach.session_path(tid, data)
+    if not path.exists():
+        return []
+    with open(path, encoding="utf-8") as f:
+        return [json.loads(x) for x in f if x.strip()]
+
+
+def _own_decisions(tid: str, data=None) -> int:
+    path = tl.sessions_dir(data) / f"{tid}.jsonl"
+    if not path.exists():
+        return 0
+    with open(path, encoding="utf-8") as f:
+        rows = [json.loads(x) for x in f if x.strip()]
+    return sum(1 for r in rows if r.get("type") == "decision" and r.get("action") != "skip")
+
+
+def _old_cell(thread: dict, d: dict) -> str:
+    cued = d.get("cued") or {}
+    out = []
+    words = [s for s in cued.get("sent") or [] if s.get("sender") != "tapback"]
+    for s in words:
+        cls = "human" if s.get("sender") == "human" else "unknown" if s.get("sender") == "unknown" else \
+              "model" if s.get("sender") in MODEL_SENDERS else "code"
+        when = tl.local_label(thread, s["t"]) if s.get("t") else ""
+        out.append(f"<div><span class='b {cls}'>{_e(s.get('text'))}</span></div>"
+                   f"<div class='lab'>{_e(when)} · {_e(s.get('sender_label') or s.get('sender'))}</div>")
+    for text in cued.get("team_sent") or []:
+        out.append(f"<div><span class='b human'>{_e(text)}</span></div><div class='lab'>typed by the team</div>")
+    if not words and not cued.get("team_sent"):
+        only_tap = any(s.get("sender") == "tapback" for s in cued.get("sent") or [])
+        out.append(f"<div class='silent'>{'only a tapback' if only_tap else 'nothing sent'}</div>")
+    reasons = list(dict.fromkeys(r for r in cued.get("silent_reasons") or [] if r))
+    if reasons:
+        n = cued.get("silent_look_count") or len(reasons)
+        out.append(f"<div class='small'>heartbeat looked {n}× and stayed silent: {_e('; '.join(reasons[:2])[:260])}</div>")
+    return "".join(out)
+
+
+def _new_cell(d: dict) -> str:
+    out = []
+    if d["action"] == "send":
+        out += [f"<div><span class='b new'>{_e(m)}</span></div>" for m in d.get("messages") or []]
+    elif d["action"] == "other":
+        out.append("<div class='silent'>no message; acts instead</div>")
+    else:
+        out.append("<div class='silent'>stays silent</div>")
+    if d.get("also_do"):
+        out.append("<ul class='do'>" + "".join(f"<li>{_e(a)}</li>" for a in d["also_do"]) + "</ul>")
+    out.append(f"<div class='small' style='margin-top:6px'><b>why:</b> {_e(d.get('why'))}</div>")
+    tags = "".join(f"<span class='tag'>{p}. {_e(POSITIONS.get(p, ''))}</span>" for p in d.get("positions") or [])
+    if d.get("area"):
+        tags += f"<span class='tag'>{_e(d['area'])}</span>"
+    out.append(f"<div>{tags}</div>")
+    if d.get("missing"):
+        out.append(f"<div class='small'><b>couldn't see:</b> {_e(d['missing'])}</div>")
+    return "".join(out)
+
+
+def thread_stats(thread: dict, rows: list[dict]) -> dict:
+    old_words = lambda d: [s for s in (d.get("cued") or {}).get("sent") or [] if s.get("sender") != "tapback"]  # noqa: E731
+    counts = thread.get("counts") or {}
+    total_out = sum(v for k, v in counts.items() if k.startswith("outbound:") and k not in ("outbound:tapback", "outbound:human"))
+    timer = sum(counts.get(f"outbound:{k}", 0) for k in ("water", "reminder", "reminder_checkin", "gym_beat",
+                                                           "onboarding_nudge", "setup_step"))
+    return {
+        "points": len(rows),
+        "old_sent": sum(1 for d in rows if old_words(d)),
+        "new_sent": sum(1 for d in rows if d["action"] == "send"),
+        "old_bubbles": sum(len(old_words(d)) for d in rows),
+        "new_bubbles": sum(len(d.get("messages") or []) for d in rows),
+        "old_sent_new_silent": sum(1 for d in rows if old_words(d) and d["action"] != "send"),
+        "new_sent_old_silent": sum(1 for d in rows if not old_words(d) and d["action"] == "send"),
+        "stops": sum(1 for d in rows if any("pause" in a.lower() and "send" in a.lower() for a in d.get("also_do") or [])),
+        "thread_out": total_out, "thread_timer": timer, "inbound": counts.get("inbound", 0),
+    }
+
+
+def build(data=None) -> str:
+    index = tl.load_json(tl.threads_dir(data) / "index.json", {"order": []})
+    threads, stats, all_rows = {}, {}, []
+    for tid in index["order"]:
+        rows = _load_ai(tid, data)
+        if not rows:
+            continue
+        threads[tid] = tl.load_thread(tid, data)
+        stats[tid] = thread_stats(threads[tid], rows)
+        all_rows += [(tid, r) for r in rows]
+
+    H: list[str] = []
+    w = H.append
+    w(f"<!doctype html><html lang='en'><head><meta charset='utf-8'><title>Cued: old versus new</title>"
+      f"<meta name='viewport' content='width=device-width, initial-scale=1'><style>{CSS}</style></head><body><main>")
+    w("<h1>Old versus new</h1>")
+    w(f"<p class='sub'>What Cued did at each decision point, beside what a model coach following the written philosophy "
+      f"would do. {len(all_rows)} decision points across {len(threads)} real threads. "
+      f"Built {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}.</p>")
+    w("<div class='note'><b>Read this first</b><ul>"
+      "<li><b>The new side is a model's reading of the philosophy, not a tested coach.</b> It shows what the written positions "
+      "produce at real moments. Whether users would have responded better is not something this can show.</li>"
+      "<li><b>The user's texts are the real ones,</b> written in reply to the old system. Nobody was simulated. Each new "
+      "decision is made from the real thread up to that moment plus the coach's own earlier actions and notebook.</li>"
+      "<li><b>Opening a thread you have not coached yourself will colour your own replay.</b> The summary table is safe; "
+      "the threads are folded shut for that reason.</li>"
+      "<li>\"Old\" counts only what Cued sent in the window after each point, up to the next point or the user's next text.</li>"
+      "</ul></div>")
+    if not all_rows:
+        w("<p>No model-coach decisions yet. Run <code>python -m sim.coach</code>.</p></main></body></html>")
+        return "".join(H)
+
+    # ---- summary
+    w("<h2>Summary by thread</h2><table><tr><th>Thread</th><th class='n'>Their texts</th><th class='n'>Cued texts, whole thread</th>"
+      "<th class='n'>of those, timer or template</th><th class='n'>Points</th><th class='n'>Old: texted at</th>"
+      "<th class='n'>New: texted at</th><th class='n'>Old bubbles</th><th class='n'>New bubbles</th>"
+      "<th class='n'>Old texted, new silent</th><th class='n'>New texted, old silent</th></tr>")
+    keys = ("inbound", "thread_out", "thread_timer", "points", "old_sent", "new_sent", "old_bubbles", "new_bubbles",
+            "old_sent_new_silent", "new_sent_old_silent")
+    for tid, s in stats.items():
+        w(f"<tr><td>{_e(tid)}</td>" + "".join(f"<td class='n'>{s[k]}</td>" for k in keys) + "</tr>")
+    w("<tr class='total'><td>All</td>" + "".join(f"<td class='n'>{sum(s[k] for s in stats.values())}</td>" for k in keys) + "</tr></table>")
+
+    # ---- by point type
+    by_type: dict[str, list[dict]] = {}
+    for _, r in all_rows:
+        by_type.setdefault(r["point_types"][0], []).append(r)
+    w("<h2>By kind of moment</h2><table><tr><th>Moment</th><th class='n'>Points</th><th class='n'>Old texted</th>"
+      "<th class='n'>New texted</th><th class='n'>New acted without a text</th><th class='n'>New silent</th></tr>")
+    for typ, rows in sorted(by_type.items(), key=lambda kv: -len(kv[1])):
+        old = sum(1 for d in rows if any(s.get("sender") != "tapback" for s in (d.get("cued") or {}).get("sent") or []))
+        w(f"<tr><td>{_e(typ.replace('_', ' '))}</td><td class='n'>{len(rows)}</td><td class='n'>{old}</td>"
+          f"<td class='n'>{sum(d['action'] == 'send' for d in rows)}</td><td class='n'>{sum(d['action'] == 'other' for d in rows)}</td>"
+          f"<td class='n'>{sum(d['action'] == 'silent' for d in rows)}</td></tr>")
+    w("</table>")
+
+    # ---- positions and missing context
+    pos = Counter(p for _, r in all_rows for p in r.get("positions") or [])
+    w("<h2>Which positions decided things</h2><table><tr><th>Position</th><th class='n'>Decisions citing it</th></tr>")
+    for p, n in pos.most_common():
+        w(f"<tr><td>{p}. {_e(POSITIONS.get(p, ''))}</td><td class='n'>{n}</td></tr>")
+    w("</table>")
+    area = Counter((r.get("area") or "none (silent)") for _, r in all_rows)
+    w("<p class='small'>What the coach's actions were about: " + ", ".join(f"{_e(k)} {v}" for k, v in area.most_common()) + ".</p>")
+
+    # ---- threads
+    w("<h2>Threads</h2><div class='legend'>Old side: <span class='b model'>model reply or heartbeat</span> "
+      "<span class='b code'>code timer or template</span> <span class='b human'>typed by the team</span> "
+      "<span class='b unknown'>sender unknown</span> &nbsp; New side: <span class='b new'>the model coach</span></div>")
+    for tid, thread in threads.items():
+        rows, s = [r for t, r in all_rows if t == tid], stats[tid]
+        mine = _own_decisions(tid, data)
+        warn = ("you have not coached this thread yourself yet" if not mine
+                else f"you have recorded {mine} decision{'s' if mine != 1 else ''} on it")
+        w(f"<details class='thread'><summary>{_e(tid)} <span>· {s['points']} points · old texted at {s['old_sent']}, "
+          f"new at {s['new_sent']} · {warn}</span></summary><div class='inner'>")
+        notes = coach.notebook(tid, data)
+        def note_li(n: dict) -> str:
+            due = f" (due {_e(n['due'])})" if n.get("due") else ""
+            st = f" — {_e(n['status'])}" if n.get("status") else ""
+            return f"<li><b>{_e(n['kind'])}</b>{due}: {_e(n['text'])}{st}</li>"
+
+        still_open = [n for n in notes if not n.get("status")]
+        shut = [n for n in notes if n.get("status")]
+        if still_open:
+            w("<div class='small'><b>The coach's notebook at the end of the thread</b> (what was still open)</div>"
+              "<ul class='nb'>" + "".join(note_li(n) for n in still_open) + "</ul>")
+        if shut:
+            by = Counter(n["status"] for n in shut)
+            w(f"<details class='small'><summary>{len(shut)} notes it closed along the way ("
+              + ", ".join(f"{k} {v}" for k, v in by.most_common()) + ")</summary><ul class='nb closed'>"
+              + "".join(note_li(n) for n in shut) + "</ul></details>")
+        w("<table class='cmp'><tr><th>Moment</th><th>Old: what Cued did</th><th>New: what the coach would do</th></tr>")
+        for d in rows:
+            w(f"<tr><td><div class='types'>{_e(' · '.join(d['point_types']).replace('_', ' '))}</div>"
+              f"<div class='when'>{_e(d.get('local'))}</div><div class='small'>{_e(d.get('point_why'))}</div></td>"
+              f"<td>{_old_cell(thread, d)}</td><td>{_new_cell(d)}</td></tr>")
+        w("</table></div></details>")
+    w("</main></body></html>")
+    return "".join(H)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="Build the old-versus-new page.")
+    ap.add_argument("--data", default=None)
+    args = ap.parse_args(argv)
+    out = tl.data_dir(args.data) / "COMPARE.html"
+    text = build(args.data)
+    out.write_text(text, encoding="utf-8")
+    print(f"wrote {out} ({len(text) // 1024} KB)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

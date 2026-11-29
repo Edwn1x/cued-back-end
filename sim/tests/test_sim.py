@@ -389,3 +389,85 @@ def test_state_is_built_only_from_rows_before_the_moment():
     day0 = tl.state_at(t, t["user"]["signup_at"])
     assert day0["setup_finished"] is False and "weight_lbs" not in day0["profile"]
     assert day0["profile"]["experience"] == "none"               # the form is known from day 0
+
+
+# ---- the model coach and the old-versus-new page (a fake client; no network)
+
+class _FakeCoachClient:
+    """Answers like the API: silent at most points, one text on the commitment point."""
+
+    def __init__(self):
+        self.requests = []
+
+    @property
+    def beta(self):
+        return self
+
+    @property
+    def messages(self):
+        return self
+
+    def create(self, **kw):
+        self.requests.append(kw)
+        tail = kw["messages"][0]["content"][-1]["text"]
+        send = "15 minutes before" in tail
+        out = {"action": "send" if send else "silent", "area": "coaching" if send else "none",
+               "messages": ["walking over? 30 min and ur done"] if send else [],
+               "also_do": ["pause every automated send until they text"] if "7 days" in tail else [],
+               "why": "he named the hour" if send else "nothing new to add", "positions": [4] if send else [6],
+               "missing": "", "notes": [{"kind": "commitment", "text": "gym wed 6pm", "due": "wed 6pm"}] if send else [],
+               "close": []}
+
+        class Block:
+            type, text = "text", json.dumps(out)
+
+        class Usage:
+            input_tokens, output_tokens, cache_creation_input_tokens, cache_read_input_tokens = 10, 5, 0, 0
+
+        class Resp:
+            stop_reason, content, usage = "end_turn", [Block()], Usage()
+
+        return Resp()
+
+
+def test_model_coach_sees_only_the_past_and_writes_beside_edwins_files(data):
+    from sim import coach
+    client = _FakeCoachClient()
+    r = coach.run_thread("synthetic", data, client=client)
+    assert r["failed"] == 0 and r["done"] == r["points"] > 5
+    thread = tl.load_thread("synthetic", data)
+    points = tl.load_json(coach.points_path("synthetic", data))["points"]
+    for point, req in zip(points, client.requests):
+        sent_text = "\n".join(b["text"] for b in req["messages"][0]["content"])
+        later = [e for e in thread["events"] if tl.parse_t(e["t"]) > tl.parse_t(point["t"])
+                 and e["kind"] in tl.MESSAGE_KINDS and len(e.get("text") or "") > 25]
+        assert not any(e["text"] in sent_text for e in later)            # nothing after the moment
+        assert "heartbeat looked and stayed silent" not in sent_text      # nor Cued's reasoning
+        assert "Sam" not in sent_text                                     # the name is redacted
+    # its own earlier action is carried forward, and the notebook with it
+    sends = [i for i, req in enumerate(client.requests) if "walking over?" in req["messages"][0]["content"][-1]["text"]]
+    assert sends and "gym wed 6pm" in client.requests[sends[0]]["messages"][0]["content"][-1]["text"]
+    # Edwin's own files are untouched: no session file, his commitment review still unreviewed
+    assert not (data / "sessions").exists()
+    assert tl.load_json(dp.commitments_path("synthetic", data)) in (None, {**dp.detect_commitments(thread, use_model=False)})
+    # resumable: a second run asks for nothing
+    n = len(client.requests)
+    assert coach.run_thread("synthetic", data, client=client)["made"] == 0 and len(client.requests) == n
+
+
+def test_old_versus_new_page_builds_and_escapes(data):
+    from sim import coach, compare
+    coach.run_thread("synthetic", data, client=_FakeCoachClient())
+    path = coach.session_path("synthetic", data)
+    path.write_text(path.read_text().replace("walking over?", "<script>alert(1)</script> walking over?"))
+    assert compare.main(["--data", str(data)]) == 0
+    page = (data / "COMPARE.html").read_text()
+    assert "<script>alert(1)" not in page and "&lt;script&gt;alert(1)" in page
+    assert "Summary by thread" in page and "gym time sam" in page          # the old side
+    assert "you have not coached this thread yourself yet" in page
+    assert "<details class='thread'>" in page and "<details class='thread' open" not in page
+
+
+def test_model_coach_outputs_are_git_ignored():
+    for rel in ("sim/ai/u1.jsonl", "sim/ai/u1.points.json", "sim/COMPARE.html"):
+        assert subprocess.run(["git", "check-ignore", "-q", rel], cwd=SIM.parent).returncode == 0, rel
