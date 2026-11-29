@@ -466,8 +466,10 @@ def test_old_versus_new_page_builds_and_escapes(data):
     assert "Summary by thread" in page and "gym time sam" in page          # the old side
     assert "you have not coached this thread yourself yet" in page
     assert "<details class='thread'>" in page and "<details class='thread' open" not in page
+    printable = compare.for_print(page)
+    assert "<details class='thread'>" not in printable and "size:letter landscape" in printable
 
 
 def test_model_coach_outputs_are_git_ignored():
-    for rel in ("sim/ai/u1.jsonl", "sim/ai/u1.points.json", "sim/COMPARE.html"):
+    for rel in ("sim/ai/u1.jsonl", "sim/ai/u1.points.json", "sim/COMPARE.html", "sim/COMPARE.print.html", "sim/COMPARE.pdf"):
         assert subprocess.run(["git", "check-ignore", "-q", rel], cwd=SIM.parent).returncode == 0, rel

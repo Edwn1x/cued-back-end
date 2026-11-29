@@ -229,14 +229,40 @@ def build(data=None) -> str:
     return "".join(H)
 
 
+PRINT_CSS = """
+:root{color-scheme:light}
+@page{size:letter landscape;margin:11mm}
+body{font-size:11.5px}main{max-width:none;padding:0}
+details.thread{border:none;margin:0;break-before:page}details.thread>summary{list-style:none;padding:0 0 8px;font-size:16px}
+details.thread>summary::-webkit-details-marker{display:none}.inner{padding:0}
+tr{break-inside:avoid}h2{break-after:avoid}table{border-radius:0}.b{padding:4px 8px}
+"""
+
+
+def for_print(page: str) -> str:
+    """The same page laid out for paper: every thread unfolded, one per page run, light colours."""
+    page = page.replace("<details class='thread'>", "<details class='thread' open>")
+    # The closed-notes lists stay folded: on paper they print as their one-line summary.
+    page = page.replace("The summary table is safe; the threads are folded shut for that reason.",
+                        "In this copy every thread is unfolded: the summary tables come first, "
+                        "and each thread starts on a new page after them.")
+    return page.replace("</style>", PRINT_CSS + "</style>", 1)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Build the old-versus-new page.")
     ap.add_argument("--data", default=None)
+    ap.add_argument("--print", action="store_true", dest="for_print",
+                    help="also write COMPARE.print.html, unfolded, for turning into a PDF")
     args = ap.parse_args(argv)
     out = tl.data_dir(args.data) / "COMPARE.html"
     text = build(args.data)
     out.write_text(text, encoding="utf-8")
     print(f"wrote {out} ({len(text) // 1024} KB)")
+    if args.for_print:
+        printable = out.with_name("COMPARE.print.html")
+        printable.write_text(for_print(text), encoding="utf-8")
+        print(f"wrote {printable}")
     return 0
 
 
