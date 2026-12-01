@@ -118,33 +118,93 @@
   .note { font-size: 13.5px; padding: 8px 0; border-top: 1px solid var(--line); }
   .note:first-of-type { border-top: 0; }
   .about input { width: 100%; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface); font-size: 13.5px; }
+
+  /* ---- practising with a simulated user */
+  body[data-mode="real"] .p-only, body[data-mode="persona"] .r-only { display: none !important; }
+  .banner { flex: none; text-align: center; font-size: 12.5px; color: var(--muted); padding: 0 20px 8px; }
+  .banner b { font-weight: 600; color: var(--ink); }
+  .marker { text-align: center; color: var(--muted); font-size: 13px; margin: 20px 0 14px; }
+  .marker span { background: color-mix(in oklab, var(--ink) 5%, transparent); padding: 4px 12px; border-radius: 999px; }
+  .you.card .b { background: none; border: 1px solid var(--line); font-size: 14px; }
+  .you.card .b small { display: block; color: var(--muted); font-size: 12px; }
+  .typing { display: flex; gap: 5px; margin: 14px 2px; }
+  .typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); opacity: .35; animation: blink 1.2s infinite ease-in-out; }
+  .typing i:nth-child(2) { animation-delay: .2s; } .typing i:nth-child(3) { animation-delay: .4s; }
+  @keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: .9; } }
+  @media (prefers-reduced-motion: reduce) { .typing i { animation: none; } }
+  .start { max-width: 520px; margin: 5dvh auto 0; }
+  .start h3 { font-size: 13.5px; font-weight: 600; margin: 30px 0 10px; }
+  .start h2 { font-family: var(--serif); font-size: 30px; font-weight: 500; letter-spacing: -0.01em; margin: 0 0 4px; }
+  .start p { margin: 6px 0 0; }
+  .start dl { margin: 0 0 12px; font-size: 13.5px; }
+  .modes { display: grid; gap: 8px; margin: 0 0 18px; padding: 0; border: 0; }
+  .modes label { display: flex; gap: 10px; align-items: baseline; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); cursor: pointer; transition: border-color .15s; }
+  .modes label:has(input:checked) { border-color: var(--accent); }
+  .modes input { accent-color: var(--accent); }
+  .modes span { color: var(--muted); font-size: 13.5px; }
+  .primary { padding: 9px 18px; border-radius: 10px; border: 0; background: var(--accent); color: var(--accent-ink); font-weight: 600; transition: background .15s, opacity .15s; }
+  .primary:hover { background: color-mix(in oklab, var(--accent) 88%, var(--ink)); }
+  .primary:disabled { opacity: .45; cursor: default; }
+  .earlier { margin-top: 30px; font-size: 13.5px; }
+  .earlier button { display: block; border: 0; background: none; padding: 4px 0; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
+  .earlier button:hover { color: var(--ink); }
+  .end { margin: 30px 0 10px; padding: 22px 0 0; border-top: 1px solid var(--line); }
+  .end h2 { font-family: var(--serif); font-size: 22px; font-weight: 500; margin: 0 0 8px; }
+  .end h3 { font-size: 13.5px; font-weight: 600; margin: 24px 0 8px; }
+  .end p { margin: 6px 0; }
+  .end table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  .end td, .end th { text-align: left; vertical-align: top; padding: 6px 10px 6px 0; border-top: 1px solid var(--line); font-weight: 400; }
+  .end th { color: var(--muted); font-size: 12.5px; border-top: 0; }
+  .end td:first-child { white-space: nowrap; color: var(--muted); }
+  .end textarea { width: 100%; min-height: 62px; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); resize: vertical; display: block; margin: 4px 0 12px; }
+  .end label { font-size: 13.5px; }
+  .small { font-size: 12.5px; color: var(--muted); }
+  .tool { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; border-top: 1px solid var(--line); margin-top: 8px; padding-top: 10px; }
+  .tool input[type="text"] { flex: 1 1 220px; border: 1px solid var(--line); border-radius: 9px; padding: 7px 10px; margin: 0; background: var(--bg); font-size: 14px; width: auto; }
+  .tool input[type="datetime-local"], .tool select { border: 1px solid var(--line); border-radius: 9px; padding: 6px 8px; background: var(--bg); font-size: 13.5px; width: auto; margin: 0; }
+  .chip { border: 1px solid var(--line); background: none; border-radius: 999px; padding: 4px 11px; font-size: 13px; color: var(--muted); transition: border-color .15s, color .15s; }
+  .chip:hover { border-color: var(--muted); color: var(--ink); }
+  .budget { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 12px 16px; margin-bottom: 10px; display: flex; gap: 14px; align-items: center; font-size: 14px; }
+  .budget span { flex: 1; }
+  .about ul { margin: 0; padding: 0; list-style: none; font-size: 13.5px; }
+  .about li { padding: 5px 0; }
   @media (max-width: 900px) { .app { grid-template-columns: 0 minmax(0, 1fr) auto; } .side { display: none; } .about { width: 260px; } }
 </style>
 </head>
-<body>
+<body data-mode="persona">
 <div class="app">
   <aside class="side">
     <div class="brand">Coach simulation</div>
-    <div class="label">Conversations</div>
-    <nav id="threads" aria-label="Conversations"></nav>
+    <div class="label">Practice with a simulated user</div>
+    <nav id="people" aria-label="Simulated users" style="padding: 0 8px 10px"></nav>
+    <div class="label">Real conversations</div>
+    <nav id="threads" aria-label="Real conversations"></nav>
     <div class="foot"><a href="/review">Review the AI coach</a></div>
   </aside>
 
   <div class="main">
     <div class="top">
       <h1 id="title"></h1><span class="muted" id="where"></span><span class="grow"></span>
+      <button type="button" class="ghost p-only hidden" id="endBtn">End session</button>
       <button type="button" class="ghost" id="aboutBtn" aria-expanded="false">About them</button>
     </div>
+    <div class="banner p-only" id="banner"></div>
     <div class="scroll" id="scroll"><div class="col" id="items" aria-live="polite"><p class="intro">Loading…</p></div></div>
     <div class="dock"><div class="col">
+      <div id="budget"></div>
       <div id="peek"></div>
       <div class="error" id="error" role="alert"></div>
       <div class="composer" id="composer">
         <textarea id="text" rows="1" aria-label="Your text"></textarea>
         <input id="why" class="hidden" type="text" placeholder="Why? (optional, one line)" aria-label="Why">
+        <div class="tool hidden" id="tool"></div>
         <div class="bar">
-          <button type="button" class="quiet" id="nothing">Say nothing</button>
-          <button type="button" class="quiet" id="peekBtn">See what Cued sent</button>
+          <button type="button" class="quiet r-only" id="nothing">Say nothing</button>
+          <button type="button" class="quiet r-only" id="peekBtn">See what Cued sent</button>
+          <button type="button" class="quiet p-only" id="waitBtn" title="Jump to the next thing that happens">Wait</button>
+          <button type="button" class="quiet p-only" data-tool="followup">Follow-up</button>
+          <button type="button" class="quiet p-only" data-tool="card">Workout card</button>
+          <button type="button" class="quiet p-only" data-tool="note">Note</button>
           <button type="button" class="quiet" id="whyBtn">Add a reason</button>
           <span class="grow"></span>
           <button type="button" class="send" id="send" aria-label="Send" title="Send (Enter)">
@@ -178,6 +238,8 @@ async function api(path, body) {
   return data;
 }
 let TID = null, STATE = null, THREADS = [];
+let MODE = "persona", PEOPLE = null, PNAME = null, SID = null, P = null, BUSY = false;
+function setMode(m) { MODE = m; document.body.dataset.mode = m; $("#tool").classList.add("hidden"); $("#budget").replaceChildren(); $("#peek").replaceChildren(); $("#error").textContent = ""; }
 
 // ---------------------------------------------------------------- plain words for the records
 const SENDER = {reply: null, onboarding: null, heartbeat: "Cued checked in", human: "typed by the team", unknown: "not clear what sent this",
@@ -313,15 +375,16 @@ function renderAbout(s) {
     el("p", {class: "muted", style: "font-size:12px;margin-top:16px", text: "Pieced together from old records, so roughly right. Photos weren't kept."}));
 }
 function show(s) {
-  STATE = s;
+  STATE = s; setMode("real"); $("#finished").textContent = "That's the whole conversation. Pick another on the left."; $("#aboutBtn").classList.remove("hidden");
   $("#title").textContent = `Conversation ${s.thread.id}`;
   $("#where").textContent = s.done ? "finished" : (s.current ? s.current.local : "");
   renderItems(s); renderDock(s); renderAbout(s);
   const sc = $("#scroll"); sc.scrollTop = sc.scrollHeight;
-  loadThreads();
+  loadThreads(); renderPeople();
 }
 function fail(e) { $("#error").textContent = e.message.replace(/^./, c => c.toUpperCase()) + "."; }
 async function reply(action) {
+  if (MODE === "persona") return action === "send" ? act("send", {text: $("#text").value, why: $("#why").value}) : null;
   if (!STATE || STATE.done) return;
   const text = $("#text").value;
   try {
@@ -341,19 +404,220 @@ $("#aboutBtn").addEventListener("click", () => { const a = $("#about"), open = a
 
 async function loadThreads() {
   THREADS = (await api("/api/chat/index")).threads;
-  $("#threads").replaceChildren(...THREADS.map(t => el("button", {type: "button", class: "thread" + (t.id === TID ? " on" : ""), onclick: () => open(t.id)},
+  $("#threads").replaceChildren(...THREADS.map(t => el("button", {type: "button", class: "thread" + (MODE === "real" && t.id === TID ? " on" : ""), onclick: () => open(t.id)},
     el("div", {class: "name"}, el("span", {text: t.id}), el("span", {class: "status", text: t.finished ? "finished" : t.answered ? plural(t.answered, "reply").replace("replys", "replies") : "new"})),
     el("div", {class: "blurb", text: t.blurb || "no profile yet"}))));
 }
 async function open(tid) {
-  TID = tid; $("#text").value = ""; grow();
+  TID = tid; $("#text").value = ""; grow(); setMode("real"); history.replaceState(null, "", location.pathname);
   try { show(await api(`/api/chat/${tid}`)); } catch (e) { $("#items").replaceChildren(el("p", {class: "intro", text: `Couldn't open this conversation: ${e.message}.`})); }
 }
+// ================================================================ practising with a simulated user
+const FACT = {age: "Age", gender: "Gender", goal: "Goal", experience: "Experience", equipment: "Gym", hard_part: "Hard part", diet: "Diet", allergies: "Food limits",
+  does: "Does", height: "Height", weight_lb: "Weight (lb)", injuries: "Injuries", cooking: "Cooking", texts_on: "Texts on"};
+const CONNECTED = {gcal: "Google Calendar", bcourses: "bCourses", canvas: "Canvas"};
+const tidy = v => String(v).replace(/_/g, " ").replace(/,(?=\S)/g, ", ").replace(/^none$/, "none");
+function factList(facts) {
+  const out = [];
+  for (const [k, label] of Object.entries(FACT)) {
+    let v = facts[k]; if (v === undefined || v === null || v === "") continue;
+    if (k === "experience" && v === "none") v = "never lifted";
+    out.push(el("dt", {text: label}), el("dd", {text: tidy(v)}));
+  }
+  return el("dl", {}, ...out);
+}
+function renderPeople() {
+  if (!PEOPLE) return;
+  const box = $("#people");
+  if (!PEOPLE.personas.length) { box.replaceChildren(el("div", {class: "blurb muted", style: "padding: 4px 10px; white-space: normal", text: "None built yet. Run: python -m sim.persona_cards"})); return; }
+  box.replaceChildren(...PEOPLE.personas.map(p => {
+    const live = p.sessions.filter(x => !x.ended).pop(), done = p.sessions.filter(x => x.ended).length;
+    const status = live ? `day ${live.day} of ${PEOPLE.days}` : (done ? plural(done, "session") : "new");
+    return el("button", {type: "button", class: "thread" + (MODE === "persona" && p.name === PNAME ? " on" : ""), onclick: () => openPerson(p.name)},
+      el("div", {class: "name"}, el("span", {text: p.label}), el("span", {class: "status", text: status})), el("div", {class: "blurb", text: p.blurb}));
+  }));
+}
+async function loadPeople() { PEOPLE = await api("/api/persona/index"); renderPeople(); }
+async function openPerson(name, fresh) {
+  PNAME = name; setMode("persona"); $("#text").value = ""; grow();
+  await loadPeople(); loadThreads();
+  const person = PEOPLE.personas.find(p => p.name === name), live = person.sessions.filter(x => !x.ended).pop();
+  if (live && !fresh) return openSession(live.id);
+  return showStart(name);
+}
+async function openSession(sid) {
+  try { pshow(await api(`/api/persona/session/${sid}`)); } catch (e) { $("#items").replaceChildren(el("p", {class: "intro", text: `Couldn't open that session: ${e.message}.`})); }
+}
+async function showStart(name) {
+  SID = null; P = null; history.replaceState(null, "", location.pathname);
+  const p = await api(`/api/persona/card/${name}`);
+  $("#title").textContent = p.label; $("#where").textContent = ""; $("#banner").textContent = PEOPLE.label;
+  $("#endBtn").classList.add("hidden"); $("#composer").classList.add("hidden"); $("#finished").classList.add("hidden");
+  $("#about").classList.add("hidden"); $("#aboutBtn").classList.add("hidden"); $("#aboutBtn").classList.remove("on"); $("#aboutBtn").setAttribute("aria-expanded", "false");
+  const modes = el("fieldset", {class: "modes"}, el("legend", {class: "small", style: "padding: 0 0 6px", text: "How they reply"}),
+    ...PEOPLE.modes.map((m, i) => el("label", {}, el("input", {type: "radio", name: "mode", value: m.id, ...(i === 0 ? {checked: ""} : {})}), el("div", {}, el("div", {text: m.label}), el("span", {text: m.help})))));
+  const go = el("button", {type: "button", class: "primary", text: `Start coaching ${p.label}`, onclick: async () => {
+    go.disabled = true; go.textContent = "Starting…";
+    try { pshow(await api("/api/persona/start", {persona: name, mode: document.querySelector('input[name="mode"]:checked').value})); }
+    catch (e) { go.disabled = false; go.textContent = `Start coaching ${p.label}`; note.textContent = e.message.replace(/^./, c => c.toUpperCase()) + "."; }
+  }});
+  const note = el("p", {class: "error", role: "alert"});
+  const earlier = p.sessions.length ? el("div", {class: "earlier"}, el("div", {class: "small", text: "Earlier sessions"}),
+    ...p.sessions.map(x => el("button", {type: "button", text: `${x.id} · ${x.mode} · ${x.ended ? "ended" : "in progress"}, day ${x.day}`, onclick: () => openSession(x.id)}))) : null;
+  if (!PEOPLE.ready) { go.disabled = true; note.textContent = "No API key on this machine, so nobody can play the user."; }
+  $("#items").replaceChildren(el("div", {class: "start"},
+    el("h2", {text: p.label}), el("p", {class: "muted", style: "margin-bottom: 22px", text: `${p.blurb.replace(/^./, c => c.toUpperCase())}. A simulated user, built from one real adult's texting habits, under a made-up name.`}),
+    modes, go, note,
+    el("p", {class: "small", style: "margin-top: 14px", text: `You coach them for up to ${PEOPLE.days} days of their time. The clock only moves when something happens, so it fits in one sitting. A model writes their texts; dice decide whether they answer.`}),
+    el("h3", {text: "What they told us at sign-up"}), factList(p.facts),
+    el("p", {class: "small", text: p.connected.length ? `Connected: ${p.connected.map(c => CONNECTED[c] || c).join(", ")}.` : "No calendar connected."}),
+    earlier));
+}
+function pItems(s) {
+  const box = $("#items"); box.replaceChildren();
+  box.append(el("p", {class: "intro", text: `${s.session.name} texted first. You're the coach. Send a text, or press Wait to jump to whatever happens next.`}));
+  let day = null;
+  const items = s.items;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i], time = timeOf(it);
+    if (it.day !== day) { day = it.day; box.append(el("div", {class: "day", text: day})); }
+    if (it.type === "them") {
+      box.append(el("div", {class: "them", text: it.text}));
+      if (!items[i + 1] || items[i + 1].type !== "them") box.append(el("div", {class: "time", text: time}));
+    } else if (it.type === "you") {
+      if (it.card) box.append(el("div", {class: "you card"}, el("div", {class: "b"}, el("small", {text: "Workout card"}), it.card)));
+      else for (const m of it.messages) box.append(el("div", {class: "you"}, el("div", {class: "b", text: m})));
+      box.append(el("div", {class: "time right", text: [time, it.why ? `Why: ${it.why}` : null].filter(Boolean).join(" · ")}));
+    } else if (it.type === "marker") box.append(el("div", {class: "marker"}, el("span", {text: `${time} · ${it.text}`})));
+    else if (it.type === "record") box.append(el("div", {class: "marker"}, el("span", {text: `${time} · ${it.text}`})));
+    else if (it.type === "action") box.append(el("div", {class: "time right", text: `${time} · ${it.text}`}));
+  }
+  if (s.end) box.append(endPanel(s));
+}
+function endPanel(s) {
+  const e = s.end, name = s.session.name, box = el("section", {class: "end"});
+  box.append(el("h2", {text: "What you couldn't see"}));
+  if (e.reason) box.append(el("p", {}, el("b", {text: `Why ${name} was drifting: `}), e.reason + "."),
+    el("p", {class: "small", text: "This reason is invented. It was drawn at random when the session started and stayed fixed; it is not the real person's reason."}));
+  const rows = e.days.map(d => el("tr", {}, el("td", {text: `Day ${d.day} · ${d.date}`}),
+    el("td", {text: [d.busy ? "Heavy day" : "Ordinary day", ...d.going_on].join(". ")}), el("td", {text: d.training.replace(/^./, c => c.toUpperCase())})));
+  box.append(el("table", {}, el("tr", {}, el("th", {text: ""}), el("th", {text: "Their day"}), el("th", {text: "Training"})), ...rows));
+  box.append(el("h3", {text: "Did they answer?"}));
+  for (const r of e.rates) box.append(el("p", {text: `${r.words}: ${r.sent ? `${r.replied} of ${r.sent} answered` : "you sent none"}. The real person answered ${r.real}.`}));
+  box.append(el("p", {text: `They texted first ${plural(e.texts_first, "time")}, counting the opening text. The real person: ${e.real_texts_first}.`}));
+  box.append(el("p", {class: "small", text: `${s.session.mode_label} mode. Made up for the simulation, not taken from data: ` + e.invented.join(" ")}));
+  box.append(el("h3", {text: "Three questions, all optional"}));
+  const fields = s.questions.map(q => { const t = el("textarea", {id: `q-${q.id}`}); t.value = e.answers[q.id] || ""; return el("label", {}, q.text, t); });
+  const saved = el("span", {class: "small", style: "margin-left: 10px"});
+  const save = el("button", {type: "button", class: "btn", text: "Save answers", onclick: async () => {
+    const body = {}; for (const q of s.questions) body[q.id] = $(`#q-${q.id}`).value;
+    try { await api(`/api/persona/session/${SID}/answers`, body); saved.textContent = "Saved."; } catch (err) { saved.textContent = err.message; }
+  }});
+  box.append(...fields, save, saved);
+  box.append(el("p", {class: "small", style: "margin-top: 18px", text: `${s.session.label} Transcript: ${e.transcript}. This session cost about $${e.cost.toFixed(2)}; their texts were written by ${e.model}.`}));
+  box.append(el("p", {style: "margin-top: 14px"}, el("button", {type: "button", class: "primary", text: `Start another with ${name}`, onclick: () => openPerson(s.session.persona, true)})));
+  return box;
+}
+function pAbout(s) {
+  const a = $("#about"), k = s.about;
+  const cal = !k.connected.length ? el("p", {class: "small", text: "No calendar connected."})
+    : (k.calendar.length ? el("ul", {}, ...k.calendar.map(c => el("li", {text: `${c.when}: ${c.what}`}))) : el("p", {class: "small", text: "Nothing on it in the next week."}));
+  const notes = k.notebook.length ? k.notebook.map(n => el("div", {class: "note"}, n.text, el("div", {class: "muted", style: "font-size:12px", text: `${n.kind} · ${n.local}`})))
+    : [el("p", {class: "small", text: "Nothing yet. Use Note under the text box for a goal, this week's plan, a commitment, or something about them."})];
+  a.replaceChildren(el("h2", {text: "What they told us at sign-up"}), factList(k.facts),
+    el("h2", {text: "Their calendar"}), cal,
+    el("h2", {text: "Your notebook"}), ...notes,
+    ...(k.followups.length ? [el("h2", {text: "Follow-ups waiting"}), el("ul", {}, ...k.followups.map(f => el("li", {text: `${f.at_local}${f.note ? ": " + f.note : ""}`})))] : []),
+    el("p", {class: "muted", style: "font-size:12px;margin-top:16px", text: "This is everything Cued's coach could see. What's really going on in their week stays hidden until the session ends."}));
+}
+function pshow(s) {
+  P = s; SID = s.session.id; PNAME = s.session.persona; setMode("persona");
+  history.replaceState(null, "", "#" + SID);
+  const x = s.session;
+  $("#title").textContent = x.name;
+  $("#where").textContent = x.ended ? `ended on day ${x.day} of ${x.days}` : `${x.now_local} · day ${x.day} of ${x.days}`;
+  $("#banner").replaceChildren(x.label + " ", el("b", {text: `${x.mode_label} mode`}), `: ${x.mode_help.toLowerCase()}`);
+  $("#endBtn").classList.toggle("hidden", x.ended); $("#aboutBtn").classList.remove("hidden");
+  $("#composer").classList.toggle("hidden", x.ended); $("#finished").classList.add("hidden");
+  $("#text").placeholder = "Text them as the coach"; $("#tool").classList.add("hidden");
+  pItems(s); pAbout(s);
+  $("#error").textContent = s.hiccup || "";
+  $("#budget").replaceChildren();
+  if (s.budget.needs_ok && !x.ended) $("#budget").append(el("div", {class: "budget"},
+    el("span", {text: `This session has cost about $${x.cost.toFixed(2)}. Going on will take it past $${s.budget.limit.toFixed(0)}.`}),
+    el("button", {type: "button", class: "btn", text: "Keep going", onclick: () => act("approve")}),
+    el("button", {type: "button", class: "btn", text: "End session", onclick: () => act("end")})));
+  const sc = $("#scroll"); if (!x.ended) sc.scrollTop = sc.scrollHeight;
+  if (!x.ended) $("#text").focus();
+  loadPeople();
+}
+async function act(verb, body) {
+  if (BUSY || !SID) return;
+  BUSY = true; $("#error").textContent = "";
+  const dots = ["send", "wait", "card", "approve"].includes(verb) ? el("div", {class: "typing", "aria-label": "Waiting"}, el("i"), el("i"), el("i")) : null;
+  if (dots) { if (verb === "send") for (const m of body.text.split("\n").filter(t => t.trim())) $("#items").append(el("div", {class: "you"}, el("div", {class: "b", text: m.trim()})));
+    $("#items").append(dots); const sc = $("#scroll"); sc.scrollTop = sc.scrollHeight; }
+  for (const b of document.querySelectorAll(".composer button")) b.disabled = true;
+  try {
+    const s = await api(`/api/persona/session/${SID}/${verb}`, body || {});
+    if (verb === "send" || verb === "card") { $("#text").value = ""; $("#why").value = ""; $("#why").classList.add("hidden"); }
+    pshow(s);
+  } catch (e) { if (dots) dots.remove(); if (P) pshow(P); fail(e); }
+  finally { BUSY = false; for (const b of document.querySelectorAll(".composer button")) b.disabled = false; grow(); }
+}
+const pad2 = n => String(n).padStart(2, "0");
+const isoLocal = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+function later(which) {
+  const d = new Date(P.session.now);
+  if (which === "2h") d.setHours(d.getHours() + 2);
+  else if (which === "tonight") { if (d.getHours() >= 20) d.setDate(d.getDate() + 1); d.setHours(20, 0, 0, 0); }
+  else { d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); }
+  return isoLocal(d);
+}
+function openTool(which) {
+  const box = $("#tool");
+  if (!P || P.session.ended) return;
+  if (!box.classList.contains("hidden") && box.dataset.which === which) { box.classList.add("hidden"); return; }
+  box.dataset.which = which; box.classList.remove("hidden");
+  const onEnter = (input, fn) => input.addEventListener("keydown", ev => { if (ev.key === "Enter") { ev.preventDefault(); fn(); } });
+  if (which === "followup") {
+    const at = el("input", {type: "datetime-local", "aria-label": "When", value: later("2h")}), note = el("input", {type: "text", placeholder: "What to check on (optional)", "aria-label": "Follow-up note"});
+    const go = () => act("followup", {at: at.value, note: note.value});
+    onEnter(note, go);
+    box.replaceChildren(el("span", {class: "small", text: "Come back to this"}),
+      ...[["2h", "in 2 hours"], ["tonight", "tonight at 8"], ["tomorrow", "tomorrow at 9"]].map(([k, t]) => el("button", {type: "button", class: "chip", text: t, onclick: () => { at.value = later(k); }})),
+      at, note, el("button", {type: "button", class: "btn", text: "Set follow-up", onclick: go}));
+    note.focus();
+  } else if (which === "card") {
+    const label = el("input", {type: "text", placeholder: "What's on the card? e.g. Push day: bench, incline press, triceps", "aria-label": "Workout card"});
+    const go = () => act("card", {label: label.value, why: $("#why").value});
+    onEnter(label, go);
+    box.replaceChildren(label, el("button", {type: "button", class: "btn", text: "Send card", onclick: go}),
+      el("span", {class: "small", style: "flex-basis: 100%", text: "A stand-in for the real card. If they train that day and open it, you'll see it."}));
+    label.focus();
+  } else {
+    const kind = el("select", {"aria-label": "Kind of note"}, ...P.note_kinds.map(k => el("option", {value: k, text: k.replace(/^./, c => c.toUpperCase())})));
+    const text = el("input", {type: "text", placeholder: "Write it down", "aria-label": "Note"});
+    const go = () => act("note", {kind: kind.value, text: text.value});
+    onEnter(text, go);
+    box.replaceChildren(kind, text, el("button", {type: "button", class: "btn", text: "Save note", onclick: go}));
+    text.focus();
+  }
+}
+$("#waitBtn").addEventListener("click", () => act("wait"));
+$("#endBtn").addEventListener("click", () => { if (confirm("End this session now? You'll see what was hidden, and it can't be reopened.")) act("end"); });
+for (const b of document.querySelectorAll("[data-tool]")) b.addEventListener("click", () => openTool(b.dataset.tool));
+
 grow();
-loadThreads().then(() => {
+Promise.all([loadPeople().catch(() => { PEOPLE = {personas: []}; }), loadThreads()]).then(() => {
+  const people = PEOPLE.personas, asked = location.hash.slice(1);
+  if (people.some(p => p.sessions.some(x => x.id === asked))) { PNAME = asked.split("-")[0]; return openSession(asked); }
+  if (people.length) return openPerson((people.find(p => p.sessions.some(x => !x.ended)) || people[0]).name);
+  renderPeople();
   const next = THREADS.find(t => !t.finished) || THREADS[0];
   if (next) return open(next.id);
-  $("#items").replaceChildren(el("p", {class: "intro", text: "No conversations yet. Export some first: python -m sim.export_thread --users ..."}));
+  setMode("real");
+  $("#items").replaceChildren(el("p", {class: "intro", text: "Nothing here yet. Build the simulated users with python -m sim.persona_cards, or export real conversations with python -m sim.export_thread --users ..."}));
   $("#composer").classList.add("hidden");
 }).catch(e => { $("#items").replaceChildren(el("p", {class: "intro", text: `Can't reach the simulation server (${e.message}). Check it's running, then reload.`})); });
 </script>

@@ -793,3 +793,231 @@ def test_chat_routes_and_the_review_page_over_http(data):
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+# ---------------------------------------------------------------------------- practising with a simulated user
+
+class _FakeUserClient:
+    """Stands in for the model that plays the user (and builds and scrubs a card)."""
+
+    def __init__(self, cost_tokens=10):
+        self.requests, self.cost_tokens = [], cost_tokens
+
+    @property
+    def beta(self):
+        return self
+
+    @property
+    def messages(self):
+        return self
+
+    def create(self, **kw):
+        self.requests.append(kw)
+        system = kw["system"] if isinstance(kw["system"], str) else kw["system"][0]["text"]
+        if "character sheet" in system:
+            out = {"style": "short, lowercase", "examples": ["ok", "cant today, Sam has a midterm", "call me 415-555-0134"],
+                   "opening_text": "hey", "engages_with": ["food"], "ignores": ["water"], "food_situation": "dining hall",
+                   "schedule": "class till 5", "backstory": "They want to lose fat.",
+                   "life_events": [{"day": 2, "what": "midterm", "on_calendar": True}, {"day": 40, "what": "trip", "on_calendar": False}]}
+        elif "removing identities" in system:
+            out = {"items": []}
+        else:
+            out = {"messages": ["ok"]}
+        tokens = self.cost_tokens
+
+        class Block:
+            type, text = "text", json.dumps(out)
+
+        class Usage:
+            input_tokens, output_tokens, cache_creation_input_tokens, cache_read_input_tokens = tokens, 5, 0, 0
+
+        class Resp:
+            stop_reason, content, usage = "end_turn", [Block()], Usage()
+
+        return Resp()
+
+    stream = None
+
+
+@pytest.fixture()
+def persona(data, monkeypatch):
+    """One persona, 'robin', built from the synthetic thread (whose user is called Sam) with the fake model."""
+    from sim import persona_cards as pc
+    monkeypatch.setattr(pc, "PERSONAS", {"robin": ("synthetic", "drop-off")})
+    client = _FakeUserClient()
+    pc.build_card("robin", data, client=client)
+    return data, client
+
+
+def test_personas_are_adults_only_and_scrubbed(data, persona, monkeypatch):
+    from sim import persona_cards as pc
+    card = pc.load("robin", data)
+    assert card["facts"]["age"] == "18 to 22"                              # a band, not the age
+    text = json.dumps(card)
+    assert "Sam" not in text and "Robin has a midterm" in text             # the real name became the pseudonym
+    assert "415-555-0134" not in text and "[phone]" in text
+    assert [e["day"] for e in card["life_events"]] == [2, 40]
+    for age in (17, None):
+        thread = tl.load_thread("synthetic", data)
+        thread["user"]["form"]["age"] = age
+        tl.save_json(tl.threads_dir(data) / "young.json", thread)
+        monkeypatch.setattr(pc, "PERSONAS", {"kid": ("young", "engaged")})
+        with pytest.raises(ValueError, match="adults only"):
+            pc.build_card("kid", data, client=_FakeUserClient())
+        assert not (pc.personas_dir(data) / "kid.json").exists()
+
+
+HIDDEN_WORDS = ("makes_it", "hidden", "queue", "texts_first", '"reason"', '"seed"', "going_on")
+
+
+def test_a_practice_session_never_shows_the_hidden_life_before_the_end(persona):
+    from sim import practice as pr
+    data, client = persona
+    p = pr.Practice(data, client=client)
+    view = p.start({"persona": "robin", "mode": "realistic", "seed": 7})
+    sid = view["session"]["id"]
+    assert view["session"]["label"] == "Simulated user. Not evidence of how a real user would respond."
+    assert view["items"][0]["type"] == "them" and view["items"][0]["text"] == "hey"
+    assert "end" not in view
+    view = p.send(sid, {"text": "hey, what's a normal day of eating for you?\nno wrong answers", "why": "start with food"})
+    view = p.note(sid, {"kind": "goal", "text": "three sessions this week"})
+    for _ in range(6):
+        view = p.wait(sid)
+    blob = json.dumps(view)
+    saved = tl.load_json(p._path(sid))
+    assert saved["hidden"]["reason"] in ("busy", "nervous or lost", "lost interest", "overwhelmed by the texts")
+    for word in HIDDEN_WORDS:
+        assert word not in blob, word
+    assert all(word in json.dumps(saved) for word in HIDDEN_WORDS)         # it is all on file, just not served
+    assert saved["label"].startswith("Simulated user") and saved["mode"] == "realistic"
+    assert view["about"]["notebook"][0]["text"] == "three sessions this week"
+    # what the model is told includes the hidden facts; what the page is told does not
+    assert "HIDDEN FACTS" in client.requests[-1]["messages"][0]["content"]
+    ended = p.end(sid)
+    assert ended["end"]["reason"] == saved["hidden"]["reason"] and ended["end"]["days"]
+    assert ended["end"]["rates"][0]["real"]
+    md = (p._dir() / f"{sid}.md").read_text()
+    assert "Simulated user. Not evidence of how a real user would respond." in md and "Mode: Realistic" in md
+    with pytest.raises(pr.Conflict):
+        p.send(sid, {"text": "one more"})
+    p.answers(sid, {"goal": "get him to the gym once"})
+    assert "get him to the gym once" in (p._dir() / f"{sid}.md").read_text()
+
+
+def test_the_clock_only_moves_forward_and_ends_on_day_14(persona):
+    from sim import clock as ck, practice as pr
+    data, client = persona
+    p = pr.Practice(data, client=client)
+    view = p.start({"persona": "robin", "mode": "realistic", "seed": 3})
+    sid = view["session"]["id"]
+    view = p.followup(sid, {"at": ck.fmt(ck.parse(view["session"]["now"]) + timedelta(hours=3)), "note": "did he eat"})
+    assert view["about"]["followups"][0]["note"] == "did he eat"
+    with pytest.raises(ValueError):
+        p.followup(sid, {"at": "2026-01-01T09:00"})
+    seen, times = [], [view["session"]["now"]]
+    for _ in range(200):
+        view = p.wait(sid)
+        times.append(view["session"]["now"])
+        seen += [it["text"] for it in view["items"] if it["type"] == "marker"]
+        if view["session"]["ended"]:
+            break
+    assert view["session"]["ended"] and view["session"]["day"] == 14
+    assert times == sorted(times)
+    assert any("follow-up is due: did he eat" in t for t in seen)
+    assert any("usually up" in t for t in seen) and any("Sunday evening" in t for t in seen) and any("gym time" in t for t in seen)
+    stamps = [it["t"] for it in view["items"]]
+    assert stamps == sorted(stamps)
+
+
+def test_replies_come_at_the_personas_rate_and_always_in_responsive_mode(persona):
+    import random
+    from sim import persona_cards as pc, persona_user as pu
+    data, _ = persona
+    card = pc.load("robin", data)
+    rng = random.Random(11)
+    for kind in ("question", "statement", "proactive"):
+        p = card["numbers"]["reply"][kind]["p"]
+        share = sum(pu.draw_reply(card, kind, "realistic", rng) is not None for _ in range(4000)) / 4000
+        assert abs(share - p) < 0.03, (kind, share, p)
+        assert all(pu.draw_reply(card, kind, "responsive", rng) is not None for _ in range(200))
+    from datetime import datetime
+    now = datetime(2027, 1, 5, 12, 0)
+    assert pu.classify(now - timedelta(minutes=3), now, ["what did you eat?"]) == "question"
+    assert pu.classify(now - timedelta(minutes=3), now, ["nice"]) == "statement"
+    assert pu.classify(now - timedelta(hours=3), now, ["you up?"]) == "proactive"
+    assert pu.classify(None, now, ["hi"]) == "proactive"
+
+
+def test_more_texts_in_one_turn_do_not_buy_another_roll(persona):
+    from sim import practice as pr
+    from sim import persona_cards as pc
+    data, client = persona
+    card = pc.load("robin", data)
+    for kind in card["numbers"]["reply"].values():
+        kind["p"] = 0.0                                    # nobody answers, so every roll is visible as a turn
+    tl.save_json(pc.personas_dir(data) / "robin.json", card)
+    p = pr.Practice(data, client=client)
+    sid = p.start({"persona": "robin", "mode": "realistic", "seed": 5})["session"]["id"]
+    for _ in range(4):
+        p.send(sid, {"text": "you there?"})
+    assert [t["kind"] for t in tl.load_json(p._path(sid))["turns"]] == ["question"]
+    p.wait(sid)                                            # on to the next stop, hours later
+    p.send(sid, {"text": "morning"})
+    s = tl.load_json(p._path(sid))
+    assert [(t["kind"], t["replied"]) for t in s["turns"]] == [("question", False), ("proactive", False)]
+    assert not client.requests[2:]                         # two calls built the card; nobody was asked to write a text
+
+
+def test_a_session_stops_to_ask_before_passing_five_dollars(persona):
+    from sim import practice as pr
+    data, _ = persona
+    client = _FakeUserClient(cost_tokens=600_000)          # about $2.40 a call
+    p = pr.Practice(data, client=client)
+    sid = p.start({"persona": "robin", "mode": "responsive", "seed": 2})["session"]["id"]
+    view = p.send(sid, {"text": "hey"})
+    for _ in range(40):
+        if view["budget"]["needs_ok"]:
+            break
+        view = p.send(sid, {"text": "and?"}) if view["items"][-1]["type"] == "them" else p.wait(sid)
+    assert view["budget"]["needs_ok"] and view["session"]["cost"] < 5
+    calls = len(client.requests)
+    view = p.wait(sid)
+    assert len(client.requests) == calls and view["budget"]["needs_ok"]      # nothing is spent until he says so
+    view = p.approve(sid)
+    assert not view["budget"]["needs_ok"] and view["budget"]["limit"] == 10
+
+
+def test_persona_routes_over_http_and_files_are_git_ignored(persona):
+    data, client = persona
+    httpd = capture.serve(data, port=0, client=client)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+
+    def call(path, body=None):
+        req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=None if body is None else json.dumps(body).encode(),
+                                     headers={} if body is None else {"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return json.loads(r.read())
+    try:
+        idx = call("/api/persona/index")
+        assert [p["name"] for p in idx["personas"]] == ["robin"] and idx["label"].startswith("Simulated user")
+        assert "numbers" not in call("/api/persona/card/robin") and "life_events" not in call("/api/persona/card/robin")
+        view = call("/api/persona/start", {"persona": "robin", "mode": "responsive"})
+        sid = view["session"]["id"]
+        view = call(f"/api/persona/session/{sid}/send", {"text": "hey, how's the week looking?"})
+        assert view["items"][-1]["type"] == "them" and view["items"][-1]["text"] == "ok"   # responsive: always a reply
+        view = call(f"/api/persona/session/{sid}/card", {"label": "Push day"})
+        assert any(it.get("card") == "Push day" for it in view["items"])
+        with pytest.raises(urllib.error.HTTPError) as e:
+            call("/api/persona/session/..%2f..%2fthreads%2fsynthetic/send", {"text": "x"})
+        assert e.value.code == 404
+        assert call(f"/api/persona/session/{sid}")["session"]["mode_label"] == "Responsive"
+        page = urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5).read()
+        assert b"Practice with a simulated user" in page and b"Coach simulation" in page
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+    for rel in ("sim/personas/riley.json", "sim/sessions/persona/riley-01.json", "sim/sessions/persona/riley-01.md"):
+        assert subprocess.run(["git", "check-ignore", "-q", rel], cwd=SIM.parent).returncode == 0, rel
+    tracked = subprocess.run(["git", "ls-files", "sim/personas", "sim/sessions", "sim/threads"], cwd=SIM.parent, capture_output=True, text=True).stdout
+    assert tracked.strip() == ""

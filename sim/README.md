@@ -1,7 +1,7 @@
-# Coach simulation: Edwin coaches the replay
+# Coach simulation
 
-An offline tool. Edwin steps through real Cued threads one decision point at a time and
-acts as the coach. Spec: the coach-rework planning doc "simulation spec v2" (2026-11-26), kept outside this repo.
+An offline tool. Edwin acts as the coach: with a simulated user played by a model, or by
+replaying a real Cued thread. Spec: the coach-rework planning doc "simulation spec v2" (2026-11-26), kept outside this repo.
 
 Nothing here changes prod or sends a message. Only `export_thread.py` touches the
 database, inside a read-only transaction. Real exports, session files and the synthesis
@@ -30,6 +30,40 @@ python -m pytest sim/tests -q        # not part of the tier-1 run (pytest.ini te
 The database URL comes from `SIM_DATABASE_URL`, else `~/.cache/cued/.pgurl`. The model passes
 use `ANTHROPIC_API_KEY`, else `~/.cache/cued/.anthropic_key`; `--rules-only` skips them.
 
+## Practising with a simulated user
+
+Handoff update 5. Edwin is the coach; a model plays the user from a persona card built from one
+real adult's thread; code decides whether and when they reply.
+
+```bash
+python -m sim.persona_cards            # build the five cards into sim/personas/ (about $0.60, once)
+python -m sim.persona_cards --numbers  # just the counted numbers; no model call, nothing written
+python -m sim.capture                  # the page; simulated users are the first group on the left
+```
+
+- `persona_cards.py`: the five personas (pseudonym, source thread, engaged or drop-off). The numbers
+  are counted by code: reply rates for a question, a statement and a text out of the blue (a reply
+  is their next text within two hours), the real delays, how often they text first, waking hours,
+  training days. Small samples are pulled toward the adult average. The voice (style, example
+  texts, what they engage with, life events) is written by a model and scrubbed of names, handles,
+  numbers, towns and schools. A source under 18 or with no age on file is refused.
+- `persona_user.py`: the dice and the hidden life (which days are heavy, whether a planned session
+  really happens, and for a drop-off one invented reason, fixed at the start), and the prompt for
+  the model that writes the texts. What Edwin writes never changes the odds.
+- `clock.py`: simulated time. It starts at their first text and only moves when something happens:
+  a reply, a text of their own, a follow-up coming due, morning, gym time, Sunday evening.
+- `practice.py`: the session. Send texts, wait, set a follow-up, write in the notebook, send a
+  workout card (a stand-in line). Two modes, on every transcript: Realistic (the real rates) and
+  Responsive (they always reply). A session stops to ask before its cost passes $5.
+
+Guarantees, enforced on the server and tested: the page gets only `Practice._view`, which holds
+what Cued's coach could see; the hidden life, the queue of what is about to happen and the drop-off
+reason are served only after the session ends. Every session file and transcript carries
+"Simulated user. Not evidence of how a real user would respond." and its mode.
+
+Not real, and said so on the end screen: which days are heavy, whether an unlogged session
+happened (the real logged rate plus 10 points), and the odds of opening a workout card.
+
 ## The page
 
 `python -m sim.capture` serves one local page:
@@ -52,6 +86,8 @@ for the model-coach runs and their tests; the page no longer uses it for coachin
 | `threads/<id>.commitments.json` | decision_points, then the page | candidates; confirmed or deleted on the page before a thread starts |
 | `threads/<id>.points.json` | decision_points, then the page | the decision points; frozen once the thread has a recorded decision |
 | `sessions/<id>.jsonl` | the page | one line per decision and per tag; the notebook is rebuilt from it |
+| `personas/<name>.json` | persona_cards | one persona card: counted numbers, scrubbed voice |
+| `sessions/persona/<id>.json`, `.md` | the page | one practice session: transcript, actions, notebook, hidden life; the `.md` is written when it ends |
 | `SYNTHESIS.md` | synthesize | transcripts, philosophy candidates, missing context, draft schema, divergence |
 
 ## Two guarantees, enforced on the server

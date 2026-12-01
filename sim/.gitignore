@@ -6,3 +6,6 @@ SYNTHESIS.md
 # The model coach's decisions and the old-vs-new page hold real thread text too.
 ai/
 COMPARE.*
+
+# Persona cards are built from real adult threads (scrubbed, still not for git).
+personas/

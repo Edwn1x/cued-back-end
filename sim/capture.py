@@ -1,4 +1,4 @@
-"""The capture page: Edwin coaches a real thread one decision point at a time.
+"""The local page: Edwin coaches a simulated user, or replays a real thread.
 
     python -m sim.capture                 # http://127.0.0.1:8765
     python -m sim.capture --fixture       # the synthetic thread, in a temp folder
@@ -295,9 +295,11 @@ class Store:
 
 # ---------------------------------------------------------------------------- http
 
-def make_handler(store: Store):
+def make_handler(store: Store, client=None):
+    from sim import practice as pr
     from sim.chat import Chat
     chat = Chat(store.data)
+    practice = pr.Practice(store.data, client=client)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "cued-sim"
@@ -332,6 +334,8 @@ def make_handler(store: Store):
                     return self._send(200, html=REVIEW_PAGE.read_bytes())
                 if parts[:2] == ["api", "chat"]:
                     return self._chat(method, parts[2:])
+                if parts[:2] == ["api", "persona"]:
+                    return self._persona(method, parts[2:])
                 if method == "GET" and parts == ["api", "index"]:
                     return self._send(200, store.index())
                 if len(parts) >= 3 and parts[:2] == ["api", "review"]:
@@ -352,7 +356,7 @@ def make_handler(store: Store):
                 return self._send(404, {"error": "not found"})
             except (KeyError, FileNotFoundError):
                 return self._send(404, {"error": "no such thread or point"})
-            except Conflict as e:
+            except (Conflict, pr.Conflict) as e:
                 return self._send(409, {"error": str(e)})
             except ValueError as e:
                 return self._send(400, {"error": str(e)})
@@ -370,6 +374,27 @@ def make_handler(store: Store):
                 if fn:
                     raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                     return self._send(200, fn(rest[0], json.loads(raw or b"{}")))
+            return self._send(404, {"error": "not found"})
+
+        def _persona(self, method: str, rest: list[str]):
+            """Practice with a simulated user: /api/persona/index, /card/<name>, /start, /session/<id>[/<action>]"""
+            if method == "GET" and rest == ["index"]:
+                return self._send(200, practice.index())
+            if method == "GET" and len(rest) == 2 and rest[0] == "card":
+                return self._send(200, practice.persona(rest[1]))
+            if method == "GET" and len(rest) == 2 and rest[0] == "session":
+                return self._send(200, practice.state(rest[1]))
+            if method == "POST":
+                if "application/json" not in (self.headers.get("Content-Type") or ""):
+                    return self._send(415, {"error": "json only"})
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                if rest == ["start"]:
+                    return self._send(200, practice.start(body))
+                if len(rest) == 3 and rest[0] == "session":
+                    fn = {"send": practice.send, "wait": practice.wait, "followup": practice.followup, "note": practice.note,
+                          "card": practice.card, "end": practice.end, "answers": practice.answers, "approve": practice.approve}.get(rest[2])
+                    if fn:
+                        return self._send(200, fn(rest[1], body))
             return self._send(404, {"error": "not found"})
 
         def _review(self, method: str, run: str, rest: list[str]):
@@ -400,9 +425,9 @@ def make_handler(store: Store):
     return Handler
 
 
-def serve(data=None, port: int = 8765) -> ThreadingHTTPServer:
-    """Bound to the loopback interface only."""
-    return ThreadingHTTPServer(("127.0.0.1", port), make_handler(Store(data)))
+def serve(data=None, port: int = 8765, client=None) -> ThreadingHTTPServer:
+    """Bound to the loopback interface only. `client` stands in for the model in tests."""
+    return ThreadingHTTPServer(("127.0.0.1", port), make_handler(Store(data), client))
 
 
 def fixture_data_dir() -> Path:
