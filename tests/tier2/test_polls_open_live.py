@@ -156,3 +156,35 @@ def test_the_look_back_leaves_an_open_question_in_words(db, polls_on, monkeypatc
     assert search.get("poll_nudged") is True
     assert not polls_on["polls"], f"an open-ended question became a poll: {polls_on['polls']}"
     assert spoke is True and "midterm" in payload.lower()
+
+
+# ── 2026-12-01: the look-back never fired in its first four days — it wanted a "?", and this
+#    voice drops it. 40 lone heartbeat questions since 10-20 had none. Same threads as above,
+#    the same lines with the mark dropped. ──
+
+@pytest.mark.parametrize("run", [1, 2, 3])
+def test_the_look_back_catches_a_did_you_check_with_no_question_mark(db, polls_on, monkeypatch, run):
+    import heartbeat
+    u = _user(db)
+    _seed_thread(db, u, *LAB_THREAD)
+    state = _force_first_answer(monkeypatch, "u submit the lab yet")
+    spoke, payload, search = heartbeat.decide(u.id)
+    print(f"\n[LOOK-BACK unmarked did-you run {run}] spoke={spoke} calls={state['n']} :: {payload!r} polls={polls_on['polls']}")
+    assert search.get("poll_nudged") is True and state["n"] >= 2
+    assert polls_on["polls"], f"the did-you check stayed in words: {payload!r}"
+    title, options = polls_on["polls"][0]
+    assert 2 <= len(options) <= 4 and spoke is True and payload.startswith('[poll "')
+    assert polls_on["text"] == [title], "the question bubble and nothing else"
+
+
+@pytest.mark.parametrize("run", [1, 2, 3])
+def test_the_look_back_leaves_an_unmarked_open_question_in_words(db, polls_on, monkeypatch, run):
+    import heartbeat
+    u = _user(db)
+    _seed_thread(db, u, *MIDTERM_THREAD)
+    state = _force_first_answer(monkeypatch, "how'd the midterm go")
+    spoke, payload, search = heartbeat.decide(u.id)
+    print(f"\n[LOOK-BACK unmarked open run {run}] spoke={spoke} calls={state['n']} :: {payload!r} polls={polls_on['polls']}")
+    assert search.get("poll_nudged") is True
+    assert not polls_on["polls"], f"an open-ended question became a poll: {polls_on['polls']}"
+    assert spoke is True and "midterm" in payload.lower()

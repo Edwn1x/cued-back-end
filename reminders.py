@@ -1139,8 +1139,10 @@ def _fire_one(rid: int, now: datetime) -> bool:
             text = text or f"reminder: {row.text}"
             as_poll = False
             if options and not row.every_hours:
-                from polls import QUESTION_OUT_PREFIX, poll_row_body, send_poll_to_user
-                topic = f"reminder {rid}"
+                from polls import QUESTION_OUT_PREFIX, poll_row_body, reminder_topic, send_poll_to_user
+                # Keyed on the TEXT, not the id: the same reminder in ten slots is one question
+                # to the gate (same question open, or met with silence last time → words).
+                topic = reminder_topic(row.text)
                 out = send_poll_to_user(user.id, text, options, topic=topic, source="reminder")
                 logger.info("REMINDER_POLL user=%s id=%s ok=%s title=%r", user.id, rid, out.startswith("ok:"), text[:60])
                 if out.startswith("ok:"):

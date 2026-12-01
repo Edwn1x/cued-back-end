@@ -710,7 +710,8 @@ def test_a_reminder_that_is_a_question_goes_out_as_a_poll(db, anthropic_stub, po
     assert poll_ok == [(u.phone, "got time for internship or research apps rn?", ["yeah", "not now", "later tonight"])]
     out = _rows(db, u.id, "out")
     assert [r.message_type for r in out] == ["poll_question", "poll"]
-    assert out[-1].body == f'[poll "got time for internship or research apps rn?" (reminder {rid}): yeah / not now / later tonight]'
+    assert out[-1].body == ('[poll "got time for internship or research apps rn?" '
+                            '(reminder ask if i have time for internship or research apps): yeah / not now / later tonight]')
     assert not any("POLL:" in r.body for r in out)
     db.expire_all()
     row = db.get(Reminder, rid)
@@ -775,3 +776,165 @@ def test_a_read_receipt_skips_a_vote_id(db):
                    provider_sid="spc-msg-c1c1ba8e:+15105550137:DF5325D5-E037:selected:1795673393820"))
     db.commit()
     assert _latest_inbound_sid(u.id)[1] == "spc-msg-real-1"
+
+
+# ── 2026-11-30 read, four days after polls opened (12 polls, 3 people, 8 of them user 42's) ──
+
+APPS = "hey check if u have time for internship or research applications"
+
+
+def _fire_apps_reminder(db, u, anthropic_stub, title, *, text=APPS):
+    """One due reminder with `text`, composed as `title` + a POLL line, fired now. The sends
+    here are hours apart in life: the in-memory seconds-window duplicate guard is cleared."""
+    from datetime import timedelta
+    import sms
+    from reminders import fire_due
+    sms.reset_outbound_dedup()
+    anthropic_stub.reply_with(lambda kw: f"{title}\nPOLL: yeah / not tonight / tmrw")
+    rid, fire_at = _reminder_due(db, u, text)
+    assert fire_due(now=fire_at + timedelta(seconds=30)) == 1
+    return rid
+
+
+def test_sibling_reminders_with_the_same_text_are_one_question(db, anthropic_stub, poll_ok, imessage_sends, sms_capture):
+    """User 42 has TEN recurring reminders with the same text (one per slot of his week), and
+    the topic was "reminder <id>" — ten different questions to the gate. Live 2026-11-28: the
+    apps poll at 14:00 PT got no tap and no text, and the 20:00 one went out as a poll again.
+    The topic is the reminder's TEXT now: while he's said nothing since an untapped poll of
+    this question, the next one is the question in words (the reminder still fires — he asked
+    for it); anything from him and it's a poll again."""
+    import polls
+    from models import Message
+    u = make_user(db, preferred_channel="imessage", onboarding_step=3)
+    _fire_apps_reminder(db, u, anthropic_stub, "got time for internship or research apps today?")
+    first = _rows(db, u.id, "out")[-1]
+    topic = polls.reminder_topic(APPS)
+    assert first.message_type == "poll" and polls.poll_topic(first.body) == topic
+    assert len(topic) <= polls.MAX_TOPIC_CHARS and topic.startswith("reminder hey check if u have time")
+
+    for r in _rows(db, u.id, "out"):        # six hours on: past the 4h lifetime, the open-poll gate is blind to it
+        _age(db, r, 6)
+    _fire_apps_reminder(db, u, anthropic_stub, "u got time for internship or research apps tonight")
+    out = _rows(db, u.id, "out")
+    assert len(poll_ok) == 1, "no second poll of the same question into silence"
+    assert out[-1].message_type == "reminder" and out[-1].body == "u got time for internship or research apps tonight"
+    assert polls.proactive_ok(u.id) is True, "one question into silence is not a reason to stop polls"
+
+    db.add(Message(user_id=u.id, direction="in", body="just ate 2 hot dogs", message_type="freeform",
+                   channel="imessage", delivery_status="delivered"))
+    db.commit()
+    _fire_apps_reminder(db, u, anthropic_stub, "got time for internship or research apps tonight")
+    assert len(poll_ok) == 2 and _rows(db, u.id, "out")[-1].message_type == "poll", "he's back: a poll again"
+
+    other = make_user(db, preferred_channel="imessage", onboarding_step=3)
+    _fire_apps_reminder(db, other, anthropic_stub, "got time for apps today?")
+    for r in _rows(db, other.id, "out"):
+        _age(db, r, 6)
+    _fire_apps_reminder(db, other, anthropic_stub, "u free to call ur mom tonight?", text="ask if i can call my mom")
+    assert _rows(db, other.id, "out")[-1].message_type == "poll", "a different reminder is a different question"
+
+
+def test_the_silence_rule_is_the_reminder_paths_only(db, poll_ok):
+    """The heartbeat reads the thread and decides; a reminder is a row on a clock that can't.
+    Only the clock gets the 'nothing since the last one' rule."""
+    import agent_tools, polls
+    u = make_user(db, preferred_channel="imessage", onboarding_step=3)
+    assert agent_tools.dispatch_tool("send_poll", {**ASK, "topic": "gym time"}, u.id).startswith("ok:")
+    _age(db, _rows(db, u.id, "out")[-1], 6)
+    assert polls.send_poll_to_user(u.id, "legs today?", ["after class", "tonight"], topic="gym time",
+                                   source="heartbeat").startswith("ok:")
+
+
+def test_the_untapped_streak_counts_questions_not_rows(db, poll_ok):
+    """"Three untapped polls → their phone can't show one" assumed three different asks. One
+    recurring question on a clock is one signal however many times it fires: user 42 on
+    2026-11-30 had two untapped (the apps reminder, a dinner check) after four taps that week,
+    and the next apps reminder would have switched his polls off for 14 days. Rows sent before
+    this change carry "reminder <id>" — they resolve to the reminder's text."""
+    import polls
+    from models import Message, Reminder
+    from reminders import create_reminder
+    u = make_user(db, preferred_channel="imessage", onboarding_step=3)
+    ids = [create_reminder(u.id, APPS, t)["id"] for t in ("12:30", "21:30")]
+    assert all(db.get(Reminder, i) is not None for i in ids)
+
+    def sent(body, hours):
+        from datetime import datetime, timedelta, timezone
+        m = Message(user_id=u.id, direction="out", body=body, message_type="poll", channel="imessage",
+                    provider_sid=f"POLL-{hours}", delivery_status="sent",
+                    created_at=datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=hours))
+        db.add(m)
+        db.commit()
+
+    sent(f'[poll "got time for apps today" (reminder {ids[0]}): yeah / not today]', 30)
+    sent('[poll "eat anything since the shake?" (dinner check): yeah / not yet]', 20)
+    sent(f'[poll "got time tonight for apps?" (reminder {ids[1]}): yeah / tmrw]', 10)
+    sent(f'[poll "got time for apps rn" ({polls.reminder_topic(APPS)}): yeah / later]', 5)
+    assert polls.untapped_streak(db, u.id) is False, "four rows, two questions"
+    assert polls.proactive_ok(u.id) is True
+    sent('[poll "legs today?" (gym time): after class / tonight / not today]', 4.5)
+    assert polls.untapped_streak(db, u.id) is True, "a third DIFFERENT question with no tap is the signal"
+    _vote(db, u, "legs today?", "tonight")
+    assert polls.untapped_streak(db, u.id) is False
+
+    v = make_user(db, preferred_channel="imessage", onboarding_step=3)
+    for i in range(5):
+        _old_poll(db, v, f"gym time {i}?", hours=30 - i).body = '[poll "legs today?" (gym time): a / b]'
+    db.commit()
+    assert polls.untapped_streak(db, v.id) is False
+    _old_poll(db, v, "gym time 5?").body = '[poll "legs today?" (gym time): a / b]'
+    db.commit()
+    assert polls.untapped_streak(db, v.id) is True, "six of one question, never once tapped: that phone shows nothing"
+
+
+@pytest.mark.parametrize("text,expected", [
+    # live heartbeat lines, 2026-10-20 → 11-30: 26 lone questions went out with no "?" at all
+    ("u eat anything since the oats", True),
+    ("u get 61c in", True),
+    ("u still doing ur daily pushups", True),
+    ("u end up eating the hot pockets", True),
+    ("u eat dinner yet", True),
+    ("how'd the quiz go", True),
+    ("how was the break", True),
+    ("fc build closes at midnight. u submit it yet", True),
+    ("pull's next, u going at 6", True),
+    ("btw legs never happened sunday, no stress. what day works this weekend", True),
+    ("did u weigh in this morning", True),
+    # statements and instructions stay out
+    ("nothing logged yet today. get real food in before legs", False),
+    ("63° and clear, glass of water first", False),
+    ("good luck on 61c tmrw", False),
+    ("morning. practice till 7 today", False),
+    ("seminar's done. eat real food then do that old 61c midterm timed", False),
+    ("happy thanksgiving. enjoy the food, no tracking stress today", False),
+    ("u got this.", False),
+    ("do 10 pushups before bed", False),
+    ("u eat yet\nalso drink water", False),
+    ("u see the link https://app.cued.fit/c/gcal/abc", False),
+    ("so the hw is due at 4 and lecture runs till 5 and then discussion after that u still lifting", False),
+])
+def test_a_question_without_a_question_mark_is_still_a_question(text, expected):
+    import polls
+    assert polls.lone_short_question(text) is expected
+
+
+def test_a_did_you_check_with_no_question_mark_gets_the_look_back(db, monkeypatch, anthropic_stub, poll_ok, imessage_sends, sms_capture):
+    """The look-back fired zero times in its first four days: it wanted exactly one "?", and
+    this voice drops it ("u eat anything yet today")."""
+    import heartbeat
+    from tests._fake_anthropic import ToolUse
+    u = _hb_user(db, monkeypatch)
+    calls = []
+
+    def handler(kw):
+        calls.append(1)
+        last = (kw.get("messages") or [])[-1]["content"]
+        if isinstance(last, list) and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in last):
+            return ToolUse("send_poll", {"title": "u eat anything since the oats", "topic": "ate since oats",
+                                         "options": ["yeah", "not yet", "about to"]})
+        return ToolUse("send_text", {"message": "u eat anything since the oats"})
+    anthropic_stub.reply_with(handler)
+    heartbeat.heartbeat_tick(u.id)
+    assert len(calls) == 2
+    assert poll_ok == [(u.phone, "u eat anything since the oats", ["yeah", "not yet", "about to"])]
+    assert [r.message_type for r in _rows(db, u.id, "out")] == ["poll_question", "poll"]

@@ -487,10 +487,11 @@ POLL_MAX_OUTSTANDING = int(os.getenv("POLL_MAX_OUTSTANDING", "2"))
 POLL_MAX_OPTIONS = int(os.getenv("POLL_MAX_OPTIONS", "4"))
 # Before polls open to everyone (2026-11-26, from the 11-14→11-26 read: 6 polls, 6 taps, one user):
 # - A phone below iOS 26 can't show a poll and nothing tells us a recipient's iOS version, so a
-#   run of POLL_UNTAPPED_STREAK real polls with no tap stops polls for that person for
-#   POLL_UNTAPPED_RETRY_DAYS (polls.untapped_streak; 0 turns the check off).
+#   run of real polls with no tap — POLL_UNTAPPED_STREAK different questions, or twice that many
+#   polls of any question (2026-12-01: one recurring question is one signal) — stops polls for
+#   that person for POLL_UNTAPPED_RETRY_DAYS (polls.untapped_streak; 0 turns the check off).
 # - HEARTBEAT_POLL_NUDGE_ENABLED: a heartbeat send_text that is one lone short question
-#   (<= POLL_NUDGE_MAX_WORDS words) goes back to the model ONCE — "lab get in?" went out in words
+#   (<= POLL_NUDGE_MAX_WORDS words; with a "?" or, since 2026-12-01, opening like one) goes back to the model ONCE — "lab get in?" went out in words
 #   on 11-25, after did-you checks became polls in the prompt. The model re-decides: send_poll, or
 #   the same send_text again when it isn't a pick.
 # - REMINDER_POLL_ENABLED: a reminder whose line IS a yes/no or pick question goes out as a poll
