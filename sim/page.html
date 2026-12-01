@@ -378,9 +378,18 @@ function decideForm(d) {
     try { render(await api(`/api/thread/${TID}/decision`, collect(action))); } catch (e) { err.textContent = e.message.replace(/^./, c => c.toUpperCase()) + "."; }
   };
   save.addEventListener("click", () => submit(chosen()));
-  box.append(acts, rest, el("div", {class: "actions"}, save,
-    el("button", {class: "link", type: "button", text: "Skip this moment", onclick: () => submit("skip")})), err);
-  return el("section", {}, el("h3", {text: "You're the coach. What do you do?"}), box);
+  const post = async (path, body) => { err.textContent = ""; try { render(await api(`/api/thread/${TID}/${path}`, body)); } catch (e) { err.textContent = e.message.replace(/^./, c => c.toUpperCase()) + "."; } };
+  const links = el("div", {class: "actions"}, save, el("button", {class: "link", type: "button", text: "Skip this moment", onclick: () => submit("skip")}));
+  if (!d.peeked) links.append(el("button", {class: "link", type: "button", text: "Show me what Cued sent", onclick: () => post("peek", {point_id: d.point.id})}));
+  box.append(acts, rest, links, err);
+  if (!d.peeked) return el("section", {}, el("h3", {text: "You're the coach. What do you do?"}), box);
+  // He asked to see Cued's move first: show it, and let him take it as it is.
+  const sent = d.reveal.sent.some(e => e.sender !== "tapback");
+  const cued = whatCuedDid(d.reveal, "What Cued did here");
+  cued.append(el("div", {class: "actions"}, el("button", {class: "btn primary", type: "button", text: sent ? "That's what I'd send too" : "I'd say nothing too",
+    onclick: () => post("decision", {point_id: d.point.id, action: "same_as_cued"})})),
+    el("p", {class: "small", text: "Since you've seen Cued's move, this moment is saved as “saw Cued's first”."}));
+  return [cued, el("section", {}, el("h3", {text: "Or do it your way"}), box)];
 }
 function revealCards(d) {
   const dec = d.decision;
@@ -424,7 +433,7 @@ function render(d) {
   }
   renderEvents(d.events, $("#thread"));
   right.append(momentCard(d.point));
-  if (d.phase === "decide") right.append(decideForm(d)); else { right.append(...revealCards(d)); loadIndex(); }
+  if (d.phase === "decide") right.append(...[decideForm(d)].flat()); else { right.append(...revealCards(d)); loadIndex(); }
   right.append(knownCard(d.state), notebookCard(d.notebook, d.phase === "decide"));
   const left = $("#left"); left.scrollTop = left.scrollHeight; right.scrollTop = 0;
 }

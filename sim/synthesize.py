@@ -240,6 +240,12 @@ def build(data=None, *, use_model: bool | None = None, client=None) -> str:
     for k, v in div.most_common():
         w(f"| {k} | {v} |")
     w("")
+    seen = [d for d in decisions if d.get("saw_cued_first")]
+    if seen:
+        w(f"**{len(seen)} of {len(decisions)} decisions were made after looking at what Cued did** "
+          f"({sum(1 for d in seen if d.get('same_as_cued'))} of them taken over as they were). Those are not independent "
+          "of Cued and are marked \"saw Cued's first\" below.")
+        w("")
     tags = Counter(d.get("tag") or "untagged" for d in decisions)
     w("Tags: " + ", ".join(f"{k} {v}" for k, v in tags.most_common()) + ".")
     w("")
@@ -296,6 +302,8 @@ def build(data=None, *, use_model: bool | None = None, client=None) -> str:
                 L.extend(sit)
             act = {"send": "sent", "silent": "stayed silent", "other": "did something else"}.get(d["action"], d["action"])
             about = f" [{d['area']}]" if d.get("area") else ""
+            if d.get("saw_cued_first"):
+                about += " [took Cued's as it was]" if d.get("same_as_cued") else " [saw Cued's first]"
             w(f"  - **Edwin {act}**{about}" + (f": {d['message']}" if d.get("message") else "") + f" — why: {d.get('why')}")
             if cued.get("sent"):
                 said = " / ".join(f"[{s.get('sender_label') or s.get('sender')}] {(s.get('text') or '').replace(chr(10), ' ')}"

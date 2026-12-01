@@ -163,7 +163,23 @@ class Store:
         decision = decisions.get(point["id"])
         if decision is not None:                       # recorded, not yet tagged: show the reveal
             payload.update(phase="reveal", decision=decision, reveal=self._reveal(thread, point))
+        elif self.peeked(tid, point["id"]):            # he asked to see Cued's move first; it is on record
+            payload.update(peeked=True, reveal=self._reveal(thread, point))
         return payload
+
+    def peeked(self, tid: str, point_id: str) -> bool:
+        return any(ln.get("type") == "peek" and ln.get("point_id") == point_id for ln in self.lines(tid))
+
+    def peek(self, tid: str, body: dict) -> dict:
+        """Show what Cued did before he decides. Allowed, and written down: a decision made
+        after seeing Cued's move is marked, because it is no longer an independent one."""
+        with self.lock:
+            cur = self.current(tid)
+            if cur["phase"] != "decide" or body.get("point_id") != cur["point"]["id"]:
+                raise Conflict("nothing to show; reload")
+            if not cur.get("peeked"):
+                self._append(tid, {"type": "peek", "point_id": cur["point"]["id"]})
+        return self.current(tid)
 
     def _reveal(self, thread: dict, point: dict) -> dict:
         r = tl.reveal(thread, point)
@@ -207,6 +223,16 @@ class Store:
             if body.get("point_id") != point["id"]:
                 raise Conflict("that is not the current point; reload")
             action = body.get("action")
+            saw_first = bool(cur.get("peeked"))
+            same_as_cued = action == "same_as_cued"
+            if same_as_cued:                           # "that's what I'd do too": Cued's own move, word for word
+                if not saw_first:
+                    raise Conflict("look at what Cued did first")
+                words = [e for e in cur["reveal"]["sent"] if e.get("sender") != "tapback"]
+                action = "send" if words else "silent"
+                body = {**body, "message": "\n".join(e.get("text") or "" for e in words),
+                        "why": (body.get("why") or "").strip() or "same as Cued",
+                        "area": body.get("area") if body.get("area") in AREAS else "coaching"}
             if action not in ACTIONS:
                 raise ValueError("pick an action")
             message = (body.get("message") or "").strip()
@@ -237,6 +263,7 @@ class Store:
                 "type": "decision", "thread": tid, "point_id": point["id"], "point_types": point["types"],
                 "t": point["t"], "local": point["local"], "point_why": point["why"],
                 "action": action, "area": area, "message": message, "why": why,
+                "saw_cued_first": saw_first, "same_as_cued": same_as_cued,
                 "missing": (body.get("missing") or "").strip(),
                 "notes": notes, "closed": closed,
                 # What Cued did, stored with the decision so the synthesis needs no second lookup.
@@ -250,6 +277,8 @@ class Store:
             })
             if action == "skip":
                 self._append(tid, {"type": "tag", "point_id": point["id"], "tag": "skipped"})
+            elif same_as_cued:                         # nothing to compare: it is Cued's move
+                self._append(tid, {"type": "tag", "point_id": point["id"], "tag": "same"})
         return self.current(tid)
 
     def submit_tag(self, tid: str, body: dict) -> dict:
@@ -309,7 +338,7 @@ def make_handler(store: Store):
                         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                         body = json.loads(raw or b"{}")
                         fn = {"commitments": store.review_commitments, "decision": store.submit_decision,
-                              "tag": store.submit_tag}.get(verb)
+                              "tag": store.submit_tag, "peek": store.peek}.get(verb)
                         if fn:
                             return self._send(200, fn(tid, body))
                 return self._send(404, {"error": "not found"})

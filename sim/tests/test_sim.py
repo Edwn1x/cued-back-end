@@ -683,3 +683,32 @@ def test_deidentified_export_replaces_names_and_contact_details():
     assert "2026-11-29 21:02" in out and "@135" in out                                    # a date and a weight are left alone
     assert report["left_after_last_pass"] == 0 and report["user_name_left"] == []
     assert subprocess.run(["git", "check-ignore", "-q", "sim/COMPARE.step1.deid.u99.md"], cwd=SIM.parent).returncode == 0
+
+
+def test_seeing_cueds_move_first_is_allowed_and_marked(data):
+    store = capture.Store(data)
+    confirm_all(store)
+    target = next(p for p in store.points("synthetic") if "commitment_due" in p["types"])
+    while store.current("synthetic")["point"]["id"] != target["id"]:
+        pid = store.current("synthetic")["point"]["id"]
+        store.submit_decision("synthetic", {"point_id": pid, "action": "silent", "why": "advance"})
+        store.submit_tag("synthetic", {"point_id": pid, "tag": "same"})
+    assert "reveal" not in store.current("synthetic")                       # still hidden until he asks
+    with pytest.raises(capture.Conflict):                                   # cannot take Cued's move unseen
+        store.submit_decision("synthetic", {"point_id": target["id"], "action": "same_as_cued"})
+    seen = store.peek("synthetic", {"point_id": target["id"]})
+    assert seen["phase"] == "decide" and seen["peeked"] and seen["reveal"]["sent"][0]["text"] == "gym time sam"
+    assert capture.Store(data).current("synthetic")["peeked"]               # it stays on record across a restart
+    nxt = store.submit_decision("synthetic", {"point_id": target["id"], "action": "same_as_cued"})
+    line = next(ln for ln in store.lines("synthetic") if ln.get("type") == "decision" and ln["point_id"] == target["id"])
+    assert (line["action"], line["message"], line["saw_cued_first"], line["same_as_cued"]) == ("send", "gym time sam", True, True)
+    assert nxt["point"]["id"] != target["id"]                               # tagged "same" and moved on
+    # seeing it first and then doing something else is marked too
+    pid = nxt["point"]["id"]
+    store.peek("synthetic", {"point_id": pid})
+    store.submit_decision("synthetic", {"point_id": pid, "action": "send", "area": "coaching", "message": "hey", "why": "mine"})
+    mine = [ln for ln in store.lines("synthetic") if ln.get("type") == "decision"][-1]
+    assert mine["saw_cued_first"] is True and mine["same_as_cued"] is False
+    store.submit_tag("synthetic", {"point_id": pid, "tag": "different"})
+    text = synthesize.build(data, use_model=False)
+    assert "were made after looking at what Cued did" in text and "[took Cued's as it was]" in text and "[saw Cued's first]" in text
