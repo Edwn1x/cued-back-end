@@ -30,6 +30,20 @@ python -m pytest sim/tests -q        # not part of the tier-1 run (pytest.ini te
 The database URL comes from `SIM_DATABASE_URL`, else `~/.cache/cued/.pgurl`. The model passes
 use `ANTHROPIC_API_KEY`, else `~/.cache/cued/.anthropic_key`; `--rules-only` skips them.
 
+## The page
+
+`python -m sim.capture` serves one local page:
+
+- `/` is the chat. Pick a conversation on the left and coach it start to finish: every time
+  they text, you reply or say nothing, then you see what Cued actually sent and their next
+  text arrives. A day of silence gives you one chance to text first. "See what Cued sent"
+  shows Cued's move before you answer and marks that reply as made after seeing it.
+  Logic in `chat.py`; answers in `sessions/<id>.chat.jsonl`.
+- `/review` is the earlier page: the model coach's decisions on the fixed 30-point sample.
+
+The decision-point flow (`decision_points.py`, the `Store` in `capture.py`) is still there
+for the model-coach runs and their tests; the page no longer uses it for coaching.
+
 ## What each step writes (all git-ignored)
 
 | File | Written by | Holds |

@@ -5,157 +5,160 @@
 <title>Cued coach simulation</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-  /* One accent (the blue of a sent text), warm-tinted neutrals, system type. Follows the
-     computer's light or dark setting. */
+  /* A chat: conversations on the left, one centred column, a composer at the bottom.
+     Warm paper neutrals and one clay accent; follows the computer's light or dark setting. */
   :root {
     color-scheme: light dark;
-    --bg: light-dark(oklch(98.4% 0.004 85), oklch(18.5% 0.006 85));
-    --surface: light-dark(oklch(99.6% 0.002 85), oklch(22.5% 0.007 85));
-    --ink: light-dark(oklch(25% 0.012 85), oklch(93% 0.006 85));
-    --muted: light-dark(oklch(50% 0.012 85), oklch(70% 0.01 85));
-    --line: light-dark(oklch(90.5% 0.006 85), oklch(30.5% 0.008 85));
-    --them: light-dark(oklch(93.5% 0.005 85), oklch(29% 0.008 85));
-    --accent: light-dark(oklch(54% 0.17 255), oklch(64% 0.15 255));
-    --accent-ink: oklch(99% 0.004 255);
-    --accent-soft: color-mix(in oklab, var(--accent) 13%, transparent);
-    --good: light-dark(oklch(50% 0.11 155), oklch(72% 0.12 155));
+    --bg: light-dark(oklch(98% 0.006 95), oklch(21.5% 0.006 95));
+    --side: light-dark(oklch(95.6% 0.008 95), oklch(18.5% 0.006 95));
+    --surface: light-dark(oklch(99.6% 0.003 95), oklch(25.5% 0.007 95));
+    --bubble: light-dark(oklch(93.6% 0.009 95), oklch(30% 0.008 95));
+    --ink: light-dark(oklch(24% 0.012 80), oklch(93% 0.008 95));
+    --muted: light-dark(oklch(50% 0.014 80), oklch(70% 0.012 95));
+    --line: light-dark(oklch(90% 0.008 95), oklch(31% 0.008 95));
+    --accent: light-dark(oklch(62% 0.13 42), oklch(68% 0.12 42));
+    --accent-ink: oklch(99% 0.006 95);
     --warn: light-dark(oklch(52% 0.16 30), oklch(74% 0.13 30));
-    --warn-soft: color-mix(in oklab, var(--warn) 11%, transparent);
-    --r: 12px;
+    --serif: ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
   }
   * { box-sizing: border-box; }
+  html, body { height: 100%; }
   body { margin: 0; background: var(--bg); color: var(--ink);
          font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
-  button, input, select, textarea { font: inherit; color: inherit; }
+  button, input, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .hidden { display: none !important; }
+  .muted { color: var(--muted); }
 
-  /* ---- top bar */
-  header { height: 56px; display: flex; align-items: center; gap: 16px; padding: 0 24px;
-           border-bottom: 1px solid var(--line); background: var(--surface); }
-  header .brand { font-weight: 650; letter-spacing: -0.01em; }
-  .tabs { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--them); }
-  .tabs button { border: 0; background: none; padding: 5px 14px; border-radius: 8px; cursor: pointer; color: var(--muted);
-                 transition: background .15s, color .15s; }
-  .tabs button:hover { color: var(--ink); }
-  .tabs button.on { background: var(--surface); color: var(--ink); font-weight: 600;
-                    box-shadow: 0 1px 2px color-mix(in oklab, var(--ink) 12%, transparent); }
-  header select { padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); }
-  header .progress { margin-left: auto; color: var(--muted); font-size: 13.5px; font-variant-numeric: tabular-nums; }
+  .app { display: grid; grid-template-columns: 264px minmax(0, 1fr) auto; height: 100dvh; }
 
-  /* ---- two columns: the conversation, and your turn */
-  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); height: calc(100dvh - 56px); }
-  .convo, .panel { overflow-y: auto; min-height: 0; }
-  .convo { border-right: 1px solid var(--line); padding: 8px 24px 20px; }
-  .convo > * { max-width: 560px; margin-inline: auto; }
-  .panel { padding: 28px 32px 48px; }
-  .panel > * { max-width: 600px; }
-  @media (max-width: 900px) { main { grid-template-columns: 1fr; height: auto; } .convo { border-right: 0; border-bottom: 1px solid var(--line); max-height: 55dvh; } }
+  /* ---- conversations */
+  .side { background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  .side .brand { padding: 18px 18px 14px; font-family: var(--serif); font-size: 19px; letter-spacing: -0.01em; }
+  .side .label { padding: 6px 18px; font-size: 12.5px; color: var(--muted); }
+  #threads { overflow-y: auto; padding: 0 8px 8px; flex: 1; }
+  .thread { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 8px 10px; border-radius: 8px;
+            transition: background .15s; }
+  .thread:hover { background: color-mix(in oklab, var(--ink) 6%, transparent); }
+  .thread.on { background: color-mix(in oklab, var(--ink) 9%, transparent); }
+  .thread .name { display: flex; justify-content: space-between; gap: 8px; }
+  .thread .status { font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .thread .blurb { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .side .foot { padding: 12px 18px 16px; border-top: 1px solid var(--line); font-size: 13.5px; }
+  .side .foot a { color: var(--muted); }
+  .side .foot a:hover { color: var(--ink); }
 
-  /* ---- the conversation */
-  .day { text-align: center; color: var(--muted); font-size: 12.5px; font-weight: 600; margin: 22px 0 8px; }
-  .row { display: flex; margin: 2px 0; }
-  .row.in { justify-content: flex-start; } .row.out { justify-content: flex-end; }
-  .bubble { max-width: 80%; padding: 7px 12px; border-radius: 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .in .bubble { background: var(--them); border-bottom-left-radius: 6px; }
-  .out .bubble { background: var(--accent); color: var(--accent-ink); border-bottom-right-radius: 6px; }
-  .out.auto .bubble { background: none; color: var(--ink); border: 1px solid var(--line); }
-  .out.idea .bubble { background: var(--accent-soft); color: var(--ink); }
-  .meta { font-size: 12px; color: var(--muted); margin: 2px 6px 10px; }
-  .meta.right { text-align: right; }
-  .dim { opacity: .42; }
-  .note-line { text-align: center; font-size: 12.5px; color: var(--muted); margin: 8px 0; }
-  .note-line b { font-weight: 600; color: var(--ink); }
-  .legend { display: flex; gap: 16px; justify-content: center; font-size: 12px; color: var(--muted); padding-top: 18px; }
-  .legend i { display: inline-block; width: 18px; height: 11px; border-radius: 6px; vertical-align: -1px; margin-right: 5px; }
+  /* ---- the chat */
+  .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .top { height: 52px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 20px; }
+  .top h1 { font-size: 15px; font-weight: 600; margin: 0; }
+  .top .grow { flex: 1; }
+  .ghost { border: 1px solid transparent; background: none; padding: 6px 10px; border-radius: 8px; color: var(--muted); transition: background .15s, color .15s; }
+  .ghost:hover, .ghost.on { background: color-mix(in oklab, var(--ink) 7%, transparent); color: var(--ink); }
+  .scroll { flex: 1; overflow-y: auto; min-height: 0; }
+  .col { max-width: 720px; margin: 0 auto; padding: 0 24px; }
+  #items { padding-top: 8px; padding-bottom: 28px; }
+  .intro { color: var(--muted); font-size: 13.5px; text-align: center; max-width: 520px; margin: 18px auto 6px; }
+  .day { text-align: center; color: var(--muted); font-size: 12.5px; font-weight: 600; margin: 26px 0 12px; }
+  .gap { text-align: center; color: var(--muted); font-size: 13.5px; margin: 18px 0; }
+  .them { font-family: var(--serif); font-size: 16.5px; line-height: 1.5; margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 88%; }
+  .time { font-size: 12px; color: var(--muted); margin: 2px 0 14px; }
+  .time.right { text-align: right; }
+  .you { display: flex; justify-content: flex-end; margin: 6px 0; }
+  .you .b { background: var(--bubble); padding: 9px 14px; border-radius: 16px; max-width: 80%; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .you.nothing .b { background: none; border: 1px dashed var(--line); color: var(--muted); font-size: 13.5px; }
+  details.cued { margin: 10px 0 18px; }
+  details.cued > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13.5px;
+                           padding: 5px 10px 5px 8px; border-radius: 8px; transition: background .15s, color .15s; }
+  details.cued > summary::-webkit-details-marker { display: none; }
+  details.cued > summary::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+                                   transform: rotate(-45deg); transition: transform .15s; margin-left: 2px; }
+  details.cued[open] > summary::before { transform: rotate(45deg); }
+  details.cued > summary:hover { background: color-mix(in oklab, var(--ink) 6%, transparent); color: var(--ink); }
+  .cued-body { margin: 6px 0 0 10px; padding: 2px 0 2px 16px; border-left: 1px solid var(--line); }
+  .cs { margin: 8px 0; }
+  .cs .t { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .cs .m, .sub, .rec { font-size: 12.5px; color: var(--muted); }
+  .sub { margin: 14px 0 4px; font-weight: 600; }
+  .rec { margin: 4px 0; }
 
-  /* ---- your turn */
-  .moment h2 { font-size: 22px; line-height: 1.2; letter-spacing: -0.015em; margin: 0; font-weight: 650; }
-  .moment .when { color: var(--muted); margin: 4px 0 0; }
-  .moment .why { margin: 10px 0 0; }
-  section { margin-top: 28px; }
-  section > h3 { font-size: 15px; font-weight: 650; margin: 0 0 10px; }
-  .box { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 18px; }
-  .small { font-size: 13px; color: var(--muted); }
-  .field { margin-top: 14px; }
-  .field > label, .field > .label { display: block; font-size: 13.5px; font-weight: 600; margin-bottom: 5px; }
-  .field .hint { font-weight: 400; color: var(--muted); }
-  textarea, input[type=text], input[type=datetime-local], select.f {
-    width: 100%; padding: 9px 11px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg); }
-  textarea { min-height: 84px; resize: vertical; }
-  ::placeholder { color: var(--muted); opacity: .8; }
-
-  .seg { display: flex; gap: 8px; }
-  .seg label { flex: 1; cursor: pointer; }
-  .seg input { position: absolute; opacity: 0; pointer-events: none; }
-  .seg span { display: block; text-align: center; padding: 10px 8px; border-radius: 10px; border: 1px solid var(--line);
-              background: var(--bg); transition: background .15s, border-color .15s; }
-  .seg label:hover span { border-color: var(--muted); }
-  .seg input:checked + span { background: var(--accent-soft); border-color: var(--accent); font-weight: 600; }
-  .seg input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .seg.compact span { padding: 6px 8px; font-size: 13.5px; }
-
-  .btn { padding: 9px 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); cursor: pointer;
-         transition: background .15s, border-color .15s; }
+  /* ---- composer */
+  .dock { flex: none; padding-bottom: 14px; }
+  .peek { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 12px 16px 14px; margin-bottom: 10px; }
+  .peek h2 { font-size: 13.5px; font-weight: 600; margin: 0 0 4px; }
+  .peek .cued-body { max-height: 30dvh; overflow-y: auto; }
+  .composer { background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: 12px 12px 10px 16px;
+              box-shadow: 0 2px 10px color-mix(in oklab, var(--ink) 6%, transparent); transition: border-color .15s; }
+  .composer:focus-within { border-color: color-mix(in oklab, var(--ink) 30%, var(--line)); }
+  .composer textarea { width: 100%; border: 0; outline: 0; background: none; resize: none; min-height: 28px; max-height: 220px; padding: 2px 0; display: block; }
+  .composer input { width: 100%; border: 0; border-top: 1px solid var(--line); outline: 0; background: none; padding: 8px 0 4px; margin-top: 6px; font-size: 13.5px; }
+  ::placeholder { color: var(--muted); opacity: .85; }
+  .bar { display: flex; align-items: center; gap: 4px; margin-top: 6px; margin-left: -8px; }
+  .bar .grow { flex: 1; }
+  .quiet { border: 0; background: none; padding: 6px 9px; border-radius: 8px; color: var(--muted); font-size: 13.5px; transition: background .15s, color .15s; }
+  .quiet:hover { background: color-mix(in oklab, var(--ink) 7%, transparent); color: var(--ink); }
+  .send { width: 34px; height: 34px; border-radius: 10px; border: 0; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center;
+          transition: background .15s, opacity .15s; }
+  .send:hover { background: color-mix(in oklab, var(--accent) 88%, var(--ink)); }
+  .send:disabled { opacity: .4; cursor: default; }
+  .btn { padding: 7px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); transition: border-color .15s; }
   .btn:hover { border-color: var(--muted); }
-  .btn.primary { background: var(--accent); border-color: transparent; color: var(--accent-ink); font-weight: 600; }
-  .btn.primary:hover { background: color-mix(in oklab, var(--accent) 88%, var(--ink)); }
-  .link { border: 0; background: none; padding: 0; color: var(--muted); text-decoration: underline; cursor: pointer; }
-  .link:hover { color: var(--ink); }
-  .actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 18px; }
-  .error { color: var(--warn); font-size: 13.5px; margin-top: 10px; }
+  .fine { text-align: center; font-size: 12px; color: var(--muted); margin: 8px 0 0; }
+  .error { color: var(--warn); font-size: 13.5px; margin: 0 4px 8px; }
   .error:empty { display: none; }
-  .heads-up { background: var(--warn-soft); border: 1px solid color-mix(in oklab, var(--warn) 35%, transparent);
-              border-radius: 10px; padding: 10px 12px; font-size: 13.5px; margin-bottom: 12px; }
+  .finished { text-align: center; color: var(--muted); padding: 6px 0 10px; }
 
-  details { margin-top: 10px; }
-  summary { cursor: pointer; color: var(--muted); font-size: 13.5px; }
-  summary:hover { color: var(--ink); }
-  details[open] > summary { margin-bottom: 8px; }
-  dl { display: grid; grid-template-columns: max-content 1fr; gap: 5px 16px; margin: 0; font-size: 13.5px; }
+  /* ---- about them */
+  .about { width: 320px; border-left: 1px solid var(--line); background: var(--side); overflow-y: auto; padding: 16px 18px 28px; }
+  .about h2 { font-size: 13.5px; font-weight: 600; margin: 18px 0 8px; }
+  .about h2:first-child { margin-top: 2px; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; font-size: 13px; }
   dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
-  ul.plain { margin: 6px 0 0; padding-left: 18px; font-size: 13.5px; }
-
-  .noterow { display: grid; grid-template-columns: 160px 1fr; gap: 8px; margin-bottom: 8px; }
-  .nb-item { display: grid; grid-template-columns: 1fr max-content; gap: 10px; align-items: start; padding: 10px 0; border-top: 1px solid var(--line); }
-  .nb-item:first-of-type { border-top: 0; padding-top: 0; }
-  .nb-item .kind { font-size: 12.5px; color: var(--muted); }
-  .nb-item.closed { opacity: .5; }
-  .promise { display: grid; grid-template-columns: 22px 1fr 220px; gap: 12px; align-items: start; padding: 14px 0; border-top: 1px solid var(--line); }
-  .promise input[type=checkbox] { width: 17px; height: 17px; margin-top: 3px; accent-color: var(--accent); }
-
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  .chip { min-width: 34px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface);
-          cursor: pointer; font-size: 13px; font-variant-numeric: tabular-nums; }
-  .chip:hover { border-color: var(--muted); }
-  .chip.agree { background: color-mix(in oklab, var(--good) 20%, transparent); border-color: transparent; }
-  .chip.disagree, .chip.cued_better { background: var(--warn-soft); border-color: transparent; }
-  .chip.guess { border-style: dashed; }
-  .chip.cur { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .note { font-size: 13.5px; padding: 8px 0; border-top: 1px solid var(--line); }
+  .note:first-of-type { border-top: 0; }
+  .about input { width: 100%; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface); font-size: 13.5px; }
+  @media (max-width: 900px) { .app { grid-template-columns: 0 minmax(0, 1fr) auto; } .side { display: none; } .about { width: 260px; } }
 </style>
 </head>
 <body>
-<header>
-  <span class="brand">Coach simulation</span>
-  <nav class="tabs" aria-label="What you're doing">
-    <button type="button" id="modeCoach" class="on">Coach a thread</button>
-    <button type="button" id="modeReview">Review the AI coach</button>
-  </nav>
-  <select id="threadSel" aria-label="Which thread"></select>
-  <select id="runSel" aria-label="Which run of the AI coach" class="hidden"></select>
-  <span class="progress" id="progress"></span>
-</header>
-<main>
-  <section class="convo" id="left" aria-label="The conversation so far">
-    <div id="thread"></div>
-    <div class="legend">
-      <span><i style="background:var(--them)"></i>Them</span>
-      <span><i style="background:var(--accent)"></i>Cued wrote it</span>
-      <span><i style="border:1px solid var(--muted)"></i>Sent automatically</span>
+<div class="app">
+  <aside class="side">
+    <div class="brand">Coach simulation</div>
+    <div class="label">Conversations</div>
+    <nav id="threads" aria-label="Conversations"></nav>
+    <div class="foot"><a href="/review">Review the AI coach</a></div>
+  </aside>
+
+  <div class="main">
+    <div class="top">
+      <h1 id="title"></h1><span class="muted" id="where"></span><span class="grow"></span>
+      <button type="button" class="ghost" id="aboutBtn" aria-expanded="false">About them</button>
     </div>
-  </section>
-  <section class="panel" id="right" aria-live="polite"><p class="small">Loading…</p></section>
-</main>
+    <div class="scroll" id="scroll"><div class="col" id="items" aria-live="polite"><p class="intro">Loading…</p></div></div>
+    <div class="dock"><div class="col">
+      <div id="peek"></div>
+      <div class="error" id="error" role="alert"></div>
+      <div class="composer" id="composer">
+        <textarea id="text" rows="1" aria-label="Your text"></textarea>
+        <input id="why" class="hidden" type="text" placeholder="Why? (optional, one line)" aria-label="Why">
+        <div class="bar">
+          <button type="button" class="quiet" id="nothing">Say nothing</button>
+          <button type="button" class="quiet" id="peekBtn">See what Cued sent</button>
+          <button type="button" class="quiet" id="whyBtn">Add a reason</button>
+          <span class="grow"></span>
+          <button type="button" class="send" id="send" aria-label="Send" title="Send (Enter)">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 13V3M8 3L3.5 7.5M8 3l4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="finished hidden" id="finished">That's the whole conversation. Pick another on the left.</div>
+      <p class="fine">Practice only. Nothing you type here is sent to anyone.</p>
+    </div></div>
+  </div>
+
+  <aside class="about hidden" id="about" aria-label="About them"></aside>
+</div>
 <script>
 "use strict";
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -174,352 +177,185 @@ async function api(path, body) {
   if (!res.ok) throw new Error(data.error || res.statusText);
   return data;
 }
-let META = null, TID = null;
+let TID = null, STATE = null, THREADS = [];
 
-// ---------------------------------------------------------------- plain words for what the records say
-const WROTE_IT = new Set(["reply", "heartbeat", "onboarding"]);       // a model wrote these; everything else is automatic
-const SENDER = {heartbeat: "Cued checked in", onboarding: null, reply: null, human: "Typed by the team", unknown: "Not clear what sent this",
-  water: "Sent automatically", reminder: "Automatic reminder", reminder_checkin: "Automatic check-in", gym_beat: "Automatic gym alert",
-  onboarding_nudge: "Automatic setup nudge", setup_step: "Automatic setup step", card: "Workout card", stat_card: "Stat card", poll: "Poll", task: "Scheduled lookup"};
-const MOMENT = {signup: "They just signed up", first_contact_fallback: "Signed up, but hasn't texted yet", inbound: "They texted",
-  commitment_due: "A promise is coming up", commitment_followup: "The morning after a promise", silence_24h: "A day without a text",
-  silence_24h_lapse: "A day without a text", silence_3d: "Three days of silence", silence_7d: "A week of silence", morning: "Morning",
-  gym_time: "Almost gym time", sunday: "Sunday evening", missed_session: "A planned workout wasn't logged",
-  session_logged: "They finished a workout", weigh_in: "They weighed in", first_meal: "Their first logged meal"};
-const MOMENT_FIRST = ["commitment_due", "commitment_followup", "missed_session", "session_logged", "weigh_in", "first_meal", "silence_7d",
-  "silence_3d", "silence_24h_lapse", "silence_24h", "sunday", "gym_time", "signup", "first_contact_fallback", "inbound", "morning"];
-const SAYS_NOTHING_NEW = new Set(["They texted.", "They just signed up.", "Sunday evening.", "Morning, around when they wake."]);
+// ---------------------------------------------------------------- plain words for the records
+const SENDER = {reply: null, onboarding: null, heartbeat: "Cued checked in", human: "typed by the team", unknown: "not clear what sent this",
+  water: "sent automatically", reminder: "automatic reminder", reminder_checkin: "automatic check-in", gym_beat: "automatic gym alert",
+  onboarding_nudge: "automatic setup nudge", setup_step: "automatic setup step", card: "workout card", stat_card: "stat card", poll: "poll", task: "scheduled lookup"};
 const REMINDER_BY = {program: "by their program", model: "by Cued in a reply", offer: "from an offer they accepted", onboarding: "during setup", rearm: "re-set automatically", admin: "by the team"};
 const QUIET = new Set(["activated", "first_reply", "imessage_opted_in", "card_setup_sent"]);
 const timeOf = e => (e.local || "").split(", ").pop();
-
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 function recordText(e) {
   const words = s => String(s || "").replace(/_/g, " ");
   switch (e.kind) {
-    case "signup": return "Signed up";
-    case "milestone": return QUIET.has(e.text) ? null : ({setup_finished: "Finished setup", card_first_opened: "Opened a workout card for the first time"}[e.text] || words(e.text));
-    case "meal": return `Logged a meal: ${e.text}` + (e.calories ? ` (${e.calories} cal, ${e.protein_g ?? "?"}g protein)` : "");
-    case "session_start": return `Opened a workout card` + (e.template ? ` (${words(e.template)})` : "");
-    case "session_end": return e.status === "done" ? `Finished the workout: ${e.sets_done ?? 0} sets` : "Left the workout card unfinished";
-    case "workout_logged": return `Workout logged` + (e.workout_type ? `: ${words(e.workout_type)}` : "");
-    case "weigh_in": return `Weighed in: ${e.weight_lbs} lb`;
-    case "reminder_set": return `Reminder set ${REMINDER_BY[e.source] || ""}: “${e.text}” ` + (e.every_hours ? `every ${e.every_hours} h` : `at ${e.local_time}${e.recur_days ? " on " + e.recur_days.replace(/,/g, ", ") : ""}`);
-    case "reminder_cancelled": return `Reminder cancelled: “${e.text}”`;
-    case "task_set": return `Cued scheduled a lookup: ${e.text}`;
+    case "signup": return null;
+    case "milestone": return QUIET.has(e.text) ? null : ({setup_finished: "Setup finished", card_first_opened: "They opened a workout card for the first time"}[e.text] || words(e.text));
+    case "meal": return `Logged a meal: ${e.text}` + (e.calories ? ` (${e.calories} cal, ${e.protein_g ?? "?"} g protein)` : "");
+    case "session_start": return `They opened a workout card` + (e.template ? ` (${words(e.template)})` : "");
+    case "session_end": return e.status === "done" ? `They finished the workout: ${plural(e.sets_done ?? 0, "set")}` : "They left the workout card unfinished";
+    case "workout_logged": return `Logged a workout` + (e.workout_type ? `: ${words(e.workout_type)}` : "");
+    case "weigh_in": return `Logged a weigh-in: ${e.weight_lbs} lb`;
+    case "reminder_set": return `Set a reminder ${REMINDER_BY[e.source] || ""}: “${e.text}” ` + (e.every_hours ? `every ${e.every_hours} h` : `at ${e.local_time}${e.recur_days ? " on " + e.recur_days.replace(/,/g, ", ") : ""}`);
+    case "reminder_cancelled": return `Cancelled a reminder: “${e.text}”`;
+    case "task_set": return `Scheduled a lookup: ${e.text}`;
     case "event_logged": return `Added to their calendar: ${e.text}`;
     case "target_change": return e.text;
-    case "activity": return {card_open: "Opened the workout card", tapback: "Reacted to a message", stat_card_view: "Looked at a stat card"}[e.signal] || `They ${words(e.signal)}`;
-    default: return e.text ? `${words(e.kind)}: ${e.text}` : null;
+    case "activity": return {card_open: "They opened the workout card", tapback: "They reacted to a message", stat_card_view: "They looked at a stat card"}[e.signal] || null;
+    default: return null;
   }
+}
+
+// ---------------------------------------------------------------- what Cued actually did, folded under your reply
+function sentList(list) {
+  const out = [], isWater = e => !!e && e.sender === "water";
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i];
+    let w = 0; while (isWater(list[i + w])) w++;
+    if (w >= 3) { const last = list[i + w - 1]; out.push(el("div", {class: "rec", text: `${w} water reminder stickers, ${e.local} to ${last.day === e.day ? timeOf(last) : last.local}`})); i += w - 1; continue; }
+    if (e.sender === "tapback") { out.push(el("div", {class: "rec", text: `${e.local} · Cued ${e.text.replace(/^\[|\]$/g, "")}`})); continue; }
+    const label = SENDER[e.sender] === undefined ? "sent automatically" : SENDER[e.sender];
+    out.push(el("div", {class: "cs"}, el("div", {class: "t", text: isWater(e) && /^\[/.test(e.text) ? "Water reminder sticker" : e.text}),
+      el("div", {class: "m", text: [e.local, label, e.status === "failed" ? "didn't deliver" : null].filter(Boolean).join(" · ")})));
+  }
+  return out;
+}
+function cuedBody(c) {
+  const body = el("div", {class: "cued-body"}), texts = c.sent.filter(e => e.sender !== "tapback");
+  if (!c.sent.length) body.append(el("div", {class: "rec", text: "No text from Cued here."}));
+  body.append(...sentList(c.sent));
+  if (c.later.length) body.append(el("div", {class: "sub", text: "Later, before they wrote again"}), ...sentList(c.later));
+  const recs = c.records.map(recordText).filter(Boolean);
+  if (c.sets) recs.push(`They ticked off ${plural(c.sets, "set")} on the workout card`);
+  if (c.synced) recs.push(`${plural(c.synced, "calendar item")} synced`);
+  if (recs.length) body.append(el("div", {class: "sub", text: "Also in this stretch"}), ...recs.map(t => el("div", {class: "rec", text: t})));
+  if (c.looks && !texts.length && !c.later.length) body.append(el("div", {class: "rec", text: `Cued considered texting ${plural(c.looks, "time")} and decided not to.`}));
+  return body;
+}
+function cuedSummary(c) {
+  const n = c.sent.filter(e => e.sender !== "tapback").length;
+  if (c.kind === "gap") {
+    const days = c.days < 1.5 ? "the next day" : `the next ${Math.round(c.days)} days`;
+    const tail = c.last ? " They never texted again." : "";
+    return (n ? `Over ${days}, Cued sent ${plural(n, "text")}.` : `Cued sent nothing over ${days}.`) + tail;
+  }
+  const m = c.later.filter(e => e.sender !== "tapback").length;
+  if (n && m) return `Cued actually sent ${plural(n, "text")}, then ${m} more later`;
+  if (m) return `Cued sent nothing right away, then ${plural(m, "text")} later`;
+  return n ? `Cued actually sent ${plural(n, "text")}` : "Cued actually sent nothing";
 }
 
 // ---------------------------------------------------------------- the conversation
-function renderEvents(events, into, opts = {}) {
-  into.replaceChildren();
-  let day = null, sets = 0;
-  const line = (...kids) => into.append(el("div", {class: "note-line"}, ...kids));
-  const flushSets = () => { if (sets) { line(`${sets} set${sets > 1 ? "s" : ""} ticked off on the workout card`); sets = 0; } };
-  const isWater = e => !!e && e.kind === "outbound" && e.sender === "water";
-  const isCal = e => !!e && e.kind === "event_logged";
-  const run = (i, test) => { let n = 0; while (test(events[i + n])) n++; return n; };
-  const unseen = e => !!(opts.markUnseen && e.hidden_from_coach);
-  for (let i = 0; i < events.length; i++) {
-    const e = events[i];
-    if (e.day && e.day !== day) { flushSets(); day = e.day; into.append(el("div", {class: "day", text: day})); }
-    const w = run(i, isWater);
-    if (w >= 3) {                       // a wall of stickers reads as one line
-      flushSets();
-      const last = events[i + w - 1], span = last.day === e.day ? `${timeOf(e)} to ${timeOf(last)}` : `${e.local} to ${last.local}`;
-      const none = events.slice(i, i + w).every(unseen);
-      line(el("b", {text: `${w} automatic water reminders`}), `, ${span}` + (none ? " · the AI coach couldn't see these" : ""));
-      i += w - 1; continue;
-    }
-    const c = run(i, isCal);
-    if (c >= 3) { flushSets(); line(el("b", {text: `${c} calendar items synced`})); i += c - 1; continue; }
-    if (e.kind === "set") { sets += 1; continue; }
-    flushSets();
-    if (e.kind !== "inbound" && e.kind !== "outbound") {
-      const t = recordText(e);
-      if (t) line(`${timeOf(e)} · `, el("b", {text: t}));
-      continue;
-    }
-    const out = e.kind === "outbound";
-    if (out && e.sender === "tapback") { line(`${timeOf(e)} · Cued ${e.text.replace(/^\[|\]$/g, "")}`); continue; }
-    const dim = unseen(e) ? " dim" : "";
-    const text = isWater(e) && /^\[/.test(e.text) ? "Water reminder sticker" : e.text;
-    into.append(el("div", {class: (out ? `row out${WROTE_IT.has(e.sender) ? "" : " auto"}` : "row in") + dim}, el("div", {class: "bubble", text})));
-    // one time stamp per burst, not one per bubble
-    const nx = events[i + 1];
-    const sameBurst = nx && nx.kind === e.kind && nx.sender === e.sender && nx.day === e.day && unseen(nx) === unseen(e)
-      && e.status !== "failed" && Date.parse(nx.t) - Date.parse(e.t) <= 5 * 60 * 1000 && !(isWater(nx) && run(i + 1, isWater) >= 3);
-    if (!sameBurst) {
-      const bits = [timeOf(e)];
-      if (out && SENDER[e.sender] !== null) bits.push(SENDER[e.sender] || "Sent automatically");
-      if (e.status === "failed") bits.push("didn't deliver");
-      if (unseen(e)) bits.push("the AI coach couldn't see this");
-      into.append(el("div", {class: "meta" + (out ? " right" : "") + dim, text: bits.join(" · ")}));
+const NOTHING = {turn: "You said nothing", gap: "You kept waiting", open: "You didn't text first"};
+function renderItems(s) {
+  const box = $("#items"); box.replaceChildren();
+  box.append(el("p", {class: "intro", text: "This is a real conversation, start to finish. Their texts are the real ones. Reply the way you would; after each reply you'll see what Cued actually sent."}));
+  let day = null, lastCued = null;
+  const items = s.items;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (it.day && it.day !== day) { day = it.day; box.append(el("div", {class: "day", text: day})); }
+    if (it.type === "gap") box.append(el("div", {class: "gap", text: it.text}));
+    else if (it.type === "them") {
+      box.append(el("div", {class: "them", text: it.text}));
+      if (!items[i + 1] || items[i + 1].type !== "them") box.append(el("div", {class: "time", text: timeOf(it)}));
+    } else if (it.type === "you") {
+      if (it.action === "send") for (const m of it.messages) box.append(el("div", {class: "you"}, el("div", {class: "b", text: m})));
+      else box.append(el("div", {class: "you nothing"}, el("div", {class: "b", text: NOTHING[it.kind] || NOTHING.turn})));
+      const bits = [it.same_as_cued ? "Cued's, taken as it was" : (it.saw_cued_first ? "after seeing Cued's" : null), it.why ? `Why: ${it.why}` : null].filter(Boolean);
+      if (bits.length) box.append(el("div", {class: "time right", text: bits.join(" · ")}));
+    } else if (it.type === "cued") {
+      lastCued = el("details", {class: "cued"}, el("summary", {text: cuedSummary(it)}), cuedBody(it));
+      box.append(lastCued);
     }
   }
-  flushSets();
+  if (lastCued) lastCued.open = true;                  // the newest comparison starts open; older ones stay folded
 }
-
-// ---------------------------------------------------------------- shared pieces
-function momentCard(point, extra) {
-  const type = MOMENT_FIRST.find(t => point.types.includes(t)) || point.types[0];
-  const box = el("div", {class: "moment"}, el("h2", {text: MOMENT[type] || type.replace(/_/g, " ")}), el("p", {class: "when", text: point.local}));
-  if (point.why && !SAYS_NOTHING_NEW.has(point.why)) box.append(el("p", {class: "why", text: point.why}));
-  if (extra) box.append(el("p", {class: "small", text: extra}));
-  return box;
-}
-function seg(name, options, checked, compact) {
-  return el("div", {class: "seg" + (compact ? " compact" : ""), role: "radiogroup"}, ...options.map(([value, text]) =>
-    el("label", {}, el("input", {type: "radio", name, value, ...(value === checked ? {checked: ""} : {})}), el("span", {text}))));
-}
-function field(label, control, hint) {
-  return el("div", {class: "field"}, el("label", {for: control.id || null}, label, hint ? el("span", {class: "hint", text: " " + hint}) : null), control);
-}
-function facts(obj) {
-  const d = el("dl");
-  for (const [k, v] of Object.entries(obj || {})) {
-    if (v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length) || (typeof v === "object" && !Array.isArray(v) && !Object.keys(v).length)) continue;
-    d.append(el("dt", {text: k.replace(/_/g, " ")}), el("dd", {text: typeof v === "object" ? (Array.isArray(v) ? v.join(", ") : JSON.stringify(v)) : String(v)}));
+function renderDock(s) {
+  const cur = s.current, peek = $("#peek");
+  peek.replaceChildren(); $("#error").textContent = "";
+  $("#composer").classList.toggle("hidden", s.done); $("#finished").classList.toggle("hidden", !s.done);
+  if (s.done) return;
+  const words = {turn: ["Reply as the coach", "Say nothing"], gap: ["Text them, or keep waiting", "Keep waiting"], open: ["Send the first text", "Don't text first"]}[cur.kind];
+  $("#text").placeholder = words[0]; $("#nothing").textContent = words[1];
+  $("#peekBtn").classList.toggle("hidden", cur.peeked);
+  if (cur.peeked) {
+    const texts = cur.cued.sent.filter(e => e.sender !== "tapback" && e.sender !== "water");
+    peek.append(el("div", {class: "peek"}, el("h2", {text: cuedSummary({...cur.cued, kind: cur.kind})}), cuedBody(cur.cued),
+      el("div", {style: "display:flex;gap:10px;align-items:center;margin-top:10px"},
+        el("button", {type: "button", class: "btn", text: texts.length ? "Use Cued's" : words[1] + ", like Cued", onclick: () => reply("same_as_cued")}),
+        el("span", {class: "muted", style: "font-size:12.5px", text: "This reply will be marked as made after seeing Cued's."}))));
   }
-  return d;
+  $("#text").focus();
 }
-function whatCuedDid(r, title) {
-  const s = el("section", {}, el("h3", {text: title}));
-  const said = {sent: null, tapback_only: "Cued only reacted to their message.", silent: "Cued sent nothing."}[r.action];
-  if (said) s.append(el("p", {class: "small", text: said}));
-  const box = el("div"); renderEvents(r.sent, box); s.append(box);
-  if (r.team_sent.length) { s.append(el("p", {class: "small", text: "The team also typed, in the same stretch:"})); const b = el("div"); renderEvents(r.team_sent, b); s.append(b); }
-  if (r.silent_look_count) s.append(el("details", {}, el("summary", {text: `Cued considered texting ${r.silent_look_count} time${r.silent_look_count > 1 ? "s" : ""} and decided not to`}),
-    el("ul", {class: "plain"}, ...r.silent_looks.map(l => el("li", {text: `${l.local}${l.count > 1 ? ` (${l.count} times)` : ""}: ${l.reason || "no reason recorded"}`})))));
-  if (r.rows_written && r.rows_written.length) { const b = el("div"); renderEvents(r.rows_written, b); s.append(el("details", {}, el("summary", {text: "What Cued saved"}), b)); }
-  s.append(el("p", {class: "small", text: `Covers what Cued did up to ${r.window_end_local}.`}));
-  return s;
+function renderAbout(s) {
+  const a = $("#about"), k = s.about, facts = [];
+  const add = (label, value) => { if (value !== null && value !== undefined && value !== "") facts.push(el("dt", {text: label}), el("dd", {text: String(value)})); };
+  const p = k.profile || {};
+  add("Age", p.age); add("Goal", (p.goal || "").replace(/_/g, " ").replace(/,/g, ", ")); add("Experience", p.experience === "none" ? "never lifted" : p.experience);
+  add("Hard part", p.biggest_obstacle); add("Gym", (p.equipment || "").replace(/_/g, " ")); add("Does", p.occupation);
+  add("Height", p.height_ft ? `${p.height_ft}'${p.height_in ?? 0}"` : null); add("Weight", p.weight_lbs ? `${p.weight_lbs} lb` : null);
+  add("Trains", [p.workout_days, p.workout_time].filter(Boolean).join(" at ")); add("Up / asleep", [p.wake_time, p.sleep_time].filter(Boolean).join(" / "));
+  add("Injuries", p.injuries); add("Diet", [p.diet, p.restrictions].filter(Boolean).join("; "));
+  add("Targets", k.targets ? `${k.targets.calories ?? "?"} cal, ${k.targets.protein_g ?? "?"} g protein` : null);
+  const sofar = [];
+  const add2 = (label, value) => sofar.push(el("dt", {text: label}), el("dd", {text: String(value)}));
+  add2("Setup", k.setup_finished ? "finished" : "not finished");
+  add2("Food today", `${k.today.calories} cal, ${k.today.protein_g} g protein`);
+  add2("Past 7 days", `${plural(k.last_7_days.sessions_done, "workout day")}, food logged on ${k.last_7_days.days_with_food_logged}`);
+  add2("Workout days", k.sessions_total); add2("Weigh-ins", k.weigh_ins.count + (k.weigh_ins.last ? ` (last ${k.weigh_ins.last.lbs} lb)` : ""));
+  if (k.reminders_active.length) add2("Reminders", k.reminders_active.map(r => `“${r.text}”`).join(", "));
+  const input = el("input", {type: "text", placeholder: "Write a note to yourself", "aria-label": "New note"});
+  input.addEventListener("keydown", async ev => { if (ev.key === "Enter" && input.value.trim()) { try { show(await api(`/api/chat/${TID}/note`, {text: input.value})); } catch (e) { fail(e); } } });
+  a.replaceChildren(el("h2", {text: "About them"}), el("dl", {}, ...facts), el("h2", {text: "So far"}), el("dl", {}, ...sofar),
+    el("h2", {text: "Your notes"}), ...s.notes.map(n => el("div", {class: "note"}, n.text, el("div", {class: "muted", style: "font-size:12px", text: n.local || ""}))), input,
+    el("p", {class: "muted", style: "font-size:12px;margin-top:16px", text: "Pieced together from old records, so roughly right. Photos weren't kept."}));
 }
+function show(s) {
+  STATE = s;
+  $("#title").textContent = `Conversation ${s.thread.id}`;
+  $("#where").textContent = s.done ? "finished" : (s.current ? s.current.local : "");
+  renderItems(s); renderDock(s); renderAbout(s);
+  const sc = $("#scroll"); sc.scrollTop = sc.scrollHeight;
+  loadThreads();
+}
+function fail(e) { $("#error").textContent = e.message.replace(/^./, c => c.toUpperCase()) + "."; }
+async function reply(action) {
+  if (!STATE || STATE.done) return;
+  const text = $("#text").value;
+  try {
+    const s = await api(`/api/chat/${TID}/reply`, {step: STATE.current.step, action, text, why: $("#why").value});
+    $("#text").value = ""; $("#why").value = ""; $("#why").classList.add("hidden"); grow();
+    show(s);
+  } catch (e) { fail(e); }
+}
+function grow() { const t = $("#text"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 220) + "px"; $("#send").disabled = !t.value.trim(); }
+$("#text").addEventListener("input", grow);
+$("#text").addEventListener("keydown", ev => { if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); if ($("#text").value.trim()) reply("send"); } });
+$("#send").addEventListener("click", () => reply("send"));
+$("#nothing").addEventListener("click", () => reply("silent"));
+$("#peekBtn").addEventListener("click", async () => { try { show(await api(`/api/chat/${TID}/peek`, {step: STATE.current.step})); } catch (e) { fail(e); } });
+$("#whyBtn").addEventListener("click", () => { const w = $("#why"); w.classList.toggle("hidden"); if (!w.classList.contains("hidden")) w.focus(); });
+$("#aboutBtn").addEventListener("click", () => { const a = $("#about"), open = a.classList.toggle("hidden") === false; $("#aboutBtn").classList.toggle("on", open); $("#aboutBtn").setAttribute("aria-expanded", String(open)); });
 
-// ---------------------------------------------------------------- coach a thread
-function knownCard(s) {
-  const sec = el("section", {}, el("h3", {text: "What Cued knew at this moment"}));
-  sec.append(facts({
-    "Their last text": s.since_their_last_text ? s.since_their_last_text + " ago" : "they haven't texted yet",
-    "Cued's last text": s.since_last_outbound ? s.since_last_outbound + " ago" : null,
-    "Sent since they last texted": Object.entries(s.sent_since_their_last_text || {}).map(([k, v]) => `${v} × ${k.split(" (")[0]}`).join(", "),
-    "Setup": s.setup_finished ? "finished" : "not finished",
-    "Daily targets": s.targets ? `${s.targets.calories ?? "?"} cal, ${s.targets.protein_g ?? "?"} g protein` : null,
-    "Food logged today": `${s.today.calories} cal, ${s.today.protein_g} g protein (${s.today.meals.length} meal${s.today.meals.length === 1 ? "" : "s"})`,
-    "Past 7 days": `${s.last_7_days.sessions_done} workout day${s.last_7_days.sessions_done === 1 ? "" : "s"}, food logged on ${s.last_7_days.days_with_food_logged}` + (s.last_7_days.avg_calories_on_logged_days ? ` (about ${s.last_7_days.avg_calories_on_logged_days} cal a day)` : ""),
-    "Workout days so far": s.sessions_total + (s.last_session ? `, last on ${s.last_session.when}` : ""),
-    "Weigh-ins": s.weigh_ins.count + (s.weigh_ins.last ? `, last ${s.weigh_ins.last.lbs} lb on ${s.weigh_ins.last.when}` : "")}));
-  const more = (title, body, open) => sec.append(el("details", open ? {open: ""} : {}, el("summary", {text: title}), body));
-  if ((s.they_said_they_would || []).length) more("Things they said they'd do", el("ul", {class: "plain"}, ...s.they_said_they_would.map(c => el("li", {text: `“${c.quote}” (said ${c.said}${c.due ? ", due " + c.due : ""})`}))), true);
-  more("Their profile", facts(s.profile));
-  if (s.program) more("Their program", facts(s.program));
-  if (s.reminders_active.length) more(`Reminders running (${s.reminders_active.length})`, el("ul", {class: "plain"}, ...s.reminders_active.map(r => el("li", {text: `“${r.text}” ${r.every_hours ? `every ${r.every_hours} h` : `at ${r.local_time}${r.days ? " on " + r.days.replace(/,/g, ", ") : ""}`}, set ${REMINDER_BY[r.source] || "automatically"}`}))));
-  if (s.upcoming_events.length) more(`On their calendar this week (${s.upcoming_events.length})`, el("ul", {class: "plain"}, ...s.upcoming_events.map(e => el("li", {text: `${e.when}: ${e.title}`}))));
-  if (Object.keys(s.memory).length) more("What Cued had noted about them", el("ul", {class: "plain"}, ...Object.entries(s.memory).map(([k, v]) => el("li", {}, el("b", {text: k.replace(/_/g, " ") + ": "}), v.join("; ")))));
-  if (s.today.meals.length) more("Today's meals", el("ul", {class: "plain"}, ...s.today.meals.map(m => el("li", {text: `${m.text} (${m.calories ?? "?"} cal, ${m.protein_g ?? "?"} g)`}))));
-  sec.append(el("p", {class: "small", style: "margin-top:12px", text: "Pieced together from old records, so treat it as roughly right. Photos weren't kept."}));
-  return sec;
+async function loadThreads() {
+  THREADS = (await api("/api/chat/index")).threads;
+  $("#threads").replaceChildren(...THREADS.map(t => el("button", {type: "button", class: "thread" + (t.id === TID ? " on" : ""), onclick: () => open(t.id)},
+    el("div", {class: "name"}, el("span", {text: t.id}), el("span", {class: "status", text: t.finished ? "finished" : t.answered ? plural(t.answered, "reply").replace("replys", "replies") : "new"})),
+    el("div", {class: "blurb", text: t.blurb || "no profile yet"}))));
 }
-function notebookCard(notes, closable) {
-  const sec = el("section", {}, el("h3", {text: "Your notebook for this thread"}));
-  if (!notes.length) sec.append(el("p", {class: "small", text: "Empty so far. Anything you write down while coaching shows up here and stays for the rest of the thread."}));
-  for (const n of notes) {
-    const row = el("div", {class: "nb-item" + (n.status ? " closed" : "")},
-      el("div", {}, el("div", {class: "kind", text: n.kind + (n.due ? `, due ${n.due}` : "") + (n.status ? ` · ${n.status}` : "")}), el("div", {text: n.text})));
-    if (closable && !n.status) {
-      const sel = el("select", {class: "f closeSel", "data-id": n.id, "aria-label": "How did this turn out?"}, el("option", {value: "", text: "still open"}), ...META.note_statuses.map(s => el("option", {value: s, text: s})));
-      sel.style.width = "128px"; row.append(sel);
-    }
-    sec.append(row);
-  }
-  return sec;
+async function open(tid) {
+  TID = tid; $("#text").value = ""; grow();
+  try { show(await api(`/api/chat/${tid}`)); } catch (e) { $("#items").replaceChildren(el("p", {class: "intro", text: `Couldn't open this conversation: ${e.message}.`})); }
 }
-function noteRow() {
-  return el("div", {class: "noterow"},
-    el("select", {class: "f nk", "aria-label": "What kind of note"}, ...META.note_kinds.map(k => el("option", {value: k, text: k}))),
-    el("input", {type: "text", class: "nt", placeholder: "e.g. said he'd go Wednesday at 6"}));
-}
-function decideForm(d) {
-  const box = el("div", {class: "box"});
-  const acts = seg("action", [["send", "Send a text"], ["silent", "Say nothing"], ["other", "Something else"]]);
-  const msg = el("textarea", {id: "msg"});
-  const msgField = field("Your text", msg), msgLabel = msgField.firstChild;
-  const why = el("input", {type: "text", id: "why", placeholder: "One line is plenty"});
-  const whyField = field("Why?", why);
-  const missing = el("input", {type: "text", id: "missing", placeholder: "e.g. whether he has class until 5"});
-  const notesBox = el("div", {}, noteRow());
-  const about = seg("area", [["coaching", "Training, food, sleep"], ["assistant", "School or life admin"], ["both", "Both"]], "coaching", true);
-  const aboutField = el("div", {class: "field"}, el("div", {class: "label", text: "What is this about?"}), about);
-  const more = el("details", {}, el("summary", {text: "Add more (optional)"}),
-    field("Anything you needed to know but couldn't see?", missing),
-    el("div", {class: "field"}, el("div", {class: "label", text: "Write something down for later"}), notesBox,
-      el("button", {class: "link", type: "button", text: "Add another note", onclick: () => notesBox.append(noteRow())})),
-    aboutField);
-  const rest = el("div", {class: "hidden"}, msgField, whyField, more);
-  const err = el("div", {class: "error", role: "alert"});
-  const save = el("button", {class: "btn primary hidden", type: "button", text: "Save and see what Cued did"});
-  const chosen = () => $("input[name=action]:checked", box)?.value;
-  acts.addEventListener("change", () => {
-    const a = chosen();
-    rest.classList.remove("hidden"); save.classList.remove("hidden");
-    msgField.classList.toggle("hidden", a === "silent"); aboutField.classList.toggle("hidden", a === "silent");
-    msgLabel.firstChild.textContent = a === "other" ? "What would you do?" : "Your text";
-    msg.placeholder = a === "other" ? "e.g. send today's workout card, or set a check-in for 8 pm" : "Write it the way you'd send it";
-    (a === "silent" ? why : msg).focus();
-  });
-  const collect = (action) => ({point_id: d.point.id, action, area: $("input[name=area]:checked", box)?.value || null, message: msg.value, why: why.value, missing: missing.value,
-    notes: [...notesBox.querySelectorAll(".noterow")].map(r => ({kind: $(".nk", r).value, text: $(".nt", r).value})),
-    closed: [...document.querySelectorAll(".closeSel")].filter(s => s.value).map(s => ({id: s.dataset.id, status: s.value}))});
-  const submit = async (action) => {
-    err.textContent = "";
-    try { render(await api(`/api/thread/${TID}/decision`, collect(action))); } catch (e) { err.textContent = e.message.replace(/^./, c => c.toUpperCase()) + "."; }
-  };
-  save.addEventListener("click", () => submit(chosen()));
-  const post = async (path, body) => { err.textContent = ""; try { render(await api(`/api/thread/${TID}/${path}`, body)); } catch (e) { err.textContent = e.message.replace(/^./, c => c.toUpperCase()) + "."; } };
-  const links = el("div", {class: "actions"}, save, el("button", {class: "link", type: "button", text: "Skip this moment", onclick: () => submit("skip")}));
-  if (!d.peeked) links.append(el("button", {class: "link", type: "button", text: "Show me what Cued sent", onclick: () => post("peek", {point_id: d.point.id})}));
-  box.append(acts, rest, links, err);
-  if (!d.peeked) return el("section", {}, el("h3", {text: "You're the coach. What do you do?"}), box);
-  // He asked to see Cued's move first: show it, and let him take it as it is.
-  const sent = d.reveal.sent.some(e => e.sender !== "tapback");
-  const cued = whatCuedDid(d.reveal, "What Cued did here");
-  cued.append(el("div", {class: "actions"}, el("button", {class: "btn primary", type: "button", text: sent ? "That's what I'd send too" : "I'd say nothing too",
-    onclick: () => post("decision", {point_id: d.point.id, action: "same_as_cued"})})),
-    el("p", {class: "small", text: "Since you've seen Cued's move, this moment is saved as “saw Cued's first”."}));
-  return [cued, el("section", {}, el("h3", {text: "Or do it your way"}), box)];
-}
-function revealCards(d) {
-  const dec = d.decision;
-  const you = el("section", {}, el("h3", {text: {send: "You'd send", silent: "You'd say nothing", other: "You'd do something else"}[dec.action] || "Your call"}));
-  if (dec.message) you.append(el("div", {class: "row out"}, el("div", {class: "bubble", text: dec.message})));
-  you.append(el("p", {class: "small", text: "Why: " + dec.why}));
-  const cued = whatCuedDid(d.reveal, "What Cued actually did");
-  const err = el("div", {class: "error", role: "alert"});
-  const tag = async (t) => { err.textContent = ""; try { render(await api(`/api/thread/${TID}/tag`, {point_id: d.point.id, tag: t})); } catch (e) { err.textContent = e.message; } };
-  const compare = el("section", {}, el("h3", {text: "How does Cued's move compare with yours?"}), el("div", {class: "actions", style: "margin-top:0"},
-    el("button", {class: "btn", type: "button", text: "About the same", onclick: () => tag("same")}),
-    el("button", {class: "btn", type: "button", text: "Different", onclick: () => tag("different")}),
-    el("button", {class: "btn", type: "button", text: "Cued's was better", onclick: () => tag("cued_better")})), err);
-  return [you, cued, compare];
-}
-function promisesView(d) {
-  const sec = el("div", {}, el("div", {class: "moment"}, el("h2", {text: "Before you start"}),
-    el("p", {class: "why", text: "These look like things they promised to do. Keep the real ones and fix the time if it's off. For each one you keep, you'll get a moment just before it's due and another the next morning."}),
-    el("p", {class: "small", text: "You only see the quotes for now, not the conversation."})));
-  const list = el("section");
-  if (!d.commitments.length) list.append(el("p", {class: "small", text: "Nothing found in this thread."}));
-  for (const c of d.commitments) list.append(el("div", {class: "promise", "data-id": c.id},
-    el("input", {type: "checkbox", class: "keep", "aria-label": "Keep this one", ...(c.confidence >= 0.5 ? {checked: ""} : {})}),
-    el("div", {}, el("div", {text: `“${c.quote}”`}), el("div", {class: "small", text: `Said ${c.said_local}` + (c.what ? ` · ${c.what}` : "")})),
-    el("input", {type: "datetime-local", class: "due", value: c.due_local || "", "aria-label": "When it's due, in their time"})));
-  const err = el("div", {class: "error", role: "alert"});
-  list.append(el("div", {class: "actions"}, el("button", {class: "btn primary", type: "button", text: "Start coaching", onclick: async () => {
-    const items = [...list.querySelectorAll(".promise")].map(r => ({id: r.dataset.id, keep: $(".keep", r).checked, due_local: $(".due", r).value}));
-    try { render(await api(`/api/thread/${TID}/commitments`, {items})); await loadIndex(); } catch (e) { err.textContent = e.message; } }})), err);
-  sec.append(list);
-  return sec;
-}
-function render(d) {
-  const right = $("#right"); right.replaceChildren();
-  $("#progress").textContent = (d.progress && d.phase !== "done" ? `Moment ${d.progress.index} · ` : "") + (META ? `${META.decisions_recorded} saved` : "");
-  $("#left").classList.toggle("hidden", d.phase === "commitments" || d.phase === "done");
-  if (d.phase === "commitments") { right.append(promisesView(d)); return; }
-  if (d.phase === "done") {
-    right.append(el("div", {class: "moment"}, el("h2", {text: "That's the whole thread"}), el("p", {class: "why", text: "Everything here is saved. Pick another thread at the top when you're ready."})), notebookCard(d.notebook, false));
-    loadIndex(); return;
-  }
-  renderEvents(d.events, $("#thread"));
-  right.append(momentCard(d.point));
-  if (d.phase === "decide") right.append(...[decideForm(d)].flat()); else { right.append(...revealCards(d)); loadIndex(); }
-  right.append(knownCard(d.state), notebookCard(d.notebook, d.phase === "decide"));
-  const left = $("#left"); left.scrollTop = left.scrollHeight; right.scrollTop = 0;
-}
-async function loadIndex() {
-  META = await api("/api/index");
-  const sel = $("#threadSel"); sel.replaceChildren();
-  for (const t of META.threads) sel.append(el("option", {value: t.id, text: `Thread ${t.id} · ${t.finished ? "finished" : t.done ? `${t.done} done` : "not started"}`}));
-  if (!TID) TID = (META.threads.find(t => !t.finished) || META.threads[0] || {}).id;
-  if (TID) sel.value = TID;
-}
-async function openThread(tid) { TID = tid; render(await api(`/api/thread/${tid}/current`)); }
-
-// ---------------------------------------------------------------- review the AI coach
-let RUN = null, RSTATUS = null, RCUR = null;
-const RUN_NAME = {run1: "First run", step1: "Latest run"};
-const POS = {1: "a plan they'll follow", 2: "when busy, restructure", 3: "their goal, coach's milestones", 4: "honest about the cost", 5: "anchor habits", 6: "ease off into silence", 7: "prompt less over time", 8: "one change at a time", 9: "push only where they committed", 10: "no reliable data, no message"};
-function reviewView(d) {
-  const right = $("#right"); right.replaceChildren();
-  $("#left").classList.remove("hidden");
-  renderEvents(d.events, $("#thread"), {markUnseen: true});
-  right.append(momentCard(d.point, d.hidden_count ? `The AI coach couldn't see ${d.hidden_count} of Cued's earlier texts (the ones nobody answered). They're faded on the left.` : null));
-
-  const dec = d.decision, ai = el("section", {}, el("h3", {text: {send: "The AI coach would send", silent: "The AI coach would say nothing", other: "The AI coach wouldn't text, but would act"}[dec.action]}));
-  const lab = RSTATUS.sample.find(p => p.thread === d.thread.id && p.point_id === d.point.id && p.answering_other);
-  if (lab || dec.half_blind) ai.append(el("div", {class: "heads-up", text: "Heads up: their text looks like a reply to a message the AI coach didn't write or couldn't see, so it was partly guessing here."}));
-  for (const m of dec.messages || []) ai.append(el("div", {class: "row out idea"}, el("div", {class: "bubble", text: m})));
-  if (dec.also_do?.length) ai.append(el("p", {class: "small", style: "margin:10px 0 0", text: dec.action === "send" ? "It would also:" : "It would:"}), el("ul", {class: "plain"}, ...dec.also_do.map(a => el("li", {text: a}))));
-  ai.append(el("p", {style: "margin:12px 0 0", text: dec.why}));
-  if ((dec.positions || []).length) ai.append(el("p", {class: "small", text: "Leaning on: " + dec.positions.map(p => POS[p] || `position ${p}`).join("; ") + "."}));
-  if (dec.missing) ai.append(el("p", {class: "small", text: "It wanted to know: " + dec.missing}));
-  if (d.coach_earlier.length) ai.append(el("details", {}, el("summary", {text: "What it had already done in this thread"}),
-    el("ul", {class: "plain"}, ...d.coach_earlier.map(a => el("li", {text: `${a.local}: ${a.action === "send" ? "sent “" + a.messages.join(" / ") + "”" : a.action === "other" ? "acted without texting" : "said nothing"}${a.also_do.length ? "; also " + a.also_do.join("; ") : ""}`})))));
-
-  const why = el("input", {type: "text", id: "gwhy", placeholder: "A line on why (needed unless you agree)", value: d.grade?.why || ""});
-  const err = el("div", {class: "error", role: "alert"});
-  const send = async (verdict) => { err.textContent = ""; try { RSTATUS = await api(`/api/review/${RUN}/grade`, {thread: d.thread.id, point_id: d.point.id, verdict, why: why.value}); nextUngraded(d); } catch (e) { err.textContent = e.message.replace(/^./, c => c.toUpperCase()) + "."; } };
-  const verdict = el("section", {}, el("h3", {text: "Is the AI coach's call the right one?"}), el("div", {class: "box"}, why,
-    el("div", {class: "actions"}, el("button", {class: "btn primary", type: "button", text: "Yes, I agree", onclick: () => send("agree")}),
-      el("button", {class: "btn", type: "button", text: "No, I disagree", onclick: () => send("disagree")}),
-      el("button", {class: "btn", type: "button", text: "Cued did better", onclick: () => send("cued_better")})),
-    ...(d.grade ? [el("p", {class: "small", style: "margin:12px 0 0", text: `You already answered this one: ${{agree: "agree", disagree: "disagree", cued_better: "Cued did better"}[d.grade.verdict]}. Answering again replaces it.`})] : []), err));
-  right.append(ai, whatCuedDid(d.cued, "What Cued actually did"), verdict, sampleCard());
-  right.scrollTop = 0; const left = $("#left"); left.scrollTop = left.scrollHeight;
-}
-function sampleCard() {
-  const sec = el("section", {}, el("h3", {text: `Your review list: ${RSTATUS.graded} of ${RSTATUS.total} done`}));
-  const isCur = p => RCUR && RCUR.thread === p.thread && RCUR.point_id === p.point_id;
-  sec.append(el("div", {class: "chips"}, ...RSTATUS.sample.map((p, i) => el("button", {type: "button", title: `${p.picked_as}, ${p.local}`,
-    class: "chip " + (p.verdict || "") + (p.answering_other ? " guess" : "") + (isCur(p) ? " cur" : ""), text: `${i + 1}`, onclick: () => openReview(p.thread, p.point_id)}))));
-  const ao = RSTATUS.answering_other, cl = RSTATUS.clean, rate = x => x.graded ? `you agreed with ${x.agree} of ${x.graded}` : "none answered yet";
-  if (RSTATUS.graded) sec.append(el("p", {class: "small", style: "margin-top:10px", text: `So far you agree with ${RSTATUS.counts.agree} of ${RSTATUS.graded}.`}));
-  if (ao && ao.points) sec.append(el("p", {class: "small", text: `Dashed boxes are the ${ao.points} moments where the AI coach was partly guessing; they're counted separately (${rate(ao)}; the other ${cl.points}: ${rate(cl)}).`}));
-  const tsel = el("select", {class: "f", "aria-label": "Look at other moments in a thread"}, el("option", {value: "", text: "Look at other moments in a thread…"}), ...META.threads.map(t => el("option", {value: t.id, text: `Thread ${t.id}`})));
-  const plist = el("div", {class: "chips", style: "margin-top:8px"});
-  tsel.addEventListener("change", async () => { plist.replaceChildren(); if (!tsel.value) return; const r = await api(`/api/review/${RUN}/thread/${tsel.value}`);
-    plist.append(...r.points.map((p, i) => el("button", {type: "button", class: "chip " + (p.verdict || ""), title: `${(MOMENT[p.types[0]] || p.types[0])}, ${p.local}`, text: `${i + 1}`, onclick: () => openReview(tsel.value, p.point_id)}))); });
-  sec.append(el("div", {style: "margin-top:14px"}, tsel), plist);
-  return sec;
-}
-async function openReview(tid, pid) { RCUR = {thread: tid, point_id: pid}; reviewView(await api(`/api/review/${RUN}/point/${tid}/${pid}`)); }
-function nextUngraded(after) {
-  const s = RSTATUS.sample, i = after ? s.findIndex(p => p.thread === after.thread.id && p.point_id === after.point.id) : -1;
-  const order = [...s.slice(i + 1), ...s.slice(0, i + 1)], nxt = order.find(p => !p.verdict);
-  $("#progress").textContent = `${RSTATUS.graded} of ${RSTATUS.total} reviewed`;
-  if (nxt) return openReview(nxt.thread, nxt.point_id);
-  RCUR = null;
-  $("#right").replaceChildren(el("div", {class: "moment"}, el("h2", {text: "You've reviewed them all"}),
-    el("p", {class: "why", text: `You agreed with the AI coach on ${RSTATUS.counts.agree} of ${RSTATUS.total}, disagreed on ${RSTATUS.counts.disagree}, and thought Cued did better on ${RSTATUS.counts.cued_better}.`})), sampleCard());
-  $("#left").classList.add("hidden");
-}
-async function enterReview() {
-  $("#modeReview").classList.add("on"); $("#modeCoach").classList.remove("on"); $("#threadSel").classList.add("hidden");
-  RSTATUS = await api(`/api/review/${RUN || "step1"}/status`);
-  if (!RUN) { RUN = RSTATUS.runs.includes("step1") ? "step1" : RSTATUS.runs[RSTATUS.runs.length - 1]; RSTATUS = await api(`/api/review/${RUN}/status`); }
-  const rs = $("#runSel"); rs.classList.toggle("hidden", RSTATUS.runs.length < 2);
-  rs.replaceChildren(...RSTATUS.runs.map(r => el("option", {value: r, text: RUN_NAME[r] || r}))); rs.value = RUN;
-  if (!RSTATUS.total) { $("#left").classList.add("hidden"); $("#right").replaceChildren(el("div", {class: "moment"}, el("h2", {text: "Nothing to review yet"}), el("p", {class: "why", text: "The review list hasn't been made. Run: python -m sim.review --pick"}))); return; }
-  nextUngraded(null);
-}
-$("#runSel").addEventListener("change", async e => { RUN = e.target.value; RSTATUS = await api(`/api/review/${RUN}/status`); nextUngraded(null); });
-$("#modeReview").addEventListener("click", () => enterReview().catch(showError));
-$("#modeCoach").addEventListener("click", () => { $("#modeCoach").classList.add("on"); $("#modeReview").classList.remove("on"); $("#threadSel").classList.remove("hidden"); $("#runSel").classList.add("hidden"); if (TID) openThread(TID).catch(showError); });
-$("#threadSel").addEventListener("change", e => openThread(e.target.value).catch(showError));
-function showError(e) { $("#right").replaceChildren(el("div", {class: "moment"}, el("h2", {text: "Something went wrong"}), el("p", {class: "why", text: `${e.message}. Check that the simulation server is still running, then reload.`}))); }
-function nothingYet() { $("#left").classList.add("hidden"); $("#right").replaceChildren(el("div", {class: "moment"}, el("h2", {text: "No threads yet"}), el("p", {class: "why", text: "Export some first. Run: python -m sim.export_thread --users ..."}))); }
-loadIndex().then(() => location.hash === "#review" ? enterReview() : (TID ? openThread(TID) : nothingYet())).catch(showError);
+grow();
+loadThreads().then(() => {
+  const next = THREADS.find(t => !t.finished) || THREADS[0];
+  if (next) return open(next.id);
+  $("#items").replaceChildren(el("p", {class: "intro", text: "No conversations yet. Export some first: python -m sim.export_thread --users ..."}));
+  $("#composer").classList.add("hidden");
+}).catch(e => { $("#items").replaceChildren(el("p", {class: "intro", text: `Can't reach the simulation server (${e.message}). Check it's running, then reload.`})); });
 </script>
 </body>
 </html>

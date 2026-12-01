@@ -46,10 +46,19 @@ def load_decisions(data=None) -> list[dict]:
                     decisions[ln["point_id"]] = ln
                 elif ln.get("type") == "tag":
                     tags[ln["point_id"]] = ln["tag"]
+                elif ln.get("type") == "reply":         # a full-conversation session (sim/chat.py)
+                    pid = f"s{ln['step']:03d}"
+                    kind = {"turn": "inbound", "gap": "silence_24h_lapse", "open": "signup"}[ln["kind"]]
+                    decisions[pid] = {**ln, "point_id": pid, "point_types": [kind], "message": " / ".join(ln.get("messages") or []),
+                                      "why": ln.get("why") or "", "missing": "", "notes": [], "closed": [],
+                                      "point_why": {"turn": "They texted.", "gap": "A day with no text from them.",
+                                                    "open": "They just signed up."}[ln["kind"]]}
+                    if ln.get("same_as_cued"):
+                        tags[pid] = "same"
         for pid, d in decisions.items():
             if d.get("action") == "skip":
                 continue
-            d = dict(d, tag=tags.get(pid), thread=d.get("thread") or path.stem)
+            d = dict(d, tag=tags.get(pid), thread=d.get("thread") or path.stem.split(".")[0])
             d["key"] = f"{d['thread']}/{pid}"
             out.append(d)
     return out

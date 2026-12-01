@@ -29,6 +29,7 @@ from sim import decision_points as dp
 from sim import timeline as tl
 
 PAGE = Path(__file__).with_name("page.html")
+REVIEW_PAGE = Path(__file__).with_name("review_page.html")
 ACTIONS = ("send", "silent", "other", "skip")
 TAGS = ("same", "different", "cued_better", "skipped")
 NOTE_KINDS = ("goal", "commitment", "this week's plan", "plan change", "current focus",
@@ -295,6 +296,9 @@ class Store:
 # ---------------------------------------------------------------------------- http
 
 def make_handler(store: Store):
+    from sim.chat import Chat
+    chat = Chat(store.data)
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "cued-sim"
 
@@ -324,6 +328,10 @@ def make_handler(store: Store):
             try:
                 if method == "GET" and not parts:
                     return self._send(200, html=PAGE.read_bytes())
+                if method == "GET" and parts == ["review"]:
+                    return self._send(200, html=REVIEW_PAGE.read_bytes())
+                if parts[:2] == ["api", "chat"]:
+                    return self._chat(method, parts[2:])
                 if method == "GET" and parts == ["api", "index"]:
                     return self._send(200, store.index())
                 if len(parts) >= 3 and parts[:2] == ["api", "review"]:
@@ -348,6 +356,21 @@ def make_handler(store: Store):
                 return self._send(409, {"error": str(e)})
             except ValueError as e:
                 return self._send(400, {"error": str(e)})
+
+        def _chat(self, method: str, rest: list[str]):
+            """Coaching a whole conversation: /api/chat/index, /api/chat/<thread>[/reply|peek|note]"""
+            if method == "GET" and rest == ["index"]:
+                return self._send(200, chat.index())
+            if method == "GET" and len(rest) == 1:
+                return self._send(200, chat.state(rest[0]))
+            if method == "POST" and len(rest) == 2:
+                if "application/json" not in (self.headers.get("Content-Type") or ""):
+                    return self._send(415, {"error": "json only"})
+                fn = {"reply": chat.reply, "peek": chat.peek, "note": chat.note}.get(rest[1])
+                if fn:
+                    raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                    return self._send(200, fn(rest[0], json.loads(raw or b"{}")))
+            return self._send(404, {"error": "not found"})
 
         def _review(self, method: str, run: str, rest: list[str]):
             """Review mode: Edwin grades the model coach's decisions. /api/review/<run>/..."""

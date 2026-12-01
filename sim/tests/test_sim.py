@@ -712,3 +712,84 @@ def test_seeing_cueds_move_first_is_allowed_and_marked(data):
     store.submit_tag("synthetic", {"point_id": pid, "tag": "different"})
     text = synthesize.build(data, use_model=False)
     assert "were made after looking at what Cued did" in text and "[took Cued's as it was]" in text and "[saw Cued's first]" in text
+
+
+# ---- coaching a whole conversation, start to finish (sim/chat.py)
+
+def test_a_full_conversation_hides_the_future_and_cueds_move(data):
+    from sim import chat
+    c = chat.Chat(data)
+    thread = c.thread("synthetic")
+    steps = c.steps("synthetic")
+    assert [s["kind"] for s in steps][:2] == ["open", "turn"] and steps[-1]["kind"] == "gap"
+    assert sum(len(s["them"]) for s in steps) == thread["counts"]["inbound"]      # every text of theirs is a step
+    n = 0
+    while True:
+        st = c.state("synthetic")
+        if st["done"]:
+            break
+        k = st["current"]["step"]
+        blob = json.dumps({key: st[key] for key in ("items", "current", "about")})
+        later = [e for e in thread["events"] if e["kind"] in tl.MESSAGE_KINDS and len(e.get("text") or "") > 25
+                 and tl.parse_t(e["t"]) >= steps[k]["start"] and e not in steps[k]["them"]]
+        assert not any(e["text"] in blob for e in later), f"step {k} shows something from later"
+        assert "cued" not in st["current"]
+        with pytest.raises(ValueError):
+            c.reply("synthetic", {"step": k + 1, "action": "silent"})              # only the current step
+        after = c.reply("synthetic", {"step": k, "action": "send", "text": "ok\n\nsee u at 6", "why": "keep it short"})
+        mine, cued = [i for i in after["items"] if i["type"] == "you"][-1], [i for i in after["items"] if i["type"] == "cued"][-1]
+        assert mine["messages"] == ["ok", "see u at 6"] and cued["kind"] == steps[k]["kind"]
+        n += 1
+    assert n == len(steps) and c.index()["threads"][0]["finished"] is True
+    with pytest.raises(ValueError):
+        c.reply("synthetic", {"step": n, "action": "silent"})
+
+
+def test_full_conversation_reveal_peek_gap_and_notes(data):
+    from sim import chat
+    c = chat.Chat(data)
+    steps = c.steps("synthetic")
+    with pytest.raises(ValueError):
+        c.reply("synthetic", {"step": 0, "action": "send", "text": "  "})          # an empty text is not a send
+    with pytest.raises(ValueError):
+        c.reply("synthetic", {"step": 0, "action": "same_as_cued"})                # not before looking
+    seen = c.peek("synthetic", {"step": 0})
+    assert seen["current"]["peeked"] and seen["current"]["cued"]["sent"][0]["text"].startswith("hey sam, it's cued")
+    st = c.reply("synthetic", {"step": 0, "action": "same_as_cued"})
+    you = [i for i in st["items"] if i["type"] == "you"][-1]
+    assert you["same_as_cued"] and you["saw_cued_first"] and you["messages"][0].startswith("hey sam")
+    gap = next(i for i, s in enumerate(steps) if s["kind"] == "gap")
+    for k in range(1, gap):
+        st = c.reply("synthetic", {"step": k, "action": "silent"})
+    assert st["current"]["kind"] == "gap" and st["items"][-1]["text"] == "A day goes by. Nothing from them."
+    assert "gym time sam" not in json.dumps(st)                                    # Cued's ping in the gap is still hidden
+    st = c.reply("synthetic", {"step": gap, "action": "send", "text": "walking over?"})
+    assert any(e["text"] == "gym time sam" for e in st["items"][-2]["sent"])       # shown once he has answered the gap
+    assert st["items"][-1]["type"] == "them" and "no, got busy" in st["items"][-1]["text"]
+    st = c.note("synthetic", {"text": "said wednesday 6pm, didn't go"})
+    assert chat.Chat(data).state("synthetic")["notes"][0]["text"] == "said wednesday 6pm, didn't go"   # survives a restart
+    assert not (data / "sessions" / "synthetic.jsonl").exists()                    # the older tool's file is untouched
+    text = synthesize.build(data, use_model=False)
+    assert "synthetic/s000" in text and "[took Cued's as it was]" in text
+
+
+def test_chat_routes_and_the_review_page_over_http(data):
+    httpd = capture.serve(data, port=0)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{port}"
+    try:
+        assert b"Coach simulation" in urllib.request.urlopen(base + "/", timeout=5).read()
+        assert b"Review the AI coach" in urllib.request.urlopen(base + "/review", timeout=5).read()
+        assert json.load(urllib.request.urlopen(base + "/api/chat/index", timeout=5))["threads"][0]["id"] == "synthetic"
+        st = json.load(urllib.request.urlopen(base + "/api/chat/synthetic", timeout=5))
+        assert st["current"]["step"] == 0 and st["done"] is False
+        req = urllib.request.Request(base + "/api/chat/synthetic/reply", method="POST", headers={"Content-Type": "application/json"},
+                                     data=json.dumps({"step": 0, "action": "send", "text": "hey"}).encode())
+        assert json.load(urllib.request.urlopen(req, timeout=5))["answered"] == 1
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(base + "/api/chat/nope", timeout=5)
+        assert e.value.code == 404
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
