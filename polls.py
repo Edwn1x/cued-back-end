@@ -67,6 +67,30 @@ def normalize_topic(raw) -> str:
     return " ".join(re.sub(r"[^a-z0-9 ]+", " ", str(raw or "").lower()).split())
 
 
+REMINDER_TOPIC_PREFIX = "reminder "
+_LEGACY_REMINDER_TOPIC_RE = re.compile(r"^reminder (\d+)$")
+
+
+def reminder_topic(text) -> str:
+    """The topic of a reminder's poll: the reminder's TEXT, not its id. A person can hold the
+    same reminder in ten slots of their week (user 42: "check if u have time for internship or
+    research applications" x10) and to them it is one question."""
+    return (REMINDER_TOPIC_PREFIX + normalize_topic(text))[:MAX_TOPIC_CHARS].strip()
+
+
+def row_question(session, user_id: int, row) -> str:
+    """The question a poll row asked — its topic, with the "reminder <id>" topics written
+    before 2026-12-01 resolved to that reminder's text so they match the rows since."""
+    topic = poll_topic(row.body) or ""
+    m = _LEGACY_REMINDER_TOPIC_RE.match(topic)
+    if m:
+        from models import Reminder
+        rem = session.get(Reminder, int(m.group(1)))
+        if rem is not None and rem.user_id == user_id:
+            return reminder_topic(rem.text)
+    return topic
+
+
 def send_poll_enabled_for(user_id: int) -> bool:
     """The flag, narrowed to SEND_POLL_USER_IDS when that's set (staged rollout: the founder
     first). One answer for both the loop (offer the tool) and the handler (honour a call)."""
@@ -179,12 +203,15 @@ def _picked(session, user_id: int, row) -> bool:
 
 
 def untapped_streak(session, user_id: int) -> bool:
-    """True when their last POLL_UNTAPPED_STREAK real polls (iMessage, sent as polls — an SMS
-    list is answered in words and never counts) all went without a tap AND the newest is
-    younger than POLL_UNTAPPED_RETRY_DAYS. We can't see a recipient's iOS version and a phone
-    that can't show a poll gets a question bubble with nothing under it; a run of untapped
-    polls is the only signal. After the retry window one more poll may go out — a tap on it
-    ends the streak."""
+    """True when their newest real polls (iMessage, sent as polls — an SMS list is answered in
+    words and never counts) ran POLL_UNTAPPED_STREAK different QUESTIONS deep without a tap —
+    or twice that many polls of any question — and the newest is younger than
+    POLL_UNTAPPED_RETRY_DAYS. We can't see a recipient's iOS version and a phone that can't
+    show a poll gets a question bubble with nothing under it; a run of untapped polls is the
+    only signal. One recurring question is one signal, not one per time it fired (2026-11-30:
+    user 42 was one untapped apps reminder from losing polls for 14 days after four taps that
+    week; user 51 one gym-time poll away). After the retry window one more poll may go out —
+    a tap on it ends the streak."""
     from models import Message
     n = int(getattr(config, "POLL_UNTAPPED_STREAK", 3))
     if n <= 0:
@@ -193,30 +220,61 @@ def untapped_streak(session, user_id: int) -> bool:
             .filter(Message.user_id == user_id, Message.direction == "out",
                     Message.message_type == POLL_MESSAGE_TYPE, Message.channel == "imessage",
                     Message.provider_sid.isnot(None))
-            .order_by(Message.id.desc()).limit(n).all())
+            .order_by(Message.id.desc()).limit(n * 2).all())
     if len(rows) < n:
         return False
     retry = timedelta(days=float(getattr(config, "POLL_UNTAPPED_RETRY_DAYS", 14)))
     newest = rows[0].created_at
     if newest is not None and datetime.now(timezone.utc).replace(tzinfo=None) - newest.replace(tzinfo=None) >= retry:
         return False
-    return not any(_picked(session, user_id, r) for r in rows)
+    questions = set()
+    for r in rows:
+        if _picked(session, user_id, r):
+            return False
+        questions.add(row_question(session, user_id, r) or r.body)
+        if len(questions) >= n:
+            return True
+    return len(rows) >= n * 2      # the same question over and over, never once tapped
+
+
+def unanswered_into_silence(session, user_id: int, topic: str):
+    """The newest poll row of this question, when it got no tap AND they have sent nothing at
+    all since (and it is younger than POLL_UNTAPPED_RETRY_DAYS) — else None."""
+    from models import Message
+    since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(
+        days=float(getattr(config, "POLL_UNTAPPED_RETRY_DAYS", 14)))
+    rows = (session.query(Message)
+            .filter(Message.user_id == user_id, Message.direction == "out",
+                    Message.message_type == POLL_MESSAGE_TYPE, Message.created_at >= since)
+            .order_by(Message.id.desc()).limit(40).all())
+    last = next((r for r in rows if row_question(session, user_id, r) == topic), None)
+    if last is None:
+        return None
+    heard = session.query(Message.id).filter(Message.user_id == user_id, Message.direction == "in",
+                                             Message.id > last.id).first()
+    return None if heard else last
 
 
 def gate(session, user_id: int, topic: str, *, source: str = "coach") -> str | None:
-    """The reason this poll can't go out now, or None. Same topic open → the re-ask; too many
-    open → they aren't tapping, ask in words; a run of untapped polls → their phone likely
-    can't show one (an admin send skips that last check — it's how the founder re-tests)."""
+    """The reason this poll can't go out now, or None. Same topic open → the re-ask; a
+    reminder whose last poll of this question met silence → words; too many open → they aren't
+    tapping, ask in words; a run of untapped polls → their phone likely can't show one (an
+    admin send skips that last check — it's how the founder re-tests)."""
     open_ = open_polls(session, user_id)
     for row in open_:
-        if poll_topic(row.body) == topic:
+        if row_question(session, user_id, row) == topic:
             return (f"error: that question is already out as a poll ({row.body}) — wait for their pick "
                     "or move on; don't re-ask it")
+    if source == "reminder" and unanswered_into_silence(session, user_id, topic) is not None:
+        # A reminder is a row on a clock: it can't see that the last one went unanswered. The
+        # heartbeat and the coach read the thread and decide for themselves.
+        return ("error: the last poll of this question got no tap and nothing from them since — "
+                "ask in words this time")
     if len(open_) >= config.POLL_MAX_OUTSTANDING:
         return (f"error: {len(open_)} polls are already unanswered — they aren't tapping right now, "
                 "ask in words instead")
     if source != "admin" and untapped_streak(session, user_id):
-        return (f"error: their last {int(getattr(config, 'POLL_UNTAPPED_STREAK', 3))} polls got no tap — "
+        return ("error: their last several polls got no tap — "
                 "their phone likely can't show polls (or they'd rather type); ask in words")
     return None
 
@@ -254,17 +312,45 @@ def proactive_ok(user_id: int) -> bool:
 _URL_RE = re.compile(r"https?://|\bwww\.", re.I)
 
 
+# How a question starts in this voice when the "?" is dropped (live heartbeat lines 2026-10-20 →
+# 11-30: 26 lone questions with no "?", every one opening this way, and no statement did).
+# "do" / "can" / "have" need their subject — bare, they open an instruction ("do 10 pushups").
+_QUESTION_OPENER_RE = re.compile(
+    r"^(?:u|you|did|does|got|any|still|wanna|"
+    r"(?:do|can|could|will|would|should|have|has|is|are|was|were) (?:u|you|ya|it|that|this|the|ur|your)|"
+    r"when|whens|what|whats|whatd|which|where|wheres|who|whos|how|hows|howd|why)\b")
+_CLAUSE_SPLIT_RE = re.compile(r"[.!,;]\s+|\s+[—–-]\s+")
+
+
+def _unmarked_question(raw: str) -> bool:
+    """No "?": the last clause opens like a question and the line doesn't end like a statement."""
+    end = raw.rstrip()
+    while end and not (end[-1].isalnum() or end[-1] in ".!"):
+        end = end[:-1].rstrip()                       # a trailing emoji or two
+    if not end or end[-1] in ".!":
+        return False
+    last = _CLAUSE_SPLIT_RE.split(end)[-1]
+    return bool(_QUESTION_OPENER_RE.match(re.sub(r"[’']", "", last.lower()).strip()))
+
+
 def lone_short_question(text) -> bool:
-    """One line, exactly one '?', nothing after it but an emoji or two, at most
-    POLL_NUDGE_MAX_WORDS words, no link. Says nothing about whether it's a PICK — that
-    judgement stays with the model; this only decides whether the text is worth one look back."""
+    """One line, at most POLL_NUDGE_MAX_WORDS words, no link, and a question: exactly one '?'
+    with nothing after it but an emoji or two — or no '?' at all and a last clause that opens
+    like one ("u eat anything since the oats", "fc build closes at midnight. u submit it yet":
+    this voice drops the mark, and the look-back fired zero times in its first four days).
+    Says nothing about whether it's a PICK — that judgement stays with the model; this only
+    decides whether the text is worth one look back."""
     raw = str(text or "").strip()
-    if not raw or "\n" in raw or _URL_RE.search(raw) or raw.count("?") != 1:
+    if not raw or "\n" in raw or _URL_RE.search(raw):
         return False
-    tail = raw.split("?", 1)[1]
-    if any(ch.isalnum() for ch in tail):
+    if len(raw.split()) > int(getattr(config, "POLL_NUDGE_MAX_WORDS", 12)):
         return False
-    return len(raw.split()) <= int(getattr(config, "POLL_NUDGE_MAX_WORDS", 12))
+    marks = raw.count("?")
+    if marks == 0:
+        return _unmarked_question(raw)
+    if marks != 1:
+        return False
+    return not any(ch.isalnum() for ch in raw.split("?", 1)[1])
 
 
 def record_note(user_id: int, source: str, title, note: str) -> None:
