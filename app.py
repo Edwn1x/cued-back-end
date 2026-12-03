@@ -733,6 +733,11 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
         user = session.query(User).filter(User.id == user_id).first()
         if not user:
             return
+        if user.id in config.REPLY_HOLD_USER_IDS:
+            # A turn buffered before the hold went on, or replayed by inbound recovery after a
+            # deploy: the hold wins, nothing is sent.
+            logger.info("REPLY_HELD_AT_FLUSH user=%s — buffered turn dropped (REPLY_HOLD_USER_IDS)", user.id)
+            return
         # The inbound this turn answers — its id goes to the loop's tools (the confirm gate's
         # same-turn check, the card early-send gate, past-report). Never passed before
         # 2026-10-28, so all of those were inert in prod (turn=null on every staged event).
@@ -1516,6 +1521,16 @@ def _process_inbound(session, user, from_number, body, message_sid, image_url, i
     # confirmation, opted them out, or paused; otherwise falls through to the coach.
     from optout import handle_optout_flow
     if handle_optout_flow(session, user, body, message_id=message_sid, channel=channel):
+        return get_twiml_response(), 200, {"Content-Type": "text/xml"}
+
+    # Reply hold (config.REPLY_HOLD_USER_IDS): the founder is answering this person by hand.
+    # Their text is already logged and marked read above and STOP was honoured just above; from
+    # here nothing answers it — no code-handled reply, no buffer, no model turn, no setup step.
+    # The safety pre-pass still runs (regex only, no send) and the silence counter still resets.
+    if user.id in config.REPLY_HOLD_USER_IDS:
+        apply_safety_signals_task(user.id, body)
+        reset_unanswered(user.id)
+        logger.info("REPLY_HELD user=%s channel=%s — logged, not answered (REPLY_HOLD_USER_IDS)", user.id, channel)
         return get_twiml_response(), 200, {"Content-Type": "text/xml"}
 
     # bCourses feed link (Part 1.4, flag-gated): a pasted Canvas calendar-feed URL is

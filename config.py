@@ -33,6 +33,14 @@ ONBOARDING_REENGAGE_FOOD_FIRST_ENABLED = os.getenv("ONBOARDING_REENGAGE_FOOD_FIR
 # Their own texts are still answered; only the code-initiated nudge is held.
 ONBOARDING_REENGAGE_HOLD_USER_IDS = frozenset(
     int(x) for x in os.getenv("ONBOARDING_REENGAGE_HOLD_USER_IDS", "").replace(" ", "").split(",") if x.isdigit())
+# Per-user reply hold (founder 2026-12-02, user 101: "can we stop the cued replies then?" — he was
+# answering her by hand from the admin console while the setup flow kept answering over him):
+# comma-separated user ids whose texts are logged, marked read and shown in the admin thread but
+# never answered automatically — no buffer, no model turn, no setup step, no tapback. STOP still
+# works and the safety pre-pass still runs. Code-initiated sends (nudges, reminders, the
+# heartbeat) are NOT held by this; the setup nudge has its own list above.
+REPLY_HOLD_USER_IDS = frozenset(
+    int(x) for x in os.getenv("REPLY_HOLD_USER_IDS", "").replace(" ", "").split(",") if x.isdigit())
 # Meals mid-setup (onboarding_meals.py, founder 2026-10-27): a meal text / any photo from a
 # user still in onboarding runs the normal agent loop (log_meal etc.), then code asks the
 # next intake field. Off → the intake agent answers every mid-setup text, as before.
