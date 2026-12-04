@@ -312,7 +312,7 @@ def test_bundle_uses_the_plain_phrasings(db, anthropic_stub):
     seen = {}
     anthropic_stub.reply_with(lambda kw: "{}" if _is_extract(kw) else (seen.setdefault("i", kw["messages"][0]["content"]) and "ok"))
     oa._bundle_gap_questions([("current_split", "x — y"), ("wake_sleep", "x — y")], user, "ok", oa._build_system_prompt(user))
-    assert "what split u run and which days u hit what and roughly when ur up and when u crash" in seen["i"]
+    assert "what split u run and which days u hit what and roughly when ur up and when u sleep" in seen["i"]
 
 
 # ── 4 + 5. the prompt and the voice ───────────────────────────────────────────

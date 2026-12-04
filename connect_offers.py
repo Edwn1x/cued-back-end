@@ -58,6 +58,11 @@ STEP_GCAL_ASK_NONSTUDENT = ("connect ur google calendar so i plan workouts aroun
                             "which google account is it on")
 STEP_BCOURSES = ("bcourses. in bcourses go to calendar, then 'calendar feed' (bottom right), and paste me that "
                  "link — ur due dates go on my radar")
+# The same product under the school's own name. Live 2026-12-03 (user 104, Harvey Mudd):
+# "I have canvas, not bcourses" — the feed parser already took any Canvas host; only the
+# words were Berkeley's. A student whose school is named and isn't Berkeley hears "canvas".
+STEP_CANVAS = ("canvas. in canvas go to calendar, then 'calendar feed' (bottom right), and paste me that "
+               "link — ur due dates go on my radar")
 OFFER_GCAL_ASK = ("want me on ur google calendar? i plan ur workouts around ur week with it. "
                   "if yes, which google account is it on")
 # "u mentioned ur fitbit" asserted a chat mention that never happened: the device comes
@@ -68,6 +73,8 @@ OFFER_HEALTH_ASK = ("u put a {device} on ur signup. want me reading it? sleep, s
                     "easier on a 5h night. if yes, which google account is it on")
 OFFER_BCOURSES = ("if u want ur bcourses due dates on my radar: in bcourses go to calendar, then 'calendar feed' "
                   "(bottom right), and paste me that link. i'll track them from there")
+OFFER_CANVAS = ("if u want ur canvas due dates on my radar: in canvas go to calendar, then 'calendar feed' "
+                "(bottom right), and paste me that link. i'll track them from there")
 RECONNECT_LINE = {"gcal": "ur google calendar disconnected on google's end. tap to reconnect",
                   "google_health": "ur {device} disconnected on google's end. tap to reconnect"}
 ALLOWLISTED_LINE = {"gcal": "ur set on my end. tap to connect ur calendar",
@@ -118,6 +125,33 @@ _NOT_COLLEGE_RE = re.compile(
 _NOT_A_STUDENT_RE = re.compile(
     r"\b(?:not|isn'?t|ain'?t|no longer|never)\s+(?:a\s+|an\s+)?(?:\w+\s+){0,2}student\b|"
     r"\bnon[- ]?student\b|\b(?:former|ex)[- ]student\b|\bgraduated\b", re.I)
+
+
+# Berkeley by any of its names; "cal poly" / "cal state" are other schools.
+_BERKELEY_RE = re.compile(r"\b(?:uc ?berkeley|berkeley|ucb|cal(?! ?(?:poly|state)))\b", re.I)
+# "student at ucsb" / "student at harvey mudd college" — the form's occupation row names the school.
+_SCHOOL_IN_OCC_RE = re.compile(r"\bstudent\b.*\bat\b\s+\S", re.I)
+
+
+def uses_canvas(user) -> bool:
+    """A student whose school is on file and is NOT Berkeley: their LMS is Canvas under the
+    school's own name, so the feed step says "canvas", not "bcourses". No school named
+    (occupation "student") keeps the Berkeley default. Non-students never get the step."""
+    if not is_student(user):
+        return False
+    school = (getattr(user, "school", None) or "").strip()
+    occ = (getattr(user, "occupation", None) or "").strip()
+    if _BERKELEY_RE.search(f"{school} {occ}"):
+        return False
+    return bool(school) or bool(_SCHOOL_IN_OCC_RE.search(occ))
+
+
+def bcourses_offer_text(user) -> str:
+    return OFFER_CANVAS if uses_canvas(user) else OFFER_BCOURSES
+
+
+def bcourses_step_text(user) -> str:
+    return STEP_CANVAS if uses_canvas(user) else STEP_BCOURSES
 
 
 def is_student(user) -> bool:
@@ -431,7 +465,7 @@ def first_offer_candidates(session, user, *, offers: dict | None = None, state: 
             out.append(a)
     if config.BCOURSES_ENABLED and is_student(user) and "bcourses" not in offers \
             and _row(session, user.id, "bcourses") is None:
-        out.append(("offer_text", "bcourses", OFFER_BCOURSES))
+        out.append(("offer_text", "bcourses", bcourses_offer_text(user)))
     if config.GOOGLE_HEALTH_ENABLED and getattr(config, "GOOGLE_HEALTH_OFFER_ENABLED", False) and has_wearable(user):
         d = device_label(user)
         a = google_offer("google_health", OFFER_HEALTH_LINK.format(device=d), OFFER_HEALTH_ASK.format(device=d))
@@ -492,7 +526,7 @@ def _directive_text(kind: str, provider: str, text: str | None, lead: str | None
     if kind == "offer_ask" and provider == "gcal":
         return f"{lead} {STEP_GCAL_ASK_NONSTUDENT if non_student else STEP_GCAL_ASK}"
     if kind == "offer_text" and provider == "bcourses":
-        return f"{lead} {STEP_BCOURSES}"
+        return f"{lead} {bcourses_step_text(user)}"
     return f"{lead} {text}" if text else text
 
 
