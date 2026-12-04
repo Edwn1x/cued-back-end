@@ -3532,6 +3532,41 @@ def _quoted_lead(text: str):
     return None
 # The salvaged tail is a short closing line, not a second essay.
 _SALVAGE_MAX_CHARS = 200
+# The HEAD-NOTE shape (live 2026-12-04 14:31 ET, user 106, two turns in a row): a first
+# paragraph that is the model's note to itself — "she said she ate but didn't say what, so
+# i'll ask what she had." / "numbers match; no edit needed." — then a blank line, then the
+# real text ("what'd u have" / "i logged it: …"). Neither carried a _NARRATION_RE phrase or
+# two planning markers, so both went out verbatim. A head that opens in the third person
+# about the user, or says what the model is about to do, is the plan; the tail is the text.
+_HEAD_NOTE_RE = re.compile(
+    r"\bso i['’]?ll (ask|log|tell|send|say|check|keep|just)\b|\bi['’]?ll ask (what|them|her|him|about)\b|"
+    r"\bno (edit|change|update|fix) needed\b|\bnumbers (match|line up)\b|\bnothing to (edit|change|fix)\b",
+    re.IGNORECASE)
+
+
+# What a note to self REPORTS about the user ("she said she ate", "they didn't answer",
+# "he wants the card moved"). A third-person opener alone is not enough — "they're upset fr
+# / i'll back off" stays a reply (test_salvage_declines_when_there_is_no_clean_trailing_line).
+_USER_REPORT_RE = re.compile(
+    r"\b(said|says|asked|asks|answer(ed|s)?|didn['’]?t|hasn['’]?t|wants?|wanted|told|mentioned|sent|gave|replied|picked|tapped)\b",
+    re.IGNORECASE)
+
+
+def _head_note(text: str):
+    """The direct tail when the FIRST paragraph is a note to self — a _HEAD_NOTE_RE phrase, or
+    a third-person opener about the user that reports what they did — and every later
+    paragraph is direct and short; else None. Single-paragraph texts are never this shape."""
+    paras = [p.strip() for p in re.split(r"\n[ \t]*\n", (text or "").strip()) if p.strip()]
+    if len(paras) < 2:
+        return None
+    head, tail = paras[0], paras[1:]
+    note = _HEAD_NOTE_RE.search(head) or (_THIRD_PERSON_OPEN.match(head) and _USER_REPORT_RE.search(head))
+    if not note:
+        return None
+    kept = "\n\n".join(tail)
+    if len(kept) > _SALVAGE_MAX_CHARS or not all(_is_direct_paragraph(p) for p in tail):
+        return None
+    return kept
 
 
 def _planning_marker_hits(text: str, *, allow_back_off: bool = False) -> int:
@@ -3549,7 +3584,7 @@ def looks_like_narration(text: str) -> bool:
     t = text or ""
     if _NARRATION_RE.search(t):
         return True
-    if _quoted_lead(t):
+    if _quoted_lead(t) or _head_note(t):
         return True
     return _planning_marker_hits(t) >= 2
 
@@ -3584,6 +3619,9 @@ def salvage_direct_reply(text: str):
     ql = _quoted_lead(text)
     if ql and len(ql[0]) <= _SALVAGE_MAX_CHARS:
         return ql[0]                      # the quoted line IS the message; the rest was the plan
+    hn = _head_note(text)
+    if hn:
+        return hn                         # the first paragraph was the note to self; the rest is the text
     paras = [p.strip() for p in re.split(r"\n[ \t]*\n", (text or "").strip()) if p.strip()]
     if len(paras) < 2:
         return None
