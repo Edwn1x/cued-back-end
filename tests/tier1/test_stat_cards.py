@@ -130,6 +130,51 @@ def test_macros_card_protein_on_pace_has_no_badge_and_hit_is_green(db):
     assert pro["badge"] == "hit" and pro["badge_tone"] == "green" and pro["frac"] == 1.0
 
 
+def test_macros_card_carries_carbs_and_fat_as_plain_numbers(db, client):
+    """Founder 2026-12-04: fat and carbs on the food card. Every meal already stores both;
+    the card shows them as numbers (no target exists, so no bar and no badge)."""
+    from models import Meal
+    from stat_card_image import render_png
+    from stat_cards import macros_state, stat_token
+    u = make_user(db, calorie_target=2000, protein_target=150)
+    db.add(Meal(user_id=u.id, description="burrito", calories=900, protein_g=75, carbs_g=96, fat_g=31, eaten_at=_utcnow()))
+    db.add(Meal(user_id=u.id, description="yogurt", calories=220, protein_g=8, carbs_g=30, fat_g=7, eaten_at=_utcnow()))
+    db.add(Meal(user_id=u.id, description="gone", calories=999, protein_g=9, carbs_g=500, fat_g=500, eaten_at=_utcnow(),
+                deleted_at=_utcnow()))
+    db.commit()
+    s = macros_state(u.id)
+    assert s["extras"] == [{"label": "carbs", "value": "126g"}, {"label": "fat", "value": "38g"}]
+    assert [b["label"] for b in s["bars"]] == ["calories", "protein"]             # still the two the card is about
+    assert s["subcaption"] == "1,120 cal · 83g protein"                           # the caption fallback is unchanged
+    html = client.get(f"/card/stat/macros?t={stat_token('macros', u.id)}").get_data(as_text=True)
+    assert "<b>126g</b> carbs" in html and "<b>38g</b> fat" in html
+    assert render_png(s)[:4] == b"\x89PNG"
+
+
+def test_macros_card_shows_no_carbs_or_fat_it_was_never_given(db, client):
+    """A day whose meals don't carry the numbers shows nothing, not a 0 nobody measured;
+    one that carries only fat shows only fat."""
+    from models import Meal
+    from stat_card_image import render_png
+    from stat_cards import macros_state, stat_token
+    u = make_user(db, calorie_target=2000, protein_target=150)
+    _meal(db, u.id, 400, 30)                                   # no carbs_g / fat_g on the row
+    s = macros_state(u.id)
+    assert s["extras"] == []
+    assert 'class="extras"' not in client.get(f"/card/stat/macros?t={stat_token('macros', u.id)}").get_data(as_text=True)
+    db.add(Meal(user_id=u.id, description="avocado", calories=160, protein_g=2, fat_g=15, eaten_at=_utcnow()))
+    db.commit()
+    s = macros_state(u.id)
+    assert s["extras"] == [{"label": "fat", "value": "15g"}]
+    assert render_png(s)[:4] == b"\x89PNG"
+    # no targets and extras together: the note moves to the floor of the picture, both still draw
+    u2 = make_user(db, calorie_target=None, protein_target=None)
+    db.add(Meal(user_id=u2.id, description="eggs", calories=180, protein_g=12, carbs_g=2, fat_g=14, eaten_at=_utcnow()))
+    db.commit()
+    s2 = macros_state(u2.id)
+    assert s2["no_targets"] and len(s2["extras"]) == 2 and render_png(s2)[:4] == b"\x89PNG"
+
+
 def test_macros_card_ignores_deleted_meals_and_shows_no_bar_without_targets(db, client):
     from models import Meal
     from stat_cards import macros_state, stat_token

@@ -126,8 +126,22 @@ def _draw_macros(d, s):
             _text(d, (bx, 74), _fit(of, "Regular", 11, x + col_w - bx), "Regular", 11, MUTED)
         if b.get("frac") is not None:
             _bar(d, x, H_PT - PAD - 7, col_w, 7, b["frac"], b.get("tone"))
+    # Carbs and fat: one quiet line in the label row, numbers bright and words muted, right-
+    # aligned. Drawn right to left so the line ends at the card's edge whatever its length.
+    x = W_PT - PAD
+    extras = s.get("extras") or []
+    for i, e in enumerate(reversed(extras)):
+        word = f" {e['label']}" + ("" if i == 0 else "  ·  ")
+        x -= _width(word, "Regular", 11)
+        _text(d, (x, 24), word, "Regular", 11, MUTED)
+        x -= _width(e["value"], "SemiBold", 11)
+        _text(d, (x, 24), e["value"], "SemiBold", 11, FG)
     if s.get("no_targets"):
-        _text(d, (W_PT - PAD, 24), "no targets set yet", "Regular", 11, MUTED, anchor="rs")
+        # With carbs / fat in the label row the note moves to the floor, where the bars would be.
+        if extras:
+            _text(d, (PAD, H_PT - PAD), "no targets set yet", "Regular", 11, MUTED)
+        else:
+            _text(d, (W_PT - PAD, 24), "no targets set yet", "Regular", 11, MUTED, anchor="rs")
 
 
 def _draw_week(d, s):
