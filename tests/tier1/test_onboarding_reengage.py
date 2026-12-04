@@ -67,8 +67,9 @@ def _on(monkeypatch):
     monkeypatch.setattr(config, "ONBOARDING_REENGAGE_MODEL_COPY_ENABLED", False)   # the template path; model copy has its own file
 
 
-def test_first_nudge_after_20h_quiet_names_what_is_left_and_asks(db, sms_capture):
+def test_first_nudge_after_20h_quiet_names_what_is_left_and_asks(db, sms_capture, monkeypatch):
     import onboarding_reengage as r
+    monkeypatch.setattr(config, "ONBOARDING_REENGAGE_LIGHT_ENABLED", False)   # the 2026-10-24 push copy (rollback path); light: test_setup_followup_light.py
     u = _stalled(db, ago_h=24)
     assert r.sweep(now=PT_NOON_UTC) == 1
     out = _sent(sms_capture)
@@ -79,8 +80,9 @@ def test_first_nudge_after_20h_quiet_names_what_is_left_and_asks(db, sms_capture
     assert "height" not in out[0] and "quick things left" not in out[0]   # no setup questions, no field count
 
 
-def test_never_replied_user_gets_the_open_door_variant(db, sms_capture):
+def test_never_replied_user_gets_the_open_door_variant(db, sms_capture, monkeypatch):
     import onboarding_reengage as r
+    monkeypatch.setattr(config, "ONBOARDING_REENGAGE_LIGHT_ENABLED", False)   # the 2026-10-24 push copy (rollback path); light: test_setup_followup_light.py
     u = _stalled(db, replied=False, ago_h=30)
     assert r.sweep(now=PT_NOON_UTC) == 1
     out = _sent(sms_capture)[0]
