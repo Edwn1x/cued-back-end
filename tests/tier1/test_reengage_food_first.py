@@ -69,6 +69,7 @@ def test_goal_phrase_reads_like_a_friend_not_a_form(db):
 def test_model_copy_is_used_when_it_keeps_the_shape_and_the_template_is_the_floor(db, sms_capture, anthropic_stub, monkeypatch):
     import onboarding_reengage as r
     monkeypatch.setattr(config, "ONBOARDING_REENGAGE_ENABLED", True)
+    monkeypatch.setattr(config, "ONBOARDING_REENGAGE_LIGHT_ENABLED", False)   # the push copy's shape rules (rollback path)
     monkeypatch.setattr(config, "ONBOARDING_REENGAGE_FIRST_HOURS", 20)
     u = make_user(db, **STALLED)
     _msg(db, u.id, "out", "hey, it's cued. how's ur day going", at=PT_NOON_UTC - timedelta(hours=25))
@@ -102,8 +103,9 @@ def test_model_copy_is_used_when_it_keeps_the_shape_and_the_template_is_the_floo
     assert "height" not in out[0] and "eaten" in out[0]
 
 
-def test_valid_first_nudge_rules():
+def test_valid_first_nudge_rules(monkeypatch):
     from onboarding_reengage import valid_first_nudge
+    monkeypatch.setattr(config, "ONBOARDING_REENGAGE_LIGHT_ENABLED", False)   # the push copy's rules; light rules: test_setup_followup_light.py
     assert valid_first_nudge("hey Ben, u signed up to build muscle so u want this. starting is the hard part, i'm here. what have u eaten so far today?")
     assert not valid_first_nudge("hey Ben, let's go! what have u eaten today?")                       # exclamation
     assert not valid_first_nudge("hey Ben, we never got going, that's on me. what have u eaten today?")  # apology

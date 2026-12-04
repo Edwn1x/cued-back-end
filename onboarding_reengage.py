@@ -36,6 +36,9 @@ MORE_TYPE = "onboarding_nudge_more"     # a nudge's second bubble — never coun
 MAX_NUDGES = 2
 LOCAL_HOURS = (10, 21)          # send only between 10:00 and 20:59 local
 MAX_FOOD_FIRST_TURNS = 4        # diverted turns after a nudge before intake takes over again
+# The light follow-up refuses the push outright, from the model as much as from the template.
+LIGHT_BANNED = ("lock in", "u want this", "you want this", "signed up", "hard part")
+LIGHT_MAX_CHARS = 260
 BANNED = ("fitness journey", "if you're serious", "if ur serious", "if youre serious", "lock in or", "that's on me", "my bad", "sorry")
 _FOOD_RE = r"(?:\beat(?:en|ing)?\b|\bate\b|\bfood\b|\bmeal\b|\bbreakfast\b|\blunch\b|\bdinner\b|\bpic\b|\bsnack)"
 _SETUP_RE = r"(?:height|weight|major|steps|how many days|what time|split)"
@@ -139,12 +142,21 @@ def nudge_text(user, n: int, *, replied: bool, now: datetime | None = None) -> s
         small = {"what's breakfast?": "what's breakfast? text or pic",
                  }.get(ask.split(". ")[-1], "what's the next thing u eat? just send a pic")
         return f"{hey}, last one from me — easiest start there is: {small}. no stress if not"
+    if _light():
+        # One bubble, nothing owed, the one small ask. No reminder of why they signed up.
+        if not replied:
+            return f"{hey}, it's cued. no rush, whenever ur ready. easiest way to start: {ask}"
+        return f"{hey}, no rush on the setup stuff, we can do that whenever. easiest way to start: {ask}"
     goal = goal_phrase(user)
     if not replied:
         return (f"{hey}, it's cued — u signed up to {goal}, so u want this. starting is always the hard part, "
                 f"and that's the part i'm here for. {ask}")
     return (f"{hey}, u signed up to {goal}, so i know u want this. getting started is always the hard part — "
             f"i'm here, u just gotta lock in. let's start with the easiest thing: {ask}")
+
+
+def _light() -> bool:
+    return bool(getattr(config, "ONBOARDING_REENGAGE_LIGHT_ENABLED", True))
 
 
 def _bubbles(text: str) -> list[str]:
@@ -156,6 +168,16 @@ def valid_first_nudge(text: str | None) -> bool:
     no setup questions, none of the banned phrases."""
     import re
     bs = _bubbles(text or "")
+    if _light():
+        # Light: ONE bubble, ONE question (the food ask), short, and none of the push.
+        if len(bs) != 1:
+            return False
+        one, low = bs[0], bs[0].lower()
+        if len(one) > LIGHT_MAX_CHARS or one.count("?") != 1 or "!" in one:
+            return False
+        if any(b in low for b in BANNED + LIGHT_BANNED):
+            return False
+        return bool(re.search(_FOOD_RE, one, re.I)) and not re.search(_SETUP_RE, low)
     if not bs or len(bs) > 2:
         return False
     joined = " ".join(bs)
@@ -186,25 +208,45 @@ def model_first_nudge(session, user, *, replied: bool, now: datetime | None = No
         said_line = ("What they told you during setup, their words: " + " | ".join(f'"{w}"' for w in said)) if said else \
                     "They never answered the first question, so you only have the sign-up form."
         ask = food_ask(user, now)
-        instruction = (
-            f"Write the coach's first re-engagement text to {name}. They signed up for cued"
-            f"{f' {days} days ago' if days is not None else ''} to {goal_phrase(user)} and stalled during setup "
-            f"({'answered a question or two, then went quiet' if replied else 'never replied to the first text'}).\n"
-            f"{said_line}\n\n"
-            f"STRUCTURE — keep this order, 1–2 short bubbles, under 320 characters total:\n"
-            f"1) remind them why they signed up — their goal, and if they told you something real (how they eat, "
-            f"what they already train, their situation) use THAT, in a line a friend would text. 'u signed up so u want this' energy.\n"
-            f"2) getting started is always the hard part, and that's what you're here for. u just gotta lock in. "
-            f"Belief in them, not a dare — never 'if you're serious', never 'fitness journey', never guilt.\n"
-            f"3) the ONLY ask, the easiest win: logging today's food. End on this ask in your own words, as a question: "
-            f"\"{ask}\"\n\n"
-            f"No setup questions (no height, weight, major, steps, days, split) — those come after their first logged "
-            f"meal. Open with 'hey {name},' (lowercase, a comma, no exclamation mark). No emojis, no exclamation "
-            f"marks, 'u'/'ur'. Never apologize or take blame ('that's on me', 'we never got going') — nothing went "
-            f"wrong, they just haven't started. No stock filler ('that's still the move'); say something specific "
-            f"about them or skip straight to the next beat. "
-            f"Return only the text. Separate the two bubbles with a line containing just ---."
-        )
+        stalled = "answered a question or two, then went quiet" if replied else "never replied to the first text"
+        if _light():
+            instruction = (
+                f"Write the coach's first follow-up text to {name}. They signed up for cued"
+                f"{f' {days} days ago' if days is not None else ''} and went quiet during setup ({stalled}).\n"
+                f"{said_line}\n\n"
+                f"ONE short bubble, under 220 characters, in this order:\n"
+                f"1) if they told you something real (how their day is, how they eat, their situation), pick it up in a "
+                f"few words the way a friend would. If they told you nothing, skip this.\n"
+                f"2) no pressure: nothing is owed, the setup can wait, they start whenever they want. Your own words, brief.\n"
+                f"3) the ONLY ask, the easiest thing there is: today's food. End on this ask, as the one question in the "
+                f"text: \"{ask}\"\n\n"
+                f"Never remind them that they signed up or what for, never tell them they want this, never 'lock in', "
+                f"never 'the hard part'. No dare, no guilt, no pep talk. "
+                f"No setup questions (no height, weight, major, steps, days, split) — those come after their first logged "
+                f"meal. Open with 'hey {name},' (lowercase, a comma, no exclamation mark). No emojis, no exclamation "
+                f"marks, 'u'/'ur'. Never apologize or take blame — nothing went wrong, they just haven't started. "
+                f"Return only the text, one bubble."
+            )
+        else:
+            instruction = (
+                f"Write the coach's first re-engagement text to {name}. They signed up for cued"
+                f"{f' {days} days ago' if days is not None else ''} to {goal_phrase(user)} and stalled during setup "
+                f"({stalled}).\n"
+                f"{said_line}\n\n"
+                f"STRUCTURE — keep this order, 1–2 short bubbles, under 320 characters total:\n"
+                f"1) remind them why they signed up — their goal, and if they told you something real (how they eat, "
+                f"what they already train, their situation) use THAT, in a line a friend would text. 'u signed up so u want this' energy.\n"
+                f"2) getting started is always the hard part, and that's what you're here for. u just gotta lock in. "
+                f"Belief in them, not a dare — never 'if you're serious', never 'fitness journey', never guilt.\n"
+                f"3) the ONLY ask, the easiest win: logging today's food. End on this ask in your own words, as a question: "
+                f"\"{ask}\"\n\n"
+                f"No setup questions (no height, weight, major, steps, days, split) — those come after their first logged "
+                f"meal. Open with 'hey {name},' (lowercase, a comma, no exclamation mark). No emojis, no exclamation "
+                f"marks, 'u'/'ur'. Never apologize or take blame ('that's on me', 'we never got going') — nothing went "
+                f"wrong, they just haven't started. No stock filler ('that's still the move'); say something specific "
+                f"about them or skip straight to the next beat. "
+                f"Return only the text. Separate the two bubbles with a line containing just ---."
+            )
         system = [{"type": "text", "text": _voice_prompt(), "cache_control": stable_cache_control()}]
         from plain_voice import prompt_block as _plain_voice_block
         _pv = _plain_voice_block(user)

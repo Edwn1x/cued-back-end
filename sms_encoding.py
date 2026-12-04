@@ -65,6 +65,11 @@ _TRANSLITERATE = {
     " ": " ",   #   (NO-BREAK SPACE)
     # Bullet → hyphen
     "•": "-",   # • (BULLET)
+    # The program brief's separators (workouts/program.py: "wed upper · fri lower",
+    # "hit every rep → the weight goes up"). Live 2026-12-03 (user 104, SMS): 629 chars
+    # went out as 10 UCS-2 segments on these two characters alone.
+    "·": "-",   # · (MIDDLE DOT)
+    "→": "->",  # → (RIGHTWARDS ARROW)
 }
 _TRANS_TABLE = str.maketrans(_TRANSLITERATE)
 

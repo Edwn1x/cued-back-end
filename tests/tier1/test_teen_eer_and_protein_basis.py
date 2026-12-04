@@ -234,11 +234,13 @@ def test_adaptive_cycle_seeds_from_reported_maintenance(db, monkeypatch):
     try:
         u = s.get(User, user.id)
         u.created_at = now - timedelta(days=30)
+        # Seed relative to now, never on the clock: fixed 12:00/15:00/18:00 UTC stamps put
+        # today's 18:00 meal in the FUTURE whenever the suite ran 15:00–18:00 UTC (CI and local
+        # 2026-12-04 17:4x UTC: 41 of 42 meals counted, est 1658, maint 1821 vs 1850).
         for d in range(14):
-            day = now - timedelta(days=d)
             for i in range(3):
                 s.add(Meal(user_id=user.id, description=f"meal {i}", calories=1700 // 3,
-                           eaten_at=day.replace(hour=12 + i * 3, minute=0, second=0, microsecond=0)))
+                           eaten_at=now - timedelta(days=d, hours=1 + i * 3)))
         for days_ago, lbs in [(13, 172.6), (10, 172.6), (7, 172.6), (3, 172.6), (0, 172.6)]:
             s.add(WeightLog(user_id=user.id, weighed_at=now - timedelta(days=days_ago, hours=2), weight_lbs=lbs))
         s.commit()

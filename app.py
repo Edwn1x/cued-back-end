@@ -733,6 +733,11 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
         user = session.query(User).filter(User.id == user_id).first()
         if not user:
             return
+        if user.id in config.REPLY_HOLD_USER_IDS:
+            # A turn buffered before the hold went on, or replayed by inbound recovery after a
+            # deploy: the hold wins, nothing is sent.
+            logger.info("REPLY_HELD_AT_FLUSH user=%s — buffered turn dropped (REPLY_HOLD_USER_IDS)", user.id)
+            return
         # The inbound this turn answers — its id goes to the loop's tools (the confirm gate's
         # same-turn check, the card early-send gate, past-report). Never passed before
         # 2026-10-28, so all of those were inert in prod (turn=null on every staged event).
@@ -1516,6 +1521,16 @@ def _process_inbound(session, user, from_number, body, message_sid, image_url, i
     # confirmation, opted them out, or paused; otherwise falls through to the coach.
     from optout import handle_optout_flow
     if handle_optout_flow(session, user, body, message_id=message_sid, channel=channel):
+        return get_twiml_response(), 200, {"Content-Type": "text/xml"}
+
+    # Reply hold (config.REPLY_HOLD_USER_IDS): the founder is answering this person by hand.
+    # Their text is already logged and marked read above and STOP was honoured just above; from
+    # here nothing answers it — no code-handled reply, no buffer, no model turn, no setup step.
+    # The safety pre-pass still runs (regex only, no send) and the silence counter still resets.
+    if user.id in config.REPLY_HOLD_USER_IDS:
+        apply_safety_signals_task(user.id, body)
+        reset_unanswered(user.id)
+        logger.info("REPLY_HELD user=%s channel=%s — logged, not answered (REPLY_HOLD_USER_IDS)", user.id, channel)
         return get_twiml_response(), 200, {"Content-Type": "text/xml"}
 
     # bCourses feed link (Part 1.4, flag-gated): a pasted Canvas calendar-feed URL is
@@ -3287,11 +3302,13 @@ def admin_water_gif_send():
     them to krla and ed, i want to see what they look like in action"). Bypasses
     WATER_GIF_ENABLED — not the channel router, the archive guard or opt-out. Form:
     user_id, name = one file in static/water, 'all' for every GIF in order (1.5 s
-    apart), 'polished' for every file of the polished set (static/water/polished), one
-    of those by name ('polished/water-ring.png'), or empty for the first. Logged as
+    apart), 'polished' for every file of the polished set (static/water/polished), 'clay'
+    for the clay-mascot set in the format the user's channel gets (animated PNG on
+    iMessage, GIF on SMS), one file of any set by name ('polished/water-ring.png',
+    'clay/water-clay-sip.png'), or empty for the first. Logged as
     message_type 'admin' so the heartbeat and the ack window don't read a preview as a
     ping."""
-    from water_gif import gif_files, polished_files, send_gif
+    from water_gif import clay_files, gif_files, polished_files, send_gif
     session = get_session()
     try:
         user = session.get(User, int(request.form.get("user_id") or 0))
@@ -3312,9 +3329,15 @@ def admin_water_gif_send():
             if not polished:
                 return jsonify({"status": "error", "message": "No polished set in static/water/polished."}), 404
             names = polished
+        elif name == "clay":
+            import sms as _sms
+            names = clay_files(".png" if _sms._resolve_channel(user.id) == "imessage" else ".gif")
+            if not names:
+                return jsonify({"status": "error", "message": "No clay set in static/water/clay."}), 404
         elif name:
-            if name not in files + polished:
-                return jsonify({"status": "error", "message": "Unknown GIF.", "available": files + polished}), 404
+            known = files + polished + clay_files(".png") + clay_files(".gif")
+            if name not in known:
+                return jsonify({"status": "error", "message": "Unknown GIF.", "available": known}), 404
             names = [name]
         else:
             names = files[:1]

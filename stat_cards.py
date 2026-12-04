@@ -2,7 +2,7 @@
 Stat cards — small fixed-height bubbles the coach drops into the thread:
 
   rsf     "rsf right now"  18% full · basically empty. go. · fullness bar
-  macros  "today"          calories + protein bars against targets, "low" badge
+  macros  "today"          calories + protein bars against targets, "low" badge; carbs + fat as numbers
   week    "this week"      5-day grid: deadlines (calendar radar) + planned lift days
 
 Unlike the workout card (static captions, tap → overlay), these are SHORT and never
@@ -127,14 +127,21 @@ def rsf_state(*, now_utc: datetime | None = None) -> dict:
 PROTEIN_LAG = 0.15
 
 
-def _today_totals(session, user) -> tuple[int, int]:
-    """(calories, protein_g) of today's ACTIVE meals in the user's local nutrition day:
-    the same window and rows recompute_daily_totals sums, read without writing."""
+def _today_totals(session, user) -> tuple[int, int, int | None, int | None]:
+    """(calories, protein_g, carbs_g, fat_g) of today's ACTIVE meals in the user's local
+    nutrition day: the same window and rows recompute_daily_totals sums, read without
+    writing. Carbs / fat are None when no meal today carries that number (a row logged
+    before they were stored): the card shows nothing rather than a 0 nobody measured."""
     from models import active, Meal
     from timefmt import local_day_bounds
     start, end = local_day_bounds(user)
     meals = active(session, Meal, user_id=user.id).filter(Meal.eaten_at >= start, Meal.eaten_at < end).all()
-    return int(sum(m.calories or 0 for m in meals)), int(sum(m.protein_g or 0 for m in meals))
+
+    def _known(attr):
+        vals = [getattr(m, attr) for m in meals if getattr(m, attr) is not None]
+        return int(sum(vals)) if vals else None
+    return (int(sum(m.calories or 0 for m in meals)), int(sum(m.protein_g or 0 for m in meals)),
+            _known("carbs_g"), _known("fat_g"))
 
 
 def _frac(n: int, target: int | None) -> float | None:
@@ -148,7 +155,7 @@ def macros_state(user_id: int) -> dict:
         user = session.get(User, user_id)
         if not user:
             raise StatCardUnavailable("no such user")
-        cal, pro = _today_totals(session, user)
+        cal, pro, carbs, fat = _today_totals(session, user)
         cal_t, pro_t = user.calorie_target, user.protein_target
     finally:
         session.close()
@@ -176,8 +183,12 @@ def macros_state(user_id: int) -> dict:
     sub = f"{cal:,} cal · {pro}g protein"
     if pro_badge and pro_badge[0] == "low":
         sub += " · protein's low"
+    # Carbs and fat ride along as plain numbers (founder 2026-12-04: "fats fs"). No bar and
+    # no badge: neither has a target, and calories + protein stay the two things the card is
+    # about. Left off entirely when today's meals don't carry the number.
+    extras = [{"label": name, "value": f"{grams}g"} for name, grams in (("carbs", carbs), ("fat", fat)) if grams is not None]
     return {"kind": "macros", "label": "today", "available": True, "headline": None, "subline": None,
-            "bars": bars, "week": [], "caption": "today", "subcaption": sub,
+            "bars": bars, "extras": extras, "week": [], "caption": "today", "subcaption": sub,
             "no_targets": not (cal_t or pro_t)}
 
 
@@ -367,6 +378,8 @@ PAGE_HTML = """<!doctype html>
          margin: 2px 0 8px; white-space: nowrap; }
   .num small { font-size: 15px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
   .note { font-size: 13px; color: var(--muted); }
+  .extras { font-size: 15px; color: var(--muted); }
+  .extras b { color: var(--fg); font-weight: 600; }
 
   /* week: the columns take all the height left */
   body.week { padding-left: 12px; padding-right: 12px; }
@@ -408,6 +421,7 @@ PAGE_HTML = """<!doctype html>
       {% if b.frac is not none %}<div class="track"><div class="fill {{ b.tone }}" style="width: {{ (b.frac * 100)|round(1) }}%"></div></div>{% endif %}
     </div>
   {% endfor %}
+  {% if s.extras %}<div class="extras">{% for e in s.extras %}{% if not loop.first %} · {% endif %}<b>{{ e.value }}</b> {{ e.label }}{% endfor %}</div>{% endif %}
   {% if s.no_targets %}<div class="note">no targets set yet</div>{% endif %}
   </div>
 {% elif s.kind == 'week' %}
