@@ -165,3 +165,32 @@ def test_flag_off_sends_a_declared_row_down_the_old_path(client, db, monkeypatch
     assert other_school(u)                                               # declared: not assumed Berkeley
     monkeypatch.setattr(config, "ROLE_PLACE_FIELDS_ENABLED", False)
     assert other_school(u) is None                                       # old path: the Berkeley default
+
+
+# ─── the setup prompt states what they declared, it does not assume ──────────
+
+def test_the_setup_prompt_never_assumes_berkeley_for_a_declared_row(client, db):
+    import onboarding_agent as oa
+    cal = _signup(client, db, occupation="student at uc berkeley", occupation_kind="student", school="uc berkeley")
+    ucsb = _signup(client, db, occupation="student at ucsb", occupation_kind="student", school="ucsb")
+    unnamed = _signup(client, db, occupation="student", occupation_kind="student")
+    nurse = _signup(client, db, age=28, occupation="nurse", occupation_kind="working", job="nurse")
+    ASSUME = "im assuming ur a berkeley student"
+
+    p = oa._build_system_prompt(cal)
+    assert "a student at Berkeley" in p and ASSUME not in p
+
+    p = oa._build_system_prompt(ucsb)
+    assert "a student at ucsb" in p and "NOT at Berkeley" in p and ASSUME not in p
+
+    p = oa._build_system_prompt(unnamed)
+    assert "do not know which school" in p and "Never assume Berkeley" in p and ASSUME not in p
+
+    p = oa._build_system_prompt(nurse)
+    assert ASSUME not in p.replace('no "im assuming ur a berkeley student"', "") and "NOT that they're a student" in p
+
+
+def test_a_row_with_no_kind_keeps_the_old_assumption_line(db):
+    import onboarding_agent as oa
+    old = make_user(db, onboarding_step=1, occupation=None, age=20)
+    assert "im assuming ur a berkeley student" in oa._build_system_prompt(old)
