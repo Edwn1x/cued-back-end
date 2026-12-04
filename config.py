@@ -27,6 +27,11 @@ ONBOARDING_REENGAGE_SECOND_HOURS = int(os.getenv("ONBOARDING_REENGAGE_SECOND_HOU
 # a nudged mid-setup user's replies go to the agent loop for ONBOARDING_REENGAGE_FOOD_FIRST_HOURS
 # (log_meal + the numbers) until a meal is logged, then code asks the next intake field.
 ONBOARDING_REENGAGE_MODEL_COPY_ENABLED = os.getenv("ONBOARDING_REENGAGE_MODEL_COPY_ENABLED", "true").lower() == "true"
+# The first follow-up is LIGHT (founder 2026-12-04: "replace with lighter follow up"): one bubble,
+# nothing owed, no "u signed up so u want this" and no "lock in" — the push went out to people who
+# had not committed to anything, and 6 of 39 answered it. The food ask and the second ("last one")
+# follow-up are unchanged. false = the 2026-10-24 push copy.
+ONBOARDING_REENGAGE_LIGHT_ENABLED = os.getenv("ONBOARDING_REENGAGE_LIGHT_ENABLED", "true").lower() == "true"
 ONBOARDING_REENGAGE_FOOD_FIRST_ENABLED = os.getenv("ONBOARDING_REENGAGE_FOOD_FIRST_ENABLED", "true").lower() == "true"
 # Per-user hold (founder 2026-11-05, user 93: "do not send any other follow up text without
 # getting my approval first"): comma-separated user ids the stalled-setup sweep never nudges.
