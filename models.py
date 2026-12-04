@@ -22,6 +22,11 @@ class User(Base):
     gender = Column(String(20))  # male, female, non_binary, prefer_not_to_say
     occupation = Column(String(200))  # what they do — student, desk job, physical labor, etc.
     school = Column(String(200))  # which school, when the sign-up said student (2026-11-14; profiles by school are planned)
+    # Declared at sign-up (person.py): the form's own choice, the job they typed, and the place
+    # their school resolves to. NULL = not on file (a row from before 2026-12-04, or not said).
+    occupation_kind = Column(String(20), default=None)      # student | working | both | other
+    job = Column(String(200), default=None)
+    place_id = Column(String(40), default=None)             # berkeley | other | none
     goal = Column(String(200))  # comma-separated: fat_loss,muscle_building,etc.
     goal_other = Column(Text)  # freeform if they picked "other"
     biggest_obstacle = Column(String(50))  # consistency, nutrition, knowledge, time, motivation, injuries

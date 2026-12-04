@@ -2582,8 +2582,15 @@ def waitlist_signup():
     # never defaulted — so onboarding still asks what they do when the form didn't say.
     profile["occupation"] = str(data.get("occupation") or "").strip() or None
     profile["school"] = str(data.get("school") or "").strip() or None
+    # The form's own choice and the job they typed (posted since 2026-11-14, dropped until
+    # 2026-12-04), and the place the school resolves to. A kind the form never sends is ignored,
+    # not an error: sign-up must not fail on a field the person never saw.
+    import person
+    profile["occupation_kind"] = person.clean_kind(data.get("occupation_kind"))
+    profile["job"] = (str(data.get("job") or "").strip() or None) if profile["occupation_kind"] else None
+    profile["place_id"] = person.place_for(profile["occupation_kind"], profile["school"])
     for col, cap in (("gender", 20), ("goal", 200), ("biggest_obstacle", 50),
-                     ("experience", 20), ("equipment", 100), ("occupation", 200), ("school", 200)):
+                     ("experience", 20), ("equipment", 100), ("occupation", 200), ("school", 200), ("job", 200)):
         if profile[col] and len(profile[col]) > cap:
             return jsonify({"status": "error",
                             "message": f"That {col.replace('_', ' ')} doesn't look right."}), 400

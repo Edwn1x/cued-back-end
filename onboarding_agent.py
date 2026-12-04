@@ -140,7 +140,11 @@ def _is_nutrition_only(user) -> bool:
 
 
 def _is_berkeley_student(user) -> bool:
-    """Heuristic: True if the user appears to be a Berkeley student."""
+    """Heuristic: True if the user appears to be a Berkeley student. A row with a declared kind
+    (person.py) is not a heuristic: it is their stored place."""
+    import person
+    if person.declared(user):
+        return person.at_berkeley(user)
     occ = (user.occupation or "").lower()
     if any(sig in occ for sig in ["uc berkeley", "berkeley", "cal student", "ucb"]):
         return True
@@ -155,6 +159,9 @@ def _assume_student(user) -> bool:
     """The safe bet that a number texting cued is a Berkeley student — unless what's on file
     says otherwise: an occupation that isn't a college student's, or (no class year, no
     Berkeley signal) a sign-up age past ONBOARDING_ASSUME_STUDENT_MAX_AGE."""
+    import person
+    if person.declared(user):
+        return person.is_college_student(user)
     if _is_berkeley_student(user):
         return True
     from connect_offers import is_student
@@ -443,7 +450,26 @@ def _build_system_prompt(user) -> str:
     else:
         unknown_block = "- nothing — you have what you need"
 
-    if _assume_student(user):
+    import person as _person
+    if _person.declared(user) and _person.is_college_student(user):
+        # Declared on the form: a fact to use, not an assumption to float. Only a Berkeley student
+        # gets Berkeley's campus; a student whose school is not on file is asked, never placed.
+        _school = (getattr(user, "school", None) or "").strip()
+        if _person.place(user) == "berkeley":
+            where = ("They told the sign-up form they are a student at Berkeley. Use it; do not ask whether "
+                     "they are a student.")
+        elif _school:
+            where = (f"They told the sign-up form they are a student at {_school}. That is NOT at Berkeley: no "
+                     "Berkeley campus detail (the RSF, Crossroads, bCourses, Moffitt) and no \"berkeley\". Their "
+                     "campus is theirs; ask about it if it helps.")
+        else:
+            where = ("They told the sign-up form they are a student, and you do not know which school. Never assume "
+                     "Berkeley and name no campus. When it is useful, ask where they go in one short question.")
+        assume_rule = (
+            "- Assume what's safe to assume, and SAY the assumption. Who they are is not one of them:\n"
+            f"  {where}\n"
+            "  If what they say differs from the form, take it in stride and go from there.")
+    elif _assume_student(user):
         assume_rule = (
             "- Assume what's safe to assume, and SAY the assumption. A number texting cued is a\n"
             "  Berkeley student: \"im assuming ur a berkeley student? what major, and any part time job\" (name berkeley the first time — never just \"here\")\n"

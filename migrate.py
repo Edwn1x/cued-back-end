@@ -639,6 +639,10 @@ MIGRATIONS = [
     # The site's "occupation?" sign-up row (2026-11-14): occupation already has a column;
     # the school rides on its own for the profiles-by-school work.
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS school VARCHAR(200)",
+    # Role and place, declared at sign-up (person.py, 2026-12-04).
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS occupation_kind VARCHAR(20)",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS job VARCHAR(200)",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS place_id VARCHAR(40)",
 ]
 
 def wait_for_db(retries=10, delay=3):
