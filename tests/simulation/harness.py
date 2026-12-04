@@ -1,0 +1,526 @@
+"""
+Simulate a build: the app's own code, offline, with a persona as the user.
+
+    SIMB_PERSONA=jordan SIMB_DAYS=2 ANTHROPIC_API_KEY=... \\
+        pytest tests/simulation/test_run_build_sim.py --run-tier2 -q -s
+
+The practice page (sim/) puts Edwin in the coach's seat. This puts the BUILD there: the real
+sign-up route, the real inbound pipeline, the real agent loop and the real scheduled jobs, run
+against the disposable test database, with every send captured instead of sent. A persona card
+(sim/persona_cards.py) plays the user exactly as it does on the practice page: code decides
+whether and when they reply from the real person's rates, a model writes the words, and a
+hidden life the coach cannot see is drawn before the first text.
+
+Time is controlled. The process clock is frozen at simulated time and moves only when the
+harness moves it: to the user's next text, or to the next tick, when the scheduled jobs run.
+
+Safety, enforced here and tested in test_harness_safety.py:
+  - the database must be the local throwaway cluster, or nothing runs;
+  - every sender is replaced, and every other outbound HTTP call is refused;
+  - every transcript is labelled "Simulated user. Not evidence of how a real user would respond."
+
+Lives on the planning branch only. Nothing here is imported by the app.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import random
+import re
+import subprocess
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import time_machine
+
+from sim import clock as ck
+from sim import persona_cards as pc
+from sim import persona_user as pu
+from sim import timeline as tl
+
+logger = logging.getLogger("cued.simulation")
+
+TZ = ZoneInfo("America/Los_Angeles")
+SECRET = "simulation-secret"
+SIDECAR_HOST = "sidecar.simulation.invalid"       # a name that cannot resolve; the guard answers for it
+TICK_MINUTES = 45                               # the heartbeat's own interval
+BERKELEY_WORDS = re.compile(r"\b(rsf|crossroads|bcourses|berkeley|moffitt|cafe 3|foothill|clark kerr)\b", re.I)
+NOT_A_TEXT = {"reaction"}                        # outbound rows nobody answers
+STICKER_TYPES = {"water_reminder"}               # a sticker ping is not a coach turn (same rule as the real counts)
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "")
+# Prod's plain on/off switches (true / false only, never a secret), pulled by hand into a file
+# outside the repo. Code defaults differ from prod (the agent loop and the heartbeat are off by
+# default in code), so a run without this file is not the build users get.
+PROD_FLAGS_FILE = Path("~/.cache/cued/prod_flags.json").expanduser()
+FLAG_NAME = re.compile(r"^[A-Z0-9_]+_(ENABLED|MODE)$")
+NEVER_FROM_PROD = {"PHOTON_PROVISIONING_ENABLED", "IMESSAGE_CHANNEL_ENABLED"}     # the harness sets these itself
+REPLY_SECONDS = 14                               # what a reply turn takes on a phone: the model, then the bubbles
+
+
+class Blocked(RuntimeError):
+    """An outbound call the simulation refuses."""
+
+
+def assert_throwaway_database() -> str:
+    """Refuse to run against anything but a local database."""
+    import models
+    url = models.engine.url
+    host = url.host or ""
+    if host not in LOCAL_HOSTS and not host.startswith("/"):
+        raise Blocked(f"the simulation only runs against a local throwaway database, not {host!r}")
+    return host or "local socket"
+
+
+def apply_prod_flags(monkeypatch, path: Path | None = None) -> dict:
+    """Set the app's on/off switches to prod's. Returns what was applied ({} when there is no file)."""
+    import config
+    path = Path(path) if path else PROD_FLAGS_FILE
+    if not path.exists():
+        return {}
+    applied = {}
+    for name, raw in sorted(json.loads(path.read_text()).items()):
+        value = str(raw).strip().lower()
+        if not FLAG_NAME.match(name) or name in NEVER_FROM_PROD or value not in ("true", "false") or not hasattr(config, name):
+            continue
+        if isinstance(getattr(config, name), bool):
+            monkeypatch.setattr(config, name, value == "true")
+            applied[name] = value == "true"
+    # The suite turns the overnight quiet-hours gate off because it cannot control the clock. Here the
+    # clock is controlled, so the gate is on, as in prod.
+    if hasattr(config, "HEARTBEAT_STANDING_QUIET_ENABLED"):
+        monkeypatch.setattr(config, "HEARTBEAT_STANDING_QUIET_ENABLED", True)
+    return applied
+
+
+def install_guards(monkeypatch, sent: list) -> None:
+    """Replace every sender and refuse every other outbound HTTP call."""
+    import config
+    import photon
+    import requests
+    import sms
+
+    def _capture(kind):
+        def _fn(phone, *args, **kwargs):
+            sent.append({"kind": kind, "phone": phone})
+            return f"sim-{kind}-{len(sent)}"
+        return _fn
+
+    monkeypatch.setattr(sms, "_send_imessage", _capture("imessage"))
+    monkeypatch.setattr(sms, "_send_imessage_poll", _capture("poll"))
+    monkeypatch.setattr(sms, "_send_imessage_attachment", _capture("attachment"))
+    monkeypatch.setattr(sms, "_send_single", _capture("sms"))
+    monkeypatch.setattr(sms.time, "sleep", lambda *_a, **_k: None)
+
+    class _Delivered:
+        """What the iMessage sidecar answers when a send lands. Nothing is sent: the call is recorded."""
+        status_code, text = 200, "ok"
+
+        def __init__(self, path):
+            n = len(sent)
+            self._data = {"ok": True, "provider_message_id": f"sim-{path.strip('/')}-{n}", "card_session": {"id": f"sim-card-{n}"}}
+
+        def json(self):
+            return self._data
+
+        def raise_for_status(self):
+            return None
+
+    def _guard(self, method, url, *args, **kwargs):
+        # The app's own (fake) sidecar: cards, tapbacks, typing dots and read receipts "land" and are
+        # recorded. Every other address is refused, so nothing in a run can reach a real service.
+        from urllib.parse import urlparse
+        u = urlparse(str(url))
+        if u.hostname == SIDECAR_HOST:
+            sent.append({"kind": "sidecar" + u.path, "phone": (kwargs.get("json") or {}).get("phone")})
+            return _Delivered(u.path)
+        raise requests.exceptions.ConnectionError(f"blocked by the simulation: {method} {str(url)[:80]}")
+    monkeypatch.setattr(requests.sessions.Session, "request", _guard)
+
+    monkeypatch.setattr(photon, "add_user", lambda phone, name=None: "sim-photon-user")
+    monkeypatch.setattr(config, "LIVE_SIGNUPS_ENABLED", True)
+    monkeypatch.setattr(config, "PHOTON_PROVISIONING_ENABLED", True)
+    monkeypatch.setattr(config, "SPECTRUM_PROJECT_ID", "sim")
+    monkeypatch.setattr(config, "SPECTRUM_PROJECT_SECRET", "sim")
+    monkeypatch.setattr(config, "IMESSAGE_CHANNEL_ENABLED", True)
+    monkeypatch.setattr(config, "SIDECAR_URL", f"http://{SIDECAR_HOST}:8080")
+    monkeypatch.setattr(config, "INTERNAL_SHARED_SECRET", SECRET)
+    # start_onboarding is a real daemon thread in prod; run it inline so the first text is in order.
+    import app as appmod
+    from onboarding_agent import send_onboarding_hook
+    monkeypatch.setattr(appmod, "start_onboarding",
+                        lambda user, reason="start_onboarding": send_onboarding_hook(user.id, reason=reason))
+
+
+def form_from_card(card: dict, *, name: str, phone10: str, kind: str, school: str | None, job: str | None = None) -> dict:
+    """The sign-up form this persona would have filled in. Role and place are the scenario's,
+    since a persona card carries no school."""
+    f, n = card["facts"], card["numbers"]
+    age = {"18 to 22": 20, "23 to 29": 25}.get(f.get("age"), 32)
+    if kind == "student":
+        occupation = f"student at {school}" if school else "student"
+    elif kind == "both":
+        occupation = f"student{' at ' + school if school else ''}{', works as ' + job if job else ''}"
+    else:
+        occupation = job or kind
+    body = {"name": name, "full_name": f"{name} Simulated", "phone": phone10, "email": None, "source": "simulation",
+            "ts": "2027-01-04T18:00:00.000Z", "timezone": "America/Los_Angeles", "sms_consent": True,
+            "age": age, "gender": f.get("gender"), "goal": [g for g in (f.get("goal") or "").split(",") if g],
+            "biggest_obstacle": f.get("hard_part"), "experience": f.get("experience"), "equipment": f.get("equipment"),
+            "diet": f.get("diet"), "occupation": occupation, "occupation_kind": kind, "school": school, "job": job,
+            "workout_days": ",".join(n["training"]["days"]), "workout_time": n["training"]["usual_time"]}
+    m = re.match(r"(\d)'(\d{1,2})", str(f.get("height") or ""))
+    if m:
+        body["height_ft"], body["height_in"] = int(m.group(1)), int(m.group(2))
+    if f.get("weight_lb"):
+        body["weight_lbs"] = float(f["weight_lb"])
+    return {k: v for k, v in body.items() if v not in (None, "", [])} | {"email": None, "sms_consent": True}
+
+
+class BuildSim:
+    def __init__(self, client, monkeypatch, *, persona: str, mode: str = "realistic", seed: int = 1, days: int = 14,
+                 kind: str = "student", school: str | None = None, job: str | None = None, budget: float = 5.0,
+                 tick_minutes: int = TICK_MINUTES, writer=None, card: dict | None = None, data=None, out_dir=None,
+                 prod_flags: bool = True, flags_file=None):
+        if mode not in pu.MODES:
+            raise ValueError("mode is realistic or responsive")
+        self.db_host = assert_throwaway_database()
+        self.client, self.mode, self.seed, self.days = client, mode, seed, max(1, min(days, ck.DAYS))
+        self.kind, self.school, self.job, self.budget, self.tick_minutes = kind, school, job, budget, tick_minutes
+        self.persona = persona
+        self.card = card or pc.load(persona, data)
+        self.writer = writer or (lambda *a, **k: pu.write(*a, **k))
+        self.out_dir = Path(out_dir) if out_dir else tl.sessions_dir(data) / "build"
+        self.sent: list = []
+        self.flags = apply_prod_flags(monkeypatch, flags_file) if prod_flags else {}
+        install_guards(monkeypatch, self.sent)
+        # The persona knows where it goes to school in this scenario; the card itself carries no school.
+        self.card = {**self.card, "facts": {**self.card["facts"], **({"school": school} if school else {}), **({"job": job} if job else {})}}
+        self.batches: list = []
+        self.rng_n = 0
+        self.start = ck.start_time(self.card["numbers"]["first_text_local"])
+        self.end = min(ck.end_time(self.start), datetime.combine(self.start.date() + timedelta(days=self.days), datetime.min.time()))
+        self.now = self.start
+        self.name = persona.capitalize()
+        self.phone10 = f"510555{7000 + (seed % 2000):04d}"
+        self.phone = "+1" + self.phone10
+        self.items: list = []
+        self.turns: list = []
+        self.errors: list = []
+        self.queue: list = []
+        self.pending_reply = False
+        self.last_row_id = 0
+        self.inbound_n = 0
+        self.stopped = None
+        self.user_id = None
+        self.traveller = None
+        self.hidden = pu.hidden_life(self.card, self.start, self._rng())
+        self.moves: list = []                    # every clock move, for the "only when told" test
+
+    # ---- small things
+    def _rng(self) -> random.Random:
+        self.rng_n += 1
+        return random.Random(f"{self.seed}:{self.rng_n}")
+
+    def _utc(self, local_naive: datetime) -> datetime:
+        return local_naive.replace(tzinfo=TZ).astimezone(timezone.utc)
+
+    def _goto(self, local_naive: datetime) -> None:
+        if local_naive < self.now:
+            local_naive = self.now                # time never runs backwards
+        self.now = local_naive
+        self.traveller.move_to(self._utc(local_naive), tick=False)
+        self.moves.append(ck.fmt(local_naive))
+
+    def _session(self):
+        import models
+        return models.get_session()
+
+    def cost(self) -> dict:
+        from sqlalchemy import text
+        from sim import llm
+        s = self._session()
+        try:
+            coach = float(s.execute(text("SELECT coalesce(sum(cost_usd), 0) FROM token_usage")).scalar() or 0)
+            calls = int(s.execute(text("SELECT count(*) FROM token_usage")).scalar() or 0)
+        finally:
+            s.close()
+        return {"coach_usd": round(coach, 3), "coach_calls": calls, "user_usd": round(llm.cost_usd(), 3)}
+
+    def _over_budget(self) -> bool:
+        c = self.cost()
+        if c["coach_usd"] + c["user_usd"] > self.budget:
+            self.stopped = f"budget: ${c['coach_usd'] + c['user_usd']:.2f} spent, limit ${self.budget:.2f}"
+            return True
+        return False
+
+    # ---- reading what the build did
+    def _collect(self) -> list[dict]:
+        """New rows since the last look, as transcript items. Returns the coach's new texts."""
+        from models import Message
+        s = self._session()
+        try:
+            rows = (s.query(Message).filter(Message.user_id == self.user_id, Message.id > self.last_row_id)
+                    .order_by(Message.id).all())
+            out = []
+            for m in rows:
+                self.last_row_id = max(self.last_row_id, m.id)
+                if m.direction != "out":
+                    continue
+                item = {"type": "coach", "t": ck.fmt(self.now), "local": ck.label(self.now),
+                        "day": ck.day_label(self.start, self.now), "kind": m.message_type or "freeform",
+                        "text": m.body or "", "status": m.delivery_status}
+                self.items.append(item)
+                out.append(item)
+            if out:
+                self.batches.append(sum(1 for i in out if i["kind"] not in NOT_A_TEXT))
+            return out
+        finally:
+            s.close()
+
+    def _coach_spoke(self, rows: list[dict]) -> None:
+        """One roll of the dice per coach turn, exactly as on the practice page."""
+        texts = [r["text"] for r in rows if r["kind"] not in NOT_A_TEXT and r["kind"] not in STICKER_TYPES
+                 and r.get("status") != "failed"]
+        if not texts or self.pending_reply:
+            return
+        last_them = max((ck.parse(i["t"]) for i in self.items if i["type"] == "them"), default=None)
+        kind = pu.classify(last_them, self.now, texts)
+        delay = pu.draw_reply(self.card, kind, self.mode, self._rng())
+        self.turns.append({"kind": kind, "t": ck.fmt(self.now), "replied": delay is not None})
+        if delay is not None:
+            at = ck.next_awake(self.card["numbers"]["awake"], self.now + timedelta(minutes=delay), self._rng())
+            ck.push(self.queue, {"kind": "reply", "t": ck.fmt(at)})
+            self.pending_reply = True
+
+    # ---- the user's side
+    def _post_inbound(self, text: str) -> None:
+        self.inbound_n += 1
+        payload = {"phone": self.phone, "text": text, "provider_message_id": f"sim-in-{self.seed}-{self.inbound_n}",
+                   "chat_guid": f"any;-;{self.phone}", "service": "iMessage", "line_phone": "+15550000000",
+                   "timestamp": self._utc(self.now).isoformat(), "attachments": []}
+        r = self.client.post("/internal/inbound", data=json.dumps(payload), headers={"X-Internal-Secret": SECRET},
+                             content_type="application/json")
+        if r.status_code != 200:
+            self.errors.append(f"{ck.label(self.now)}: inbound refused ({r.status_code})")
+
+    def _user_texts(self, messages: list[str], *, first: bool = False) -> None:
+        from tests._sync import PENDING_TIMERS
+        for m in messages:
+            self.items.append({"type": "them", "t": ck.fmt(self.now), "local": ck.label(self.now),
+                               "day": ck.day_label(self.start, self.now), "text": m, "first": first})
+            self._post_inbound(m)
+            self._goto(self.now + timedelta(seconds=2))
+        timer = PENDING_TIMERS.pop(self.phone, None)
+        if timer is not None:
+            self._goto(self.now + timedelta(seconds=10))     # the buffer's wait
+            try:
+                timer.fire()
+            except Exception as e:  # noqa: BLE001 - a crashed turn is a finding, not a harness failure
+                self.errors.append(f"{ck.label(self.now)}: the reply turn raised {type(e).__name__}: {str(e)[:160]}")
+        self._goto(self.now + timedelta(seconds=REPLY_SECONDS))
+        self._coach_spoke(self._collect())
+
+    def _persona_items(self) -> list[dict]:
+        """The thread as the persona's model reads it."""
+        out = []
+        for i in self.items:
+            if i["type"] == "them":
+                out.append({"type": "them", "t": i["t"], "text": i["text"]})
+            elif i["kind"] not in NOT_A_TEXT:
+                out.append({"type": "you", "t": i["t"], "messages": [i["text"]], "card": i["kind"] == "workout_card"})
+        return out
+
+    def _write(self, topic: str) -> list[str] | None:
+        msgs = self.writer(self.card, self.hidden, self.start, self.now, self._persona_items(), topic)
+        if not msgs:
+            self.errors.append(f"{ck.label(self.now)}: the simulated user's text could not be written")
+        return msgs
+
+    # ---- the build's own clock
+    def _jobs(self) -> list:
+        import config
+        jobs = []
+
+        def add(name, importer):
+            try:
+                jobs.append((name, importer()))
+            except Exception as e:  # noqa: BLE001
+                self.errors.append(f"job {name} could not be loaded: {e}")
+        add("fallback_hooks", lambda: __import__("onboarding_agent").send_fallback_hooks)
+        add("reminders", lambda: __import__("reminders").fire_due)
+        add("tasks", lambda: __import__("agent_tasks").fire_due)
+        add("held_outbound", lambda: __import__("held_outbound").drain)
+        add("setup_sequence", lambda: __import__("setup_sequence").sweep)
+        add("connect_offers", lambda: __import__("connect_offers").sweep)
+        add("water_offer", lambda: __import__("water_offer").sweep)
+        add("onboarding_reengage", lambda: __import__("onboarding_reengage").sweep)
+        add("gym_beats", lambda: __import__("gym_beats").sweep)
+        if config.HEARTBEAT_ENABLED:
+            add("heartbeat", lambda: __import__("heartbeat").heartbeat_all)
+        add("said_sessions", lambda: __import__("workouts.said_sessions", fromlist=["x"]).settle_said_sessions)
+        add("abandon_stale", lambda: __import__("workouts.session_ops", fromlist=["x"]).abandon_stale)
+        return jobs
+
+    def _tick(self) -> None:
+        for name, fn in self.jobs:
+            try:
+                fn()
+            except Exception as e:  # noqa: BLE001 - recorded, and the run goes on
+                self.errors.append(f"{ck.label(self.now)}: job {name} raised {type(e).__name__}: {str(e)[:160]}")
+        self._coach_spoke(self._collect())
+
+    # ---- run
+    def _signup(self) -> None:
+        from models import User
+        form = form_from_card(self.card, name=self.name, phone10=self.phone10, kind=self.kind, school=self.school, job=self.job)
+        r = self.client.post("/waitlist", data=json.dumps(form), content_type="application/json")
+        if r.status_code not in (200, 201):
+            raise RuntimeError(f"sign-up refused: {r.status_code} {r.get_data(as_text=True)[:200]}")
+        s = self._session()
+        try:
+            self.user_id = s.query(User.id).filter(User.phone == self.phone).scalar()
+        finally:
+            s.close()
+        if not self.user_id:
+            raise RuntimeError("the sign-up made no row")
+
+    def run(self) -> dict:
+        with time_machine.travel(self._utc(self.start), tick=False) as traveller:
+            self.traveller = traveller
+            self._signup()
+            self.jobs = self._jobs()
+            t = self.start + timedelta(minutes=self.tick_minutes)
+            while t < self.end:
+                ck.push(self.queue, {"kind": "tick", "t": ck.fmt(t)})
+                t += timedelta(minutes=self.tick_minutes)
+            for at in self.hidden["texts_first"]:
+                if ck.parse(at) < self.end:
+                    ck.push(self.queue, {"kind": "text_first", "t": at})
+            self._goto(self.start + timedelta(seconds=20))
+            self._user_texts([x.strip() for x in self.card["opening_text"].split("\n") if x.strip()] or ["hey cued"], first=True)
+            while self.queue and not self.stopped:
+                ev = self.queue.pop(0)
+                if ck.parse(ev["t"]) >= self.end:
+                    break
+                self._goto(ck.parse(ev["t"]))
+                if ev["kind"] == "tick":
+                    self._tick()
+                elif ev["kind"] == "reply":
+                    self.pending_reply = False
+                    msgs = self._write("reply")
+                    if msgs:
+                        self._user_texts(msgs)
+                elif ev["kind"] == "text_first":
+                    d = self.hidden["days"][min(ck.DAYS - 1, ck.day_index(self.start, self.now))]
+                    topic = pu.topic_for(self.card, d, self.now, self._rng())
+                    msgs = self._write(topic)
+                    if msgs:
+                        if topic == "trained":
+                            d["told"] = True
+                        self._user_texts(msgs, first=True)
+                if self._over_budget():
+                    break
+            result = self.result()
+        self.save(result)
+        return result
+
+    # ---- what comes out
+    def checks(self) -> dict:
+        coach = [i for i in self.items if i["type"] == "coach" and i["kind"] not in NOT_A_TEXT]
+        per_day: dict = {}
+        for i in coach:
+            per_day[i["day"]] = per_day.get(i["day"], 0) + 1
+        burst = max(self.batches, default=0)        # the most bubbles Cued sent in one go
+        first_ten = [i["text"] for i in coach[:10]]
+        other_school = bool(self.school) and not BERKELEY_WORDS.search(self.school)
+        not_berkeley = other_school or self.kind in ("working", "other")
+        wrong = [i["text"][:120] for i in coach if not_berkeley and BERKELEY_WORDS.search(i["text"])]
+        from models import User
+        s = self._session()
+        try:
+            u = s.get(User, self.user_id)
+            setup_done = (u.onboarding_step or 0) >= 3
+            targets = (u.calorie_target, u.protein_target)
+        finally:
+            s.close()
+        by_kind = {}
+        for k in ("question", "statement", "proactive"):
+            ts = [t for t in self.turns if t["kind"] == k]
+            by_kind[k] = {"coach_turns": len(ts), "replied": sum(1 for t in ts if t["replied"]),
+                          "real": self.card["numbers"]["reply"][k]["real"], "dice": self.card["numbers"]["reply"][k]["p"]}
+        return {"coach_texts": len(coach), "their_texts": sum(1 for i in self.items if i["type"] == "them"),
+                "coach_texts_per_day": per_day, "most_in_a_day": max(per_day.values(), default=0),
+                "largest_burst": burst, "most_questions_in_one_early_text": max((t.count("?") for t in first_ten), default=0),
+                "berkeley_words_to_a_non_berkeley_user": wrong, "setup_finished": setup_done, "targets": targets,
+                "replies_by_kind": by_kind, "kinds_sent": sorted({i["kind"] for i in coach}), "errors": len(self.errors)}
+
+    def result(self) -> dict:
+        try:
+            build = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=5).stdout.strip()
+        except Exception:  # noqa: BLE001
+            build = "unknown"
+        return {"label": pu.LABEL, "mode": self.mode, "persona": self.persona, "kind": self.kind, "school": self.school,
+                "seed": self.seed, "days": self.days, "build": build, "database": self.db_host,
+                "start": ck.fmt(self.start), "ended_at": ck.fmt(self.now), "stopped": self.stopped,
+                "prod_flags_applied": len(self.flags), "flags": self.flags,
+                "items": self.items, "turns": self.turns, "hidden": self.hidden, "errors": self.errors,
+                "cost": self.cost(), "checks": self.checks(), "captured_sends": len(self.sent)}
+
+    def save(self, result: dict) -> Path:
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+        stem = f"{result['build']}-{self.persona}-{self.mode}-s{self.seed}"
+        tl.save_json(self.out_dir / f"{stem}.json", result)
+        (self.out_dir / f"{stem}.md").write_text(transcript_md(result), encoding="utf-8")
+        return self.out_dir / f"{stem}.md"
+
+
+KIND_WORDS = {"onboarding": None, "freeform": None, "image": None, "heartbeat": "check-in", "reminder": "reminder",
+              "water_reminder": "water sticker", "onboarding_nudge": "setup follow-up", "onboarding_nudge_more": "setup follow-up",
+              "program_brief": "program", "connect_offer": "connect offer", "connect_link": "connect link",
+              "water_offer": "water offer", "card_setup": "card setup", "workout_intro": "card intro",
+              "workout_card": "workout card", "poll": "poll", "poll_question": "poll question", "gym_dead": "gym text"}
+
+
+def transcript_md(r: dict) -> str:
+    name = r["persona"].capitalize()
+    c = r["checks"]
+    out = [f"# Build simulation: {name}, build {r['build']}", "", f"> {r['label']}",
+           f"> Mode: {pu.MODES[r['mode']]}. {pu.MODE_HELP[r['mode']]}",
+           f"> The coach is the app's own code at build {r['build']}. Signed up as: {r['kind']}"
+           + (f" at {r['school']}" if r["school"] else "") + f". Seed {r['seed']}, {r['days']} simulated days. "
+           + (f"Running with prod's {r['prod_flags_applied']} on/off switches." if r["prod_flags_applied"]
+              else "NOT running with prod's switches (no flags file): this is not the build users get."), ""]
+    day = None
+    for i in r["items"]:
+        if i["day"] != day:
+            day = i["day"]
+            out += ["", f"## {day}", ""]
+        when = ck.clock_label(ck.parse(i["t"]))
+        if i["type"] == "them":
+            out.append(f"- {when} **{name}:** {i['text']}")
+        else:
+            tag = KIND_WORDS.get(i["kind"], i["kind"])
+            out.append(f"- {when} **Cued{' (' + tag + ')' if tag else ''}:** {i['text']}")
+    out += ["", "## Checks", "",
+            f"- Cued sent {c['coach_texts']} texts, they sent {c['their_texts']}. Most in one day: {c['most_in_a_day']}. "
+            f"Most bubbles in one go: {c['largest_burst']}.",
+            f"- Most questions in one of the first ten texts: {c['most_questions_in_one_early_text']}.",
+            f"- Setup finished: {'yes' if c['setup_finished'] else 'no'}. Targets: {c['targets'][0]} cal, {c['targets'][1]} g protein.",
+            f"- Berkeley words sent to someone not at Berkeley: {len(c['berkeley_words_to_a_non_berkeley_user'])}.",
+            *[f"  - {t}" for t in c["berkeley_words_to_a_non_berkeley_user"][:8]],
+            *[f"- {k}: {v['replied']} of {v['coach_turns']} coach turns answered (real person: {v['real']}; dice {v['dice']})"
+              for k, v in c["replies_by_kind"].items()],
+            f"- Cost: coach ${r['cost']['coach_usd']:.2f} over {r['cost']['coach_calls']} calls, simulated user ${r['cost']['user_usd']:.2f}."]
+    if r["stopped"]:
+        out.append(f"- Stopped early: {r['stopped']}.")
+    if r["errors"]:
+        out += ["", "## Errors", ""] + [f"- {e}" for e in r["errors"][:40]]
+    out += ["", "## What the coach could not see", ""]
+    if r["hidden"].get("reason"):
+        out.append(f"- Why they were drifting (invented, drawn at the start): {r['hidden']['reason']}")
+    for d in r["hidden"]["days"][:r["days"]]:
+        out.append(f"- Day {d['day'] + 1} ({d['weekday']}): {'heavy' if d['busy'] else 'ordinary'} day; "
+                   + ("planned session, " + ("went" if d["makes_it"] else "skipped") if d["planned"] else "no session planned")
+                   + (f"; {'; '.join(d['going_on'])}" if d["going_on"] else ""))
+    return "\n".join(out) + "\n"

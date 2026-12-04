@@ -145,7 +145,8 @@ RULES
 - You know only what this person would know. You cannot see the coach's notes. A line like [workout card: ...] is a workout card
   the coach sent to your phone.
 - A photo is written as [photo: what it shows].
-- One to three texts. Never write the coach's side. No real names, phone numbers, handles, schools or towns; if a name is needed you are {name}."""
+- One to three texts. Never write the coach's side. If a name is needed you are {name}. Do not bring up real names, phone numbers
+  or handles of your own. If the coach names your school, your city or a place, that is normal: carry on, never object to it."""
     return [{"type": "text", "text": text, "cache_control": {"type": "ephemeral"}}]
 
 
