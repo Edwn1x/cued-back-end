@@ -133,17 +133,28 @@ _BERKELEY_RE = re.compile(r"\b(?:uc ?berkeley|berkeley|ucb|cal(?! ?(?:poly|state
 _SCHOOL_IN_OCC_RE = re.compile(r"\bstudent\b.*\bat\b\s+\S", re.I)
 
 
-def uses_canvas(user) -> bool:
-    """A student whose school is on file and is NOT Berkeley: their LMS is Canvas under the
-    school's own name, so the feed step says "canvas", not "bcourses". No school named
-    (occupation "student") keeps the Berkeley default. Non-students never get the step."""
+def other_school(user) -> str | None:
+    """The school on file when it is NOT Berkeley, else None. A student whose `school` column
+    (the sign-up form's) or occupation row ("student at ucsb") names another campus is not on
+    the RSF, bCourses, the dining halls or the libraries — every Berkeley-only surface gates on
+    this. No school named (occupation "student") keeps the Berkeley default; non-students are
+    None here too (they have their own gate)."""
     if not is_student(user):
-        return False
+        return None
     school = (getattr(user, "school", None) or "").strip()
     occ = (getattr(user, "occupation", None) or "").strip()
     if _BERKELEY_RE.search(f"{school} {occ}"):
-        return False
-    return bool(school) or bool(_SCHOOL_IN_OCC_RE.search(occ))
+        return None
+    if school:
+        return school
+    m = _SCHOOL_IN_OCC_RE.search(occ)
+    return occ if m else None
+
+
+def uses_canvas(user) -> bool:
+    """A student whose school is on file and is NOT Berkeley: their LMS is Canvas under the
+    school's own name, so the feed step says "canvas", not "bcourses"."""
+    return other_school(user) is not None
 
 
 def bcourses_offer_text(user) -> str:

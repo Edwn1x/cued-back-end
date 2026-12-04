@@ -228,6 +228,43 @@ def test_pause_tool_is_registered_and_flag_gated(monkeypatch):
     assert caps["training_pause"].enabled(NS()) is False
 
 
+@pytest.mark.parametrize("occupation, school", [
+    ("student at harvey mudd college", "harvey mudd college"),   # user 104, 2026-12-04 07:25
+    ("student at nyu", "nyu"),                                    # user 106, 2026-12-04 09:25
+    ("student at ucsb", None),                                    # the school only in the occupation row
+])
+def test_a_student_at_another_school_gets_no_berkeley_gym_beat(db, rsf_on, occupation, school):
+    """The RSF meter is Berkeley's. The form's `school` column (and 'student at <school>') names
+    another campus → no beat, however quiet the RSF is."""
+    import gym_beats
+    user = make_user(db, **dict(STUDENT, occupation=occupation, school=school))
+    _texted(db, user, 0.3)
+    _reading(db, 18)
+    s, u = _fresh(db, user)
+    try:
+        assert gym_beats.audience_skip_reason(u, s).startswith("school=")
+        assert gym_beats.propose(u, s, _now_local(15)) is None
+    finally:
+        s.close()
+
+
+@pytest.mark.parametrize("occupation, school", [
+    ("student at uc berkeley", "uc berkeley"),
+    ("cs student at berkeley", None),
+    ("student", None),                                             # no school named: Berkeley assumed
+])
+def test_a_berkeley_or_unnamed_school_student_still_gets_the_beat(db, rsf_on, occupation, school):
+    import gym_beats
+    user = make_user(db, **dict(STUDENT, occupation=occupation, school=school))
+    _texted(db, user, 0.3)
+    _reading(db, 18)
+    s, u = _fresh(db, user)
+    try:
+        assert gym_beats.propose(u, s, _now_local(15)) is not None
+    finally:
+        s.close()
+
+
 def test_an_unknown_occupation_is_not_treated_as_a_non_student(db, rsf_on):
     """Only a KNOWN non-student is gated: the sign-up form doesn't always capture it."""
     import gym_beats

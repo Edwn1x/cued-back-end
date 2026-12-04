@@ -203,9 +203,15 @@ def audience_skip_reason(user, session) -> str | None:
     gym = (getattr(user, "which_gym", None) or "").strip().lower()
     if gym and gym != "rsf":
         return f"gym={gym}"
+    # Another campus on file (the form's `school` column, live since 2026-11-14): the RSF
+    # meter is Berkeley's. 2026-12-04 07:25 PT user 104 (Harvey Mudd) and 09:25 user 106
+    # (NYU, on Eastern time) both got "gym's quiet right now. quick lower?".
+    from connect_offers import is_student, other_school
+    school = other_school(user)
+    if school:
+        return f"school={school[:40]}"
     occ = (getattr(user, "occupation", None) or "").strip()
     if occ:
-        from connect_offers import is_student
         if not is_student(user):
             return "non_student"
     from training_pause import is_paused
