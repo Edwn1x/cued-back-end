@@ -433,8 +433,9 @@ class BuildSim:
             per_day[i["day"]] = per_day.get(i["day"], 0) + 1
         burst = max(self.batches, default=0)        # the most bubbles Cued sent in one go
         first_ten = [i["text"] for i in coach[:10]]
-        other_school = bool(self.school) and not BERKELEY_WORDS.search(self.school)
-        not_berkeley = other_school or self.kind in ("working", "other")
+        # Only someone who said they are at Berkeley should hear Berkeley's campus. A student who named
+        # no school, a student elsewhere and a working adult should not.
+        not_berkeley = not (self.school and BERKELEY_WORDS.search(self.school))
         wrong = [i["text"][:120] for i in coach if not_berkeley and BERKELEY_WORDS.search(i["text"])]
         from models import User
         s = self._session()
@@ -469,7 +470,8 @@ class BuildSim:
 
     def save(self, result: dict) -> Path:
         self.out_dir.mkdir(parents=True, exist_ok=True)
-        stem = f"{result['build']}-{self.persona}-{self.mode}-s{self.seed}"
+        where = re.sub(r"[^a-z0-9]+", "", (self.school or ("noschool" if self.kind in ("student", "both") else self.kind)).lower())
+        stem = f"{result['build']}-{self.persona}-{where}-{self.mode}-s{self.seed}"
         tl.save_json(self.out_dir / f"{stem}.json", result)
         (self.out_dir / f"{stem}.md").write_text(transcript_md(result), encoding="utf-8")
         return self.out_dir / f"{stem}.md"
