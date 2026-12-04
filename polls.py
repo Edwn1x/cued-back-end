@@ -173,7 +173,38 @@ def vote_body(session, user_id: int, vote: dict, *, fallback: str = "") -> str:
         if not wire and fallback:
             return fallback
         title = wire or "?"
-    return f'[{picked} "{option or "?"}" on the poll "{title}"]'
+    asked = _asked_when(session, user_id, row) if poll_id and row else ""
+    return f'[{picked} "{option or "?"}" on the poll "{title}"{asked}]'
+
+
+def _asked_when(session, user_id: int, row) -> str:
+    """', asked yesterday 7:38pm' when the poll went out on an earlier local day, else ''.
+    Live 2026-12-03 (user 32): "done" tapped at 15:39 on the previous evening's "squats +
+    pushups happen?" — the vote text named the poll but not its day, and the workout was
+    logged for today. Same-day votes stay as they were; _picked keys on ` on the poll "title"`,
+    which this leaves intact."""
+    sent = getattr(row, "created_at", None)
+    if not sent:
+        return ""
+    try:
+        from zoneinfo import ZoneInfo
+        from models import User
+        u = session.get(User, user_id)
+        tz = ZoneInfo((getattr(u, "user_timezone", None) or "America/Los_Angeles"))
+    except Exception:  # noqa: BLE001 — a bad tz string never breaks a vote
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo("America/Los_Angeles")
+    if sent.tzinfo is None:
+        sent = sent.replace(tzinfo=timezone.utc)
+    sent_local = sent.astimezone(tz)
+    today = datetime.now(timezone.utc).astimezone(tz).date()
+    days = (today - sent_local.date()).days
+    if days <= 0:
+        return ""
+    when = "yesterday" if days == 1 else sent_local.strftime("%a").lower()
+    if days > 6:
+        when = sent_local.strftime("%b %-d").lower()
+    return f", asked {when} {sent_local.strftime('%-I:%M%p').lower()}"
 
 
 def open_polls(session, user_id: int) -> list:

@@ -253,7 +253,7 @@ def _get_missing_fields(user) -> list:
     if not nutrition_only and user.injuries is None:
         missing.append(("injuries", "any injuries or physical limitations"))
     if not user.wake_time or not user.sleep_time:
-        missing.append(("wake_sleep", "roughly when they're up and when they crash — ask ONCE, as a rough range ('roughly when r u up and when do u crash'); a vague answer ('late', 'all over the place') is final: code pins an estimate and you say it"))
+        missing.append(("wake_sleep", "roughly when they're up and when they go to sleep — ask ONCE, as a rough range ('roughly when r u up and when do u sleep'); say 'sleep', never 'crash'; a vague answer ('late', 'all over the place') is final: code pins an estimate and you say it"))
     if user.existing_tools is None:
         missing.append(("existing_tools", "fitness apps or wearables they currently use"))
 
@@ -520,6 +520,10 @@ the time of day; read it here.
   from it; never claim you don't have something that's written there.
 - If they hand you several things at once, react to them like a person would — don't
   read a checklist back.
+- You have no meal, session, night's sleep or day of your own to report. "hbu" / "how
+  about you" / "u good?" gets one short beat ("all good on my end", "same, long day") and
+  goes straight back to them — never a meal you just ate, a lift you just did, or how you
+  slept. (Live 2026-12-03, user 104: "hbu" → "good, just ate after lifting lol." — invented.)
 - Never mention fields, profiles, forms, plans you're "building," or what you "need."
 - You cannot send a workout, a card, a plan, numbers, or a link — code sends the first
   card the moment the basics are in (their stats, training days, anything that hurts).
@@ -1449,7 +1453,7 @@ PLAIN_ASKS = {
     "current_intake": "roughly how many cals u eat in a normal day now (a guess is fine, so is 'no idea')",
     "diet": "anything u don't eat",
     "injuries": "anything that hurts or u gotta work around",
-    "wake_sleep": "roughly when ur up and when u crash",
+    "wake_sleep": "roughly when ur up and when u sleep",
     "existing_tools": "any fitness apps or a watch u already use",
 }
 # The gym bits go together in the big ask; the rest are "day" bits; sleep is never in it
@@ -1794,10 +1798,10 @@ _Q_LEAD_RE = re.compile(r"^(?:(?:roughly|about|approx(?:imately)?|so|and|also|ok
 
 # A question lead INSIDE the closing sentence, after a clause break and no "?" — how the
 # coach actually asks: "im assuming ur a berkeley student, what major and any part time job";
-# "i get that ur sleep is all over the place, but on most nights roughly when do u crash".
+# "i get that ur sleep is all over the place, but on most nights roughly when do u sleep".
 # Live 2026-10-27 (user 77): neither counted as a question, so the always-ask backstop glued
 # "also, what u do (im assuming berkeley student — what major, any part time job)?" onto the
-# first and "also, roughly when ur up and when u crash?" onto the second — the user read each
+# first and "also, roughly when ur up and when u sleep?" onto the second — the user read each
 # question twice. Only the LAST sentence is read this way (that is where the ask lives; a
 # mid-reply statement must not become a "question" for the duplicate-topic guard), and a
 # clause that reports what they TOLD us ("weights are off what u told me") is not an ask.
