@@ -103,10 +103,13 @@ def test_setup_steps_count_as_unanswered_proactive(db):
         _out(db, user, minutes_ago=10, status="sent", message_type=t)
         assert has_unanswered_proactive(user.id, window_minutes=180) is True, t
     answered = make_user(db, phone="+15550109999")
-    _out(db, answered, minutes_ago=30, status="sent", message_type="card_setup")
+    ask = _out(db, answered, minutes_ago=30, status="sent", message_type="card_setup")
     from models import Message
+    # Seed the reply AFTER the ask row itself, not "5 minutes ago": near 00:00 UTC _out clamps
+    # the ask to just past midnight and a now-based reply landed BEFORE it (CI 00:04 and
+    # 00:06 UTC, 2026-12-04: "assert True is False").
     db.add(Message(user_id=answered.id, direction="in", body="135 and 185",
-                   created_at=datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=5)))
+                   created_at=ask.created_at + timedelta(minutes=1)))
     db.commit()
     assert has_unanswered_proactive(answered.id, window_minutes=180) is False
 
