@@ -1590,19 +1590,32 @@ _WEEKDAYS = {"mon": "Monday", "tue": "Tuesday", "tues": "Tuesday", "wed": "Wedne
              "thur": "Thursday", "thurs": "Thursday", "fri": "Friday", "sat": "Saturday", "sun": "Sunday"}
 
 
+# Words that sit before a number without being a department: "[due 5pm]", "[week 3]", "[section 2]", "[hw4]".
+_NOT_A_DEPT = frozenset(
+    "due by at on in from until till week wk day section sec lab lecture lec dis discussion hw homework pset ps "
+    "problem set part pt ch chapter unit module quiz exam midterm final test page pg pages pp pts points room rm "
+    "version ver v draft group team period block session item no num number step task project proj essay paper "
+    "reading assignment asgn worth max min out of top the a an".split())
+
+
 def _course_from_tag(tag: str) -> str | None:
-    """'HM CSCI 005.2 FA26' → 'CSCI 5'; 'CS61C Fa26' → 'CS 61C'; 'R1B' → 'R1B'; 'see syllabus' → None."""
+    """'HM CSCI 005.2 FA26' → 'CSCI 5'; 'CS61C Fa26' → 'CS 61C'; 'R1B' → 'R1B'. None when the bracket is not a
+    course: 'see syllabus', 'due 5pm', 'week 3', 'Reading', '10 pts'."""
     tokens = [t for t in re.split(r"[\s,/]+", tag.strip()) if t and not _TERM_TOKEN_RE.match(t)]
     for i, tok in enumerate(tokens):
         m = re.match(r"^([A-Za-z]{1,8})?0*(\d{1,3}[A-Za-z]{0,2})(?:[.\-]\d+)?$", tok)
         if not m:
             continue
         dept, num = m.group(1), m.group(2).upper()
+        if re.search(r"\d(?:AM|PM|TH|ST|ND|RD)$", num):       # a clock time or a date ("5pm", "12th"), not a course
+            continue
         if dept:                                             # "CS61C", "R1B"
+            if dept.lower() in _NOT_A_DEPT:                  # "hw4", "week3"
+                continue
             return f"{dept.upper()} {num}" if len(dept) > 1 else f"{dept.upper()}{num}"
         prev = tokens[i - 1] if i else ""
-        if re.match(r"^[A-Za-z]{2,8}$", prev):               # "CSCI 005.2": the letters just before the number
-            return f"{prev.upper()} {num}"
+        if re.match(r"^[A-Za-z]{2,8}$", prev) and prev.lower() not in _NOT_A_DEPT:
+            return f"{prev.upper()} {num}"                   # "CSCI 005.2": the letters just before the number
     return None
 
 
@@ -1614,7 +1627,9 @@ def _spoken_title(title: str) -> str:
         return t.lower()
     rest = t[:m.start()].strip().lower()
     course = _course_from_tag(m.group(1))
-    return f"{course} {rest}".strip() if course else rest
+    if course:
+        return f"{course} {rest}".strip()
+    return rest or m.group(1).strip().lower() or t.lower()   # the bracket was the whole title ("[Reading]"): say it
 
 
 def _whole_weekday(when: str) -> str:
