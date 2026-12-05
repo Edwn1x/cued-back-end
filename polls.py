@@ -424,6 +424,13 @@ def _send_poll_to_user(user_id: int, title, options, *, topic=None, source: str 
     if isinstance(cleaned, str):
         return cleaned
     title, opts, topic_n = cleaned
+    # The poll's own options never pass through send_sms, so the voice is applied here
+    # (plain_voice.py): "u eat yet" / "tmrw" reach nobody who gets standard English.
+    try:
+        from plain_voice import for_user_id as _voice_for
+        title, opts = _voice_for(user_id, title), [_voice_for(user_id, o) for o in opts]
+    except Exception:  # noqa: BLE001
+        pass
 
     session = get_session()
     try:

@@ -100,3 +100,15 @@ def test_switched_off_a_twenty_year_old_gets_the_text_as_written(db, sms_capture
     u = make_user(db, onboarding_step=3, age=20)
     send_sms(u.phone, "alr, ur set", user_id=u.id, message_type="freeform")
     assert sms_capture[-1][1] == "alr, ur set"
+
+
+def test_poll_options_get_the_voice_too(db, sms_capture, monkeypatch):
+    """A poll's options do not go through send_sms; the question bubble above them does."""
+    import polls
+    import sms
+    monkeypatch.setattr(config, "SEND_POLL_TOOL_ENABLED", True)
+    u = make_user(db, onboarding_step=3, age=20, preferred_channel="sms")
+    out = polls.send_poll_to_user(u.id, "u eat anything yet today", ["yea, didnt log it", "not yet", "tmrw"], topic="ate today")
+    assert out.startswith("ok"), out
+    sent = sms_capture[-1][1]
+    assert "You eat anything yet today" in sent and "Yeah, didn't log it" in sent and "Tomorrow" in sent
