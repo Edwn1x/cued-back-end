@@ -46,14 +46,17 @@ Your only job is to keep the coach's commitments ledger true, using the two tool
 Open a commitment (open_commitment) when the conversation contains one that is not already on the list:
 - who="user": they said they would do a specific thing at a specific time ("I'll meal prep Sunday night", "gym tomorrow at 7"). \
 Set it due shortly AFTER the thing would be done.
-- who="coach": the coach said it would come back to something or check on something ("I'll check in Monday", \
-"tell me how it goes"), or asked a question that matters for the plan and never got an answer. Set it due when \
-the coach said, or the next sensible moment.
+- who="coach": the coach SAID it would come back to something or check on something ("I'll check in Monday", \
+"I'll text you tonight"). Set it due when the coach said.
+Every open_commitment needs `said`: the exact words from the conversation that make it a commitment (theirs for \
+who="user", the coach's for who="coach"). No quote, no commitment.
 Close one of THEIRS (close_commitment) when the conversation shows it is resolved, did not happen, or no longer \
 applies. You cannot close one of the coach's own ("YOU said you'd"): those close when the coach has come back to it.
 
 Rules:
 - Only what was actually said. A vague intention ("I should sleep more") is not a commitment.
+- A question the coach asked that got no answer is NOT a promise. Do not open a follow-up for it.
+- If they told the coach to stop or back off, or the coach said it would wait for them to text, open nothing for the coach.
 - Never a duplicate of one already open.
 - Nothing for a reminder they asked the coach to set, or for something the coach said it would look up: \
 other parts of the system keep those.
@@ -70,8 +73,13 @@ def _utcnow() -> datetime:
 
 
 def tools() -> list[dict]:
+    import copy
     import commitments
-    return [commitments.OPEN_COMMITMENT_TOOL, commitments.CLOSE_COMMITMENT_TOOL]
+    opener = copy.deepcopy(commitments.OPEN_COMMITMENT_TOOL)        # the look-back's own: a quote is required
+    opener["input_schema"]["properties"]["said"] = {
+        "type": "string", "description": "the exact words from the conversation that make this a commitment"}
+    opener["input_schema"]["required"] = ["who", "what", "said"]
+    return [opener, commitments.CLOSE_COMMITMENT_TOOL]
 
 
 def _state(user) -> dict:
@@ -120,6 +128,8 @@ def due(user, session, now: datetime) -> list | None:
     """The messages of the conversation to read back, or None when there is nothing to do right now."""
     if user is None or not user.active or getattr(user, "opted_out", False):
         return None
+    if (getattr(user, "checkin_level", None) or "").strip().lower() == "less":
+        return None                                        # they asked for fewer texts: nothing new gets queued for them
     last = (session.query(Message).filter(Message.user_id == user.id)
             .order_by(Message.created_at.desc(), Message.id.desc()).first())
     if last is None or last.created_at is None:
@@ -161,10 +171,53 @@ def _create(**kw):
     return make_client().messages.create(**kw)
 
 
-def _dispatch(user_id: int, name: str, tool_input: dict) -> str:
+_PROMISE_RE = None
+
+
+def _is_promise(text: str) -> bool:
+    """The coach saying it will come back: "I'll check in Monday", "I will text you tonight", "let me get back to you"."""
+    import re
+    global _PROMISE_RE
+    if _PROMISE_RE is None:
+        _PROMISE_RE = re.compile(
+            r"\b(?:i'?ll|i will|i'?m going to|i am going to|i'?m gonna|ima|imma|let me|we'?ll|we will)\b[^.?!]{0,60}"
+            r"\b(?:check|text|ping|remind|follow|circle|come back|get back|ask|look|send|tell|update|revisit|touch base)\b", re.I)
+    t = (text or "").replace("’", "'")
+    return bool(_PROMISE_RE.search(t)) and not t.strip().endswith("?")
+
+
+def _said_in(msgs: list, quote: str, direction: str) -> str | None:
+    """The message of that direction that contains the quote (compared without case or punctuation), or None."""
+    import re
+    norm = lambda s: re.sub(r"[^a-z0-9 ]", "", (s or "").lower().replace("’", "'")).split()
+    want = norm(quote)
+    if len(want) < 3:
+        return None
+    w = " ".join(want)
+    for m in msgs:
+        if m["direction"] == direction and w in " ".join(norm(m["body"])):
+            return m["body"]
+    return None
+
+
+def _dispatch(user_id: int, name: str, tool_input: dict, msgs: list | None = None) -> str:
     import commitments
     if name == "open_commitment":
-        return commitments.handle_open_commitment(user_id, tool_input, source="lookback")
+        # Only what was actually said, and it has to be quoted (production 2026-12-05: a follow-up was opened for a
+        # passing question the coach had asked, to someone who had told it to back off).
+        ti = tool_input or {}
+        who = (ti.get("who") or "").strip().lower()
+        quote = (ti.get("said") or "").strip()
+        if not quote:
+            return ("error: give `said`, the quote from the conversation that makes this a commitment (their words for "
+                    "who='user', the coach's for who='coach'). No quote, no commitment.")
+        source = _said_in(msgs or [], quote, "in" if who == "user" else "out")
+        if source is None:
+            return "error: that quote is not in the conversation (from the right speaker). Open nothing for it."
+        if who == "coach" and not _is_promise(source):
+            return ("error: that line is not a promise to come back (a question the coach asked is not one). "
+                    "Open nothing for it.")
+        return commitments.handle_open_commitment(user_id, {k: v for k, v in ti.items() if k != "said"}, source="lookback")
     if name == "close_commitment":
         # The coach's own promise closes when the coach keeps it (its follow-up reached them, or the coach closes
         # it in the conversation). A pass that cannot send must not mark it done.
@@ -209,6 +262,7 @@ def run(user_id: int, now: datetime | None = None) -> dict | None:
                   f"{block}\n\n## THE CONVERSATION THAT JUST WENT QUIET\n{_transcript(user, msgs)}\n\n"
                   "Read it back and make the ledger true. Times you give are their local time.")
         log = [iso for iso in (_state(user).get("lookback_log") or [])][-9:] + [now.replace(microsecond=0).isoformat()]
+        plain = [{"direction": m.direction, "body": m.body or ""} for m in msgs]
     finally:
         session.close()
     # Marked read before the call: a pass that fails is not retried, and two sweeps cannot both run it.
@@ -231,7 +285,7 @@ def run(user_id: int, now: datetime | None = None) -> dict | None:
                 break                                      # any text it wrote ends here: it is never sent
             results = []
             for b in uses:
-                out = _dispatch(user_id, b.name, dict(b.input or {}))
+                out = _dispatch(user_id, b.name, dict(b.input or {}), plain)
                 ok = out.startswith("ok")
                 if b.name in ("open_commitment", "close_commitment"):
                     logger.info("LOOKBACK_WRITE user=%s tool=%s ok=%s input=%r result=%r", user_id, b.name, ok,

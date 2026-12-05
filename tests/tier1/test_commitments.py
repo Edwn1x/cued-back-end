@@ -367,3 +367,26 @@ def test_a_promise_of_the_coachs_that_is_past_due_is_called_out_in_its_context(d
     mine = next(l for l in block.split("\n") if "check in on how the day went" in l)
     theirs = next(l for l in block.split("\n") if "walk after class" in l)
     assert "YOU OWE THIS" in mine and "this reply" in mine and "YOU OWE THIS" not in theirs
+
+
+# ── production, 2026-12-05: someone who asked for fewer texts ────────────────
+
+def test_someone_who_asked_for_fewer_texts_only_gets_a_check_in_the_coach_promised(db, quiet_gate, writer, sms_capture):
+    import commitments
+    u = _user(db, checkin_level="less")
+    now = _utcnow()
+    commitments.open_(u.id, "coach", "follow up on how the alumni house thing went", due_at=now - timedelta(minutes=1), source="lookback")
+    commitments.open_(u.id, "user", "meal prep on sunday", due_at=now - timedelta(minutes=1))
+    assert commitments.fire_due(now) == 0 and _out(db, u) == [] and writer == []
+    from_lookback, theirs = _rows(db, u)
+    assert from_lookback.status == "dropped" and "fewer texts" in from_lookback.outcome
+    assert theirs.status == "open" and theirs.next_check_at is None           # kept for when they text; no "how did it go"
+    commitments.open_(u.id, "coach", "check in tonight like they asked", due_at=now + timedelta(minutes=1))
+    assert commitments.fire_due(now + timedelta(minutes=2)) == 1               # the one they asked for still comes
+
+
+def test_the_follow_up_writer_is_told_to_stay_quiet_when_they_want_space():
+    import inspect
+    import commitments
+    src = inspect.getsource(commitments.write_followup)
+    assert "want space" in src and "[silent]" in src
