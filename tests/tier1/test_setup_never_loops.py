@@ -234,3 +234,27 @@ def test_a_reply_that_puts_it_off_gets_nothing_glued_on(reply, hands_off):
     out of this, a few months from now?". The coach had just agreed to wait."""
     import onboarding_agent as oa
     assert oa.reply_puts_it_off(reply) is hands_off
+
+
+def test_a_later_holds_for_the_rest_of_that_conversation(db, anthropic_stub, sms_capture, reactions, monkeypatch):
+    """Re-run with the fix: "can we do this tomorrow im exhausted" → "Of course." … three texts on ("yay!!" about
+    water reminders) the goal question was glued on anyway. They said tomorrow; it holds for that conversation."""
+    import onboarding_agent as oa
+    from datetime import datetime, timedelta, timezone
+    from models import Message
+    monkeypatch.setattr(config, "ONBOARDING_STEPS_OPTIONAL_AFTER_ASKS", 99)
+    user = _nearly_done(db, reported_intake=2000)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    db.add(Message(user_id=user.id, direction="in", body="can we do this tomorrow im exhausted", message_type="freeform",
+                   created_at=now - timedelta(minutes=6)))
+    db.commit()
+    assert oa.deferred_recently(user.id) is True
+    sms_capture.clear()
+    anthropic_stub.reply_with(lambda kw: "{}" if _is_extract(kw) else "Done, water pings are on. Get some rest.")
+    oa.handle_onboarding_reply(user, "yay!!")
+    assert _bodies(sms_capture) == ["Done, water pings are on. Get some rest."]
+    # the next day it is an ordinary conversation again
+    db.query(Message).filter(Message.user_id == user.id, Message.body.like("can we do this%")).update(
+        {"created_at": now - timedelta(hours=20)})
+    db.commit()
+    assert oa.deferred_recently(user.id) is False

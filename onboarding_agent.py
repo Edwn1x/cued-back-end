@@ -2060,6 +2060,29 @@ def said_later(text: str) -> bool:
     return bool(_SAID_LATER_RE.search((text or "").replace("’", "'").strip()))
 
 
+DEFERRED_HOLDS_MIN = 120
+
+
+def deferred_recently(user_id) -> bool:
+    """One of their texts in the last DEFERRED_HOLDS_MIN minutes put setup off. A "later" holds for the rest of
+    that conversation, not just the one reply. Fail-open (False)."""
+    if not user_id:
+        return False
+    from models import get_session, Message
+    session = get_session()
+    try:
+        since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=DEFERRED_HOLDS_MIN)
+        rows = (session.query(Message.body).filter(Message.user_id == user_id, Message.direction == "in",
+                                                   Message.created_at >= since)
+                .order_by(Message.id.desc()).limit(12).all())
+        return any(said_later(b or "") for (b,) in rows)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("ONBOARDING_DEFERRED_CHECK_FAILED user=%s err=%s", user_id, e)
+        return False
+    finally:
+        session.close()
+
+
 _REPLY_PUTS_OFF_RE = re.compile(
     r"\b(?:i'?ll (?:text|message|hit) (?:you|u)(?: up)?\b(?! (?:the|your|ur) | a (?:link|card|pic|picture|video|clip|copy)\b)|text me when(?:ever)?\b|talk (?:later|then|soon)"
     r"|no rush|whenever (?:you'?re|ur|u'?re) (?:off|free|ready|done)|pick (?:it|this) (?:back )?up (?:later|then|when|after))", re.I)
@@ -2836,7 +2859,8 @@ def shape_reply(absorbed: "Absorbed", text: str, *, mode: str, privacy: bool = F
         text = _reconcile_sleep_guess(user_row, text)
     if (getattr(config, "ONBOARDING_ALWAYS_ASK_ENABLED", True) and text and missing_after
             and mode != "big_ask" and not privacy and not _question_part(text)
-            and not said_later(absorbed.incoming_message) and not reply_puts_it_off(text)):
+            and not said_later(absorbed.incoming_message) and not reply_puts_it_off(text)
+            and not deferred_recently(user_row.id)):
         field = next_ask_field(user_row, missing_after)
         if field is not None:
             appended = f"also, {_plain(field, user_row)}?"
