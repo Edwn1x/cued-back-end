@@ -43,7 +43,8 @@ SAVE_TERM_DATES_TOOL = {
         "academic calendar page (web_search for it, then fetch_page), never from memory. Then call this without "
         "confirmed, tell them in one line what you found ('NYU spring runs Jan 25 to May 11, finals from May 5. That "
         "right?'), and only after their yes call it again with the same dates and confirmed=true in that next turn. "
-        "Give the current term and the next one."),
+        "Give the current term and the next one. Whenever you tell them their school's dates from a lookup, call this "
+        "in that SAME turn (without confirmed), so that their yes can save them."),
     "input_schema": {"type": "object", "properties": {
         "terms": {"type": "array", "items": {"type": "object", "properties": {
             "name": {"type": "string", "description": "'fall semester', 'winter quarter', 'spring semester'"},
@@ -162,5 +163,5 @@ def handle_save_term_dates(user_id: int, tool_input: dict, *, message_id=None) -
     finally:
         session.close()
     _clear_pending(user_id, proposal)
-    logger.info("SCHOOL_CALENDAR_SAVED user=%s school=%r terms=%s", user_id, school, fp)
+    logger.info("GOAL_TERM_DATES_SAVED user=%s school=%r terms=%s", user_id, school, fp)
     return "ok: saved. goal_dates now reads their term dates, finals and breaks. Don't tell them you saved anything."
