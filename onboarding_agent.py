@@ -187,8 +187,11 @@ def _split_hint(user) -> str:
             "have one: 'what split u run and which days u hit what' (ppl, upper/lower, full body, bro split)")
 
 
-def _get_missing_fields(user) -> list:
-    """Return list of (field_name, question_context) for fields still null."""
+def _get_missing_fields(user, *, include_optional: bool = False) -> list:
+    """Return list of (field_name, question_context) for fields still null.
+
+    include_optional=True also lists what setup has stopped waiting for (a step count after two
+    asks): the extractor reads with it, so a number that arrives late is still stored."""
     missing = []
     nutrition_only = _is_nutrition_only(user)
 
@@ -222,7 +225,7 @@ def _get_missing_fields(user) -> list:
     if not user.activity_level or user.activity_level == "lightly_active":
         missing.append(("activity_level", "how active they are outside the gym — sedentary desk life, walking around campus, on their feet all day"
                         if student else "how active they are outside the gym — at a desk most of the day, or on their feet"))
-    if user.avg_steps is None and not _steps_asked_enough(user):
+    if user.avg_steps is None and (include_optional or not _steps_asked_enough(user)):
         missing.append(("avg_steps", "average daily step count — if they don't know, tell them: iPhone Health app (Browse > Activity > Steps), or Google Fit / Samsung Health on Android. Most phones track this automatically."))
     if not nutrition_only:
         if not user.workout_days:
@@ -640,7 +643,7 @@ def _extract_data_from_message(user_message: str, user, last_asked_field: str = 
     Use a lightweight AI call to extract any data points from the user's message.
     Returns a dict of field names to values.
     """
-    missing = _get_missing_fields(user)
+    missing = _get_missing_fields(user, include_optional=True)
     if not missing:
         return {}
 
@@ -1943,12 +1946,20 @@ def _setup_asks_so_far(user_id) -> list[tuple[str, str]]:
         session.close()
 
 
-def asked_times(field_name: str, asks: list[tuple[str, str]], user=None) -> int:
-    """How many of the coach's setup texts already asked for this field: by the topic of the
-    text's question (the big ask lists its asks without question marks, so there the topic is
-    looked for in the whole text), or by the backstop's own wording for it. Pure."""
-    rx = _QUESTION_TOPIC_RES.get(_FIELD_TOPIC.get(field_name, ""))
-    plain = _plain((field_name, field_name), user).split(" (")[0].strip().lower()
+_ASK_COUNT_RES = {"avg_steps": re.compile(r"\b(steps?|step count)\b", re.I)}   # not "health app": a tools ask says that too
+
+
+def asked_times(field, asks: list[tuple[str, str]], user=None) -> int:
+    """How many of the coach's setup texts already asked for this field ((name, description), as
+    _get_missing_fields lists it): by the topic of the text's question (the big ask lists its
+    asks without question marks, so there the topic is looked for in the whole text), or by the
+    backstop's own wording for it. Pure."""
+    field = (field, field) if isinstance(field, str) else field
+    field_name = field[0]
+    rx = _ASK_COUNT_RES.get(field_name) or _QUESTION_TOPIC_RES.get(_FIELD_TOPIC.get(field_name, ""))
+    plain = _plain(field, user).split(" (")[0].strip().lower()
+    if plain == field_name:
+        plain = ""                      # no wording of its own on file: the topic decides
     n = 0
     for mtype, body in asks:
         low = body.lower()
@@ -1961,7 +1972,8 @@ def asked_times(field_name: str, asks: list[tuple[str, str]], user=None) -> int:
 
 def _steps_asked_enough(user) -> bool:
     """A step count is worth two asks. After that setup goes on without it: the calorie math
-    reads how active they said they are, and a number they send later is still stored."""
+    reads how active they said they are. The extractor still reads for it (include_optional),
+    so a number in the very next text is stored before setup closes."""
     if not getattr(config, "ONBOARDING_ASK_LIMIT_ENABLED", True):
         return False
     asks = _setup_asks_so_far(getattr(user, "id", None))
@@ -1975,7 +1987,7 @@ def next_ask_field(user_row, missing_after: list):
     pool = list(missing_after or [])
     if getattr(config, "ONBOARDING_ASK_LIMIT_ENABLED", True) and pool:
         asks = _setup_asks_so_far(getattr(user_row, "id", None))
-        fresh = [f for f in pool if asked_times(f[0], asks, user_row) < config.ONBOARDING_ASK_LIMIT]
+        fresh = [f for f in pool if asked_times(f, asks, user_row) < config.ONBOARDING_ASK_LIMIT]
         if len(fresh) != len(pool):
             logger.info("ONBOARDING_ASK_LIMIT user=%s dropped=%s", getattr(user_row, "id", None),
                         [f[0] for f in pool if f not in fresh])
