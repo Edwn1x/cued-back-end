@@ -8,7 +8,8 @@ default no opt in". And: never send a card dry.
 sweep() runs every few minutes. For each person with a goal on file it sends, at most once a
 local day, the coach's one line for that day and then the progress card (progress_card.py):
 
-  - in the two hours before they usually sleep (9 to 10:30pm with no sleep time on file)
+  - in the two hours before they usually sleep, and never after 11:30pm whatever their bedtime
+    (9 to 10:30pm with no sleep time on file)
   - only on a day something happened: a meal, a session, or a text from them; never on the
     night they finished setup
   - only with a line. The line is the model's; if it comes back empty nothing is sent (in code)
@@ -37,6 +38,9 @@ FIRST_NOTE = "this is ur nightly recap btw: ur week at a glance. say 'stop the r
 OFF_REPLY = "ok, no more nightly recaps. say 'recaps back on' anytime"
 ON_REPLY = "ok, nightly recaps are back on"
 WINDOW_BEFORE_SLEEP_MIN = (120, 30)          # from two hours before their sleep time to half an hour before
+# It is an evening text whatever their bedtime: never starts after 10pm, never goes after 11:30pm
+# (sim 2026-12-04: someone who sleeps at 1:30am got theirs at 12:35am).
+LATEST_START_MIN, LATEST_END_MIN = 22 * 60, 23 * 60 + 30
 DEFAULT_WINDOW = ((21, 0), (22, 30))         # no sleep time on file
 LINE_MAX_CHARS = 220
 FADE_EVERY_OTHER_AFTER = 2                   # unanswered recaps in a row before it goes every other day
@@ -124,7 +128,9 @@ def in_window(user, now: datetime) -> bool:
         s += 24 * 60
     if minute < 12 * 60:
         minute += 24 * 60
-    return s - WINDOW_BEFORE_SLEEP_MIN[0] <= minute < s - WINDOW_BEFORE_SLEEP_MIN[1]
+    start = min(s - WINDOW_BEFORE_SLEEP_MIN[0], LATEST_START_MIN)
+    end = min(s - WINDOW_BEFORE_SLEEP_MIN[1], LATEST_END_MIN)
+    return start <= minute < end
 
 
 def _evening_day_bounds(user, now: datetime) -> tuple[datetime, datetime]:

@@ -77,7 +77,7 @@ def _run(now):
     return nr.sweep(now=now)
 
 
-EVENING = _at(DAY, 22, 45)                               # sleep 12:30am → the window is 10:30pm to midnight
+EVENING = _at(DAY, 22, 45)                               # sleep 12:30am → the window is 10pm to 11:30pm
 
 
 def test_on_by_default_the_line_then_the_card(db, out):
@@ -123,9 +123,13 @@ def test_one_a_day(db, out):
     assert len(out["cards"]) == 1
 
 
-@pytest.mark.parametrize("hour,minute,sends", [(21, 0, False), (22, 31, True), (23, 50, True), (0, 40, False)])
-def test_it_goes_in_the_two_hours_before_they_usually_sleep(db, out, hour, minute, sends):
-    u = _user(db)                                        # sleeps 12:30am
+@pytest.mark.parametrize("sleep,hour,minute,sends", [
+    ("00:30", 21, 0, False), ("00:30", 22, 5, True), ("00:30", 23, 20, True), ("00:30", 23, 40, False), ("00:30", 0, 40, False),
+    ("01:30", 22, 10, True), ("01:30", 0, 35, False),      # a 1:30am sleeper still gets it in the evening, not at 12:35am
+    ("22:30", 20, 45, True), ("22:30", 22, 10, False),
+])
+def test_it_goes_in_the_evening_before_they_usually_sleep(db, out, sleep, hour, minute, sends):
+    u = _user(db, sleep_time=sleep)
     _meal(db, u)
     now = _at(DAY if hour >= 12 else DAY + timedelta(days=1), hour, minute)
     assert _run(now) == (1 if sends else 0)
