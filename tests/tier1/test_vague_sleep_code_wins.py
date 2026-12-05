@@ -245,3 +245,19 @@ def test_a_bad_schedule_with_no_direction_is_late_not_random(msg, want):
     coach's own 11/2 guess. A bad schedule with no direction is a late one."""
     import onboarding_agent as oa
     assert oa.classify_sleep_answer(msg, "roughly when r u up and when do u crash?") == want
+
+
+@pytest.mark.parametrize("msg", [
+    "Wake up at 7 or 3pm depending on how late I stayed up",        # simulated 2026-12-04 and 12-05
+    "Usually up till 1 or 2",
+    "up at 7 most days but its bad on weekends",
+    "bed around 12, its not great",
+    "i crash at like 3 lol its terrible",
+    "late, like 3pm sometimes",
+])
+def test_an_answer_with_a_time_in_it_is_not_a_vague_one(msg):
+    """Simulated twice: "Wake up at 7 or 3pm depending on how late I stayed up" was read as a vague "late" answer
+    ("3pm" was not seen as a clock time), a guess was pinned, and the coach said "I'll guess you're up around 10".
+    They answered "Also its 7 not 10". A time they gave is theirs: the extractor reads it, nothing is guessed."""
+    import onboarding_agent as oa
+    assert oa.classify_sleep_answer(msg, "roughly when r u up and when do u crash?") is None
