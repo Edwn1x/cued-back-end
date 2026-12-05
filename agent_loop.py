@@ -47,15 +47,20 @@ _MEAL_ROUTING_PATH = os.path.join(os.path.dirname(__file__), "prompts", "meal_ro
 _meal_routing_cache: str | None = None
 
 
+def _prompt_path(name: str) -> str:
+    return os.path.join(os.path.dirname(_IDENTITY_PATH), name)
+
+
 def identity_prompt() -> str:
     """prompts/identity.md — the ONE identity (a friend at Berkeley who knows
     training and food cold). Loaded first on every surface: coach loop, heartbeat
     (via _voice_prompt) and onboarding (directly — it never gets the tool rules)."""
     global _identity_cache
     if _identity_cache is None:
-        with open(_IDENTITY_PATH, "r", encoding="utf-8") as f:
+        v2 = getattr(config, "PROMPTS_V2_ENABLED", False)
+        with open(_prompt_path("identity_v2.md") if v2 else _IDENTITY_PATH, "r", encoding="utf-8") as f:
             text = f.read()
-        if getattr(config, "COACHING_PRINCIPLES_ENABLED", False):
+        if getattr(config, "COACHING_PRINCIPLES_ENABLED", False) and not v2:      # v2 has "How you coach" built in
             # "How you coach" (prompts/coaching.md) rides at the end of the identity, so the coach loop,
             # the heartbeat and setup all get it and still share one cached prefix.
             with open(os.path.join(os.path.dirname(_IDENTITY_PATH), "coaching.md"), "r", encoding="utf-8") as f:
@@ -85,7 +90,8 @@ def _voice_prompt() -> str:
     (reminders paid a full 30k-token write on every water ping until 2026-10-26)."""
     global _voice_cache
     if _voice_cache is None:
-        with open(_VOICE_PATH, "r", encoding="utf-8") as f:
+        v2 = getattr(config, "PROMPTS_V2_ENABLED", False)
+        with open(_prompt_path("voice_v2.md") if v2 else _VOICE_PATH, "r", encoding="utf-8") as f:
             _voice_cache = identity_prompt() + "\n\n---\n\n" + f.read()
     return _voice_cache
 
