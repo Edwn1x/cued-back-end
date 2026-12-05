@@ -36,6 +36,8 @@ def _flags(monkeypatch):
 
 @pytest.fixture
 def out(monkeypatch):
+    monkeypatch.setattr(config, "QUIET_HOURS_FROM_PROFILE_ENABLED", True)      # as in production
+    monkeypatch.setattr(config, "HEARTBEAT_STANDING_QUIET_ENABLED", True)
     """The coach's line and the card, recorded instead of sent; the guardrails say go."""
     import heartbeat
     import nightly_recap as nr
@@ -135,10 +137,23 @@ def test_it_goes_in_the_evening_before_they_usually_sleep(db, out, sleep, hour, 
     assert _run(now) == (1 if sends else 0)
 
 
-def test_with_no_sleep_time_on_file_it_is_nine_to_ten_thirty(db, out):
-    u = _user(db, sleep_time=None)
+def test_with_no_sleep_time_on_file_it_goes_before_their_quiet_hours_start(db, out):
+    """Fourteen simulated days, not one recap (2026-12-05): with no sleep time the quiet hours start at 9 pm and the
+    window was 9:00 to 10:30 pm. Now it is the ninety minutes before 9."""
+    import heartbeat
+    u = _user(db, sleep_time=None, wake_time=None)
     _meal(db, u)
-    assert _run(_at(DAY, 20, 30)) == 0 and _run(_at(DAY, 21, 15)) == 1
+    assert heartbeat._in_standing_quiet_hours(u, now=_at(DAY, 21, 15).replace(tzinfo=timezone.utc)) is True
+    assert heartbeat._in_standing_quiet_hours(u, now=_at(DAY, 20, 30).replace(tzinfo=timezone.utc)) is False
+    assert _run(_at(DAY, 19, 0)) == 0 and _run(_at(DAY, 21, 15)) == 0
+    assert _run(_at(DAY, 20, 30)) == 1
+
+
+def test_a_sleep_time_with_no_wake_time_is_held_to_the_same_rule(db, out):
+    """Their quiet hours cannot be worked out from one time, so they start at 9 pm for them too."""
+    u = _user(db, sleep_time="23:30", wake_time=None)
+    _meal(db, u)
+    assert _run(_at(DAY, 22, 0)) == 0 and _run(_at(DAY, 20, 30)) == 1
 
 
 def test_a_card_with_no_line_is_never_sent(db, out):
