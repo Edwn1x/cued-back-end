@@ -474,3 +474,15 @@ def test_the_day_walkthrough_question_is_not_a_repeat_of_the_date_question(db):
     assert oa.is_duplicate_question(reply, prev) is True                             # everyone else: the old guard
     assert oa.is_duplicate_question(reply, prev, topics=False) is False
     assert oa.is_duplicate_question(prev, prev, topics=False) is True                # the same words again is still a repeat
+
+
+def test_no_training_gap_is_raised_for_someone_not_training_yet(db):
+    """The heartbeat's "N days, no workout" signal is for people who committed to sessions."""
+    import heartbeat
+    from datetime import datetime as _dt, timezone as _tz
+    week_ago = _dt.now(_tz.utc).replace(tzinfo=None) - timedelta(days=9)
+    lifter = _set_goal(db, _new(db, **WEEK_ONE_KNOWN, created_at=week_ago), focus=("training",))
+    assert heartbeat._training_gap_signal(lifter, db)                       # nine days in, nothing logged: a gap
+    eater = _set_goal(db, _new(db, **WEEK_ONE_KNOWN, created_at=week_ago), words="lose like 15 lbs", focus=("food",),
+                      week="swap one drink", sessions=None)
+    assert heartbeat._training_gap_signal(eater, db) is None

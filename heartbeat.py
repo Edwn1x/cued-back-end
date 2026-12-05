@@ -745,6 +745,14 @@ def _training_gap_signal(user, session) -> str | None:
             return None            # they said they're out (sick / away / exams): no inquest
     except Exception:  # noqa: BLE001
         pass
+    try:
+        # goals.py: someone whose first change is food, movement or sleep has not committed to
+        # sessions yet. "5 days, no workout" is not a gap for them; it is the plan.
+        import goals
+        if not goals.trains_now(user):
+            return None
+    except Exception:  # noqa: BLE001
+        pass
     per_week = _committed_per_week(user)
     threshold = math.ceil(7 / per_week) + 1
     now = _naive_utcnow()
@@ -1827,6 +1835,22 @@ def _proactive_context(user, session, *, state: dict | None = None) -> str:
     gap = _training_gap_signal(user, session)
     if gap:
         parts.append(gap)
+
+    # They said "later" to the goal conversation and that time has come (goal_invite.py).
+    try:
+        import goal_invite as _goal_invite
+        _gis = _goal_invite.heartbeat_signal(user)
+    except Exception:  # noqa: BLE001
+        _gis = None
+    if _gis:
+        parts.append(_gis)
+    try:
+        import sunday_review as _sunday_review
+        _srs = _sunday_review.heartbeat_signal(user)
+    except Exception:  # noqa: BLE001
+        _srs = None
+    if _srs:
+        parts.append(_srs)
 
     # A parked card (workouts/park.py): the proactive coach doesn't nudge 'ur card's ready'
     # or push the session early — it sends itself when they say they're going.

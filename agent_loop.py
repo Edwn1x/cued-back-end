@@ -378,7 +378,7 @@ def build_loop_context(user, session) -> str:
     # every path that starts here: a reply, a heartbeat tick, a setup turn.
     try:
         import goals as _goals
-        _gb = _goals.context_block(user)
+        _gb = _goals.context_block(user, session=session)
     except Exception:  # noqa: BLE001
         _gb = None
     if _gb:
@@ -2103,6 +2103,24 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
     session = get_session()
     try:
         context = build_loop_context(user, session)
+        # The goal conversation for someone already signed up (goal_invite.py): on a reply turn
+        # that opens a conversation, never on a background tick, never mid-setup.
+        if not continuation and (getattr(user, "onboarding_step", 0) or 0) >= 3:
+            try:
+                import goal_invite as _goal_invite
+                _gi = _goal_invite.for_reply_turn(user, session)
+                if _gi:
+                    context += "\n\n" + _gi
+            except Exception:  # noqa: BLE001
+                pass
+            # The Sunday sit-down's ask is open (sunday_review.py): how to take their answer.
+            try:
+                import sunday_review as _sunday_review
+                _sr = _sunday_review.for_reply_turn(user, session)
+                if _sr:
+                    context += "\n\n" + _sr
+            except Exception:  # noqa: BLE001
+                pass
         # A continuation: the previous reply already went out AFTER this text was in the
         # thread (live 2026-10-10 02:35: "it's late. go sleep" to a 58s-old "look at the
         # time rn", right after the rundown). The model is told, and may stay silent.
@@ -2425,6 +2443,10 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
     try:
         import goals as _goals_tools
         tools.extend(_goals_tools.tools())
+        import goal_invite as _goal_invite_tools
+        tools.extend(_goal_invite_tools.tools())
+        import sunday_review as _sunday_review_tools
+        tools.extend(_sunday_review_tools.tools())
     except Exception as e:  # noqa: BLE001 — never cost a turn
         logger.warning("GOAL_TOOLS_FAILED user=%s err=%s", user.id, e)
 

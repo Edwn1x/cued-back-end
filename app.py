@@ -825,6 +825,20 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
                 _code_reply_done(user.id)
                 return
 
+        # "stop the recaps" / "recaps back on" (nightly_recap.py): answered in code, like the
+        # water switch. Short texts only; anything else is a normal turn.
+        if (user.onboarding_step or 0) >= 3 and not image_url and getattr(config, "NIGHTLY_RECAP_ENABLED", False):
+            try:
+                from nightly_recap import handle_text as _recap_switch
+                rline = _recap_switch(user.id, combined_body)
+            except Exception as e:  # noqa: BLE001
+                logger.error("NIGHTLY_RECAP_SWITCH_FAILED user=%s err=%s", user.id, e, exc_info=True)
+                rline = None
+            if rline:
+                send_sms(user.phone, rline, user_id=user.id, message_type="nightly_recap_switch")
+                _code_reply_done(user.id)
+                return
+
         # Water-reminder offer: a yes/no to the pending one-line offer is answered in
         # code (water_offer.handle_reply) — creates the interval reminder or remembers
         # the no. Anything else lapses the offer and continues as a normal turn.
@@ -1084,6 +1098,16 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
             logger.info("SENTINEL_SWALLOWED_AT_SEND user=%s", user.id)
             response_text = ""
         turn = pop_turn_state(user.id)
+        if turn.get("sunday_no") and not loop_raised:
+            # The answer to a Sunday "not this week" (sunday_review.py): one small line, no question,
+            # and the week card behind it whether or not the coach remembered to queue it.
+            try:
+                from sunday_review import no_line
+                response_text = no_line(user, combined_body)
+                if "progress" not in (turn.get("stat_cards") or []):
+                    turn.setdefault("stat_cards", []).append("progress")
+            except Exception as e:  # noqa: BLE001
+                logger.warning("SUNDAY_NO_SHAPE_FAILED user=%s err=%s", user.id, e)
         _marks["loop_s"] = _monotonic() - _marks["loop_start"]
         _marks["loop_timing"] = turn.get("timing")
         _t_send = _monotonic()

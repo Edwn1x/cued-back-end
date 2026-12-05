@@ -59,6 +59,19 @@ GOAL_RECORD_ENABLED = os.getenv("GOAL_RECORD_ENABLED", "false").lower() == "true
 # asks what they are going for, the coach reasons the date and sets the goal, and setup needs only
 # what week one needs. For the one-loop group, and only with GOAL_RECORD_ENABLED on. Off = today's setup.
 GOAL_FIRST_ENABLED = os.getenv("GOAL_FIRST_ENABLED", "false").lower() == "true"
+# The nightly recap (nightly_recap.py, build plan step 4.2): one line from the coach and the week-at-a-
+# glance card, in their evening, on by default for anyone with a goal on file ("stop the recaps" turns
+# it off). Off = the sweep does nothing.
+NIGHTLY_RECAP_ENABLED = os.getenv("NIGHTLY_RECAP_ENABLED", "false").lower() == "true"
+# The goal conversation for people already signed up (goal_invite.py, build plan step 3.5): the coach
+# asks once, at the start of a conversation they opened, if they have a couple of minutes now or
+# later; "later" comes back at their time, "no" rests it. Needs GOAL_RECORD_ENABLED. Off = never asked.
+GOAL_INVITE_ENABLED = os.getenv("GOAL_INVITE_ENABLED", "false").lower() == "true"
+# The Sunday sit-down (sunday_review.py, build plan step 4.3): a poll asks for ten minutes to go over the
+# week; yes is a review ending in next week's target, later comes back, no (or no answer) gets one line
+# and the week card. Needs GOAL_RECORD_ENABLED. Off = the sweep does nothing.
+SUNDAY_REVIEW_ENABLED = os.getenv("SUNDAY_REVIEW_ENABLED", "false").lower() == "true"
+NIGHTLY_RECAP_SWEEP_MINUTES = int(os.getenv("NIGHTLY_RECAP_SWEEP_MINUTES", "10"))
 # Meals mid-setup (onboarding_meals.py, founder 2026-10-27): a meal text / any photo from a
 # user still in onboarding runs the normal agent loop (log_meal etc.), then code asks the
 # next intake field. Off → the intake agent answers every mid-setup text, as before.
