@@ -11,8 +11,9 @@ For the people the one loop is on for (intake.in_cohort), with goals on and GOAL
   - the first text asks what they are going for, using what the form said
   - the coach works out the date (goal_dates), says why, and puts the goal on file with a
     one-month milestone and a small week one (set_goal)
-  - setup then needs only what week one needs (WEEK_ONE_FIELDS); everything else is learned
-    later, and still stored whenever they mention it
+  - setup then needs only what week one needs (WEEK_ONE_FIELDS: their stats, days and time, what
+    they train with, anything that hurts, and roughly what they eat now so the first number lands
+    near it); everything else is learned later, and still stored whenever they mention it
   - setup is done when the goal is on file and those are in
 
 Everything here is a filter or a piece of text over the existing setup machinery (absorb_turn,
@@ -25,8 +26,11 @@ import config
 GOAL_FIELD = ("goal_talk", "what they want out of this, in their own words, a few months out — once they say it: "
                            "goal_dates, propose the date with the reason, then set_goal")
 # What week one cannot be planned without. The form usually has the first three already.
+# current_intake is here because of the numbers, not the week: without what they eat now the first
+# calorie target is the full computed one (sim 2026-12-04: "3950 cal a day to start" → "3950 is way
+# too much for me"), and with it the target starts near where they are and steps up.
 WEEK_ONE_FIELDS = frozenset({"goal", "experience", "gender", "equipment", "height_weight", "workout_days",
-                             "workout_time", "split_days", "injuries"})
+                             "workout_time", "split_days", "injuries", "current_intake"})
 HOOK_WITH_GOAL = ("hey {name}, it's cued. ur in. u put down {goal_label} on the form. what does that actually look "
                   "like for u a few months from now?")
 HOOK_PLAIN = "hey {name}, it's cued. ur in. first thing: what are u actually going for, a few months from now?"
@@ -86,8 +90,8 @@ def setup_rules(user, *, goal_on_file: bool, assume_rule: str, card: str) -> tup
         "(\"what days can u actually make it, so week one fits ur schedule\"). While STILL UNKNOWN has entries, "
         "every reply ends with ONE question from it. Two only when they're about the same thing and joined with "
         "'and'. Never a list, never fields / profiles / forms / what you 'need'.\n"
-        "- Steps, sleep, cooking, what they eat now, diet, apps and watches are learned later, on the job. Do NOT "
-        "ask for them now. If they mention one, it's saved by code; just use it.\n"
+        "- Steps, sleep, cooking, diet, apps and watches are learned later, on the job. Do NOT ask for them now. "
+        "If they mention one, it's saved by code; just use it.\n"
         "- When set_goal has succeeded and STILL UNKNOWN has nothing left, ask NOTHING: code sends their numbers and "
         "their week right after your line, with its own question.\n"
         f"- {assume_rule}\n"
