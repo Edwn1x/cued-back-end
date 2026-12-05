@@ -152,8 +152,10 @@ def test_start_session_on_sms_sends_one_message_per_exercise_with_refs(db, sms_c
     assert r["surface"] == "messages"
     bodies = [b for _, b in sms_capture]
     # SMS encoding turns the em-dash into "-"; assert around it
-    assert bodies[0].startswith("push day. starting u at 135 on bench press") and "first card, weights are off what u told me." in bodies[0] \
+    assert bodies[0].startswith("push day. starting u at 135 on bench press") and "first one, weights are off what u told me." in bodies[0] \
         and "👍 an exercise" in bodies[0]
+    # no card on SMS: nothing to tap (simulated 2026-12-05: "first card … Tap a set and change the number")
+    assert "tap a set" not in bodies[0] and "card" not in bodies[0] and "text me the right one" in bodies[0]
     # "·" → "-" on SMS (sms_encoding, 2026-12-03); the iMessage card text keeps the dot (asserted below)
     assert bodies[1:] == ["bench press - 135 × 5 × 4", "incline db press - 40 × 10 × 3", "cable fly - 20 × 12 × 3", "tricep pushdown - 40 × 12 × 3"]
     refs = {ex: ref for ex, _i, _d, _w, _r, _s, ref in _sets(db, r["session_id"])}
