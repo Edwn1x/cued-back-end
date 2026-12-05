@@ -100,8 +100,21 @@ def _truncate(_appmod):
     import models
     from sqlalchemy import text
     tables = ", ".join(t.name for t in reversed(models.Base.metadata.sorted_tables))
-    with models.engine.begin() as conn:
-        conn.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
+    # A background thread left over from the previous test (memory extraction, a digest) can still
+    # hold a row lock when this runs, and Postgres resolves the lock cycle by killing one side:
+    # "deadlock detected" as a fixture ERROR on whichever test happened to be next (three red CI
+    # runs on 2026-12-04, always passing on rerun). The thread finishes in milliseconds, so retry.
+    import time
+    from sqlalchemy.exc import OperationalError
+    for attempt in range(6):
+        try:
+            with models.engine.begin() as conn:
+                conn.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
+            break
+        except OperationalError as e:
+            if "deadlock detected" not in str(e).lower() or attempt == 5:
+                raise
+            time.sleep(0.2 * (attempt + 1))
     yield
 
 
