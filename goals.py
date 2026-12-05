@@ -30,6 +30,10 @@ import config
 logger = logging.getLogger("cued.goals")
 
 HISTORY_LIMIT = 12
+# What week one starts with. Founder, 2026-12-04: "not everything should be about getting them into
+# the gym right away. a good coach would reason about what is the best way to approach their goal,
+# whether its food, being more active in general, getting more steps, sleeping more or better".
+FOCI = ("food", "movement", "sleep", "training")
 WORDS_WINDOW_DAYS = 3          # how far back "something they said" may be
 MAX_YEARS_OUT = 2
 
@@ -41,6 +45,33 @@ def enabled() -> bool:
 def get(user) -> dict | None:
     g = getattr(user, "goal_record", None)
     return g if isinstance(g, dict) and g.get("destination") else None
+
+
+def focus(user) -> list[str] | None:
+    """What they are starting with (one or two of FOCI), or None when no goal / none chosen."""
+    g = get(user) if enabled() else None
+    f = [x for x in ((g or {}).get("focus") or []) if x in FOCI]
+    return f or None
+
+
+def trains_now(user) -> bool:
+    """Training is part of what they are doing right now: it is in the focus, or no focus has
+    been chosen (everyone without a goal on file, as before)."""
+    f = focus(user)
+    return f is None or "training" in f
+
+
+def _focus(value) -> list[str] | None:
+    if value in (None, "", []):
+        return None
+    items = [value] if isinstance(value, str) else list(value)
+    items = [str(x).strip().lower() for x in items if str(x).strip()]
+    bad = [x for x in items if x not in FOCI]
+    if bad or not items:
+        raise ValueError(f"focus must be one or two of: {', '.join(FOCI)}")
+    if len(set(items)) > 2:
+        raise ValueError("focus is one thing, two at most: pick what moves their goal most right now")
+    return list(dict.fromkeys(items))
 
 
 def _today(user) -> date:
@@ -100,7 +131,7 @@ def _week(text, sessions, food_days, today: date, by: date | None = None) -> dic
 
 
 def _snapshot(goal: dict, reason: str | None) -> dict:
-    snap = {k: goal.get(k) for k in ("destination", "by", "by_label", "why", "month", "week")}
+    snap = {k: goal.get(k) for k in ("destination", "by", "by_label", "why", "month", "week", "focus", "approach")}
     snap["replaced_at"] = _now_iso()
     snap["reason"] = (reason or "").strip()[:200] or None
     return snap
@@ -117,7 +148,8 @@ def _save(session, user, goal: dict) -> None:
 def set_goal(user_id: int, *, destination: str, by_date: str, by_label: str | None = None, why: str | None = None,
              month_milestone: str | None = None, month_by: str | None = None, week_target: str | None = None,
              week_sessions: int | None = None, week_food_days: int | None = None, their_words: str | None = None,
-             change_reason: str | None = None, today: date | None = None) -> dict:
+             change_reason: str | None = None, focus=None, approach: str | None = None,
+             today: date | None = None) -> dict:
     """Set the goal, or replace it. → {"ok": True, "goal": …} or {"ok": False, "error": …}."""
     if not enabled():
         return {"ok": False, "error": "goals are not switched on"}
@@ -143,6 +175,7 @@ def set_goal(user_id: int, *, destination: str, by_date: str, by_label: str | No
             if not (today < m_by <= by):
                 raise ValueError("the one-month mark (month_by) must fall between today and by_date")
             week = _week(week_target, week_sessions, week_food_days, today)
+            foc = _focus(focus)
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         old = get(user)
@@ -158,6 +191,8 @@ def set_goal(user_id: int, *, destination: str, by_date: str, by_label: str | No
             "why": (why or "").strip()[:240] or None,
             "month": {"text": (month_milestone or "").strip()[:200] or None, "by": m_by.isoformat()},
             "week": week, "status": "active",
+            "focus": foc if foc is not None else (old or {}).get("focus"),
+            "approach": (approach or "").strip()[:240] or (old or {}).get("approach"),
             "set_at": (old or {}).get("set_at") if old and not changing else _now_iso(),
             "reviewed_at": _now_iso(),
             "their_words": (their_words or "").strip()[:240] or None,
@@ -174,7 +209,8 @@ def set_goal(user_id: int, *, destination: str, by_date: str, by_label: str | No
 
 def update_milestones(user_id: int, *, week_target: str | None = None, week_sessions: int | None = None,
                       week_food_days: int | None = None, month_milestone: str | None = None,
-                      month_by: str | None = None, note: str | None = None, today: date | None = None) -> dict:
+                      month_by: str | None = None, note: str | None = None, focus=None, approach: str | None = None,
+                      today: date | None = None) -> dict:
     """The coach's side: a new target for the week, and/or a new one-month milestone."""
     if not enabled():
         return {"ok": False, "error": "goals are not switched on"}
@@ -196,8 +232,13 @@ def update_milestones(user_id: int, *, week_target: str | None = None, week_sess
                     m_by = min(today + timedelta(days=30), date.fromisoformat(old["by"]))
                 goal["month"] = {"text": (month_milestone if month_milestone is not None else old["month"].get("text") or "").strip()[:200] or None,
                                  "by": m_by.isoformat()}
-            if week_target is None and month_milestone is None and month_by is None:
-                raise ValueError("nothing to change: give week_target and/or month_milestone")
+            foc = _focus(focus)
+            if foc is not None:
+                goal["focus"] = foc
+            if approach is not None:
+                goal["approach"] = approach.strip()[:240] or None
+            if week_target is None and month_milestone is None and month_by is None and foc is None and approach is None:
+                raise ValueError("nothing to change: give week_target, month_milestone and/or focus")
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         goal["history"].append(_snapshot(old, note or "milestones moved"))
@@ -232,6 +273,10 @@ def context_block(user, *, today: date | None = None) -> str | None:
                  + (f" ({g['by_label']})" if g.get("by_label") else "") + f", {weeks} weeks out"]
         if g.get("why"):
             lines.append(f"- why: {g['why']}")
+        if g.get("focus"):
+            lines.append(f"- starting with: {' and '.join(g['focus'])}" + (f" ({g['approach']})" if g.get("approach") else "")
+                         + (". training is NOT part of the plan yet: no gym nudges, no card talk, until they bring it up "
+                            "or you both add it" if "training" not in g["focus"] else ""))
         m = g.get("month") or {}
         if m.get("text"):
             lines.append(f"- one month in (by {_day(m['by'])}): {m['text']}")
@@ -283,6 +328,9 @@ SET_GOAL_TOOL = {
         "week_sessions": {"type": "integer", "description": "sessions this week, when the target has a number"},
         "week_food_days": {"type": "integer", "description": "days with food logged this week, when the target has a number"},
         "their_words": {"type": "string", "description": "a quote from their own text stating the goal (or agreeing to the change)"},
+        "focus": {"type": "array", "items": {"type": "string", "enum": list(FOCI)},
+                  "description": "what week one starts with: ONE of these, two at most. Not training by default: pick what moves THIS goal most for THIS person"},
+        "approach": {"type": "string", "description": "why this first, in one line ('the drinks are ~450 cal a day; swapping them is the cheapest change')"},
         "change_reason": {"type": "string", "description": "when replacing a goal: why, in a few words"}},
         "required": ["destination", "by_date", "week_target", "their_words"]},
 }
@@ -296,6 +344,9 @@ UPDATE_GOAL_MILESTONES_TOOL = {
     "input_schema": {"type": "object", "properties": {
         "week_target": {"type": "string"}, "week_sessions": {"type": "integer"}, "week_food_days": {"type": "integer"},
         "month_milestone": {"type": "string"}, "month_by": {"type": "string", "description": "YYYY-MM-DD"},
+        "focus": {"type": "array", "items": {"type": "string", "enum": list(FOCI)},
+                  "description": "change what they are working on now (add training once food is steady, and so on)"},
+        "approach": {"type": "string", "description": "why this now, in one line"},
         "note": {"type": "string", "description": "why it moved, in a few words ('finals', 'week one went well')"}}},
 }
 
@@ -336,19 +387,21 @@ def _saved(goal: dict) -> str:
     return (f'saved. going for "{goal["destination"]}" by {_day(goal["by"])}'
             + (f" ({goal['by_label']})" if goal.get("by_label") else "")
             + (f"; one month in (by {_day(m['by'])}): {m['text']}" if m.get("text") else "")
-            + f"; this week (by {_day(w['by'])}): {w['text']}. Tell them in your own words; don't read this back as a list.")
+            + f"; this week (by {_day(w['by'])}): {w['text']}"
+            + (f"; starting with {' and '.join(goal['focus'])}" if goal.get("focus") else "")
+            + ". Tell them in your own words; don't read this back as a list.")
 
 
 def handle_set_goal(user_id: int, tool_input: dict, *, message_id=None) -> str:
     keys = ("destination", "by_date", "by_label", "why", "month_milestone", "month_by", "week_target",
-            "week_sessions", "week_food_days", "their_words", "change_reason")
+            "week_sessions", "week_food_days", "their_words", "change_reason", "focus", "approach")
     user = _user_row(user_id)
     r = set_goal(user_id, **{k: tool_input.get(k) for k in keys}, today=_today(user) if user else None)
     return _saved(r["goal"]) if r["ok"] else f"error: {r['error']}"
 
 
 def handle_update_goal_milestones(user_id: int, tool_input: dict, *, message_id=None) -> str:
-    keys = ("week_target", "week_sessions", "week_food_days", "month_milestone", "month_by", "note")
+    keys = ("week_target", "week_sessions", "week_food_days", "month_milestone", "month_by", "note", "focus", "approach")
     user = _user_row(user_id)
     r = update_milestones(user_id, **{k: tool_input.get(k) for k in keys}, today=_today(user) if user else None)
     return _saved(r["goal"]) if r["ok"] else f"error: {r['error']}"

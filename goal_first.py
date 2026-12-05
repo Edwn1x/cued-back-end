@@ -9,11 +9,11 @@ who texted at least twice and never finished setup, most still had about five th
 For the people the one loop is on for (intake.in_cohort), with goals on and GOAL_FIRST_ENABLED:
 
   - the first text asks what they are going for, using what the form said
-  - the coach works out the date (goal_dates), says why, and puts the goal on file with a
-    one-month milestone and a small week one (set_goal)
-  - setup then needs only what week one needs (WEEK_ONE_FIELDS: their stats, days and time, what
-    they train with, anything that hurts, and roughly what they eat now so the first number lands
-    near it); everything else is learned later, and still stored whenever they mention it
+  - the coach works out the date (goal_dates) and says why
+  - it asks them to walk through a normal day, reasons about what to start with (food, movement,
+    sleep or training: not training by default) and records that with the goal
+  - setup then needs only what that start needs (needed_fields); everything else is learned
+    later, and still stored whenever they mention it
   - setup is done when the goal is on file and those are in
 
 Everything here is a filter or a piece of text over the existing setup machinery (absorb_turn,
@@ -23,14 +23,41 @@ from __future__ import annotations
 
 import config
 
-GOAL_FIELD = ("goal_talk", "what they want out of this, in their own words, a few months out — once they say it: "
-                           "goal_dates, propose the date with the reason, then set_goal")
-# What week one cannot be planned without. The form usually has the first three already.
-# current_intake is here because of the numbers, not the week: without what they eat now the first
-# calorie target is the full computed one (sim 2026-12-04: "3950 cal a day to start" → "3950 is way
-# too much for me"), and with it the target starts near where they are and steps up.
-WEEK_ONE_FIELDS = frozenset({"goal", "experience", "gender", "equipment", "height_weight", "workout_days",
-                             "workout_time", "split_days", "injuries", "current_intake"})
+GOAL_FIELD = ("goal_talk", "their goal on file: what they want in their own words, the date, where they are starting "
+                           "from (a normal day), and what week one starts with — set_goal closes this")
+# What setup still needs depends on what week one starts with (goals.FOCI). Founder, 2026-12-04:
+# "not everything should be about getting them into the gym right away. a good coach would reason
+# about what is the best way to approach their goal, whether its food, being more active in
+# general, getting more steps, sleeping more or better ... perhaps even just going through a
+# regular day/s or week with them to get an idea of their week and their life".
+#
+# Always: what the form asks (usually there already) and height and weight, so the numbers exist
+# when setup closes. Training in the start: what a week of sessions needs. Food in the start: what
+# they eat now, so the first calorie number lands near it (sim 2026-12-04: without it the close
+# said "3950 cal a day to start" to someone eating 2000).
+ALWAYS_FIELDS = frozenset({"goal", "experience", "gender", "height_weight"})
+TRAINING_FIELDS = frozenset({"equipment", "workout_days", "workout_time", "split_days", "injuries", "current_intake"})
+FOOD_FIELDS = frozenset({"current_intake"})
+
+
+def needed_fields(user) -> frozenset:
+    """The setup fields this person's start needs. Before a goal is on file: only the always ones
+    (the goal conversation comes first; what else is needed is not known until the start is chosen)."""
+    import goals
+    g = goals.get(user)
+    if g is None:
+        return ALWAYS_FIELDS
+    focus = goals.focus(user)
+    if focus is None:                                   # a goal with no start chosen: plan a training week, as before
+        return ALWAYS_FIELDS | TRAINING_FIELDS
+    need = set(ALWAYS_FIELDS)
+    if "training" in focus:
+        need |= TRAINING_FIELDS
+    if "food" in focus:
+        need |= FOOD_FIELDS
+    return frozenset(need)
+
+
 HOOK_WITH_GOAL = ("hey {name}, it's cued. ur in. u put down {goal_label} on the form. what does that actually look "
                   "like for u a few months from now?")
 HOOK_PLAIN = "hey {name}, it's cued. ur in. first thing: what are u actually going for, a few months from now?"
@@ -47,7 +74,8 @@ def enabled_for(user) -> bool:
 def filter_missing(user, missing: list) -> list:
     """Today's still-unknown list, cut down to what week one needs, with the goal first."""
     import goals
-    out = [f for f in missing if f[0] in WEEK_ONE_FIELDS]
+    need = needed_fields(user)
+    out = [f for f in missing if f[0] in need]
     return ([GOAL_FIELD] if goals.get(user) is None else []) + out
 
 
@@ -62,36 +90,47 @@ def setup_rules(user, *, goal_on_file: bool, assume_rule: str, card: str) -> tup
     """(the opening paragraph, the HOW block) of the SETUP block for this conversation."""
     opening = (
         "Your first text asked what they are going for. This first conversation is: their goal, the date it aims "
-        "at, and week one. Nothing is computed yet: NO calorie or protein targets (no 'remaining', no daily number, "
+        "at, where they are starting from, and a week one built on that. Nothing is computed yet: NO calorie or protein targets (no 'remaining', no daily number, "
         "no 'on track'), no card, no program. Code sends their numbers and their week the moment setup closes, and "
         "code decides when that is: when the goal is on file and STILL UNKNOWN is empty.")
     if goal_on_file:
         goal_part = (
-            "- Their goal is on file (the GOAL block above). Don't re-ask it and don't re-announce it. What is left "
-            "is only what week one needs.\n")
+            "- Their goal is on file (the GOAL block above), with what week one starts with. Don't re-ask it and "
+            "don't re-announce it. What is left is only what that start needs.\n")
     else:
         goal_part = (
             "- THE GOAL COMES FIRST. When they say what they want, engage with it like a coach who has heard it "
             "before and has a take. Then call goal_dates and propose the date in ONE line with the reasoning out "
             "loud in a clause (\"fall's basically over, so i'd aim at end of spring, may 14, gives us 23 weeks\"), "
-            "and ask if that's the right target. If they named their own date or event, use theirs.\n"
-            "- A vague answer (\"get in shape\", \"idk\") gets ONE sharpening question that makes it concrete "
-            "(\"what would u wanna see or be able to do by then\"). If it's still vague, take what they said as the "
-            "destination and move on. Never ask it a third time.\n"
-            "- When they agree to the date (or gave it), call set_goal in that same turn: the destination in their "
-            "words, quoted in their_words; a one-month milestone you choose, sized for what sits before it "
-            "(goal_dates tells you: finals, a break); and week one small enough to be nearly impossible to miss. "
-            "Tell them the goal, the one-month mark and week one in your own words, short. If set_goal errors, "
-            "do what the error says; never say a goal is saved when it isn't.\n")
+            "and ask if that's the right target. If they named their own date or event, use theirs. A vague answer "
+            "(\"get in shape\", \"idk\") gets ONE sharpening question (\"what would u wanna see or be able to do by "
+            "then\"); if it's still vague, take what they said and move on.\n"
+            "- THEN FIND OUT WHERE THEY ARE STARTING FROM, before you plan anything. Usually one open ask: "
+            "\"walk me through a normal day for u, wake up to sleep: what u eat, when u move, when u crash\" (or a "
+            "normal week, when the goal is about showing up). Skip it only if they already told you. What they "
+            "describe is a NORMAL day, not today: don't log_meal it. Code saves what it can from it (sleep, food, "
+            "how active they are).\n"
+            "- THEN REASON ABOUT THE APPROACH. From their goal and their day, pick what week one starts with: food, "
+            "movement (steps, being more active), sleep, or training. It is NOT training by default. Someone who "
+            "wants to lose fat and drinks 450 cal a day starts with the drinks. Someone who has never lifted and is "
+            "nervous about the gym starts with walking or food, or one short session, not a 4-day split. Someone "
+            "already lifting 5 days starts with what's missing around it (food, sleep). One thing, two at most. Say "
+            "what you'd start with and why in a clause, and make week one small enough to be nearly impossible to "
+            "miss (\"this week just swap one drink a day for the zero version\").\n"
+            "- THEN call set_goal, in that same turn: the destination in their words, quoted in their_words; the "
+            "date; focus (what week one starts with) and approach (why, one line); a one-month milestone sized for "
+            "what sits before it; and the week target. Tell them in your own words, short. If set_goal errors, do "
+            "what the error says; never say a goal is saved when it isn't.\n")
     how = (
         "HOW THIS CONVERSATION WORKS\n"
         + goal_part +
-        "- Then ask ONLY what is on STILL UNKNOWN, one thing per reply, the way a friend asks it and for a reason "
-        "(\"what days can u actually make it, so week one fits ur schedule\"). While STILL UNKNOWN has entries, "
-        "every reply ends with ONE question from it. Two only when they're about the same thing and joined with "
-        "'and'. Never a list, never fields / profiles / forms / what you 'need'.\n"
-        "- Steps, sleep, cooking, diet, apps and watches are learned later, on the job. Do NOT ask for them now. "
-        "If they mention one, it's saved by code; just use it.\n"
+        "- Once the goal is on file, ask ONLY what is left on STILL UNKNOWN, one thing per reply, the way a friend "
+        "asks it and for a reason. Every reply ends with ONE question while something is still open: about their "
+        "goal, their day, or (once the goal is on file) the next thing on STILL UNKNOWN. Two only when they're "
+        "about the same thing and joined with 'and'. Never a list, never fields / profiles / forms / what you "
+        "'need'.\n"
+        "- Anything their start doesn't need is learned later, on the job. Don't interview for it. If they mention "
+        "it, it's saved by code; just use it.\n"
         "- When set_goal has succeeded and STILL UNKNOWN has nothing left, ask NOTHING: code sends their numbers and "
         "their week right after your line, with its own question.\n"
         f"- {assume_rule}\n"

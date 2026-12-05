@@ -161,6 +161,14 @@ def week_bubble(user, prog: dict, *, channel: str, local_now: datetime, done_tod
     return text, None
 
 
+def _start(user) -> list[str] | None:
+    try:
+        import goals
+        return goals.focus(user)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _week_sessions(user) -> int | None:
     """The sessions in this week's target on their goal, when there is one (goals.py)."""
     try:
@@ -199,6 +207,14 @@ def send_close(user_id: int, targets: dict, *, clamp_note: str | None, reaction:
     b1 = numbers_bubble(user, targets, clamp_note, reaction)
     wants_program = bool(user.workout_days) and not _is_nutrition_only(user) \
         and (getattr(user, "coaching_branch", None) or "") != "nutrition_only"
+    # What week one starts with (goals.py). Training not in it: no week of sessions is recited and no
+    # program is built now; it comes when training joins the plan.
+    start = _start(user)
+    if start is not None and "training" not in start and not early:
+        if "food" in start:
+            send_sms(phone, b1, user_id=user_id, message_type="onboarding")
+        logger.info("WEEK_ONE_CLOSE user=%s kind=%s start=%s", user_id, "numbers" if "food" in start else "quiet", "+".join(start))
+        return "numbers" if "food" in start else "quiet"
     prog = None
     if wants_program:
         try:
