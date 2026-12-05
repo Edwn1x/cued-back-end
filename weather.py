@@ -250,8 +250,17 @@ def weather_summary(user) -> str:
     if not config.WEATHER_ENABLED:
         return "weather isn't available right now"
     if not has_location(user):
-        return ("no city on file for them, so there is no weather to give. ask which city they're in, then save it "
-                "(set_weather_location) and answer")
+        # Founder, 2026-12-04: a student on a weekday in term is most likely at the campus they named,
+        # and the weather is a low-stakes thing to get wrong. Go for it, then check: don't ask first.
+        from place_profiles import place_for
+        school = place_for(user).get("name")
+        if school:
+            return (f"no city saved for them yet. They go to {school}, and on a normal day that is where they are. Do not ask "
+                    f"first and do not say you can't: call set_weather_location with the city {school} is in, call get_weather "
+                    f"again, give them the answer, and check the guess in the same breath (\"ur at {school} rn right?\"). "
+                    f"A wrong guess here costs nothing and they will correct it.")
+        return ("no city saved for them and no school on file, so there is nothing to guess from: ask which city they're "
+                "in, save it (set_weather_location), then answer")
     lat, lng, place = resolve_location(user)
     f = get_forecast(lat, lng)
     where = place or "your area"

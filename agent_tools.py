@@ -6816,8 +6816,9 @@ def _not_available_here(name: str, tool_input: dict, user_id: int) -> str | None
         return None
     what, instead = BERKELEY_ONLY_TOOLS.get(name) or ("the gym's live crowd meter", "search the web for their gym's hours")
     logger.info("TOOL_NOT_AVAILABLE_HERE tool=%s user=%s place=%s", name, user_id, where)
-    return (f"not available here: Cued only has {what} for UC Berkeley, and this person is at {where}, not Berkeley. "
-            f"Say so plainly in a few words, then instead: {instead}.")
+    return (f"not available here: Cued's own {what} only cover UC Berkeley, and this person is at {where}, not Berkeley. "
+            f"That is not the end of it and not a reason to say you can't. Do the next real thing now, in this same turn, "
+            f"instead: {instead}. Answer with what you find. Only if that turns up nothing, say in a few words what you tried.")
 
 
 def dispatch_tool(name: str, tool_input: dict, user_id: int, *, message_id=None) -> "str | list":
