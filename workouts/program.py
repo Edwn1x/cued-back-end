@@ -478,6 +478,26 @@ def _day_words():
     return _DAY_WORD_RE
 
 
+# The words people use to ASK for days ("can we do mon wed fri instead", "id rather do tue and
+# thu pls"). A text that names days and says more than this is saying something else.
+_DAYS_REQUEST_WORDS = frozenset("""
+a actually also and are be better can change could days day do for go good great how i id im instead is it its just
+lets let lift make me move my no nah not of ok okay on only or please pls prefer rather sure swap switch the them then
+these those to train u um we what with work works would yeah yes you about at
+""".split())
+DAYS_REQUEST_EXTRA_WORDS = 1        # one word outside the list is tolerated ("mon wed fri ideally")
+
+
+def reads_as_days_request(text: str) -> bool:
+    """The text is the days plus the few words people use to ask for them. Sim 2026-12-04: "Wait
+    the card says tue / I already lifted today. Tomorrows wed" named two weekdays and the program
+    was rebuilt on them. Pure."""
+    import re
+    low = re.sub(r"[’']", "", (text or "").lower())
+    words = [w for w in re.findall(r"[a-z]+", _day_words().sub(" ", low))]
+    return sum(1 for w in words if w not in _DAYS_REQUEST_WORDS) <= DAYS_REQUEST_EXTRA_WORDS
+
+
 def _days_in(text: str) -> list[str]:
     seen = []
     for m in _day_words().finditer(text or ""):
@@ -622,6 +642,11 @@ def handle_days_reply(user_id: int, text: str) -> str | None:
             old_d, new_d = _days_in(swap.group(4))[:1], _days_in(swap.group(3))[:1]
         if old_d and new_d and old_d[0] in current:
             new_days = [new_d[0] if d == old_d[0] else d for d in current]
+    elif (days and getattr(config, "PROGRAM_DAYS_MENTION_GUARD_ENABLED", True)
+          and not reads_as_days_request(body)):
+        # They named days while saying something else: the coach's turn (PROGRAM block + adjust_program).
+        logger.info("PROGRAM_DAYS_MENTION_NOT_TAKEN user=%s days=%s body=%r", user_id, days, body[:80])
+        return None
     elif len(days) >= 2 and not NO_RE.match(body):
         new_days = days
     elif len(days) == 1 and len(current) == 1:
