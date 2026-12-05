@@ -138,8 +138,8 @@ def settle(user_id: int, now: datetime | None = None) -> None:
         logger.info("SUNDAY_REVIEW_DONE user=%s", user_id)
 
 
-def context_block(user, now: datetime | None = None) -> str | None:
-    """For a reply turn while the ask is open."""
+def context_block(user, now: datetime | None = None, *, standing: str | None = None) -> str | None:
+    """For a reply turn while the ask is open. `standing`: where the week stands, in one line."""
     now = now or _utcnow()
     if not enabled():
         return None
@@ -156,9 +156,10 @@ def context_block(user, now: datetime | None = None) -> str | None:
     return (
         "## SUNDAY SIT-DOWN\n"
         f"{lead} Take their answer:\n"
-        "- yes → run it like a sit-down with a real coach: a few texts, one question at a time. Open on the week "
-        "itself, no small talk: say where it stands in one line (GOAL block: 'so far this week'; a day with nothing "
-        "logged is unknown, ask, don't assume) and ask how it went or what got in the way. Then next week's target, "
+        "- yes → run it like a sit-down with a real coach: a few texts, one question at a time. Your FIRST reply is "
+        "about the week itself, nothing else (no small talk, no other setup question): say where it stands in your "
+        f"own words{(' (' + standing + ')') if standing else ''} and ask how it went or what got in the way. A day "
+        "with nothing logged is unknown: ask, don't assume. Then next week's target, "
         "sized from what they actually did: propose it, and when they agree, close the review. End by calling "
         "update_goal_milestones(week_target=…, note=…), with focus/approach too if what they are working on should "
         "change. If the destination itself should change, ask, then set_goal.\n"
@@ -169,10 +170,17 @@ def context_block(user, now: datetime | None = None) -> str | None:
         "If their text is about something else entirely, deal with that first; the question stays open.")
 
 
-def for_reply_turn(user) -> str | None:
+def for_reply_turn(user, session=None) -> str | None:
     try:
         settle(user.id)
-        return context_block(user)
+        standing = None
+        if session is not None:
+            try:
+                import week_progress
+                standing = week_progress.line(week_progress.progress(user, session))
+            except Exception:  # noqa: BLE001
+                standing = None
+        return context_block(user, standing=standing)
     except Exception as e:  # noqa: BLE001 — never cost a turn
         logger.warning("SUNDAY_REVIEW_BLOCK_FAILED user=%s err=%s", getattr(user, "id", None), e)
         return None
@@ -223,6 +231,10 @@ _BOOKKEEPING = __import__("re").compile(
     r"nothing (was )?saved)\b", __import__("re").I)
 
 
+_ABOUT_THEM = __import__("re").compile(r"\b(he|she|they)\b[^.?!]{0,30}\b(said|says|asked|mentioned|texted|wants?|didn'?t|only)\b"
+                                        r"|\b(ask|tell|give|send) (him|her|them)\b", __import__("re").I)
+
+
 def shape_no_reply(text: str | None) -> str:
     """The reply to "not this week", held to what was asked for: one small line, no question, nothing
     about the coach's own bookkeeping. If nothing usable is left, a plain line stands in, because the
@@ -233,7 +245,30 @@ def shape_no_reply(text: str | None) -> str:
     parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+|\n+", t) if p.strip()]
     keep = [p for p in parts if not p.endswith("?") and not _BOOKKEEPING.search(p)]
     line = _one_bubble(" ".join(keep))
+    if _ABOUT_THEM.search(line):
+        return NO_FALLBACK_LINE          # a note to itself, about them in the third person: never sent
     return line or NO_FALLBACK_LINE
+
+
+def no_line(user, their_text: str) -> str:
+    """The one small line for "not this week", from a call that has only this job. The reply turn's own
+    text is not used for it: twice in live checks it came back as a note to itself ("he only said
+    'finals coming up' … better to ask him for the date"). Always returns something sendable."""
+    from workouts.review import _call, _system
+    instruction = (
+        "You asked if they had ten minutes to go over their week and they said not this week. Their words: "
+        f"\"{(their_text or '').strip()[:200]}\".\n\n"
+        "Write the ONE small line you text back. It takes their reason in stride and hands them their week card, "
+        "which follows your line. For \"got finals\": \"all good, finals first. here's ur week at a glance for "
+        "whenever u feel like looking\". Speak TO them (u / ur), never about them. No question, nothing to save "
+        "or look up, no dates, no advice, no '---'. One line.")
+    try:
+        raw = _call(user.id, "sunday.no_line", _system(user.name or "them", getattr(user, "user_timezone", None)),
+                    instruction, max_tokens=300)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("SUNDAY_REVIEW_NO_LINE_FAILED user=%s err=%s", user.id, e)
+        raw = None
+    return shape_no_reply(raw)
 
 
 def mark_no_turn(user_id: int) -> None:

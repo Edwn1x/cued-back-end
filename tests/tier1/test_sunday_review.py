@@ -254,3 +254,36 @@ def test_a_no_turn_is_marked_so_the_card_cannot_be_forgotten(db, out):
     begin_turn(u.id)
     dispatch_tool("sunday_review_answer", {"answer": "no"}, u.id)
     assert pop_turn_state(u.id).get("sunday_no") is True
+
+
+def test_a_note_to_itself_about_them_is_never_the_line():
+    """Live check 2026-12-04 (after the first fix): "he only said 'finals coming up,' and putting them on my
+    radar with a made-up date would be worse … better to ask him for the date"."""
+    import sunday_review as sr
+    leak = "he only said \"finals coming up,\" and putting them on my radar with a made-up date would be worse than leaving them off. better to ask him for the date, in a bubble like: when's ur first final"
+    assert sr.shape_no_reply(leak) == sr.NO_FALLBACK_LINE
+    assert sr.shape_no_reply("all good, finals first. here's ur week for whenever") == "all good, finals first. here's ur week for whenever"
+
+
+def test_the_no_line_comes_from_its_own_call_and_always_returns_something(db, monkeypatch):
+    import sunday_review as sr
+    import workouts.review as review
+    u = _user(db)
+    seen = {}
+
+    def _call(user_id, site, system, instruction, max_tokens=0):
+        seen["instruction"] = instruction
+        return "all good, finals first. here's ur week at a glance for whenever u feel like looking"
+    monkeypatch.setattr(review, "_call", _call)
+    assert sr.no_line(_row(db, u), "not this week, got finals coming up").startswith("all good, finals first.")
+    assert "got finals coming up" in seen["instruction"] and "never about them" in seen["instruction"]
+    monkeypatch.setattr(review, "_call", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")))
+    assert sr.no_line(_row(db, u), "nah") == sr.NO_FALLBACK_LINE
+
+
+def test_the_review_is_told_where_the_week_stands_to_open_on(db, out):
+    import sunday_review as sr
+    u = _user(db)
+    _sweep(ASK_TIME)
+    block = sr.context_block(_row(db, u), now=ASK_TIME + timedelta(minutes=5), standing="1 of 3 sessions (mon); food logged 1 of 4 days (mon)")
+    assert "FIRST reply is about the week itself" in block and "1 of 3 sessions (mon)" in block

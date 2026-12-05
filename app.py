@@ -1102,8 +1102,8 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
             # The answer to a Sunday "not this week" (sunday_review.py): one small line, no question,
             # and the week card behind it whether or not the coach remembered to queue it.
             try:
-                from sunday_review import shape_no_reply
-                response_text = shape_no_reply(response_text)
+                from sunday_review import no_line
+                response_text = no_line(user, combined_body)
                 if "progress" not in (turn.get("stat_cards") or []):
                     turn.setdefault("stat_cards", []).append("progress")
             except Exception as e:  # noqa: BLE001
