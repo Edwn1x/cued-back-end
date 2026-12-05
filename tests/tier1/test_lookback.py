@@ -210,3 +210,17 @@ def test_switched_off_or_without_the_ledger_nothing_runs(db, model, monkeypatch)
     monkeypatch.setattr(config, "LOOKBACK_ENABLED", True)
     monkeypatch.setattr(config, "COMMITMENTS_ENABLED", False)
     assert lookback.sweep() == 0 and model["calls"] == []
+
+
+def test_it_cannot_close_the_coachs_own_promise(db, model, caplog):
+    """Simulated 2026-12-05: a 9 pm check-in the coach never made was closed by the look-back as done."""
+    import commitments
+    import lookback
+    u = _user(db)
+    mine = commitments.open_(u.id, "coach", "check in on how the day went food wise")
+    _conversation(db, u)
+    model["script"] = [_use("close_commitment", {"id": f"c{mine['id']}", "outcome": "day ended, carries to tomorrow"}, 1), _text("none")]
+    assert lookback.sweep() == 1
+    assert _rows(db, u)[0].status == "open"
+    result = model["calls"][1]["messages"][-1]["content"][0]["content"]
+    assert result.startswith("error:") and "coach" in result
