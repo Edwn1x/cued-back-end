@@ -510,16 +510,11 @@ def _max_per_day(user) -> int:
     return config.HEARTBEAT_MAX_PER_DAY
 
 
-# The coach handing the next move to them, in its own reply: "text me whenever.", "text me when you want
-# something", "I'll back off", "I'll leave you alone", "I'll stay quiet unless you text me". Not "text me when
-# you're starting", not "text me whenever you eat", not "I'll back off the weight".
-_HAND_OFF_RE = re.compile(
-    r"\btext me whenever\s*(?:[.!?,]|$)"
-    r"|\btext me (?:when|whenever|if) (?:you|u) (?:want|need|feel like)\b"
-    r"|\b(?:i'?ll|i will)\b[^.?!\n]{0,30}?\b(?:back off(?!\s+(?:the\s+|your\s+|ur\s+)?(?:weight|load|volume|intensity|sets?|reps?|pace))"
-    r"|leave (?:you|u) alone|stay quiet|go quiet|wait (?:for|till|until) (?:you|u))"
-    r"|\bunless (?:you|u) text\b", re.I | re.M)
-_HAND_OFF_TYPES = ("freeform", "workout_log", "image")          # the coach's own replies, not texts it started
+# The coach's own replies (not texts it started) are where it can hand the next move to them. What counts as that
+# is decided in texting_promises.promise, strictly: an independent review on 2026-12-05 found the first pattern
+# here matching "Text me if you want to swap anything", "I'll wait for your weigh-in" and "Text me if you need
+# anything before then", which would have silenced the check-in for three days after an ordinary reply.
+_HAND_OFF_TYPES = ("freeform", "workout_log", "image")
 
 
 def _waiting_for_them(user, session, *, now=None) -> bool:
@@ -538,14 +533,17 @@ def _waiting_for_them(user, session, *, now=None) -> bool:
                    .filter(Message.user_id == user.id, Message.direction == "out",
                            Message.message_type.in_(_HAND_OFF_TYPES),
                            Message.created_at >= last_in[0], Message.created_at <= last_in[0] + timedelta(minutes=10))
-                   .all())
-        return any(_HAND_OFF_RE.search((b or "").replace("’", "'")) for (b,) in replies)
+                   .order_by(Message.created_at, Message.id).all())
+        import texting_promises
+        # one reply is often several bubbles ("my bad, way too many texts today" / "cutting it way down. text me
+        # whenever"): read them as the one reply they were
+        return texting_promises.promise(" --- ".join((b or "") for (b,) in replies)) is not None
     except Exception as e:  # noqa: BLE001
         logger.warning("WAIT_FOR_THEM_CHECK_FAILED user=%s err=%s", getattr(user, "id", None), e)
         return False
 
 
-def guardrail_reason(user, session, *, now=None) -> str | None:
+def guardrail_reason(user, session, *, now=None, promised: bool = False) -> str | None:
     """Return the first guardrail that blocks this tick, or None. Runs in code
     before any model call — the model can't talk past these."""
     # allowlist (burn-in: founder number only)
@@ -575,7 +573,10 @@ def guardrail_reason(user, session, *, now=None) -> str | None:
     except Exception:  # noqa: BLE001 — a bad stamp never silences anyone
         pass
     # The coach told them it would wait for them ("text me whenever", "I'll back off"): it waits.
-    if getattr(config, "WAIT_FOR_THEM_ENABLED", False) and _waiting_for_them(user, session, now=now):
+    # promised=True: the caller is sending a check-in the coach said it would send. Waiting for them does not hold
+    # that one; every other rule below still does.
+    if (not promised and getattr(config, "WAIT_FOR_THEM_ENABLED", False)
+            and _waiting_for_them(user, session, now=now)):
         return "waiting_for_them"
     # Standing overnight quiet hours — no proactive send while they'd be asleep. This
     # is the always-on floor; quiet_until (a transient goodnight) is checked below too.
