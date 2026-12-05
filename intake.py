@@ -63,11 +63,18 @@ def enabled_for(user) -> bool:
     """The flag, narrowed when either door is set: the named ids, or everyone who signed up at or
     after INTAKE_IN_LOOP_SINCE. Never for a pending waitlister (their texts are held upstream) and
     never once setup has closed."""
-    if not getattr(config, "INTAKE_IN_LOOP_ENABLED", False):
-        return False
     if (getattr(user, "onboarding_step", 0) or 0) >= 3:
         return False
     if getattr(user, "waitlist_status", None) == "pending":
+        return False
+    return in_cohort(user)
+
+
+def in_cohort(user) -> bool:
+    """Who the new first conversation is on for, whatever step they are at: the flag, narrowed
+    by the named ids or the sign-up time when either is set. The close (week_one.py) reads this
+    too, at the moment setup ends."""
+    if not getattr(config, "INTAKE_IN_LOOP_ENABLED", False):
         return False
     ids = getattr(config, "INTAKE_IN_LOOP_USER_IDS", None) or ()
     since = getattr(config, "INTAKE_IN_LOOP_SINCE", None)

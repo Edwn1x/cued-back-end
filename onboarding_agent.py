@@ -1193,6 +1193,26 @@ SUMMARY_CLOSER_SHORT = "anything off or confusing, say so"   # the one-bubble su
 SUMMARY_FOOD_CLAUSE = "text me what u eat or send a pic and i log it from there"   # directive steps (2026-10-12)
 
 
+def numbers_sentence(user, targets: dict, clamp_note: str | None = None) -> str:
+    """The numbers as the close says them, code-authored so every number is real: their own
+    pick, a ramp from what they eat now, a bounded self-stated target, or the plain start.
+    Shared by the one-bubble summary and the week-one close (week_one.py)."""
+    if clamp_note:
+        numbers = f"{clamp_note}. so {user.calorie_target} cal and {user.protein_target}g protein a day to start"
+    elif getattr(user, "targets_source", None) == "user" and user.calorie_target and user.protein_target:
+        numbers = (f"{user.calorie_target} cal and {user.protein_target}g protein a day to start, ur pick "
+                   f"(i'd have said {targets['calories']}/{targets['protein']}g)")
+    elif targets.get("ramp"):
+        r = targets["ramp"]
+        numbers = (f"ur at about {r['from_intake']} cal now, so {targets['calories']} cal and "
+                   f"{targets['protein']}g protein a day to start — ur stats say more like {r['full_calories']} "
+                   f"and {r['full_protein']}g eventually, we step up to it as the scale moves")
+    else:
+        numbers = f"so {targets['calories']} cal and {targets['protein']}g protein a day to start"
+    tail = "" if targets.get("ramp") and not clamp_note else ", we adjust in a few weeks"
+    return numbers + tail
+
+
 def _build_confirmation_summary(user, clamp_note: str | None = None) -> str:
     """The summary that closes onboarding, code-authored so every number is real. Since
     2026-10-10 (ONBOARDING_SUMMARY_ONE_BUBBLE) it is ONE bubble: the facts, "so 2450 cal and
@@ -1264,20 +1284,7 @@ def _build_confirmation_summary(user, clamp_note: str | None = None) -> str:
         link = ""
     if getattr(config, "ONBOARDING_SUMMARY_ONE_BUBBLE", True):
         # ONE bubble (founder, 2026-10-10): the facts, the numbers, the short closer, the link.
-        if clamp_note:
-            numbers = f"{clamp_note}. so {user.calorie_target} cal and {user.protein_target}g protein a day to start"
-        elif getattr(user, "targets_source", None) == "user" and user.calorie_target and user.protein_target:
-            numbers = (f"{user.calorie_target} cal and {user.protein_target}g protein a day to start, ur pick "
-                       f"(i'd have said {targets['calories']}/{targets['protein']}g)")
-        elif targets.get("ramp"):
-            r = targets["ramp"]
-            numbers = (f"ur at about {r['from_intake']} cal now, so {targets['calories']} cal and "
-                       f"{targets['protein']}g protein a day to start — ur stats say more like {r['full_calories']} "
-                       f"and {r['full_protein']}g eventually, we step up to it as the scale moves")
-        else:
-            numbers = f"so {targets['calories']} cal and {targets['protein']}g protein a day to start"
-        tail = "" if targets.get("ramp") and not clamp_note else ", we adjust in a few weeks"
-        one = f"{first}. {numbers}{tail}. {SUMMARY_CLOSER_SHORT}"
+        one = f"{first}. {numbers_sentence(user, targets, clamp_note)}. {SUMMARY_CLOSER_SHORT}"
         if getattr(config, "SETUP_STEPS_DIRECTIVE_ENABLED", True):
             one += f". {SUMMARY_FOOD_CLAUSE}"      # the rundown is gone: the core loop rides here
         return one + (f"\n{link}" if link else "")
@@ -2653,6 +2660,7 @@ def maybe_complete(absorbed: "Absorbed", incoming_message: str, *, system_prompt
     # bubble restates it (live 2026-10-10: "yeah cs sleep is always cooked lol. ima
     # just peg u at…" twice, 13s apart, with different numbers). Summary only.
     quiet = bool(continuation and prev_coach and getattr(config, "ONBOARDING_BURST_SCAN_ENABLED", True))
+    reaction = None
     if quiet:
         logger.info("ONBOARDING_CONTINUATION_COMPLETION user=%s reaction=skipped prev=%r",
                     user_row.id, (prev_coach or "")[:80])
@@ -2665,12 +2673,15 @@ def maybe_complete(absorbed: "Absorbed", incoming_message: str, *, system_prompt
             text = ""
         if text and text.strip() and assumption_note and getattr(config, "ONBOARDING_SLEEP_CLAUSE_IN_CODE_ENABLED", True):
             text = _reconcile_sleep_guess(user_row, text)
-        if text and text.strip():
+        import week_one
+        if text and text.strip() and week_one.enabled_for(user_row):
+            reaction = text.strip()          # rides in the close's first bubble (two bubbles, not three)
+        elif text and text.strip():
             send_sms(user_row.phone, text, user_id=user_row.id, message_type="onboarding")
     if early:
         logger.info("ONBOARDING_EARLY_EXIT user=%s wants_workout=True learned_later=%s",
                     user_row.id, [f[0] for f in missing_after])
-    return _complete_onboarding(user_row, incoming_message, early=early)
+    return _complete_onboarding(user_row, incoming_message, early=early, reaction=reaction)
 
 
 def shape_reply(absorbed: "Absorbed", text: str, *, mode: str, privacy: bool = False) -> tuple[str | None, str]:
@@ -2875,7 +2886,7 @@ def _finalize_onboarding_profile(user_row):
                 pass
 
 
-def _complete_onboarding(user, incoming_message: str, *, early: bool = False) -> bool:
+def _complete_onboarding(user, incoming_message: str, *, early: bool = False, reaction: str | None = None) -> bool:
     """Finalize onboarding: bound any self-stated targets, compute the rest, store
     confirmed decisions, send the summary (code-authored, every number real) and the
     rundown. Then setup_sequence.py: the connect offers, the water yes/no, and the first
@@ -2926,14 +2937,30 @@ def _complete_onboarding(user, incoming_message: str, *, early: bool = False) ->
                     f"source={user_row.targets_source}, branch={user_row.coaching_branch}, "
                     f"turns={_coach_turns(user_row.id)}, minutes={minutes}, learned_later={still}")
 
-        text = _build_confirmation_summary(user_row, clamp_note=clamp_note)
-        send_sms(user_row.phone, text, user_id=user_row.id, message_type="onboarding")
+        import week_one
+        week_one_close = week_one.enabled_for(user_row)
+        if not week_one_close:
+            text = _build_confirmation_summary(user_row, clamp_note=clamp_note)
+            send_sms(user_row.phone, text, user_id=user_row.id, message_type="onboarding")
         system_prompt = _build_system_prompt(user_row)
         rundown_user = user_row
         wants_program = bool(user_row.workout_days) and (user_row.coaching_branch or "") != "nutrition_only"
 
     finally:
         session.close()
+
+    if week_one_close:
+        # "here's your week one" (week_one.py): the numbers and the week in two bubbles with one
+        # question, or the numbers and then the card when a workout is owed. Nothing else goes
+        # now: no exercise list, no "how it moves", no rundown, no offer.
+        try:
+            week_one.send_close(user.id, targets, clamp_note=clamp_note, reaction=reaction, early=early)
+        except Exception as e:  # noqa: BLE001 — never leave setup closed with nothing said
+            logger.error("WEEK_ONE_CLOSE_FAILED user=%s err=%s", user.id, e, exc_info=True)
+            send_sms(rundown_user.phone, _build_confirmation_summary(rundown_user, clamp_note=clamp_note),
+                     user_id=user.id, message_type="onboarding")
+        _start_onboarding_digest(user.id)
+        return True
 
     # The program (workouts/program.py, founder 2026-10-18): the code builds their week and the
     # coach explains it — split, days, exercises, how it progresses — ending on the days
@@ -2998,14 +3025,20 @@ def _complete_onboarding(user, incoming_message: str, *, early: bool = False) ->
     # no memory extraction, and the coach loop's history window rolls past a
     # bursty onboarding within a day. Digest it NOW (force past the quiet gate) so
     # RECENT LIFE CONTEXT carries it forward. Background; never blocks the kickoff.
-    if config.EPISODIC_ENABLED:
-        def _digest():
-            try:
-                from episodic import digest_user
-                res = digest_user(user.id, force=True)
-                logger.info("ONBOARDING_DIGEST user=%s result=%s", user.id, res)
-            except Exception as e:  # noqa: BLE001
-                logger.warning("ONBOARDING_DIGEST_FAILED user=%s err=%s", user.id, e)
-        threading.Thread(target=_digest, daemon=True).start()
-
+    _start_onboarding_digest(user.id)
     return True
+
+
+def _start_onboarding_digest(user_id: int) -> None:
+    """Digest the setup conversation into RECENT LIFE CONTEXT, in the background."""
+    if not config.EPISODIC_ENABLED:
+        return
+
+    def _digest():
+        try:
+            from episodic import digest_user
+            res = digest_user(user_id, force=True)
+            logger.info("ONBOARDING_DIGEST user=%s result=%s", user_id, res)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("ONBOARDING_DIGEST_FAILED user=%s err=%s", user_id, e)
+    threading.Thread(target=_digest, daemon=True).start()
