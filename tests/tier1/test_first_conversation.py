@@ -313,3 +313,14 @@ def test_what_they_eat_now_is_asked_so_the_first_number_lands_near_it(db):
     user.reported_intake = 2000
     ramped = calculate_targets(user)
     assert ramped["calories"] < full and ramped.get("ramp")
+
+
+def test_the_week_says_how_many_of_its_days_are_this_weeks_target(db, sms_capture, anthropic_stub):
+    """Sim 2026-12-04: a 6-day week right after "this week all u need is 3 sessions" → "Thought u said 3 this week?"."""
+    import onboarding_agent as oa
+    user = _new(db, **{**WEEK_ONE_KNOWN, "workout_days": "mon,tue,wed,thu,fri,sat"})
+    user = _set_goal(db, user)                                   # week target: 2 sessions
+    sms_capture.clear()
+    assert oa._complete_onboarding(user, "ok") is True
+    week = _bodies(sms_capture)[1]
+    assert "this week the target is 2 of those." in week and week.count("?") == 1

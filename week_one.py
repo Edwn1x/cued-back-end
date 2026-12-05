@@ -139,6 +139,11 @@ def week_bubble(user, prog: dict, *, channel: str, local_now: datetime, done_tod
         from workouts.templates import normalize_template_key
         same = first_label is None or normalize_template_key(first_label) == normalize_template_key(first[2])
         text += f" first one's {first[1]}, {day_label(first[2])}." if same else f" first one's {first[1]}."
+    # The goal's week one is often smaller than the full week (sim 2026-12-04: a 6-day week shown
+    # right after "this week all u need is 3 sessions" → "Thought u said 3 this week?").
+    target = _week_sessions(user)
+    if target and 0 < target < len(prog.get("days") or {}):
+        text += f" this week the target is {target} of those."
     if channel != "imessage":
         text += f" {LIST_OFFER}."
     early = too_early(user, prog)
@@ -154,6 +159,17 @@ def week_bubble(user, prog: dict, *, channel: str, local_now: datetime, done_tod
         return text, "time"
     text += " those days work, or wanna swap any?" if prog.get("days_source") == "default" else " that work?"
     return text, None
+
+
+def _week_sessions(user) -> int | None:
+    """The sessions in this week's target on their goal, when there is one (goals.py)."""
+    try:
+        import goals
+        g = goals.get(user) if goals.enabled() else None
+        n = ((g or {}).get("week") or {}).get("sessions")
+        return n if isinstance(n, int) else None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _card_view(user) -> tuple[bool, str | None]:
