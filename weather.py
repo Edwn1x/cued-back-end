@@ -63,7 +63,10 @@ def _school_guess(user) -> dict | None:
     if getattr(user, "weather_lat", None) is not None and getattr(user, "weather_lng", None) is not None:
         return None
     try:
+        import person
         import place_profiles
+        if person.away(user):
+            return None                  # home for break, travelling: their school's city is not where they are
         if place_profiles.uses_berkeley(user):
             return None
         return place_profiles.school_city(getattr(user, "school", None))

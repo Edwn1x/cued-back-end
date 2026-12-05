@@ -97,3 +97,38 @@ def test_the_table_is_data_only_and_well_formed():
             assert a == a.lower() and a not in seen, a
             seen.add(a)
         assert all(len(a) >= 4 or a in ("nyu", "ucm", "ucd", "uci", "ucr") for a in r["aliases"]), r["aliases"]   # short ones are exact-only
+
+
+@pytest.mark.parametrize("text", [
+    "Cornell College", "Northeastern Illinois University", "Texas A&M Corpus Christi", "Penn State Harrisburg",
+    "Northwestern State", "University of North Carolina at Charlotte", "University of Washington Tacoma",
+    "Emory & Henry College", "Georgetown College", "Duke Kunshan", "University of Michigan Dearborn",
+    "Princeton Theological Seminary", "Stanford Online High School",
+])
+def test_a_different_school_with_a_known_name_in_it_gives_nothing(text):
+    """Independent review, 2026-12-05: one-word aliases matched other schools, and a wrong city's forecast is worse
+    than none."""
+    import place_profiles
+    assert place_profiles.school_city(text) is None
+
+
+@pytest.mark.parametrize("text,city", [
+    ("Cornell University", "Ithaca"), ("student at Cornell", "Ithaca"), ("Harvard College", "Cambridge"),
+    ("The Ohio State University", "Columbus"), ("University of North Carolina at Chapel Hill", "Chapel Hill"),
+    ("University of Illinois Urbana-Champaign", "Champaign"), ("Texas A&M University", "College Station"),
+    ("Pomona College", "Claremont"), ("junior at Northeastern University", "Boston"), ("Duke 2028", "Durham"),
+])
+def test_the_usual_ways_of_writing_a_school_still_work(text, city):
+    import place_profiles
+    row = place_profiles.school_city(text)
+    assert row is not None and row["city"] == city
+
+
+def test_away_from_school_there_is_no_guess(db, monkeypatch):
+    import person
+    import weather
+    u = _student(db, "NYU")
+    assert weather._school_guess(u)["city"] == "New York"
+    monkeypatch.setattr(person, "away", lambda user: True)
+    assert weather._school_guess(u) is None and weather.has_location(u) is False
+
