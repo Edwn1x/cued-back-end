@@ -104,6 +104,17 @@ def test_flags_default():
     ("Essay 2 [R1B]", "R1B essay 2"),
     ("CS 70 HW", "cs 70 hw"),                               # no course tag: as before
     ("Lab report [see syllabus]", "lab report"),            # a bracket that is not a course: dropped, nothing invented
+    # Independent review, 2026-12-05: any trailing bracket was read as a course.
+    ("Homework 4 [due 5pm]", "homework 4"),                 # was "DUE 5PM homework 4"
+    ("Problem set [Week 3]", "problem set"),
+    ("Worksheet [hw4]", "worksheet"),
+    ("Quiz [Section 2]", "quiz"),
+    ("Essay [10 pts]", "essay"),
+    ("Project [Dec 12th]", "project"),
+    ("[Reading]", "reading"),                               # was an empty name: "heads up:  due Monday"
+    ("[CS61A Fa26]", "CS 61A"),
+    ("Lab 3 [EE 16A]", "EE 16A lab 3"),
+    ("Final [MATH 1B SP27]", "MATH 1B final"),
 ])
 def test_a_course_site_title_is_said_the_way_a_person_would(title, spoken):
     import heartbeat

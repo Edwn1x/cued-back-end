@@ -510,16 +510,11 @@ def _max_per_day(user) -> int:
     return config.HEARTBEAT_MAX_PER_DAY
 
 
-# The coach handing the next move to them, in its own reply: "text me whenever.", "text me when you want
-# something", "I'll back off", "I'll leave you alone", "I'll stay quiet unless you text me". Not "text me when
-# you're starting", not "text me whenever you eat", not "I'll back off the weight".
-_HAND_OFF_RE = re.compile(
-    r"\btext me whenever\s*(?:[.!?,]|$)"
-    r"|\btext me (?:when|whenever|if) (?:you|u) (?:want|need|feel like)\b"
-    r"|\b(?:i'?ll|i will)\b[^.?!\n]{0,30}?\b(?:back off(?!\s+(?:the\s+|your\s+|ur\s+)?(?:weight|load|volume|intensity|sets?|reps?|pace))"
-    r"|leave (?:you|u) alone|stay quiet|go quiet|wait (?:for|till|until) (?:you|u))"
-    r"|\bunless (?:you|u) text\b", re.I | re.M)
-_HAND_OFF_TYPES = ("freeform", "workout_log", "image")          # the coach's own replies, not texts it started
+# The coach's own replies (not texts it started) are where it can hand the next move to them. What counts as that
+# is decided in texting_promises.promise, strictly: an independent review on 2026-12-05 found the first pattern
+# here matching "Text me if you want to swap anything", "I'll wait for your weigh-in" and "Text me if you need
+# anything before then", which would have silenced the check-in for three days after an ordinary reply.
+_HAND_OFF_TYPES = ("freeform", "workout_log", "image")
 
 
 def _waiting_for_them(user, session, *, now=None) -> bool:
@@ -538,14 +533,17 @@ def _waiting_for_them(user, session, *, now=None) -> bool:
                    .filter(Message.user_id == user.id, Message.direction == "out",
                            Message.message_type.in_(_HAND_OFF_TYPES),
                            Message.created_at >= last_in[0], Message.created_at <= last_in[0] + timedelta(minutes=10))
-                   .all())
-        return any(_HAND_OFF_RE.search((b or "").replace("’", "'")) for (b,) in replies)
+                   .order_by(Message.created_at, Message.id).all())
+        import texting_promises
+        # one reply is often several bubbles ("my bad, way too many texts today" / "cutting it way down. text me
+        # whenever"): read them as the one reply they were
+        return texting_promises.promise(" --- ".join((b or "") for (b,) in replies)) is not None
     except Exception as e:  # noqa: BLE001
         logger.warning("WAIT_FOR_THEM_CHECK_FAILED user=%s err=%s", getattr(user, "id", None), e)
         return False
 
 
-def guardrail_reason(user, session, *, now=None) -> str | None:
+def guardrail_reason(user, session, *, now=None, promised: bool = False) -> str | None:
     """Return the first guardrail that blocks this tick, or None. Runs in code
     before any model call — the model can't talk past these."""
     # allowlist (burn-in: founder number only)
@@ -566,8 +564,19 @@ def guardrail_reason(user, session, *, now=None) -> str | None:
     # Opted out — no proactive contact until they resume with any inbound.
     if config.STOP_OPTOUT_ENABLED and getattr(user, "opted_out", False):
         return "opted_out"
+    # The coach said it would leave them alone for now ("I'll leave you alone tonight"): until then, nothing.
+    # Kept in its own field because users.quiet_until is cleared by their next text (agent_loop._back_off_backstop).
+    try:
+        _bo = (user.features_introduced or {}).get("backed_off_until") if isinstance(user.features_introduced, dict) else None
+        if _bo and (_naive(_ref(now)) if now else _naive_utcnow()) < datetime.fromisoformat(_bo):
+            return "backed_off"
+    except Exception:  # noqa: BLE001 — a bad stamp never silences anyone
+        pass
     # The coach told them it would wait for them ("text me whenever", "I'll back off"): it waits.
-    if getattr(config, "WAIT_FOR_THEM_ENABLED", False) and _waiting_for_them(user, session, now=now):
+    # promised=True: the caller is sending a check-in the coach said it would send. Waiting for them does not hold
+    # that one; every other rule below still does.
+    if (not promised and getattr(config, "WAIT_FOR_THEM_ENABLED", False)
+            and _waiting_for_them(user, session, now=now)):
         return "waiting_for_them"
     # Standing overnight quiet hours — no proactive send while they'd be asleep. This
     # is the always-on floor; quiet_until (a transient goodnight) is checked below too.
@@ -1628,19 +1637,32 @@ _WEEKDAYS = {"mon": "Monday", "tue": "Tuesday", "tues": "Tuesday", "wed": "Wedne
              "thur": "Thursday", "thurs": "Thursday", "fri": "Friday", "sat": "Saturday", "sun": "Sunday"}
 
 
+# Words that sit before a number without being a department: "[due 5pm]", "[week 3]", "[section 2]", "[hw4]".
+_NOT_A_DEPT = frozenset(
+    "due by at on in from until till week wk day section sec lab lecture lec dis discussion hw homework pset ps "
+    "problem set part pt ch chapter unit module quiz exam midterm final test page pg pages pp pts points room rm "
+    "version ver v draft group team period block session item no num number step task project proj essay paper "
+    "reading assignment asgn worth max min out of top the a an".split())
+
+
 def _course_from_tag(tag: str) -> str | None:
-    """'HM CSCI 005.2 FA26' → 'CSCI 5'; 'CS61C Fa26' → 'CS 61C'; 'R1B' → 'R1B'; 'see syllabus' → None."""
+    """'HM CSCI 005.2 FA26' → 'CSCI 5'; 'CS61C Fa26' → 'CS 61C'; 'R1B' → 'R1B'. None when the bracket is not a
+    course: 'see syllabus', 'due 5pm', 'week 3', 'Reading', '10 pts'."""
     tokens = [t for t in re.split(r"[\s,/]+", tag.strip()) if t and not _TERM_TOKEN_RE.match(t)]
     for i, tok in enumerate(tokens):
         m = re.match(r"^([A-Za-z]{1,8})?0*(\d{1,3}[A-Za-z]{0,2})(?:[.\-]\d+)?$", tok)
         if not m:
             continue
         dept, num = m.group(1), m.group(2).upper()
+        if re.search(r"\d(?:AM|PM|TH|ST|ND|RD)$", num):       # a clock time or a date ("5pm", "12th"), not a course
+            continue
         if dept:                                             # "CS61C", "R1B"
+            if dept.lower() in _NOT_A_DEPT:                  # "hw4", "week3"
+                continue
             return f"{dept.upper()} {num}" if len(dept) > 1 else f"{dept.upper()}{num}"
         prev = tokens[i - 1] if i else ""
-        if re.match(r"^[A-Za-z]{2,8}$", prev):               # "CSCI 005.2": the letters just before the number
-            return f"{prev.upper()} {num}"
+        if re.match(r"^[A-Za-z]{2,8}$", prev) and prev.lower() not in _NOT_A_DEPT:
+            return f"{prev.upper()} {num}"                   # "CSCI 005.2": the letters just before the number
     return None
 
 
@@ -1652,7 +1674,9 @@ def _spoken_title(title: str) -> str:
         return t.lower()
     rest = t[:m.start()].strip().lower()
     course = _course_from_tag(m.group(1))
-    return f"{course} {rest}".strip() if course else rest
+    if course:
+        return f"{course} {rest}".strip()
+    return rest or m.group(1).strip().lower() or t.lower()   # the bracket was the whole title ("[Reading]"): say it
 
 
 def _whole_weekday(when: str) -> str:
