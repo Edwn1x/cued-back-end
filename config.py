@@ -1699,6 +1699,9 @@ ONBOARDING_INJURIES_FROM_MEMORY_ENABLED = os.getenv("ONBOARDING_INJURIES_FROM_ME
 # none gets the next field's plain ask appended (founder, 2026-10-13: "no question with
 # that message puts the whole thing on the user").
 ONBOARDING_ALWAYS_ASK_ENABLED = os.getenv("ONBOARDING_ALWAYS_ASK_ENABLED", "true").lower() == "true"
+# "mon thru sat" is six days (build simulation 2026-12-04: stored as "mon,sat" → a 2-day program),
+# and a day named as the rest day is not a training day. Off = list the day names seen.
+DAY_RANGE_PARSE_ENABLED = os.getenv("DAY_RANGE_PARSE_ENABLED", "true").lower() == "true"
 # The stated sleep guess is code's numbers (live 2026-10-13: code pinned 9/1, the reply said 11/2).
 ONBOARDING_SLEEP_CLAUSE_IN_CODE_ENABLED = os.getenv("ONBOARDING_SLEEP_CLAUSE_IN_CODE_ENABLED", "true").lower() == "true"
 # iMessage typing bubble from the moment an inbound is buffered until the reply lands
