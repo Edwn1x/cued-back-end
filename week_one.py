@@ -15,7 +15,8 @@ For the people the one loop is on for (intake.in_cohort) and WEEK_ONE_CLOSE_ENAB
 The exercise list lives on the card; someone on SMS is told how to get it as text. "How it
 moves" waits for the first card (its intro already says it). A session set before they are
 awake is asked about instead of locked. When a workout is owed (the early exit), bubble 1 goes
-and then the card, built on starting guesses, with nothing in between.
+and then the workout as a live session on starting guesses (the card on iMessage, texts on
+SMS), with nothing in between.
 
 Bubble 2 is sent as the program brief's message type, so the code that answers "yes" / a list
 of days / a swap (workouts.program.handle_days_reply) and the setup sequence's "wait for their
@@ -108,6 +109,8 @@ def numbers_bubble(user, targets: dict, clamp_note: str | None, reaction: str | 
     if numbers.startswith("so "):
         numbers = numbers[3:]
     lead = (reaction or "").strip()
+    if lead and lead[-1] not in ".!?":
+        lead += "."                      # the model's line and code's numbers are two sentences
     return f"{lead + ' ' if lead else ''}{numbers}. {SUMMARY_FOOD_CLAUSE}"
 
 
@@ -178,25 +181,7 @@ def send_close(user_id: int, targets: dict, *, clamp_note: str | None, reaction:
         # A workout is owed: the numbers, then the card on starting guesses. No lift ask, no
         # rundown, no offer in between (sim 2026-12-04: three texts stood between them and it).
         send_sms(phone, b1, user_id=user_id, message_type="onboarding")
-        result = "skipped"
-        if config.CARD_SETUP_ENABLED:
-            try:
-                from workouts import card_setup
-                result = card_setup.run_onboarding_setup(user_id, no_anchors=True)
-            except Exception as e:  # noqa: BLE001
-                logger.warning("WEEK_ONE_CARD_FAILED user=%s err=%s", user_id, e)
-                result = "failed"
-        if result == "skipped:sms":
-            # No card on SMS. The workout is still owed: the session opens and its exercises go
-            # as texts (today's early exit sent an SMS user the rundown and no workout).
-            try:
-                from workouts.start import start_workout_session, send_defaults_note
-                r = start_workout_session(user_id, no_anchors=True)
-                send_defaults_note(user_id, r)
-                result = f"texts:{r.get('surface')}"
-            except Exception as e:  # noqa: BLE001
-                logger.warning("WEEK_ONE_SMS_WORKOUT_FAILED user=%s err=%s", user_id, e)
-                result = "failed"
+        result = _send_owed_workout(user_id)
         logger.info("WEEK_ONE_CLOSE user=%s kind=card card=%s", user_id, result)
         return "card"
 
@@ -215,6 +200,27 @@ def send_close(user_id: int, targets: dict, *, clamp_note: str | None, reaction:
     send_sms(phone, b2, user_id=user_id, message_type=BRIEF_TYPE)
     logger.info("WEEK_ONE_CLOSE user=%s kind=week ask=%s channel=%s", user_id, ask or "days", channel)
     return "week"
+
+
+def _send_owed_workout(user_id: int) -> str:
+    """The workout they asked for, as a LIVE session (not the at-home setup card, whose intro
+    says "tap it now so ur set for 6pm" and "nothing to do rn" to someone standing in a gym —
+    sim 2026-12-04). iMessage: the extension line, the plan, the card. SMS: the exercises as
+    texts (today's early exit sent an SMS user the rundown and no workout). Weights are starting
+    guesses: no stop to ask what they lift."""
+    if not config.START_WORKOUT_TOOL_ENABLED:
+        return "skipped:start_tool_off"
+    try:
+        from workouts.start import start_workout_session, send_defaults_note
+        r = start_workout_session(user_id, no_anchors=True)
+        send_defaults_note(user_id, r)
+        return str(r.get("surface"))
+    except ValueError as e:          # split not mapped to days, a session already open
+        logger.info("WEEK_ONE_WORKOUT_SKIPPED user=%s why=%s", user_id, e)
+        return f"skipped:{e}"
+    except Exception as e:  # noqa: BLE001 — the numbers went; the coach still has the start tool
+        logger.warning("WEEK_ONE_WORKOUT_FAILED user=%s err=%s", user_id, e)
+        return "failed"
 
 
 def _mark(user_id: int, *, ask: str | None, list_offered: bool) -> None:

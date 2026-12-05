@@ -209,7 +209,7 @@ def setup_card_refused(user_id: int, phone: str, session_id: int) -> None:
     logger.warning("CARD_SETUP_REFUSED user=%s session=%s", user_id, session_id)
 
 
-def run_onboarding_setup(user_id: int, *, no_anchors: bool = False) -> str:
+def run_onboarding_setup(user_id: int) -> str:
     """The setup step at onboarding completion. Returns 'sent' (framing + card + tour
     went out), 'asked' (the first-card ask went out; the answer sends the rest through
     workouts.calibrate.handle_pending_card_reply), or 'skipped:<why>'."""
@@ -228,9 +228,7 @@ def run_onboarding_setup(user_id: int, *, no_anchors: bool = False) -> str:
     if u is None:
         return "skipped:no_user"
     try:
-        # no_anchors: a workout is owed right now (week_one.py), so the card is built on starting
-        # guesses instead of stopping to ask what they lift.
-        r = start_workout_session(user_id, setup=True, no_anchors=no_anchors)
+        r = start_workout_session(user_id, setup=True)
         send_defaults_note(user_id, r)
     except NeedsAnchors:
         send_sms(u.phone, ask_text(u), user_id=user_id, message_type=MESSAGE_TYPE)
