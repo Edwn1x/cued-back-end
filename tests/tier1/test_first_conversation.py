@@ -358,14 +358,15 @@ def test_what_they_start_with_is_one_or_two_of_four_things(db):
     assert r["ok"] and r["goal"]["focus"] == ["food"] and r["goal"]["approach"].startswith("the drinks")
 
 
-def test_the_coach_is_told_training_is_not_part_of_the_plan_yet(db):
+def test_the_coach_is_told_the_first_change_is_not_about_training(db):
     import goals
     user = _new(db)
     user = _set_goal(db, user, words="lose like 15 lbs", focus=("food",), week="swap one drink a day", sessions=None)
     block = goals.context_block(user)
-    assert "starting with: food" in block and "training is NOT part of the plan yet" in block
+    assert "starting with: food" in block and "the first change is NOT about training" in block
+    assert "If they train anyway, help when they bring it up" in block      # a lifter who starts with food still lifts
     lifter = _set_goal(db, _new(db), focus=("training",))
-    assert "NOT part of the plan" not in goals.context_block(lifter)
+    assert "NOT about training" not in goals.context_block(lifter)
 
 
 def test_a_food_start_closes_on_the_numbers_and_no_week_of_sessions(db, sms_capture):
@@ -425,3 +426,40 @@ def test_a_food_start_set_this_turn_closes_with_the_coachs_line_and_the_numbers(
     assert all("week one:" not in x and "what days" not in x for x in b)      # no days, no gym, nothing glued on
     db.expire_all()
     assert db.get(User, user.id).onboarding_step == 3
+
+
+def test_what_they_say_wins_over_the_forms_goal_for_the_numbers(db):
+    """Sim 2026-12-04: the form said building muscle, they said "lose like 15 lbs", and the close told
+    them to eat 350 cal more than they do now."""
+    import goals
+    from macro_calculator import calculate_targets
+    from models import User
+    user = _new(db, **{**WEEK_ONE_KNOWN, "reported_intake": None, "weight_lbs": 190, "height_ft": 5, "height_in": 7})
+    bulk = calculate_targets(user)["calories"]
+    _said(db, user, "tbh i just wanna lose like 15 lbs")
+    base = dict(destination="lose like 15 lbs", by_date=(date.today() + timedelta(days=120)).isoformat(),
+                week_target="swap one drink a day", their_words="lose like 15 lbs", focus=["food"])
+    assert "goal_kind must be" in goals.set_goal(user.id, **base, goal_kind=["shredded"])["error"]
+    assert goals.set_goal(user.id, **base, goal_kind=["fat_loss"])["ok"]
+    db.expire_all()
+    row = db.get(User, user.id)
+    assert row.goal == "fat_loss" and calculate_targets(row)["calories"] < bulk
+    assert goals.get(row)["kind_before"] == "muscle_building"
+
+
+def test_the_day_walkthrough_question_is_not_a_repeat_of_the_date_question(db):
+    """Sim 2026-12-04: the date question's lead-in said "usually sleep or food"; 26 seconds later the
+    walkthrough question ("what u eat … when u crash") was stripped as a repeat of it."""
+    import onboarding_agent as oa
+    prev = ("i'd lose some fat while lifting and fix whatever's draining u, which is usually sleep or food. i'd aim at "
+            "end of april, apr 30, that's 16 weeks, does that date work for u?")
+    reply = "ok apr 30 it is. walk me through a normal day for u, wake up to sleep: what u eat, when u move, when u crash"
+    user = _new(db, onboarding_step=2)
+    absorbed = oa.Absorbed(user, {}, {}, None, prev, oa._get_missing_fields(user), "sure")
+    from sms import send_sms
+    send_sms(user.phone, prev, user_id=user.id, message_type="onboarding")          # sent seconds ago
+    text, action = oa.shape_reply(absorbed, reply, mode="friend")
+    assert action == "send" and text == reply
+    assert oa.is_duplicate_question(reply, prev) is True                             # everyone else: the old guard
+    assert oa.is_duplicate_question(reply, prev, topics=False) is False
+    assert oa.is_duplicate_question(prev, prev, topics=False) is True                # the same words again is still a repeat

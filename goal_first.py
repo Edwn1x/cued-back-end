@@ -118,7 +118,8 @@ def setup_rules(user, *, goal_on_file: bool, assume_rule: str, card: str) -> tup
             "what you'd start with and why in a clause, and make week one small enough to be nearly impossible to "
             "miss (\"this week just swap one drink a day for the zero version\").\n"
             "- THEN call set_goal, in that same turn: the destination in their words, quoted in their_words; the "
-            "date; focus (what week one starts with) and approach (why, one line); a one-month milestone sized for "
+            "date; goal_kind (what kind of goal it is, from what they SAID, since their numbers are computed from "
+            "it); focus (what week one starts with) and approach (why, one line); a one-month milestone sized for "
             "what sits before it; and the week target. Tell them in your own words, short. If set_goal errors, do "
             "what the error says; never say a goal is saved when it isn't.\n")
     how = (

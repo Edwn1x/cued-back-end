@@ -34,6 +34,10 @@ HISTORY_LIMIT = 12
 # the gym right away. a good coach would reason about what is the best way to approach their goal,
 # whether its food, being more active in general, getting more steps, sleeping more or better".
 FOCI = ("food", "movement", "sleep", "training")
+# The category the calorie math reads (users.goal). The form asks it, but what they say in the goal
+# conversation wins: sim 2026-12-04, form said "building muscle", they said "lose like 15 lbs", and the
+# close told them to eat 350 cal MORE than they do now.
+GOAL_KINDS = ("fat_loss", "muscle_building", "strength", "general_fitness", "endurance")
 WORDS_WINDOW_DAYS = 3          # how far back "something they said" may be
 MAX_YEARS_OUT = 2
 
@@ -72,6 +76,16 @@ def _focus(value) -> list[str] | None:
     if len(set(items)) > 2:
         raise ValueError("focus is one thing, two at most: pick what moves their goal most right now")
     return list(dict.fromkeys(items))
+
+
+def _goal_kind(value) -> str | None:
+    if value in (None, "", []):
+        return None
+    items = [value] if isinstance(value, str) else list(value)
+    items = [str(x).strip().lower() for x in items if str(x).strip()]
+    if not items or [x for x in items if x not in GOAL_KINDS] or len(set(items)) > 2:
+        raise ValueError(f"goal_kind must be one or two of: {', '.join(GOAL_KINDS)}")
+    return ",".join(dict.fromkeys(items))
 
 
 def _today(user) -> date:
@@ -148,7 +162,7 @@ def _save(session, user, goal: dict) -> None:
 def set_goal(user_id: int, *, destination: str, by_date: str, by_label: str | None = None, why: str | None = None,
              month_milestone: str | None = None, month_by: str | None = None, week_target: str | None = None,
              week_sessions: int | None = None, week_food_days: int | None = None, their_words: str | None = None,
-             change_reason: str | None = None, focus=None, approach: str | None = None,
+             change_reason: str | None = None, focus=None, approach: str | None = None, goal_kind=None,
              today: date | None = None) -> dict:
     """Set the goal, or replace it. → {"ok": True, "goal": …} or {"ok": False, "error": …}."""
     if not enabled():
@@ -176,6 +190,7 @@ def set_goal(user_id: int, *, destination: str, by_date: str, by_label: str | No
                 raise ValueError("the one-month mark (month_by) must fall between today and by_date")
             week = _week(week_target, week_sessions, week_food_days, today)
             foc = _focus(focus)
+            kind = _goal_kind(goal_kind)
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         old = get(user)
@@ -200,6 +215,11 @@ def set_goal(user_id: int, *, destination: str, by_date: str, by_label: str | No
         }
         if old:
             goal["history"].append(_snapshot(old, change_reason or ("destination changed" if changing else "updated")))
+        if kind and kind != (user.goal or ""):
+            # What they said wins over what the form had: the calorie math reads this column.
+            logger.info("GOAL_KIND_CHANGED user=%s from=%s to=%s", user_id, user.goal, kind)
+            goal["kind_before"] = user.goal
+            user.goal = kind
         _save(session, user, goal)
         logger.info("GOAL_SET user=%s by=%s label=%s changed=%s", user_id, goal["by"], goal["by_label"], changing)
         return {"ok": True, "goal": goal}
@@ -275,8 +295,10 @@ def context_block(user, *, today: date | None = None) -> str | None:
             lines.append(f"- why: {g['why']}")
         if g.get("focus"):
             lines.append(f"- starting with: {' and '.join(g['focus'])}" + (f" ({g['approach']})" if g.get("approach") else "")
-                         + (". training is NOT part of the plan yet: no gym nudges, no card talk, until they bring it up "
-                            "or you both add it" if "training" not in g["focus"] else ""))
+                         + (". the first change is NOT about training: don't push gym sessions or a program on them. If "
+                            "they train anyway, help when they bring it up (their card comes when they say they're heading "
+                            "in). Add training to the focus when it becomes the next thing to change"
+                            if "training" not in g["focus"] else ""))
         m = g.get("month") or {}
         if m.get("text"):
             lines.append(f"- one month in (by {_day(m['by'])}): {m['text']}")
@@ -331,6 +353,8 @@ SET_GOAL_TOOL = {
         "focus": {"type": "array", "items": {"type": "string", "enum": list(FOCI)},
                   "description": "what week one starts with: ONE of these, two at most. Not training by default: pick what moves THIS goal most for THIS person"},
         "approach": {"type": "string", "description": "why this first, in one line ('the drinks are ~450 cal a day; swapping them is the cheapest change')"},
+        "goal_kind": {"type": "array", "items": {"type": "string", "enum": list(GOAL_KINDS)},
+                      "description": "what kind of goal it is, one or two. Their calorie and protein numbers are computed from this, so set it from what they SAID, especially when it differs from the form (form says building muscle, they say lose 15 lbs → fat_loss)"},
         "change_reason": {"type": "string", "description": "when replacing a goal: why, in a few words"}},
         "required": ["destination", "by_date", "week_target", "their_words"]},
 }
@@ -394,7 +418,7 @@ def _saved(goal: dict) -> str:
 
 def handle_set_goal(user_id: int, tool_input: dict, *, message_id=None) -> str:
     keys = ("destination", "by_date", "by_label", "why", "month_milestone", "month_by", "week_target",
-            "week_sessions", "week_food_days", "their_words", "change_reason", "focus", "approach")
+            "week_sessions", "week_food_days", "their_words", "change_reason", "focus", "approach", "goal_kind")
     user = _user_row(user_id)
     r = set_goal(user_id, **{k: tool_input.get(k) for k in keys}, today=_today(user) if user else None)
     return _saved(r["goal"]) if r["ok"] else f"error: {r['error']}"

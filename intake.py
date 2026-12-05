@@ -366,7 +366,7 @@ def handle_turn(user, combined_body: str, message_type: str, *, image_url=None, 
             logger.info("ONBOARDING_CONTINUATION_SUPPRESSED user=%s reason=silent still_unknown=%s path=loop",
                         user_row.id, remaining)
             typing_stop(user_row.id)
-        elif oa.is_duplicate_question(text, prev_coach):
+        elif oa.is_duplicate_question(text, prev_coach, topics=not goal_first_turn):
             logger.info("ONBOARDING_CONTINUATION_SUPPRESSED user=%s reason=dup_question reply=%r still_unknown=%s path=loop",
                         user_row.id, text[:120], remaining)
             oa._react_thumbs(user_row.id)
