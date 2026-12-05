@@ -430,6 +430,11 @@ PLAIN_VOICE_MIN_AGE = int(os.getenv("PLAIN_VOICE_MIN_AGE", "40"))
 # EVERYONE: standard spelling and capitals, a few everyday abbreviations kept (idk, wbu, hbu, btw).
 # Off = slang for the under-40s, as before. A hand-set users.plain_voice still wins either way.
 STANDARD_VOICE_ENABLED = os.getenv("STANDARD_VOICE_ENABLED", "false").lower() == "true"
+# "How you coach" (prompts/coaching.md), appended to the identity every surface loads: the plan fits
+# the person, habits over a number, nobody "locks in", the scale lies daily, logging is the daily win,
+# be straight, know what they have tried, a week is the unit. Taken from how one-on-one online coaches
+# work (founder's notes, 2026-12-04). Off = the identity as it was, byte for byte.
+COACHING_PRINCIPLES_ENABLED = os.getenv("COACHING_PRINCIPLES_ENABLED", "false").lower() == "true"
 REMEMBER_TOOL_ENABLED = os.getenv("REMEMBER_TOOL_ENABLED", "false").lower() == "true"
 LOG_WORKOUT_TOOL_ENABLED = os.getenv("LOG_WORKOUT_TOOL_ENABLED", "false").lower() == "true"
 MANAGE_LOG_TOOL_ENABLED = os.getenv("MANAGE_LOG_TOOL_ENABLED", "false").lower() == "true"
