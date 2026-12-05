@@ -301,3 +301,14 @@ def test_filter_tools_only_bites_on_an_intake_turn():
     finally:
         intake.end_turn(7)
     assert intake.filter_tools(7, tools) == tools
+
+
+def test_a_silent_reply_to_later_gets_no_question(db, sms_capture, anthropic_stub, monkeypatch):
+    """Full gate 2026-12-05: "ill text later" got a thumbs-up and then "Quick one: what you actually want out of
+    this, a few months from now?". They said later; nothing more is asked."""
+    import app as appmod
+    u = make_user(db, **MID)
+    _intake_counter(monkeypatch)
+    anthropic_stub.reply_with(lambda kw: "[silent]" if _is_loop(kw) else "{}")
+    appmod.process_buffered_message(u.id, "ill text you later im at work", "freeform")
+    assert _bodies(sms_capture) == []

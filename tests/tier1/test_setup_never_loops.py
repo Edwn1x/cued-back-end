@@ -165,3 +165,57 @@ def test_the_nudge_days_later_can_still_ask_for_steps(db):
     _coach_said(user, ASK_1)
     _coach_said(user, ASK_2)
     assert "steps" in r._next_ask(user)
+
+
+# ── full gate, 2026-12-05: "bro im at work / later" got the goal question glued on eight times ───────────
+
+GOAL = ("goal_talk", "their goal on file")
+HOOK = "You put down building muscle on the form. To get a better understanding of your goals, what does that actually look like for you a few months from now?"
+
+
+def test_an_ask_is_still_counted_after_the_standard_voice_re_spelled_it(db):
+    """The count matched the slang wording ("what u actually want…"). Every sent text is re-spelled now ("what you
+    actually want…"), so nothing was ever counted and the two-ask limit never applied."""
+    import onboarding_agent as oa
+    asks = [("onboarding", "Of course, no rush. Also, what you actually want out of this, a few months from now?"),
+            ("onboarding", "Sounds good. Also, roughly how many steps you get in a day?")]
+    assert oa.asked_times(GOAL, asks) == 1
+    assert oa.asked_times("avg_steps", asks) == 1
+
+
+def test_the_first_text_counts_as_an_ask_about_their_goal(db):
+    import onboarding_agent as oa
+    assert oa.asked_times(GOAL, [("onboarding", HOOK)]) == 1
+    asks = [("onboarding", HOOK), ("onboarding", "Of course. Also, what you actually want out of this, a few months from now?")]
+    user = _nearly_done(db)
+    for t, b in asks:
+        _coach_said(user, b)
+    assert oa.next_ask_field(user, [GOAL]) is None                       # asked twice: the reply goes as written
+
+
+@pytest.mark.parametrize("their_text", ["im at work rn can we do this later", "ill text you later", "later", "bro im at work",
+                                        "not rn", "can we finish this tomorrow", "busy right now, later tonight"])
+def test_when_they_say_later_nothing_is_glued_on(db, their_text):
+    import onboarding_agent as oa
+    assert oa.said_later(their_text) is True
+
+
+@pytest.mark.parametrize("their_text", ["i usually lift later in the day", "mostly sitting", "bench 185 by summer",
+                                        "i work at a cafe", "good, but busy and tired"])
+def test_an_ordinary_answer_is_not_a_later(db, their_text):
+    import onboarding_agent as oa
+    assert oa.said_later(their_text) is False
+
+
+def test_the_whole_exchange_from_the_gate(db, anthropic_stub, sms_capture, reactions, monkeypatch):
+    """"im at work rn can we do this later" → "Of course, no rush. When are you off work?" … and never again the
+    goal question until they come back."""
+    import onboarding_agent as oa
+    monkeypatch.setattr(config, "ONBOARDING_STEPS_OPTIONAL_AFTER_ASKS", 99)
+    user = _nearly_done(db, reported_intake=2000)                        # one thing still unknown (steps)
+    _coach_said(user, ASK_1)
+    sms_capture.clear()
+    anthropic_stub.reply_with(lambda kw: "{}" if _is_extract(kw) else "Sounds good, talk later.")
+    oa.handle_onboarding_reply(user, "ill text you later")
+    oa.handle_onboarding_reply(user, "bro im at work")
+    assert all("also," not in b.lower() and "steps" not in b.lower() for b in _bodies(sms_capture)), _bodies(sms_capture)
