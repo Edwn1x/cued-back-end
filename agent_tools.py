@@ -1873,14 +1873,28 @@ def handle_set_checkin_level(user_id: int, tool_input: dict, *, message_id=None)
         user.checkin_level = level
         session.commit()
         cap = _max_per_day(user)
+        standing = []
+        if level == "less":
+            # Standing pings (water every N hours) run on their own clock and are not part of this cap.
+            from models import Reminder
+            standing = [(r.text or "a reminder", r.every_hours) for r in
+                        session.query(Reminder).filter(Reminder.user_id == user_id, Reminder.active.is_(True),
+                                                       Reminder.every_hours.isnot(None)).all()]
     finally:
         session.close()
     logger.info("SET_CHECKIN_LEVEL user=%s level=%s was=%s cap=%s", user_id, level, was, cap)
     effect = {"more": "morning/evening/meal check-ins on",
               "less": "no meal-gap/morning/evening check-ins, only what matters",
               "normal": "the default rhythm"}[level]
-    return (f"ok: check-in level {level} (was {was}) — code now caps proactive texts at {cap}/day, "
-            f"{effect}. Say it plainly in one line; don't promise anything beyond that.")
+    out = (f"ok: check-in level {level} (was {was}) — code now caps proactive texts at {cap}/day, "
+           f"{effect}. Say it plainly in one line; don't promise anything beyond that.")
+    if standing:
+        # Simulated 2026-12-05: "I'll stay quiet unless you text me", then fourteen water GIFs in two days.
+        what = "; ".join(f"{t[:40]} every {int(h) if float(h).is_integer() else h} hours" for t, h in standing[:3])
+        out += (f" THEY ALSO HAVE A STANDING PING ON: {what}. It is not part of this cap and keeps going. Do not "
+                f"cancel it on your own, and do not say you will \"stay quiet\" while it runs: ask in this same "
+                f"reply, in a few words, whether they want it to keep going or stop (cancel_reminder only on their yes).")
+    return out
 
 
 ADJUST_PROGRAM_TOOL = {
