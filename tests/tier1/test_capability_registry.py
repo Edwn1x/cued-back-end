@@ -140,3 +140,14 @@ def test_the_block_is_in_the_coachs_context_only_when_switched_on(db, monkeypatc
     assert "## WHAT YOU CAN DO" not in agent_loop.build_loop_context(u, db)
     monkeypatch.setattr(config, "CAPABILITY_INDEX_ENABLED", True)
     assert "## WHAT YOU CAN DO" in agent_loop.build_loop_context(u, db)
+
+
+def test_a_capability_that_is_switched_off_for_everyone_is_not_listed(db, flags_on, monkeypatch):
+    """The ledger was switched off in production on 2026-12-05 and the index still listed it."""
+    import capability_index as ci
+    monkeypatch.setattr(config, "CAPABILITY_INDEX_ENABLED", True)
+    u = make_user(db, onboarding_step=3)
+    monkeypatch.setattr(config, "COMMITMENTS_ENABLED", True)
+    assert "what they and you said you'd do" in ci.block(u, db)
+    monkeypatch.setattr(config, "COMMITMENTS_ENABLED", False)
+    assert "what they and you said you'd do" not in ci.block(u, db)

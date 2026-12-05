@@ -125,3 +125,17 @@ def test_a_bubble_that_is_a_link_keeps_its_first_letter(bubble):
     assert plain_voice.plainify(bubble) == bubble
     assert plain_voice.plainify(f"here u go\n{bubble}") == f"Here you go\n{bubble}"
     assert plain_voice.plainify(f"tap this. {bubble} then tell me") == f"Tap this. {bubble} then tell me"
+
+
+@pytest.mark.parametrize("slang,plain", [
+    ("if ur familiar with imessage games, u know gamepigeon", "If you're familiar with iMessage games, you know gamepigeon"),
+    ("ur busy till 5 so eat before", "You're busy till 5 so eat before"),
+    ("ur almost there", "You're almost there"),
+    ("ur usually up by 9", "You're usually up by 9"),
+    ("ur calendar says lab at 12", "Your calendar says lab at 12"),      # a thing stays "your"
+    ("ur back is tight, skip rows", "Your back is tight, skip rows"),
+])
+def test_ur_before_a_state_is_youre(slang, plain):
+    """Simulated 2026-12-05: the card-setup text read "If your familiar with iMessage games"."""
+    import plain_voice
+    assert plain_voice.plainify(slang) == plain
