@@ -1,0 +1,354 @@
+"""
+A goal on file for every person (build plan step 2.1).
+
+Founder, 2026-12-04: "we also want clear goals for each person, so that should be something
+established and talked well through early on ... 'by the end of the semester/quarter what is
+your goal vs 1 month in vs by the end of week 1' and starting off small and reasonable and
+making the plan that actually sticks."
+
+One record per person (users.goal_record), three horizons:
+
+  destination   in THEIR words, with a date and the date's name ("end of spring semester")
+  month         the one-month milestone  — the coach's
+  week          this week's target       — the coach's, small enough to be hard to miss
+
+"Their destination, the coach's milestones": setting or changing the destination needs words
+the person actually sent in the last few days (checked here against their texts, not taken on
+the model's say-so). The milestones the coach can move freely. Every replaced version is kept.
+
+Data and tools only. Nothing in this module texts anyone; the conversation that fills it in is
+step 3.1. With GOAL_RECORD_ENABLED off there is no block and no tool.
+"""
+from __future__ import annotations
+
+import logging
+import re
+from datetime import date, datetime, timedelta, timezone
+
+import config
+
+logger = logging.getLogger("cued.goals")
+
+HISTORY_LIMIT = 12
+WORDS_WINDOW_DAYS = 3          # how far back "something they said" may be
+MAX_YEARS_OUT = 2
+
+
+def enabled() -> bool:
+    return bool(getattr(config, "GOAL_RECORD_ENABLED", False))
+
+
+def get(user) -> dict | None:
+    g = getattr(user, "goal_record", None)
+    return g if isinstance(g, dict) and g.get("destination") else None
+
+
+def _today(user) -> date:
+    from zoneinfo import ZoneInfo
+    try:
+        tz = ZoneInfo(getattr(user, "user_timezone", None) or "America/Los_Angeles")
+    except Exception:  # noqa: BLE001
+        tz = ZoneInfo("America/Los_Angeles")
+    return datetime.now(timezone.utc).astimezone(tz).date()
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0).isoformat()
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"[^a-z0-9 ]+", "", (text or "").lower().replace("’", "").replace("'", "")).strip()
+
+
+def _they_said(session, user_id: int, their_words: str) -> bool:
+    """`their_words` (at least two words) appears in a text they sent in the last few days."""
+    want = _norm(their_words)
+    if len(want.split()) < 2:
+        return False
+    from models import Message
+    since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=WORDS_WINDOW_DAYS)
+    rows = (session.query(Message.body)
+            .filter(Message.user_id == user_id, Message.direction == "in", Message.created_at >= since)
+            .order_by(Message.id.desc()).limit(60).all())
+    return any(want in _norm(b or "") for (b,) in rows)
+
+
+def _date(value, name: str) -> date:
+    try:
+        return date.fromisoformat(str(value))
+    except Exception:
+        raise ValueError(f"{name} must be a date like 2027-05-14") from None
+
+
+def _week_by(today: date) -> date:
+    """The Sunday that ends the week being planned (the coming Sunday, or the one after when
+    fewer than five days of this week are left)."""
+    to_sunday = (6 - today.weekday()) % 7
+    return today + timedelta(days=to_sunday if to_sunday >= 5 else to_sunday + 7)
+
+
+def _week(text, sessions, food_days, today: date, by: date | None = None) -> dict:
+    text = (text or "").strip()
+    if not text:
+        raise ValueError("week_target is missing: what they will do this week, small enough to be hard to miss")
+    if len(text) > 200:
+        raise ValueError("week_target is too long (200 characters at most)")
+    for name, v, top in (("week_sessions", sessions, 7), ("week_food_days", food_days, 7)):
+        if v is not None and not (isinstance(v, int) and 0 <= v <= top):
+            raise ValueError(f"{name} must be a whole number from 0 to {top}")
+    return {"text": text, "by": (by or _week_by(today)).isoformat(), "sessions": sessions, "food_days": food_days}
+
+
+def _snapshot(goal: dict, reason: str | None) -> dict:
+    snap = {k: goal.get(k) for k in ("destination", "by", "by_label", "why", "month", "week")}
+    snap["replaced_at"] = _now_iso()
+    snap["reason"] = (reason or "").strip()[:200] or None
+    return snap
+
+
+def _save(session, user, goal: dict) -> None:
+    from sqlalchemy.orm.attributes import flag_modified
+    goal["history"] = (goal.get("history") or [])[-HISTORY_LIMIT:]
+    user.goal_record = goal
+    flag_modified(user, "goal_record")
+    session.commit()
+
+
+def set_goal(user_id: int, *, destination: str, by_date: str, by_label: str | None = None, why: str | None = None,
+             month_milestone: str | None = None, month_by: str | None = None, week_target: str | None = None,
+             week_sessions: int | None = None, week_food_days: int | None = None, their_words: str | None = None,
+             change_reason: str | None = None, today: date | None = None) -> dict:
+    """Set the goal, or replace it. → {"ok": True, "goal": …} or {"ok": False, "error": …}."""
+    if not enabled():
+        return {"ok": False, "error": "goals are not switched on"}
+    from models import get_session, User
+    session = get_session()
+    try:
+        user = session.query(User).filter(User.id == user_id).with_for_update().one_or_none()
+        if not user:
+            return {"ok": False, "error": "user not found"}
+        today = today or _today(user)
+        try:
+            destination = (destination or "").strip()
+            if not destination:
+                raise ValueError("destination is missing: what they want, in their words")
+            if len(destination) > 240:
+                raise ValueError("destination is too long (240 characters at most): keep it to what they said")
+            by = _date(by_date, "by_date")
+            if by <= today:
+                raise ValueError("by_date must be in the future")
+            if (by - today).days > 365 * MAX_YEARS_OUT:
+                raise ValueError("by_date is more than two years out: pick the nearer endpoint (goal_dates helps)")
+            m_by = _date(month_by, "month_by") if month_by else min(today + timedelta(days=30), by)
+            if not (today < m_by <= by):
+                raise ValueError("the one-month mark (month_by) must fall between today and by_date")
+            week = _week(week_target, week_sessions, week_food_days, today)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        old = get(user)
+        changing = bool(old) and (_norm(old["destination"]) != _norm(destination) or old.get("by") != by.isoformat())
+        if (not old or changing) and not _they_said(session, user_id, their_words or ""):
+            return {"ok": False, "error": (
+                "the destination has to be in their own words: their_words must quote something they texted in the "
+                "last few days, and nothing they sent matches it. " + (
+                    "They have not agreed to change the goal on file; ask, then call again with what they say."
+                    if old else "Ask what they want, then call again with what they say."))}
+        goal = {
+            "destination": destination, "by": by.isoformat(), "by_label": (by_label or "").strip()[:80] or None,
+            "why": (why or "").strip()[:240] or None,
+            "month": {"text": (month_milestone or "").strip()[:200] or None, "by": m_by.isoformat()},
+            "week": week, "status": "active",
+            "set_at": (old or {}).get("set_at") if old and not changing else _now_iso(),
+            "reviewed_at": _now_iso(),
+            "their_words": (their_words or "").strip()[:240] or None,
+            "history": list((old or {}).get("history") or []),
+        }
+        if old:
+            goal["history"].append(_snapshot(old, change_reason or ("destination changed" if changing else "updated")))
+        _save(session, user, goal)
+        logger.info("GOAL_SET user=%s by=%s label=%s changed=%s", user_id, goal["by"], goal["by_label"], changing)
+        return {"ok": True, "goal": goal}
+    finally:
+        session.close()
+
+
+def update_milestones(user_id: int, *, week_target: str | None = None, week_sessions: int | None = None,
+                      week_food_days: int | None = None, month_milestone: str | None = None,
+                      month_by: str | None = None, note: str | None = None, today: date | None = None) -> dict:
+    """The coach's side: a new target for the week, and/or a new one-month milestone."""
+    if not enabled():
+        return {"ok": False, "error": "goals are not switched on"}
+    from models import get_session, User
+    session = get_session()
+    try:
+        user = session.query(User).filter(User.id == user_id).with_for_update().one_or_none()
+        old = get(user) if user else None
+        if not old:
+            return {"ok": False, "error": "no goal on file yet: set_goal first, with what they said they want"}
+        today = today or _today(user)
+        goal = {**old, "history": list(old.get("history") or [])}
+        try:
+            if week_target is not None:
+                goal["week"] = _week(week_target, week_sessions, week_food_days, today)
+            if month_milestone is not None or month_by is not None:
+                m_by = _date(month_by, "month_by") if month_by else date.fromisoformat(old["month"]["by"])
+                if m_by <= today:
+                    m_by = min(today + timedelta(days=30), date.fromisoformat(old["by"]))
+                goal["month"] = {"text": (month_milestone if month_milestone is not None else old["month"].get("text") or "").strip()[:200] or None,
+                                 "by": m_by.isoformat()}
+            if week_target is None and month_milestone is None and month_by is None:
+                raise ValueError("nothing to change: give week_target and/or month_milestone")
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        goal["history"].append(_snapshot(old, note or "milestones moved"))
+        goal["reviewed_at"] = _now_iso()
+        _save(session, user, goal)
+        logger.info("GOAL_MILESTONES user=%s week=%r", user_id, goal["week"]["text"][:60])
+        return {"ok": True, "goal": goal}
+    finally:
+        session.close()
+
+
+# ── the block ─────────────────────────────────────────────────────────────────
+
+def _day(iso: str) -> str:
+    return date.fromisoformat(iso).strftime("%a %b %-d")
+
+
+def context_block(user, *, today: date | None = None) -> str | None:
+    """The GOAL block: what they are going for, the one-month mark, this week. None when there
+    is no goal on file or goals are off."""
+    if not enabled():
+        return None
+    g = get(user)
+    if not g:
+        return None
+    try:
+        today = today or _today(user)
+        by = date.fromisoformat(g["by"])
+        weeks = max(0, (by - today).days // 7)
+        lines = ["## GOAL (the destination is theirs, in their words; the milestones are yours to size and move)",
+                 f'- going for: "{g["destination"]}" by {by.strftime("%a %b %-d, %Y")}'
+                 + (f" ({g['by_label']})" if g.get("by_label") else "") + f", {weeks} weeks out"]
+        if g.get("why"):
+            lines.append(f"- why: {g['why']}")
+        m = g.get("month") or {}
+        if m.get("text"):
+            lines.append(f"- one month in (by {_day(m['by'])}): {m['text']}")
+        w = g.get("week") or {}
+        if w.get("text") and date.fromisoformat(w["by"]) >= today:
+            lines.append(f"- this week (by {_day(w['by'])}): {w['text']}")
+        elif w.get("text"):
+            lines.append(f"- last week's target (ended {_day(w['by'])}): {w['text']}. no target set for this week yet")
+        if g.get("reviewed_at"):
+            lines.append(f"- last reviewed: {date.fromisoformat(g['reviewed_at'][:10]).strftime('%b %-d')}")
+        return "\n".join(lines)
+    except Exception as e:  # noqa: BLE001 — a block must never break a turn
+        logger.warning("GOAL_BLOCK_FAILED user=%s err=%s", getattr(user, "id", None), e)
+        return None
+
+
+# ── the tools ─────────────────────────────────────────────────────────────────
+
+GOAL_DATES_TOOL = {
+    "name": "goal_dates",
+    "description": (
+        "Work out the date a goal should aim at, before you propose one. Returns the next natural endpoint "
+        "with real runway (for a student whose school calendar is on file: the first term end at least ten "
+        "weeks away, with the nearer one it passed over), the one-month mark with what sits before it "
+        "(finals, a break), the end of week one, and a question worth asking when the date depends on "
+        "something you don't know. If they named an event or a date themselves, pass it: theirs wins. "
+        "Say the reasoning out loud in a clause when you propose the date; don't just announce it."),
+    "input_schema": {"type": "object", "properties": {
+        "event_name": {"type": "string", "description": "what they named, in their words ('spring break trip')"},
+        "event_date": {"type": "string", "description": "its date, YYYY-MM-DD"}}},
+}
+SET_GOAL_TOOL = {
+    "name": "set_goal",
+    "description": (
+        "Put their goal on file, or replace it. The destination is THEIRS: write it in their words and quote "
+        "the text where they said it in their_words (it is checked against what they actually sent; a goal "
+        "they have not said is refused). The date comes from goal_dates or from them. The one-month "
+        "milestone and this week's target are YOURS to propose: size them for what sits in between, and make "
+        "week one small enough to be nearly impossible to miss. Changing a destination or date already on "
+        "file needs their say-so too: ask first, then call this with what they said."),
+    "input_schema": {"type": "object", "properties": {
+        "destination": {"type": "string", "description": "what they want, in their words"},
+        "by_date": {"type": "string", "description": "YYYY-MM-DD"},
+        "by_label": {"type": "string", "description": "the date's name: 'end of spring semester', 'spring break trip'"},
+        "why": {"type": "string", "description": "why it matters to them, if they said"},
+        "month_milestone": {"type": "string", "description": "where they should be one month in"},
+        "month_by": {"type": "string", "description": "YYYY-MM-DD; defaults to 30 days out"},
+        "week_target": {"type": "string", "description": "this week's target, in a few words"},
+        "week_sessions": {"type": "integer", "description": "sessions this week, when the target has a number"},
+        "week_food_days": {"type": "integer", "description": "days with food logged this week, when the target has a number"},
+        "their_words": {"type": "string", "description": "a quote from their own text stating the goal (or agreeing to the change)"},
+        "change_reason": {"type": "string", "description": "when replacing a goal: why, in a few words"}},
+        "required": ["destination", "by_date", "week_target", "their_words"]},
+}
+UPDATE_GOAL_MILESTONES_TOOL = {
+    "name": "update_goal_milestones",
+    "description": (
+        "Move the milestones under their goal: a new target for the week (each week, and whenever the week "
+        "changes shape: finals, travel, a missed stretch) and/or a new one-month milestone. These are yours "
+        "to set; the destination does not change here. Size the week from what they actually did, not from "
+        "the plan."),
+    "input_schema": {"type": "object", "properties": {
+        "week_target": {"type": "string"}, "week_sessions": {"type": "integer"}, "week_food_days": {"type": "integer"},
+        "month_milestone": {"type": "string"}, "month_by": {"type": "string", "description": "YYYY-MM-DD"},
+        "note": {"type": "string", "description": "why it moved, in a few words ('finals', 'week one went well')"}}},
+}
+
+
+def tools() -> list[dict]:
+    return [GOAL_DATES_TOOL, SET_GOAL_TOOL, UPDATE_GOAL_MILESTONES_TOOL] if enabled() else []
+
+
+def _user_row(user_id: int):
+    from models import get_session, User
+    session = get_session()
+    try:
+        user = session.get(User, user_id)
+        if user is not None:
+            session.expunge(user)
+        return user
+    finally:
+        session.close()
+
+
+def handle_goal_dates(user_id: int, tool_input: dict, *, message_id=None) -> str:
+    if not enabled():
+        return "error: goals are not switched on"
+    import goal_horizon
+    user = _user_row(user_id)
+    if user is None:
+        return "error: user not found"
+    try:
+        h = goal_horizon.suggest(user, _today(user), event_name=tool_input.get("event_name"),
+                                 event_date=tool_input.get("event_date"))
+    except ValueError as e:
+        return f"error: {e}"
+    return goal_horizon.describe(h)
+
+
+def _saved(goal: dict) -> str:
+    w, m = goal["week"], goal["month"]
+    return (f'saved. going for "{goal["destination"]}" by {_day(goal["by"])}'
+            + (f" ({goal['by_label']})" if goal.get("by_label") else "")
+            + (f"; one month in (by {_day(m['by'])}): {m['text']}" if m.get("text") else "")
+            + f"; this week (by {_day(w['by'])}): {w['text']}. Tell them in your own words; don't read this back as a list.")
+
+
+def handle_set_goal(user_id: int, tool_input: dict, *, message_id=None) -> str:
+    keys = ("destination", "by_date", "by_label", "why", "month_milestone", "month_by", "week_target",
+            "week_sessions", "week_food_days", "their_words", "change_reason")
+    user = _user_row(user_id)
+    r = set_goal(user_id, **{k: tool_input.get(k) for k in keys}, today=_today(user) if user else None)
+    return _saved(r["goal"]) if r["ok"] else f"error: {r['error']}"
+
+
+def handle_update_goal_milestones(user_id: int, tool_input: dict, *, message_id=None) -> str:
+    keys = ("week_target", "week_sessions", "week_food_days", "month_milestone", "month_by", "note")
+    user = _user_row(user_id)
+    r = update_milestones(user_id, **{k: tool_input.get(k) for k in keys}, today=_today(user) if user else None)
+    return _saved(r["goal"]) if r["ok"] else f"error: {r['error']}"

@@ -205,6 +205,9 @@ class User(Base):
     # exercises, scheme, progression, cardio, constraints, rationale. The columns above
     # are mirrored FROM it; the brief and the loop's PROGRAM block render it.
     program = Column(JSON, default=None)
+    # goals.py: {destination (their words), by, by_label, why, month{text,by}, week{text,by,sessions,food_days},
+    # status, set_at, reviewed_at, their_words, history[]}. None = no goal on file.
+    goal_record = Column(JSON, default=None)
     # Per-exercise NEXT targets from the post-session review (workouts/review.py):
     # {slug: {weight, reps, why, session_id, set_at, consumed}} — honoured once by
     # plan.next_targets, then marked consumed.
