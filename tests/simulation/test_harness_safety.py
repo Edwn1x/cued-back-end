@@ -59,10 +59,17 @@ def test_nothing_is_sent_and_every_other_outbound_call_is_refused(client, monkey
     assert result["captured_sends"] >= 1                       # the coach's first text was captured...
     assert sms_capture == []                                   # ...and never reached the test suite's own SMS capture, let alone Twilio
     assert any(i["type"] == "coach" for i in result["items"])
-    with pytest.raises(requests.exceptions.ConnectionError, match="blocked by the simulation"):
-        requests.get("https://example.com", timeout=1)
+    # nothing that could send or change anything gets out, to any address
+    for verb in (requests.post, requests.put, requests.patch, requests.delete):
+        with pytest.raises(requests.exceptions.ConnectionError, match="blocked by the simulation"):
+            verb("https://example.com/anything", timeout=1)
     with pytest.raises(requests.exceptions.ConnectionError):
         requests.post("https://api.twilio.com/2010-04-01/Accounts/x/Messages.json", data={}, timeout=1)
+    # and a service the app holds credentials for is never dialled, even to read
+    for url in ("https://api.twilio.com/2010-04-01/Accounts.json", "https://www.googleapis.com/calendar/v3/users/me",
+                "https://spectrum.photon.codes/users", "https://web-production-90171c.up.railway.app/admin"):
+        with pytest.raises(requests.exceptions.ConnectionError, match="blocked by the simulation"):
+            requests.get(url, timeout=1)
     # the app's own sidecar address is answered by the harness and recorded, never dialled
     before = len(sim.sent)
     r = requests.post(f"http://{h.SIDECAR_HOST}:8080/send-card", json={"phone": sim.phone, "url": "x"}, timeout=1)
@@ -131,3 +138,19 @@ def test_prod_switches_are_applied_from_a_file_of_plain_flags_only(client, monke
     assert config.HEARTBEAT_STANDING_QUIET_ENABLED is True
     missing = h.apply_prod_flags(monkeypatch, tmp_path / "nope.json")
     assert missing == {}
+
+
+def test_reading_a_public_page_is_allowed_and_recorded(client, monkeypatch, tmp_path):
+    """The coach looks things up. GET to a public address passes through to the real call (stubbed
+    here so the test itself stays offline) and is written down."""
+    import requests
+    calls = []
+
+    class _Page:
+        status_code, text = 200, "menu"
+
+    monkeypatch.setattr(requests.sessions.Session, "request", lambda self, method, url, *a, **k: calls.append((method, url)) or _Page())
+    sim = _sim(client, monkeypatch, tmp_path)
+    assert requests.get("https://dining.example.edu/menu", timeout=1).text == "menu"
+    assert calls == [("get", "https://dining.example.edu/menu")] or calls == [("GET", "https://dining.example.edu/menu")]
+    assert sim.reads == ["dining.example.edu/menu"]

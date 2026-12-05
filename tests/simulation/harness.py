@@ -93,8 +93,14 @@ def apply_prod_flags(monkeypatch, path: Path | None = None) -> dict:
     return applied
 
 
-def install_guards(monkeypatch, sent: list) -> None:
-    """Replace every sender and refuse every other outbound HTTP call."""
+# Services the app can authenticate to: never dialled, even to read.
+NO_READS = ("twilio.com", "photon.codes", "railway.app", "railway.internal", "googleapis.com", "google.com",
+            "instructure.com", "berkeley.edu.invalid", "cued.fit")
+
+
+def install_guards(monkeypatch, sent: list, reads: list | None = None) -> None:
+    """Replace every sender; let the coach read public pages; refuse everything else."""
+    reads = reads if reads is not None else []
     import config
     import photon
     import requests
@@ -126,23 +132,26 @@ def install_guards(monkeypatch, sent: list) -> None:
         def raise_for_status(self):
             return None
 
+    real_request = requests.sessions.Session.request
+
     def _guard(self, method, url, *args, **kwargs):
         # The app's own (fake) sidecar: cards, tapbacks, typing dots and read receipts "land" and are
-        # recorded. Every other address is refused, so nothing in a run can reach a real service.
+        # recorded. READING a public page is allowed (GET / HEAD only), because the coach looks things
+        # up (a dining menu, a gym's hours, the weather) and a run where it cannot is not the build.
+        # Anything that could change or send something (POST, PUT, PATCH, DELETE) is refused, and so is
+        # any read aimed at a service the app holds credentials for.
         from urllib.parse import urlparse
         u = urlparse(str(url))
-        if u.hostname == SIDECAR_HOST:
+        host = (u.hostname or "").lower()
+        if host == SIDECAR_HOST:
             sent.append({"kind": "sidecar" + u.path, "phone": (kwargs.get("json") or {}).get("phone")})
             return _Delivered(u.path)
+        if str(method).upper() in ("GET", "HEAD") and not any(host == h or host.endswith("." + h) for h in NO_READS):
+            reads.append(f"{host}{u.path}"[:120])
+            return real_request(self, method, url, *args, **kwargs)
         raise requests.exceptions.ConnectionError(f"blocked by the simulation: {method} {str(url)[:80]}")
     monkeypatch.setattr(requests.sessions.Session, "request", _guard)
 
-    # A fixed forecast, so the weather path behaves as it does with the service up (the real call
-    # is refused like every other outbound request). Which CITY it is given for is the build's doing.
-    import weather
-    monkeypatch.setattr(weather, "get_forecast", lambda lat, lng: {
-        "temp_f": 54, "high_f": 60, "low_f": 48, "code": 2, "precip": 0, "is_rain": False, "is_snow": False,
-        "description": "partly cloudy"})
     monkeypatch.setattr(photon, "add_user", lambda phone, name=None: "sim-photon-user")
     monkeypatch.setattr(config, "LIVE_SIGNUPS_ENABLED", True)
     monkeypatch.setattr(config, "PHOTON_PROVISIONING_ENABLED", True)
@@ -199,7 +208,8 @@ class BuildSim:
         self.out_dir = Path(out_dir) if out_dir else tl.sessions_dir(data) / "build"
         self.sent: list = []
         self.flags = apply_prod_flags(monkeypatch, flags_file) if prod_flags else {}
-        install_guards(monkeypatch, self.sent)
+        self.reads: list = []
+        install_guards(monkeypatch, self.sent, self.reads)
         # The persona knows where it goes to school in this scenario; the card itself carries no school.
         self.card = {**self.card, "facts": {**self.card["facts"], **({"school": school} if school else {}), **({"job": job} if job else {})}}
         self.batches: list = []
@@ -526,7 +536,7 @@ class BuildSim:
                 "prod_flags_applied": len(self.flags), "flags": self.flags,
                 "items": self.items, "turns": self.turns, "hidden": self.hidden, "errors": self.errors,
                 "cost": self.cost(), "checks": self.checks(), "captured_sends": len(self.sent),
-                "probe_answers": self.probe_answers}
+                "probe_answers": self.probe_answers, "pages_read": self.reads}
 
     def save(self, result: dict) -> Path:
         self.out_dir.mkdir(parents=True, exist_ok=True)
