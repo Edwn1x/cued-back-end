@@ -54,7 +54,13 @@ def identity_prompt() -> str:
     global _identity_cache
     if _identity_cache is None:
         with open(_IDENTITY_PATH, "r", encoding="utf-8") as f:
-            _identity_cache = f.read()
+            text = f.read()
+        if getattr(config, "COACHING_PRINCIPLES_ENABLED", False):
+            # "How you coach" (prompts/coaching.md) rides at the end of the identity, so the coach loop,
+            # the heartbeat and setup all get it and still share one cached prefix.
+            with open(os.path.join(os.path.dirname(_IDENTITY_PATH), "coaching.md"), "r", encoding="utf-8") as f:
+                text = text.rstrip("\n") + "\n\n" + f.read()
+        _identity_cache = text
     return _identity_cache
 
 
