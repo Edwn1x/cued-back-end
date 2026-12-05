@@ -50,7 +50,29 @@ def resolve_location(user) -> tuple[float, float, str]:
     if lat is not None and lng is not None:
         place = getattr(user, "weather_place", None) or "your area"
         return (float(lat), float(lng), place)
+    row = _school_guess(user)
+    if row:
+        return (float(row["lat"]), float(row["lng"]), row["city"])
     return (config.WEATHER_DEFAULT_LAT, config.WEATHER_DEFAULT_LNG, config.WEATHER_DEFAULT_PLACE)
+
+
+def _school_guess(user) -> dict | None:
+    """No city saved, not at Berkeley, and their school is in the table: that school's city, as a guess."""
+    if not getattr(config, "WEATHER_FROM_SCHOOL_ENABLED", False) or user is None:
+        return None
+    if getattr(user, "weather_lat", None) is not None and getattr(user, "weather_lng", None) is not None:
+        return None
+    try:
+        import person
+        import place_profiles
+        if person.away(user):
+            return None                  # home for break, travelling: their school's city is not where they are
+        if place_profiles.uses_berkeley(user):
+            return None
+        return place_profiles.school_city(getattr(user, "school", None))
+    except Exception as e:  # noqa: BLE001 — a guess must never break the weather
+        logger.warning("WEATHER_SCHOOL_GUESS_FAILED user=%s err=%s", getattr(user, "id", None), e)
+        return None
 
 
 def has_location(user) -> bool:
@@ -58,6 +80,8 @@ def has_location(user) -> bool:
     honest default for them (2026-12-04: a morning line would read "54° in Berkeley" to a student
     in New York). Everyone else resolves as before."""
     if getattr(user, "weather_lat", None) is not None and getattr(user, "weather_lng", None) is not None:
+        return True
+    if _school_guess(user):
         return True
     from place_profiles import uses_berkeley
     return uses_berkeley(user)
@@ -311,6 +335,10 @@ def weather_summary(user) -> str:
         days.append(f"{d['label']}: low {d['low_f']}° / high {d['high_f']}°, {d['description']}{rain}")
     if days:
         out += ". " + "; ".join(days) + " (mornings start near the low, afternoons reach the high)"
+    guess = _school_guess(user)
+    if guess:
+        out += (f". This is {guess['city']} as a guess from their school ({guess['name']}); no city is saved for them. "
+                f"If they say they are somewhere else, save it with set_weather_location.")
     return out
 
 
