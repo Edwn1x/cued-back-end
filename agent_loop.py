@@ -2342,8 +2342,8 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         # content blocks; no client handler. When-to-search + output/query hygiene
         # are prompt rules in identity.md / voice.md. One shared definition for
         # every surface lives in agent_tools (cap = WEB_SEARCH_MAX_USES per reply).
-        from agent_tools import WEB_SEARCH_TOOL
-        tools.append(WEB_SEARCH_TOOL)
+        from place_profiles import web_search_tool       # localized to Berkeley only for Berkeley
+        tools.append(web_search_tool(user))
     if config.TASKS_ENABLED:
         # Deferred work ("find out and text me tonight") kept by code — agent_tasks.py.
         from agent_tools import SCHEDULE_TASK_TOOL, CANCEL_TASK_TOOL

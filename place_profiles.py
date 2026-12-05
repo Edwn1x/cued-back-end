@@ -1,0 +1,136 @@
+"""
+Place and role profiles: data, read from profiles/.
+
+A PLACE profile is what Cued knows about the world around a person: the gym, the dining halls,
+the study spaces, the school system, the names people use. A ROLE profile is what a kind of
+life brings with it: which inputs matter, what a busy week is. Both are files of facts. Adding
+a campus is adding a file to profiles/places/; no code and no prompt changes (coach rework,
+handoff update 6, change 1).
+
+A profile decides what the coach starts with, never what it can reach, and it never carries a
+rule of behaviour: validate_place / validate_role refuse any key outside the lists below and
+any value that reads as an instruction.
+
+Who gets which place:
+  - a row with a declared place (person.py) gets that place: Berkeley's file, or the blank
+    place carrying their school's name;
+  - a row from before the declared fields existed gets Berkeley, exactly as it always has.
+"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import person
+
+PROFILES_DIR = Path(__file__).resolve().parent / "profiles"
+PLACE_KEYS = frozenset({"id", "name", "short_name", "timezone", "weather", "search_location", "gyms", "dining", "study",
+                        "lms", "health", "academic_calendar", "glossary", "capability_groups", "knowledge_doc"})
+ROLE_KEYS = frozenset({"id", "name", "capability_groups", "inputs", "review_sections", "vocabulary"})
+# A fact names a thing. An instruction tells someone what to do. Profiles hold the first kind only.
+_INSTRUCTION = re.compile(r"\b(always|never|must|should|make sure|tell them|push them|don't|do not|remind them)\b", re.I)
+_cache: dict = {}
+
+
+def reload() -> None:
+    _cache.clear()
+
+
+def _load(kind: str) -> dict:
+    if kind not in _cache:
+        out = {}
+        folder = PROFILES_DIR / kind
+        for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+            body = json.loads(path.read_text(encoding="utf-8"))
+            out[body.get("id") or path.stem] = body
+        _cache[kind] = out
+    return _cache[kind]
+
+
+def all_places() -> dict:
+    return _load("places")
+
+
+def all_roles() -> dict:
+    return _load("roles")
+
+
+def _strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            yield from _strings(v)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            yield from _strings(v)
+
+
+def _validate(body: dict, allowed: frozenset) -> list[str]:
+    errors = [f"key not allowed in a profile: {k}" for k in sorted(set(body) - allowed)]
+    if not body.get("id"):
+        errors.append("a profile needs an id")
+    errors += [f"reads as an instruction, not a fact: {s[:60]!r}" for s in _strings(body) if _INSTRUCTION.search(s)]
+    return errors
+
+
+def validate_place(body: dict) -> list[str]:
+    return _validate(body, PLACE_KEYS)
+
+
+def validate_role(body: dict) -> list[str]:
+    return _validate(body, ROLE_KEYS)
+
+
+def uses_berkeley(user) -> bool:
+    """Whether Berkeley's data and defaults are this person's. A declared row: only when their place
+    is Berkeley. A row with nothing declared: yes, as it always was."""
+    if user is None or not person.declared(user):
+        return True
+    return person.place(user) == "berkeley"
+
+
+def place_for(user) -> dict:
+    """This person's place profile. Never None: the blank place stands in, carrying the name of
+    their school when they gave one."""
+    places = all_places()
+    if user is not None and person.declared(user):
+        pid = person.place(user)
+        if pid in places and pid not in ("other", "none"):
+            return places[pid]
+        raw = getattr(user, "place_id", None)
+        if raw in places:                              # a campus added as a file: its id is on the row
+            return places[raw]
+        school = (getattr(user, "school", None) or "").strip() or None
+        return {**places.get("blank", {"id": "blank"}), "name": school if "student" in person.roles(user) else None}
+    return places.get("berkeley") or places.get("blank") or {"id": "blank", "name": None}
+
+
+def roles_for(user) -> list[dict]:
+    roles = all_roles()
+    return [roles[r] for r in ("student", "working") if r in person.roles(user) and r in roles]
+
+
+def web_search_tool(user) -> dict:
+    """The web search tool for this person: localized to Berkeley only when Berkeley is their place."""
+    from agent_tools import WEB_SEARCH_TOOL
+    if uses_berkeley(user):
+        return WEB_SEARCH_TOOL
+    return {k: v for k, v in WEB_SEARCH_TOOL.items() if k != "user_location"}
+
+
+def web_search_tool_for_id(user_id) -> dict:
+    """The same, for a path that holds an id. Any failure gives the shared definition."""
+    from agent_tools import WEB_SEARCH_TOOL
+    if not user_id:
+        return WEB_SEARCH_TOOL
+    try:
+        from models import get_session, User
+        session = get_session()
+        try:
+            return web_search_tool(session.get(User, user_id))
+        finally:
+            session.close()
+    except Exception:  # noqa: BLE001 — the search must never fail on this read
+        return WEB_SEARCH_TOOL
