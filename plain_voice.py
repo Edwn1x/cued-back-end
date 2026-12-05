@@ -284,3 +284,35 @@ def for_user_id(user_id, text: str) -> str:
     if reg is None:
         return text
     return plainify(text, keep=KEPT_ABBREVIATIONS if reg == "standard" else ())
+
+
+# ── prompts: re-spell the quoted examples of a prompt file ────────────────────
+# scripts/respell_voice_prompt.py writes prompts/voice_v2.md with this; the place-split prompt
+# (prompt_places.py) runs it when the app starts. Only text inside double quotes on one line is
+# touched, plus the bold lines of quoted example exchanges ("> **…**"). Rules, tool names, code
+# spans and headings are copied as they are.
+_PROMPT_QUOTED = re.compile(r'(["“])([^"“”\n]{2,400})(["”])')
+_PROMPT_CODE = re.compile(r"`[^`\n]*`")
+_PROMPT_EXAMPLE_LINE = re.compile(r"^(>\s*\*\*)(.+?)(\*\*\s*)$")
+
+
+def _respell_prompt_line(line: str) -> str:
+    def _respell(text: str) -> str:
+        return plainify(text, keep=KEPT_ABBREVIATIONS)
+    held: list[str] = []
+
+    def _hold(m):
+        held.append(m.group(0))
+        return f"\x01{len(held) - 1}\x01"
+    m = _PROMPT_EXAMPLE_LINE.match(line)
+    if m:
+        return m.group(1) + " --- ".join(_respell(part) for part in m.group(2).split(" --- ")) + m.group(3)
+    t = _PROMPT_CODE.sub(_hold, line)
+    t = _PROMPT_QUOTED.sub(lambda q: q.group(1) + _respell(q.group(2)) + q.group(3), t)
+    for i, code in enumerate(held):
+        t = t.replace(f"\x01{i}\x01", code)
+    return t
+
+
+def respell_prompt(text: str) -> str:
+    return "\n".join(_respell_prompt_line(ln) for ln in text.split("\n"))
