@@ -219,3 +219,18 @@ def test_the_whole_exchange_from_the_gate(db, anthropic_stub, sms_capture, react
     oa.handle_onboarding_reply(user, "ill text you later")
     oa.handle_onboarding_reply(user, "bro im at work")
     assert all("also," not in b.lower() and "steps" not in b.lower() for b in _bodies(sms_capture)), _bodies(sms_capture)
+
+
+@pytest.mark.parametrize("reply,hands_off", [
+    ("Ok. I'll text you a little after 11.", True),
+    ("Sounds good. Text me when you're off and we'll pick it up.", True),
+    ("No problem, talk later.", True),
+    ("Of course, no rush.", True),
+    ("physics is a lot of sitting.", False),
+    ("Got it, I'll log that.", False),
+])
+def test_a_reply_that_puts_it_off_gets_nothing_glued_on(reply, hands_off):
+    """Re-run with the fix: "prob around 11" → "Ok. I'll text you a little after 11. Also, what you actually want
+    out of this, a few months from now?". The coach had just agreed to wait."""
+    import onboarding_agent as oa
+    assert oa.reply_puts_it_off(reply) is hands_off

@@ -2060,6 +2060,16 @@ def said_later(text: str) -> bool:
     return bool(_SAID_LATER_RE.search((text or "").replace("’", "'").strip()))
 
 
+_REPLY_PUTS_OFF_RE = re.compile(
+    r"\b(?:i'?ll (?:text|message|hit) (?:you|u)(?: up)?\b(?! (?:the|your|ur|a) )|text me when(?:ever)?\b|talk (?:later|then|soon)"
+    r"|no rush|whenever (?:you'?re|ur|u'?re) (?:off|free|ready|done)|pick (?:it|this) (?:back )?up (?:later|then|when|after))", re.I)
+
+
+def reply_puts_it_off(reply: str) -> bool:
+    """The coach's own reply agrees to wait ("I'll text you after 11", "text me when you're off", "no rush")."""
+    return bool(_REPLY_PUTS_OFF_RE.search((reply or "").replace("’", "'")))
+
+
 def next_ask_field(user_row, missing_after: list):
     """The field the backstop may ask for when a reply carries no question: the first one still
     unknown (sleep last, as before) that the coach has not already asked for ONBOARDING_ASK_LIMIT
@@ -2826,7 +2836,7 @@ def shape_reply(absorbed: "Absorbed", text: str, *, mode: str, privacy: bool = F
         text = _reconcile_sleep_guess(user_row, text)
     if (getattr(config, "ONBOARDING_ALWAYS_ASK_ENABLED", True) and text and missing_after
             and mode != "big_ask" and not privacy and not _question_part(text)
-            and not said_later(absorbed.incoming_message)):
+            and not said_later(absorbed.incoming_message) and not reply_puts_it_off(text)):
         field = next_ask_field(user_row, missing_after)
         if field is not None:
             appended = f"also, {_plain(field, user_row)}?"
