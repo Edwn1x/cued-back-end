@@ -136,6 +136,11 @@ def settle(user_id: int, now: datetime | None = None) -> None:
         st["status"] = "done"
         _save(user_id, st)
         logger.info("SUNDAY_REVIEW_DONE user=%s", user_id)
+        try:
+            import commitments                       # a "later" for it is moot now
+            commitments.close_by_source(user_id, LEDGER_SOURCE, "the sit-down happened before the time came")
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def context_block(user, now: datetime | None = None, *, standing: str | None = None) -> str | None:
@@ -187,10 +192,16 @@ def for_reply_turn(user, session=None) -> str | None:
         return None
 
 
+LEDGER_SOURCE = "sunday_review"
+
+
 def heartbeat_signal(user, now: datetime | None = None) -> str | None:
     now = now or _utcnow()
     if not enabled():
         return None
+    import commitments
+    if commitments.enabled():
+        return None                      # the ledger comes back at the time; the check-in must not do it as well
     st = state(user)
     later = _t(st.get("later_at"))
     if st.get("status") != "later" or later is None or now < later or not _open(st, now):
@@ -221,6 +232,12 @@ def answer(user_id: int, what: str, *, when_utc: datetime | None = None) -> dict
         st.update(status="later", later_at=_iso(when_utc))
     st.setdefault("asked_at", _iso(now))
     _save(user_id, st)
+    import commitments                   # "later" is a promise to come back: on the ledger when there is one
+    if what == "later":
+        commitments.promise(user_id, LEDGER_SOURCE, "come back to going over their week (the Sunday sit-down they put "
+                            "off): ask if now works", when_utc)
+    else:
+        commitments.close_by_source(user_id, LEDGER_SOURCE, "they said no to the sit-down this week")
     logger.info("SUNDAY_REVIEW_ANSWER user=%s answer=%s later_at=%s", user_id, what, st.get("later_at"))
     return {"ok": True, "state": st}
 

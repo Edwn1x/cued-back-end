@@ -138,6 +138,50 @@ def close(user_id: int, commitment_id, outcome: str, *, status: str = "done") ->
         session.close()
 
 
+def promise(user_id: int, source: str, what: str, due_at: datetime) -> dict | None:
+    """A promise CODE makes on the coach's behalf (a "later" to the goal talk, to the Sunday sit-down): one open
+    row per source, moved when the time changes. None when the ledger is off or the write fails."""
+    if not enabled():
+        return None
+    try:
+        session = get_session()
+        try:
+            r = (session.query(Commitment).filter(Commitment.user_id == user_id, Commitment.status == "open",
+                                                  Commitment.source == source).first())
+            if r is not None:
+                r.what, r.due_at, r.next_check_at, r.light, r.attempts = what[:WHAT_MAX], due_at, due_at, False, 0
+                session.commit()
+                logger.info("COMMITMENT_UPDATED user=%s id=%s due=%s source=%s", user_id, r.id, due_at, source)
+                return _summary(r)
+        finally:
+            session.close()
+        return open_(user_id, "coach", what, due_at=due_at, source=source)
+    except Exception as e:  # noqa: BLE001 — the caller's own state is already saved
+        logger.warning("COMMITMENT_PROMISE_FAILED user=%s source=%s err=%s", user_id, source, e)
+        return None
+
+
+def close_by_source(user_id: int, source: str, outcome: str) -> int:
+    """Drop the open promise code made for `source`, when what it was for has been settled another way."""
+    if not enabled():
+        return 0
+    session = get_session()
+    try:
+        rows = (session.query(Commitment).filter(Commitment.user_id == user_id, Commitment.status == "open",
+                                                 Commitment.source == source).all())
+        for r in rows:
+            r.status, r.outcome, r.closed_at, r.next_check_at = "dropped", outcome[:300], _utcnow(), None
+        if rows:
+            session.commit()
+            logger.info("COMMITMENT_CLOSED user=%s source=%s n=%s outcome=%r", user_id, source, len(rows), outcome[:80])
+        return len(rows)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("COMMITMENT_CLOSE_BY_SOURCE_FAILED user=%s source=%s err=%s", user_id, source, e)
+        return 0
+    finally:
+        session.close()
+
+
 def open_items(user_id: int, session) -> list:
     return (session.query(Commitment).filter(Commitment.user_id == user_id, Commitment.status == "open")
             .order_by(Commitment.due_at.is_(None), Commitment.due_at, Commitment.id).all())

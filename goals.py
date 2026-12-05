@@ -228,6 +228,11 @@ def set_goal(user_id: int, *, destination: str, by_date: str, by_label: str | No
             user.goal = kind
         _save(session, user, goal)
         logger.info("GOAL_SET user=%s by=%s label=%s changed=%s", user_id, goal["by"], goal["by_label"], changing)
+        try:
+            import commitments                       # a "later" to the goal talk is moot now: the goal is set
+            commitments.close_by_source(user_id, "goal_invite", "the goal got set before the time came")
+        except Exception:  # noqa: BLE001
+            pass
         return {"ok": True, "goal": goal}
     finally:
         session.close()
