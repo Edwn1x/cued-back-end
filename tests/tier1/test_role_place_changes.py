@@ -177,3 +177,11 @@ def test_switched_off_there_is_no_block_and_no_tool(db, monkeypatch):
     u = _user(db)
     assert where.context_block(_row(db, u)) is None and where.tools() == []
     assert _call(u, "set_current_place", dict(HOME), turn=1).startswith("error:")
+
+
+def test_the_confirm_check_is_the_only_question_that_turn(db):
+    """Simulated 2026-12-05: 'Want me to save that?' went out beside 'Do you have a gym you can use?'."""
+    u = _user(db)
+    for name, args in (("set_current_place", dict(HOME)), ("set_role", {"kind": "working", "job": "nurse"})):
+        staged = _call(u, name, args, turn=1)
+        assert staged.startswith("not saved yet") and "only question" in staged

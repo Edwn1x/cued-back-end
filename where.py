@@ -248,6 +248,12 @@ SET_ROLE_TOOL = {
 }
 
 
+# Simulated 2026-12-05: "Want me to save that?" went out with "Do you have a gym you can use?" in the
+# same turn. A yes then answers two things at once. The confirm question stands alone.
+ONE_QUESTION = (" That check is the only question in this reply: no second question, and nothing else "
+                "that needs an answer. Anything else you wanted to ask waits for the next turn.")
+
+
 def tools() -> list[dict]:
     return [SET_CURRENT_PLACE_TOOL, SET_ROLE_TOOL] if enabled() else []
 
@@ -293,7 +299,7 @@ def handle_set_current_place(user_id: int, tool_input: dict, *, message_id=None)
         proposal = {"kind": "current_place", "slot": "current_place", "name": "", "until": None}
     gate = _confirm_gate(user_id, proposal, confirmed=bool(ti.get("confirmed")), message_id=message_id,
                          verb="saved", tool="set_current_place", reflect=reflect, match_keys=("name", "until"),
-                         reflect_note="")
+                         reflect_note="", hint=ONE_QUESTION)
     if gate:
         return gate
     if name:
@@ -322,7 +328,7 @@ def handle_set_role(user_id: int, tool_input: dict, *, message_id=None) -> str:
     proposal = {"kind": "role", "slot": "role", "role": kind, "school": school, "job": job}
     gate = _confirm_gate(user_id, proposal, confirmed=bool(ti.get("confirmed")), message_id=message_id,
                          verb="saved", tool="set_role", reflect=reflect, match_keys=("role", "school", "job"),
-                         reflect_note="")
+                         reflect_note="", hint=ONE_QUESTION)
     if gate:
         return gate
     save_role(user_id, kind=kind, school=school, job=job)
