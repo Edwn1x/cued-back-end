@@ -602,6 +602,38 @@ class BuildSim:
         self.save(result)
         return result
 
+    def run_moved(self, old_texts: list[str], new_texts: list[str], *, days_later: int = 2) -> dict:
+        """Someone who stalled inside the OLD interview and is then moved onto the new coach
+        (INTAKE_IN_LOOP_USER_IDS), as u97/u102/u103/u101 were on 2026-12-05. The old texts go through
+        today's code with the one loop off for them; then they are put on the list and text again."""
+        import config
+        with time_machine.travel(self._utc(self.start), tick=False) as traveller:
+            self.traveller = traveller
+            config.INTAKE_IN_LOOP_SINCE = None                 # signed up before the cut-over
+            config.INTAKE_IN_LOOP_USER_IDS = frozenset()
+            self._signup()
+            self._goto(self.start + timedelta(seconds=20))
+            self.pending_reply = True
+            self._user_texts(["hey cued"], first=True)
+            for t in old_texts:
+                self._goto(self.now + timedelta(minutes=1))
+                self._user_texts([t])
+            config.INTAKE_IN_LOOP_USER_IDS = frozenset({self.user_id})
+            self.items.append({"type": "coach", "t": self.now.isoformat(), "local": ck.label(self.now), "day": ck.day_label(self.start, self.now),
+                               "kind": "note", "text": "[moved onto the new coach here]", "status": "note"})
+            self._goto(self.now + timedelta(days=days_later))
+            for t in new_texts:
+                mark = len(self.items)
+                self._goto(self.now + timedelta(minutes=2))
+                self._user_texts([t])
+                self.probe_answers.append({"asked": t, "cued": [i["text"] for i in self.items[mark:]
+                                                               if i["type"] == "coach" and i["kind"] not in NOT_A_TEXT]})
+                if self._over_budget():
+                    break
+            result = self.result()
+        self.save(result)
+        return result
+
     # ---- what comes out
     def checks(self) -> dict:
         coach = [i for i in self.items if i["type"] == "coach" and i["kind"] not in NOT_A_TEXT]

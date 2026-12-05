@@ -30,7 +30,11 @@ def test_run(client, monkeypatch):
                    mid_probes={int(x.split(":", 1)[0]): x.split(":", 1)[1].strip()
                                for x in os.getenv("SIMB_MID_PROBES", "").split("|") if ":" in x},
                    tag=os.getenv("SIMB_TAG") or None)
-    r = sim.run_probes(sim.probes[:]) if os.getenv("SIMB_PROBES_ONLY") else sim.run()
+    if os.getenv("SIMB_MOVED"):                    # "old1|old2>>new1|new2": stalled on the old flow, then moved to the new coach
+        old_part, new_part = os.getenv("SIMB_MOVED").split(">>", 1)
+        r = sim.run_moved([x.strip() for x in old_part.split("|") if x.strip()], [x.strip() for x in new_part.split("|") if x.strip()])
+    else:
+        r = sim.run_probes(sim.probes[:]) if os.getenv("SIMB_PROBES_ONLY") else sim.run()
     c = r["checks"]
     print(f"\n{persona} {r['mode']} seed {r['seed']}: {c['coach_texts']} coach texts, {c['their_texts']} from them, "
           f"most in a day {c['most_in_a_day']}, most in one go {c['largest_burst']}, setup finished {c['setup_finished']}, "
