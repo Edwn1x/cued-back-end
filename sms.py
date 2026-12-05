@@ -501,9 +501,8 @@ def _with_imessage_invite(user_id: int, body: str) -> str:
     if not link:
         return body
     invite = IMESSAGE_INVITE.format(link=link)
-    from plain_voice import plain_voice_for, plainify
-    if plain_voice_for(user_id):
-        invite = plainify(invite)
+    from plain_voice import for_user_id as _voice_for
+    invite = _voice_for(user_id, invite)
     return f"{body}\n\n{invite}"
 
 
@@ -536,12 +535,11 @@ def send_sms(phone: str, body: str, user_id: int = None, message_type: str = "fr
     # every outbound text takes — code templates and model replies alike — so "ur in" reaches
     # a 67-year-old as "You're in". Idempotent; URLs and the --- separators are untouched.
     if user_id:
-        from plain_voice import plain_voice_for, plainify
-        if plain_voice_for(user_id):
-            plained = plainify(body)
-            if plained != body:
-                logger.info("SEND_PLAIN_VOICE user=%s type=%s before=%r", user_id, message_type, body[:60])
-                body = plained
+        from plain_voice import for_user_id as _voice_for
+        plained = _voice_for(user_id, body)
+        if plained != body:
+            logger.info("SEND_PLAIN_VOICE user=%s type=%s before=%r", user_id, message_type, body[:60])
+            body = plained
 
     # Buffer-race backstop: if this is byte-for-byte the reply we just sent this
     # user, the second (duplicate) turn from a raced flush is producing it — drop
