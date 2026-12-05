@@ -356,7 +356,7 @@ SET_GOAL_TOOL = {
         "goal_kind": {"type": "array", "items": {"type": "string", "enum": list(GOAL_KINDS)},
                       "description": "what kind of goal it is, one or two. Their calorie and protein numbers are computed from this, so set it from what they SAID, especially when it differs from the form (form says building muscle, they say lose 15 lbs → fat_loss)"},
         "change_reason": {"type": "string", "description": "when replacing a goal: why, in a few words"}},
-        "required": ["destination", "by_date", "week_target", "their_words"]},
+        "required": ["destination", "by_date", "goal_kind", "week_target", "their_words"]},
 }
 UPDATE_GOAL_MILESTONES_TOOL = {
     "name": "update_goal_milestones",
@@ -420,6 +420,11 @@ def handle_set_goal(user_id: int, tool_input: dict, *, message_id=None) -> str:
     keys = ("destination", "by_date", "by_label", "why", "month_milestone", "month_by", "week_target",
             "week_sessions", "week_food_days", "their_words", "change_reason", "focus", "approach", "goal_kind")
     user = _user_row(user_id)
+    if not tool_input.get("goal_kind"):
+        # Their numbers are computed from it. Left to the form's answer, someone who says "lose 15 lbs"
+        # after ticking "build muscle" is told to eat more (sim 2026-12-04, twice).
+        return (f"error: goal_kind is missing. Say what kind of goal this is from what they SAID "
+                f"(one or two of: {', '.join(GOAL_KINDS)}), then call again.")
     r = set_goal(user_id, **{k: tool_input.get(k) for k in keys}, today=_today(user) if user else None)
     return _saved(r["goal"]) if r["ok"] else f"error: {r['error']}"
 
