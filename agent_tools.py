@@ -6137,6 +6137,44 @@ def _fmt_candidate(r, tz) -> str:
     return line
 
 
+def _guests_of(user_id: int, ev: dict):
+    """How many other people are on this event. The sync keeps the count, but it only re-reads an event when Google
+    says it changed, so anything synced before the count existed has none (independent review 2026-12-05: the
+    notice would have been blind for every event already on file). When it is not known, ask Google once, and
+    keep the answer. None when it cannot be found out: the read-back then says nothing, as before."""
+    known = ev.get("guests")
+    if known is not None or ev.get("source") != "gcal" or not ev.get("external_id"):
+        return known
+    if not getattr(config, "CALENDAR_GUESTS_NOTICE_ENABLED", False):
+        return None
+    try:
+        from integrations import gcal
+        cal_id, gid = _split_external_id(ev["external_id"])
+        n = None
+        for rid in (_gcal_rows(user_id) or [None]):
+            try:
+                cur = gcal.get_event(user_id, cal_id, gid, integration_id=rid)
+            except Exception:  # noqa: BLE001 — not on this account, gone, or no access: try the next, then give up
+                continue
+            n = sum(1 for a in (cur.get("attendees") or []) if not a.get("self") and not a.get("resource"))
+            break
+        if n is None:
+            return None
+        session = get_session()
+        try:
+            row = session.get(Event, ev["id"]) if ev.get("id") else None
+            if row is not None and row.guests is None:
+                row.guests = n
+                session.commit()
+        finally:
+            session.close()
+        ev["guests"] = n
+        return n
+    except Exception as e:  # noqa: BLE001 — the notice is extra; it never blocks the read-back
+        logger.warning("GUESTS_LOOKUP_FAILED user=%s event=%s err=%s", user_id, ev.get("id"), e)
+        return None
+
+
 def _guests_note(guests, what: str, *, some: bool = False) -> str:
     """The part of a read-back that says other people get an email (check 23, item 1). '' when nobody else is on
     the event, the count is not known, or the notice is switched off."""
@@ -6235,7 +6273,7 @@ def handle_delete_calendar_event(user_id: int, tool_input: dict, *, message_id=N
         where = "their google calendar" if on_google else "your radar (something you logged, not their google calendar)"
         reflect = f"removing '{ev['title']}' ({when}) from {where}"
     if on_google:
-        reflect += _guests_note(ev.get("guests"), "a cancellation")
+        reflect += _guests_note(_guests_of(user_id, ev), "a cancellation")
     proposal = {"kind": "delete", "event_id": ev["id"], "external_id": ev["external_id"], "title": ev["title"],
                 "when": when, "scope": "series" if scope == "series" else "one"}
     gate = _confirm_gate(user_id, proposal, confirmed=bool(ti.get("confirmed")), message_id=message_id,
@@ -6301,7 +6339,17 @@ def _delete_all_matching(user_id: int, ti: dict, *, message_id=None) -> str:
         desc.append(f"{len(singles)} one-off{'s' if len(singles) > 1 else ''}")
     summary = f"everything matching '{query}': {', '.join(desc)} — " + "; ".join(titles[:6]) + (" …" if len(titles) > 6 else "")
     reflect = f"removing {summary} from their google calendar"
-    reflect += _guests_note(max((c.get("guests") or 0) for c in cands) if cands else 0, "a cancellation", some=True)
+    # Up to eight live look-ups for events whose count is not on file yet; a known guest ends the search.
+    most, looked = 0, 0
+    for c in cands:
+        g = c.get("guests")
+        if g is None and looked < 8:
+            looked += 1
+            g = _guests_of(user_id, c)
+        most = max(most, g or 0)
+        if most:
+            break
+    reflect += _guests_note(most, "a cancellation", some=True)
     if skipped:
         reflect += f" (skipping {len(skipped)} bCourses/Canvas item{'s' if len(skipped) > 1 else ''} — not theirs to delete)"
     key = ",".join(sorted(c["series_id"] or c["external_id"] or str(c["id"]) for c in cands))
@@ -6475,7 +6523,7 @@ def handle_move_calendar_event(user_id: int, tool_input: dict, *, message_id=Non
     if series:
         reflect += " — just this one occurrence"
     if on_google:
-        reflect += _guests_note(ev.get("guests"), "an update")
+        reflect += _guests_note(_guests_of(user_id, ev), "an update")
     proposal = {"kind": "move", "event_id": ev["id"], "external_id": ev["external_id"], "title": final_title,
                 "start_utc": new_start.isoformat(), "end_utc": new_end.isoformat(), "when": new_when, "scope": "one",
                 "calendar_id": dest_id, "color_id": color_id, "details": _details_key(details)}
@@ -6656,7 +6704,7 @@ def _move_series(user_id: int, ti: dict, ev: dict, master_id: str, tz_str: str, 
         bits.append(f"colour → {_COLOR_NAME[color_id]}")
     bits += detail_bits
     reflect = f"moving EVERY occurrence of '{ev['title']}' ({old_days}): " + "; ".join(bits)
-    reflect += _guests_note(ev.get("guests"), "an update")
+    reflect += _guests_note(_guests_of(user_id, ev), "an update")
     proposal = {"kind": "move", "event_id": ev["id"], "external_id": ev["external_id"], "title": final_title,
                 "start_utc": new_start.isoformat(), "end_utc": new_end.isoformat(),
                 "when": new_span, "scope": "series", "rrule": new_rec, "calendar_id": dest_id, "color_id": color_id,
