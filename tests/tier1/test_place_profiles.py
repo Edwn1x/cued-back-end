@@ -97,8 +97,14 @@ def test_no_berkeley_weather_for_someone_who_is_not_there(db, monkeypatch):
     monkeypatch.setattr(config, "WEATHER_ENABLED", True)
     monkeypatch.setattr(weather, "get_forecast", lambda lat, lng: {"temp_f": 54, "description": "partly cloudy", "high_f": 60, "low_f": 48})
     u = _ucsb(db)
-    assert weather.weather_line(u) is None
-    assert "no city on file" in weather.weather_summary(u) and "54" not in weather.weather_summary(u)
+    assert weather.weather_line(u) is None                                    # nothing unprompted until a city is saved
+    # asked directly: they are most likely at the campus they named, and the weather is low stakes, so
+    # the coach is told to go for it and check, not to ask first (founder, 2026-12-04)
+    s = weather.weather_summary(u)
+    assert "ucsb" in s and "set_weather_location" in s and "Do not ask first" in s and "ur at ucsb rn right?" in s
+    assert "54" not in s and "Berkeley" not in s
+    nowhere = make_user(db, occupation="student", occupation_kind="student", place_id=None, age=20)
+    assert weather.weather_line(nowhere) is None and "ask which city" in weather.weather_summary(nowhere)
     theirs = _ucsb(db, weather_lat=34.41, weather_lng=-119.85, weather_place="Santa Barbara")
     assert "Santa Barbara" in weather.weather_line(theirs)
     assert "Berkeley" in weather.weather_line(_cal(db))
@@ -118,7 +124,8 @@ def test_a_berkeley_only_tool_says_what_is_missing_and_what_to_do_instead(db, mo
     monkeypatch.setitem(agent_tools._HANDLERS, tool, lambda *a, **k: (_ for _ in ()).throw(AssertionError("the Berkeley tool ran")))
     out = agent_tools.dispatch_tool(tool, args, _ucsb(db).id)
     assert out.startswith("not available here") and "ucsb" in out and word in out.lower()
-    assert "instead" in out                                                   # the next real option, not a dead end
+    assert "instead" in out and "in this same turn" in out                    # the next real option, done now: not a dead end
+    assert "not a reason to say you can't" in out
     assert "Berkeley" in out
 
 
