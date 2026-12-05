@@ -56,34 +56,32 @@ def owns(user, now: datetime | None = None) -> bool:
     if not (enabled() and config.CARD_SETUP_ENABLED):
         return False
     from connect_offers import in_setup_window
-    if _paced_group(user):
-        # One step a day (see paced): the sequence stays the only sender for the whole window,
-        # also after the card went, so the other two sweeps cannot slip a step in.
-        return _in_window(user, now or _naive_utcnow())
+    if coach_led(user):
+        # The coach brings setup features up itself (see below): the other two sweeps never send
+        # this group a first offer, inside the setup window or after it.
+        return True
     if getattr(user, "card_setup_at", None):
         return False
     return in_setup_window(user, now or _naive_utcnow())
 
 
-# ── pacing, for the people the week-one close is on for (build plan step 3.3) ────────────
+# ── coach-led setup features, for the people the week-one close is on for ─────────────────
 # Sim 2026-12-04: the card went at 9:35 pm to someone at the gym, then "first thing: bcourses…"
-# at 9:36 and the water yes/no at 9:37, each glued under a reply mid-workout. "Answered" meant
-# any text. For this group: one setup step a local day, none while a workout is open, and the
-# card first when the first session is today or tomorrow.
-DAY_STEP_TYPES = ("connect_offer", "water_offer", "card_setup", "workout_card", "workout_intro", "workout_exercise")
+# at 9:36 and the water yes/no at 9:37, each glued under a reply mid-workout. Founder, same day:
+# "its not that we need setup [steps] to slow down to one a day, its more about the coach
+# reasoning about when to bring them up. perhaps even a very short message to introduce the user
+# to these setup features, something like: 'want to connect any of these:'".
+#
+# So for this group code sends ONE short menu after they answer the close, and nothing else on
+# its own: no "first thing:" / "next:" chain, no at-home card step. From there the coach brings a
+# feature up when it fits what they are talking about (the THINGS THEY HAVEN'T USED YET block it
+# already gets, and send_connect_link / set_reminder). Nothing goes while a workout is open.
+MENU_TYPE = "setup_menu"
+MENU_LEAD = "want to connect any of these:"
+MENU_TAIL = "say which, or skip it"
 
 
-def _in_window(user, now: datetime) -> bool:
-    """Inside the setup window. At one step a day the usual 48 hours fits two or three of up to
-    four steps, so the paced group gets SETUP_WINDOW_HOURS_PACED (five days) to finish them."""
-    if not _paced_group(user):
-        from connect_offers import in_setup_window
-        return in_setup_window(user, now)
-    done = getattr(user, "onboarding_completed_at", None)
-    return bool(enabled() and done and now - done < timedelta(hours=getattr(config, "SETUP_WINDOW_HOURS_PACED", 120)))
-
-
-def _paced_group(user) -> bool:
+def coach_led(user) -> bool:
     try:
         import week_one
         return week_one.enabled_for(user)
@@ -91,33 +89,33 @@ def _paced_group(user) -> bool:
         return False
 
 
-def paced(session, user, now: datetime) -> str | None:
-    """Why no setup step may go to this user right now ('open_session' | 'one_a_day'), or None."""
-    from workouts.session_ops import active_session_id
-    if active_session_id(user.id) is not None:
-        return "open_session"
-    from zoneinfo import ZoneInfo
+def menu_items(session, user) -> list[str]:
+    """What this person can still set up, in a few words each. [] when nothing is left."""
+    items = []
+    try:
+        from connect_offers import first_offer_candidates
+        for _kind, provider, _text in first_offer_candidates(session, user):
+            if provider == "gcal":
+                items.append("google calendar (i plan around ur week)")
+            elif provider == "bcourses":
+                import place_profiles
+                items.append(("bcourses" if place_profiles.uses_berkeley(user) else "canvas") + " (ur due dates)")
+    except Exception as e:  # noqa: BLE001
+        logger.warning("SETUP_MENU_OFFERS_FAILED user=%s err=%s", getattr(user, "id", None), e)
+    if _water_due(session, user):
+        items.append("water reminders")
+    return items
+
+
+def menu_text(items: list[str]) -> str:
+    return f"{MENU_LEAD} {', '.join(items)}? {MENU_TAIL}"
+
+
+def _menu_sent(session, user) -> bool:
     from models import Message
-    try:
-        tz = ZoneInfo(getattr(user, "user_timezone", None) or "America/Los_Angeles")
-    except Exception:  # noqa: BLE001
-        tz = ZoneInfo("America/Los_Angeles")
-    local = now.replace(tzinfo=timezone.utc).astimezone(tz)
-    midnight = local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).replace(tzinfo=None)
-    today = (session.query(Message.id)
-             .filter(Message.user_id == user.id, Message.direction == "out",
-                     Message.message_type.in_(DAY_STEP_TYPES), Message.created_at >= midnight).first())
-    return "one_a_day" if today is not None else None
-
-
-def _first_session_soon(user) -> bool:
-    """Their first planned session is today or tomorrow (so the card is the step worth sending)."""
-    try:
-        import week_one
-        first = week_one.first_session(getattr(user, "program", None) or {}, week_one._local_now(user))
-        return bool(first and first[1] in ("today", "tomorrow"))
-    except Exception:  # noqa: BLE001
-        return False
+    return (session.query(Message.id)
+            .filter(Message.user_id == user.id, Message.direction == "out", Message.message_type == MENU_TYPE)
+            .first()) is not None
 
 
 def _briefing_owed(session, user, now: datetime) -> bool:
@@ -198,7 +196,7 @@ def step_lead(session, user) -> str:
 
 
 def next_step(session, user, now: datetime | None = None, *, require_settled: bool = True) -> str | None:
-    """'connect' | 'water' | 'card' | None — the one thing setup still owes this user, when
+    """'connect' | 'water' | 'card' | 'menu' | None — the one thing setup still owes this user, when
     the previous step is settled (require_settled=False: right at completion, the summary
     itself is the previous step). Pure read."""
     if not enabled():
@@ -208,18 +206,19 @@ def next_step(session, user, now: datetime | None = None, *, require_settled: bo
         return None
     if config.STOP_OPTOUT_ENABLED and getattr(user, "opted_out", False):
         return None
-    from connect_offers import first_offer_candidates
-    if not _in_window(user, now):
+    from connect_offers import in_setup_window, first_offer_candidates
+    if not in_setup_window(user, now):
         return None
     if require_settled and not _previous_step_settled(session, user, now):
         return None
-    if _paced_group(user):
-        why = paced(session, user, now)
-        if why:
-            logger.info("SETUP_STEP_PACED user=%s reason=%s", user.id, why)
+    if coach_led(user):
+        from workouts.session_ops import active_session_id
+        if active_session_id(user.id) is not None:
+            logger.info("SETUP_STEP_HELD user=%s reason=open_session", user.id)
             return None
-        if _card_due(session, user) and _first_session_soon(user):
-            return "card"
+        if _menu_sent(session, user) or not menu_items(session, user):
+            return None
+        return "menu"
     if first_offer_candidates(session, user):
         return "connect"
     if _water_due(session, user):
@@ -249,6 +248,19 @@ def run_step(user_id: int, step: str, now: datetime | None = None, *, trigger: s
     elif step == "card":
         from workouts.card_setup import run_onboarding_setup
         result = f"card:{run_onboarding_setup(user_id)}"
+    elif step == "menu":
+        from models import get_session, User
+        from sms import send_sms
+        session = get_session()
+        try:
+            u = session.get(User, user_id)
+            items = menu_items(session, u) if u else []
+            phone = u.phone if u else None
+        finally:
+            session.close()
+        if items and phone:
+            send_sms(phone, menu_text(items), user_id=user_id, message_type=MENU_TYPE)
+        result = f"menu:{len(items)}"
     else:
         result = "noop"
     logger.info("SETUP_STEP user=%s step=%s trigger=%s result=%s", user_id, step, trigger, result)
@@ -350,23 +362,20 @@ def sweep(now: datetime | None = None) -> int:
     session = get_session()
     todo = []
     try:
-        since = now - timedelta(hours=max(getattr(config, "SETUP_WINDOW_HOURS", 48),
-                                          getattr(config, "SETUP_WINDOW_HOURS_PACED", 120)))
+        since = now - timedelta(hours=getattr(config, "SETUP_WINDOW_HOURS", 48))
         users = (session.query(User)
                  .filter(User.active.is_(True), User.onboarding_step >= 3,
                          User.onboarding_completed_at >= since).all())
         for u in users:
-            if u.card_setup_at is not None and not _paced_group(u):
+            if u.card_setup_at is not None and not coach_led(u):
                 continue                 # today's rule: once the card went, the other sweeps take over
-            if not _in_window(u, now):
-                continue                 # the query reaches back the longer (paced) window
             if guardrail_reason(u, session, now=now):
                 continue
             if _briefing_owed(session, u, now):
                 logger.info("SETUP_STEP_DEFERRED user=%s reason=briefing_owed", u.id)
                 continue
             step = next_step(session, u, now)
-            if step in ("connect", "water", "card"):
+            if step in ("connect", "water", "card", "menu"):
                 todo.append((u.id, step))
     finally:
         session.close()

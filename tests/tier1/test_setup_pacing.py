@@ -1,17 +1,21 @@
-"""Setup steps slow down (build plan step 3.3), for the people the week-one close is on for.
+"""Setup features are the coach's to bring up, after one short message that says they exist.
 
 Build simulation, 2026-12-04, someone who asked for a workout from the gym: the card went at
 9:35 pm, then "first thing: bcourses…" at 9:36 and "one more thing: want me to ping u to drink
 water" at 9:37, each glued under a reply while they were mid-workout. The sequence sends its
 next step whenever the previous one was "answered", and any text counts as an answer.
 
-For this group:
-  - one setup step a day (their local day): the calendar offer, the water yes/no and the first
-    card each count
-  - none while a workout session is open
-  - the card goes first when their first session is today or tomorrow
-  - the setup sequence stays the only sender for the whole setup window, also after the card
-    went, so the other two sweeps cannot slip one in
+Founder, 2026-12-04: "its not that we need setup [steps] to slow down to one a day, its more
+about the coach reasoning about when to bring them up. perhaps even a very short message to
+introduce the user to these setup features, something like: 'want to connect any of these:'".
+
+For the people the week-one close is on for:
+  - code sends ONE short menu, after they answer the close: "want to connect any of these: …"
+  - it lists only what this person can still set up
+  - nothing else is sent by code: no "first thing:" / "next:" chain, no at-home card step
+  - nothing at all while a workout is open
+  - the other two sweeps never send this group a first offer
+The coach already gets THINGS THEY HAVEN'T USED YET in its context and has the tools.
 """
 from __future__ import annotations
 
@@ -37,56 +41,73 @@ def _flags(monkeypatch):
 
 @pytest.fixture
 def owed(monkeypatch):
-    """Everything is still owed: an offer, the water yes/no and the card."""
+    """A calendar offer, a canvas offer, the water yes/no and the card are all still open."""
     import connect_offers
     import setup_sequence as ss
-    monkeypatch.setattr(connect_offers, "first_offer_candidates", lambda session, user: ["gcal"])
-    monkeypatch.setattr(ss, "_water_due", lambda session, user: True)
+    box = {"offers": [("offer_link", "gcal", "x"), ("offer_text", "bcourses", "y")], "water": True}
+    monkeypatch.setattr(connect_offers, "first_offer_candidates", lambda session, user, **kw: list(box["offers"]))
+    monkeypatch.setattr(ss, "_water_due", lambda session, user: box["water"])
     monkeypatch.setattr(ss, "_card_due", lambda session, user: True)
     monkeypatch.setattr(ss, "_previous_step_settled", lambda session, user, now: True)
+    return box
 
 
 def _done(db, **over):
     kw = dict(onboarding_step=3, name="Morgan", user_timezone="America/Los_Angeles", preferred_channel="imessage",
+              occupation_kind="student", place_id="other", school="nyu",
               onboarding_completed_at=_utcnow() - timedelta(minutes=5), calorie_target=2400, protein_target=140)
     kw.update(over)
     return make_user(db, **kw)
 
 
-def _sent(db, user, mtype, *, ago=timedelta(seconds=1)):
-    from models import Message
-    db.add(Message(user_id=user.id, direction="out", body="x", message_type=mtype, created_at=_utcnow() - ago))
-    db.commit()
-
-
 def _step(db, user):
     import setup_sequence as ss
-    db.expire_all()
     from models import User
+    db.expire_all()
     return ss.next_step(db, db.get(User, user.id))
 
 
-@pytest.mark.parametrize("already", ["connect_offer", "water_offer", "card_setup", "workout_card",
-                                     "workout_intro", "workout_exercise"])      # the last two: a workout sent as texts on SMS
-def test_one_step_a_day(db, owed, already):
+def _out(db, user):
+    from models import Message
+    db.expire_all()
+    return [(m.message_type, m.body) for m in db.query(Message).filter(Message.user_id == user.id, Message.direction == "out").order_by(Message.id)]
+
+
+def test_one_short_menu_then_nothing_more_from_code(db, owed, sms_capture):
+    import setup_sequence as ss
     user = _done(db)
-    assert _step(db, user) in ("connect", "card")
-    _sent(db, user, already)
+    assert _step(db, user) == "menu"
+    ss.run_step(user.id, "menu", trigger="inbound")
+    out = _out(db, user)
+    assert [t for t, _b in out] == ["setup_menu"]
+    body = out[0][1]
+    assert body.startswith("want to connect any of these:") and body.count("?") == 1 and len(body) < 160
+    assert "google calendar" in body and "canvas" in body and "water reminders" in body
+    assert _step(db, user) is None                      # the calendar, canvas, water and card steps never follow on their own
+
+
+def test_the_menu_lists_only_what_this_person_can_still_set_up(db, owed, sms_capture):
+    import setup_sequence as ss
+    user = _done(db)
+    owed["offers"] = [("offer_link", "gcal", "x")]      # no canvas for them (not a student, or already pasted)
+    owed["water"] = False                               # already on
+    ss.run_step(user.id, "menu", trigger="inbound")
+    body = _out(db, user)[0][1]
+    assert "google calendar" in body and "canvas" not in body and "water" not in body
+
+
+def test_a_berkeley_student_sees_bcourses_by_name(db, owed, sms_capture):
+    import setup_sequence as ss
+    user = _done(db, place_id="berkeley", school="uc berkeley")
+    ss.run_step(user.id, "menu", trigger="inbound")
+    body = _out(db, user)[0][1]
+    assert "bcourses" in body and "canvas" not in body
+
+
+def test_with_nothing_left_to_set_up_there_is_no_menu(db, owed):
+    user = _done(db)
+    owed["offers"], owed["water"] = [], False
     assert _step(db, user) is None
-
-
-def test_the_next_day_the_next_step_goes(db, owed):
-    user = _done(db, onboarding_completed_at=_utcnow() - timedelta(hours=30))
-    _sent(db, user, "connect_offer", ago=timedelta(hours=26))          # yesterday, their time
-    assert _step(db, user) is not None
-
-
-def test_the_week_and_a_link_are_not_the_days_step(db, owed):
-    """The week-one bubble and a link they asked for are not setup steps of their own."""
-    user = _done(db)
-    _sent(db, user, "program_brief")
-    _sent(db, user, "connect_link")
-    assert _step(db, user) is not None
 
 
 def test_nothing_while_a_workout_is_open(db, owed, monkeypatch):
@@ -96,56 +117,42 @@ def test_nothing_while_a_workout_is_open(db, owed, monkeypatch):
     assert _step(db, user) is None
 
 
-def _program(days):
-    return {"days": {d: "upper" for d in days}, "times": {d: "18:00" for d in days}}
-
-
-def test_the_card_goes_first_when_the_first_session_is_today_or_tomorrow(db, owed):
-    import week_one
-    user = _done(db)
-    local = week_one._local_now(user)
-    tomorrow = week_one.WEEKDAYS[(local.weekday() + 1) % 7]
-    in_three = week_one.WEEKDAYS[(local.weekday() + 3) % 7]
-    user.program = _program([tomorrow])
-    db.commit()
-    assert _step(db, user) == "card"
-    user.program = _program([in_three])
-    db.commit()
-    assert _step(db, user) == "connect"
-
-
-def test_people_outside_the_group_keep_todays_pace(db, owed, monkeypatch):
-    monkeypatch.setattr(config, "WEEK_ONE_CLOSE_ENABLED", False)
-    user = _done(db)
-    _sent(db, user, "connect_offer")
-    assert _step(db, user) == "connect"
-
-
-def test_the_sequence_stays_the_only_sender_after_the_card_went(db, monkeypatch):
+def test_the_menu_waits_for_their_answer_to_the_close(db, owed, monkeypatch):
     import setup_sequence as ss
-    user = _done(db, card_setup_at=_utcnow())
-    assert ss.owns(user) is True                         # so connect_offers.sweep and water_offer.sweep stay out
-    day3 = _done(db, card_setup_at=_utcnow(), onboarding_completed_at=_utcnow() - timedelta(hours=60))
-    assert ss.owns(day3) is True                         # one step a day needs more than 48 hours: five days for this group
-    old = _done(db, card_setup_at=_utcnow(), onboarding_completed_at=_utcnow() - timedelta(hours=130))
-    assert ss.owns(old) is False                         # past the window: the usual sweeps take over
+    user = _done(db)
+    monkeypatch.setattr(ss, "_previous_step_settled", lambda session, u, now: False)
+    assert _step(db, user) is None
+
+
+def test_the_other_sweeps_never_send_this_group_a_first_offer(db, monkeypatch):
+    import setup_sequence as ss
+    inside = _done(db)
+    long_after = _done(db, card_setup_at=_utcnow(), onboarding_completed_at=_utcnow() - timedelta(days=9))
+    assert ss.owns(inside) is True and ss.owns(long_after) is True
     monkeypatch.setattr(config, "WEEK_ONE_CLOSE_ENABLED", False)
-    assert ss.owns(user) is False                        # today's rule
+    assert ss.owns(long_after) is False                 # today's rule: past the window, the sweeps take over
 
 
-def test_the_sweep_still_reaches_them_after_the_card_went(db, owed, monkeypatch):
+def test_the_quiet_sweep_can_send_the_menu_too(db, owed, monkeypatch, sms_capture):
+    """They never answered the close: the menu still goes once the conversation has gone quiet."""
     import heartbeat
     import setup_sequence as ss
-    ran = []
     monkeypatch.setattr(heartbeat, "guardrail_reason", lambda u, session, now=None: None)
     monkeypatch.setattr(ss, "_briefing_owed", lambda session, u, now: False)
-    monkeypatch.setattr(ss, "run_step", lambda uid, step, now=None, trigger="": ran.append((uid, step)) or "ok")
-    user = _done(db, card_setup_at=_utcnow() - timedelta(hours=26), onboarding_completed_at=_utcnow() - timedelta(hours=26))
-    assert ss.sweep() == 1 and ran and ran[0][0] == user.id
+    user = _done(db, card_setup_at=_utcnow() - timedelta(hours=3), onboarding_completed_at=_utcnow() - timedelta(hours=3))
+    assert ss.sweep() == 1
+    assert [t for t, _b in _out(db, user)] == ["setup_menu"]
+    assert ss.sweep() == 0
 
 
-def test_the_longer_window_is_only_for_this_group(db, owed, monkeypatch):
-    user = _done(db, onboarding_completed_at=_utcnow() - timedelta(hours=60))
-    assert _step(db, user) is not None                   # day three: a step is still owed and still goes
+def test_people_outside_the_group_keep_todays_sequence(db, owed, monkeypatch):
     monkeypatch.setattr(config, "WEEK_ONE_CLOSE_ENABLED", False)
-    assert _step(db, user) is None                       # today's rule: 48 hours
+    user = _done(db)
+    assert _step(db, user) == "connect"
+
+
+def test_the_coach_is_still_told_what_they_have_not_used(db):
+    """The coach-led part is not new machinery: the block it reasons from is already in its context."""
+    import inspect
+    import agent_loop
+    assert "unused_context" in inspect.getsource(agent_loop.build_loop_context)

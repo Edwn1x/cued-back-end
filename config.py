@@ -1668,11 +1668,10 @@ def parse_since(raw):
 INTAKE_IN_LOOP_SINCE = parse_since(os.getenv("INTAKE_IN_LOOP_SINCE", ""))
 # Setup closes with "here's your week one" (week_one.py, build plan step 3.2): two bubbles and one
 # question instead of the summary + three program bubbles; the card first when a workout is owed.
+# The same group's setup features are coach-led (setup_sequence.coach_led): one short "want to
+# connect any of these" message, then the coach brings them up when they fit.
 # Only for the people the one loop is on for (the same ids / since doors). Off = today's close.
 WEEK_ONE_CLOSE_ENABLED = os.getenv("WEEK_ONE_CLOSE_ENABLED", "false").lower() == "true"
-# The same group gets one setup step a day (setup_sequence.paced), so its setup window is longer
-# than SETUP_WINDOW_HOURS: up to four steps need more than two days.
-SETUP_WINDOW_HOURS_PACED = int(os.getenv("SETUP_WINDOW_HOURS_PACED", "120"))
 # A question the coach asks mid-sentence after a comma, no "?" ("…berkeley student, what major and
 # any part time job") counts as the reply's question, so the always-ask backstop doesn't glue a
 # second copy on (live 2026-10-27, user 77: two doubled asks in one setup).
