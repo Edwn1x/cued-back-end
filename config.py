@@ -457,6 +457,11 @@ PROMPTS_V2_ENABLED = os.getenv("PROMPTS_V2_ENABLED", "false").lower() == "true"
 # it would come back to are rows; the coach sees the open ones and follows up when one comes due. Off = no tools,
 # no context block, no sweep.
 COMMITMENTS_ENABLED = os.getenv("COMMITMENTS_ENABLED", "false").lower() == "true"
+# The look-back after a conversation goes quiet (lookback.py, build plan step 5.3): one cheap pass that keeps the
+# commitments ledger true (open / close). It cannot send. Needs COMMITMENTS_ENABLED. Off = nothing runs.
+LOOKBACK_ENABLED = os.getenv("LOOKBACK_ENABLED", "false").lower() == "true"
+LOOKBACK_MODEL = os.getenv("LOOKBACK_MODEL", "")              # empty = MEMORY_EXTRACTOR_MODEL
+LOOKBACK_SWEEP_MINUTES = int(os.getenv("LOOKBACK_SWEEP_MINUTES", "5"))
 REMEMBER_TOOL_ENABLED = os.getenv("REMEMBER_TOOL_ENABLED", "false").lower() == "true"
 LOG_WORKOUT_TOOL_ENABLED = os.getenv("LOG_WORKOUT_TOOL_ENABLED", "false").lower() == "true"
 MANAGE_LOG_TOOL_ENABLED = os.getenv("MANAGE_LOG_TOOL_ENABLED", "false").lower() == "true"
