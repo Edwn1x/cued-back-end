@@ -624,6 +624,7 @@ MIGRATIONS = [
     # master id for every synced instance. Rows synced before this are backfilled from the
     # instance id ('<master>_<UTC start>') by agent_tools._series_id_of until a full resync.
     "ALTER TABLE events ADD COLUMN IF NOT EXISTS series_id VARCHAR(200)",
+    "ALTER TABLE events ADD COLUMN IF NOT EXISTS guests INTEGER",
     "CREATE INDEX IF NOT EXISTS idx_events_series ON events (user_id, series_id)",
     # Engaged-day retention (admin_engagement.py, 2026-10-27): presence events per user per
     # local day — card opens / tapbacks / stat-card views leave no Message row and

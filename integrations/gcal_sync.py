@@ -82,7 +82,9 @@ def event_row(calendar_id: str, gevent: dict, tz) -> dict | None:
         return None
     return {"external_id": _external_id(calendar_id, gevent), "title": gevent.get("summary") or "(busy)",
             "occurred_at": start_utc, "ends_at": end_utc, "all_day": all_day,
-            "series_id": gevent.get("recurringEventId") or None}
+            "series_id": gevent.get("recurringEventId") or None,
+            # other people on it (not us, not a room): a move or a delete emails each of them
+            "guests": sum(1 for a in (gevent.get("attendees") or []) if not a.get("self") and not a.get("resource"))}
 
 
 def sync_user(user_id: int) -> dict:
