@@ -477,6 +477,9 @@ UNCONFIRMED_FACTS_ENABLED = os.getenv("UNCONFIRMED_FACTS_ENABLED", "false").lowe
 # capability by group, with this person's status where it is not "ready" (needs a connection, not ready yet,
 # not available here). Off = no block; the table and its coverage test are always on.
 CAPABILITY_INDEX_ENABLED = os.getenv("CAPABILITY_INDEX_ENABLED", "false").lower() == "true"
+# The confirm gate reads what they actually replied (build plan step 6.3): confirmed=true is honoured only
+# when their texts since the read-back read as a yes. Off = any later turn confirms, as before.
+CONFIRM_READS_REPLY_ENABLED = os.getenv("CONFIRM_READS_REPLY_ENABLED", "false").lower() == "true"
 REMEMBER_TOOL_ENABLED = os.getenv("REMEMBER_TOOL_ENABLED", "false").lower() == "true"
 LOG_WORKOUT_TOOL_ENABLED = os.getenv("LOG_WORKOUT_TOOL_ENABLED", "false").lower() == "true"
 MANAGE_LOG_TOOL_ENABLED = os.getenv("MANAGE_LOG_TOOL_ENABLED", "false").lower() == "true"
