@@ -280,7 +280,7 @@ def handle_turn(user, combined_body: str, message_type: str, *, image_url=None, 
         logger.info("INTAKE_LOOP_COMPLETED user=%s", user_row.id)
         return True
 
-    wants_workout, card_missing, _early = oa.close_state(missing_after, combined_body)
+    wants_workout, card_missing, _early = oa.close_state(missing_after, combined_body, user_row.id)
     mode = oa._intake_mode(combined_body, missing_after, oa._coach_turns(user_row.id),
                            big_ask_sent=oa._big_ask_sent(user_row.id))
     privacy = mode != "big_ask" and oa.is_privacy_question(combined_body)
