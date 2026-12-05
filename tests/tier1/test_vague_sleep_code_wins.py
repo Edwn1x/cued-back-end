@@ -261,3 +261,39 @@ def test_an_answer_with_a_time_in_it_is_not_a_vague_one(msg):
     They answered "Also its 7 not 10". A time they gave is theirs: the extractor reads it, nothing is guessed."""
     import onboarding_agent as oa
     assert oa.classify_sleep_answer(msg, "roughly when r u up and when do u crash?") is None
+
+
+# ── production 2026-12-05 1:28 pm, user 107: "…down by 2, fix it anytime. Fix it anytime. You already have…" ──
+
+@pytest.mark.parametrize("reply, want", [
+    # the coach wrote its guess as two sentences; the first is replaced by code's clause, which already ends that way
+    ("I'd guess you rise at 10 and hit the pillow at 1. Fix it anytime. You already have the gym in your day, so we'll make it count.",
+     "ima guess up around 11 and down by 2, fix it anytime. You already have the gym in your day, so we'll make it count."),
+    ("I'd guess you rise at 10 and hit the pillow at 1. You can change it whenever.",
+     "ima guess up around 11 and down by 2, fix it anytime."),
+    # a sentence in the middle is replaced without eating the space before it
+    ("You already have the gym in your day. I'd guess you rise at 10 and hit the pillow at 1. What do you eat?",
+     "You already have the gym in your day. ima guess up around 11 and down by 2, fix it anytime. What do you eat?"),
+    # the coach's own "fix it anytime" with no guess next to it: the appended clause says it, once
+    ("Fix it anytime. Makes sense for a student.", "Makes sense for a student. ima guess up around 11 and down by 2, fix it anytime"),
+    ("lol it's cs, everyone's is.", "lol it's cs, everyone's is. ima guess up around 11 and down by 2, fix it anytime"),
+])
+def test_the_guess_is_said_once(reply, want):
+    import onboarding_agent as oa
+    out = oa.enforce_sleep_clause(reply, "11:00", "02:00")
+    assert out == want
+    assert out.lower().count("fix it anytime") == 1 and "change it whenever" not in out
+
+
+@pytest.mark.parametrize("reply, pair", [
+    ("I'm going to guess you wake around 10 and sleep around 1. Fix it anytime.", ("10:00", "01:00")),
+    ("I'm going to guess you wake up at 9 and you're out by 12. Fix it anytime.", ("09:00", "00:00")),
+    ("I'm going to guess up around 11, down around 2. Fix it anytime.", ("11:00", "02:00")),
+    ("Up at 9 and you sleep 7 hours, right?", None),                       # "sleep 7 hours" is not a bedtime
+])
+def test_more_ways_of_stating_the_pair_are_the_coachs_guess(reply, pair):
+    """Founder, 2026-10-13: the coach's reasoned numbers win over the code bucket. "wake around 10 and sleep around
+    1" was not read as a stated pair, so code's 11 and 2 replaced it."""
+    import onboarding_agent as oa
+    assert oa.parse_stated_sleep_guess(reply) == pair
+
