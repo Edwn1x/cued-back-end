@@ -1874,7 +1874,7 @@ def handle_set_checkin_level(user_id: int, tool_input: dict, *, message_id=None)
         session.commit()
         cap = _max_per_day(user)
         standing = []
-        if level == "less":
+        if level == "less" and was != "less":       # asked once, when it changes; not on every repeat call
             # Standing pings (water every N hours) run on their own clock and are not part of this cap.
             from models import Reminder
             standing = [(r.text or "a reminder", r.every_hours) for r in
@@ -1886,6 +1886,9 @@ def handle_set_checkin_level(user_id: int, tool_input: dict, *, message_id=None)
     effect = {"more": "morning/evening/meal check-ins on",
               "less": "no meal-gap/morning/evening check-ins, only what matters",
               "normal": "the default rhythm"}[level]
+    if was == level:
+        return (f"ok: check-in level was already {level} (cap {cap}/day). Nothing changed, so there is nothing new to "
+                f"tell them and nothing to ask again.")
     out = (f"ok: check-in level {level} (was {was}) — code now caps proactive texts at {cap}/day, "
            f"{effect}. Say it plainly in one line; don't promise anything beyond that.")
     if standing:
