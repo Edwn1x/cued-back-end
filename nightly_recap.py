@@ -231,6 +231,13 @@ def due(session, user, now: datetime) -> tuple[bool, str]:
         return False, "no_goal"
     if is_off(user):
         return False, "turned_off"
+    # They asked for fewer texts (users.checkin_level = less). The coach is told that level means "no
+    # meal-gap/morning/evening check-ins", and the recap is an evening check-in: it stops with the rest unless they
+    # asked for it by name ("recaps back on"). Simulated 2026-12-05: "this is way too many texts" → "I'll back
+    # off", and the next evening a recap and its card, answered with "stop the recaps. too many texts".
+    if ((getattr(user, "checkin_level", None) or "").strip().lower() == "less"
+            and _prefs(user).get("nightly_recap") != "on"):
+        return False, "fewer_texts"
     if not in_window(user, now):
         return False, "outside_window"
     d0, d1 = _evening_day_bounds(user, now)

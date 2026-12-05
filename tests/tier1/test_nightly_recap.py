@@ -247,3 +247,34 @@ def test_the_first_note_is_its_own_sentence(db, out):
     _meal(db, u)
     _run(EVENING)
     assert _texts(db, u)[0] == out["line"] + ". " + nr.FIRST_NOTE
+
+
+def test_someone_who_asked_for_fewer_texts_is_not_sent_it(db, out):
+    """Simulated 2026-12-05: "ok this is way too many texts" → "I'll back off", and the next evening a recap line
+    and its card. Fewer texts means the evening check-in stops, and this is one."""
+    import nightly_recap as nr
+    from models import User
+    u = _user(db, checkin_level="less")
+    _meal(db, u)
+    assert _run(EVENING) == 0 and _texts(db, u) == [] and out["cards"] == []
+    db.expire_all()
+    assert nr.due(db, db.get(User, u.id), EVENING) == (False, "fewer_texts")
+
+
+def test_unless_they_asked_for_the_recap_by_name(db, out):
+    import nightly_recap as nr
+    u = _user(db, checkin_level="less")
+    _meal(db, u)
+    assert nr.handle_text(u.id, "recaps back on") is not None
+    assert _run(EVENING) == 1
+
+
+def test_back_at_the_normal_level_it_returns(db, out):
+    from models import User
+    u = _user(db, checkin_level="less")
+    _meal(db, u)
+    assert _run(EVENING) == 0
+    db.get(User, u.id).checkin_level = "normal"
+    db.commit()
+    assert _run(EVENING) == 1
+
