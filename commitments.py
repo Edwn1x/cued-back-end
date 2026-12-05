@@ -215,7 +215,7 @@ def tools() -> list[dict]:
     return [OPEN_COMMITMENT_TOOL, CLOSE_COMMITMENT_TOOL] if enabled() else []
 
 
-def handle_open_commitment(user_id: int, tool_input: dict, **_kw) -> str:
+def handle_open_commitment(user_id: int, tool_input: dict, *, source: str = "model", **_kw) -> str:
     if not enabled():
         return "error: not switched on"
     ti = tool_input or {}
@@ -239,7 +239,7 @@ def handle_open_commitment(user_id: int, tool_input: dict, **_kw) -> str:
             due = now + timedelta(minutes=max(1, int(ti["in_minutes"])))
         if due is not None and due < now - timedelta(minutes=5):
             raise ValueError("that time has passed: give a time from now on, or leave it off")
-        row = open_(user_id, ti.get("who"), ti.get("what"), due_at=due)
+        row = open_(user_id, ti.get("who"), ti.get("what"), due_at=due, source=source)
     except (ValueError, TypeError) as e:
         return f"error: {e}"
     when = f", due {_when(row['due_at'], tz, now)}" if row["due_at"] else ", no time set (it stays in your context; code will not follow up on it)"
