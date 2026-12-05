@@ -587,6 +587,7 @@ MIGRATIONS = [
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS workout_times JSON",
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS program JSON",
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS goal_record JSON",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS school_calendar JSON",
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS training_decisions JSON",
     # Referral codes (referrals.py, 2026-10-27): code per user, who referred them, what
     # they typed on the site. Codes are generated in Python (referrals.backfill /

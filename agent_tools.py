@@ -6821,6 +6821,7 @@ _HANDLERS = {
     "set_reminder": handle_set_reminder,
     "goal_invite_answer": lambda user_id, tool_input, **kw: __import__("goal_invite").handle_goal_invite_answer(user_id, tool_input, **kw),
     "sunday_review_answer": lambda user_id, tool_input, **kw: __import__("sunday_review").handle_sunday_review_answer(user_id, tool_input, **kw),
+    "save_term_dates": lambda user_id, tool_input, **kw: __import__("school_calendar").handle_save_term_dates(user_id, tool_input, **kw),
     "goal_dates": lambda user_id, tool_input, **kw: __import__("goals").handle_goal_dates(user_id, tool_input, **kw),
     "set_goal": lambda user_id, tool_input, **kw: __import__("goals").handle_set_goal(user_id, tool_input, **kw),
     "update_goal_milestones": lambda user_id, tool_input, **kw: __import__("goals").handle_update_goal_milestones(user_id, tool_input, **kw),

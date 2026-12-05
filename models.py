@@ -208,6 +208,9 @@ class User(Base):
     # goals.py: {destination (their words), by, by_label, why, month{text,by}, week{text,by,sessions,food_days},
     # status, set_at, reviewed_at, their_words, history[]}. None = no goal on file.
     goal_record = Column(JSON, default=None)
+    # school_calendar.py: their school's term dates, looked up once and confirmed by them (same shape as a
+    # place profile's academic_calendar). None for Berkeley (its dates are in the profile) and non-students.
+    school_calendar = Column(JSON, default=None)
     # Per-exercise NEXT targets from the post-session review (workouts/review.py):
     # {slug: {weight, reps, why, session_id, set_at, consumed}} — honoured once by
     # plan.next_targets, then marked consumed.
