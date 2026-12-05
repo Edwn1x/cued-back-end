@@ -37,6 +37,7 @@ POLL_OPTIONS = ["yeah", "later today", "not this week"]
 WORDS = f"{POLL_TITLE} say yeah, later, or not this week"
 ASK_WINDOW_LOCAL = (16, 19)                  # the ask goes between 4 and 7pm their time
 NO_ANSWER_AFTER = timedelta(hours=4)
+NO_FALLBACK_LINE = "all good. here's ur week at a glance for whenever u feel like looking"
 ASK_LAPSES_AFTER = timedelta(hours=30)
 MIN_GOAL_AGE_DAYS = 4
 
@@ -155,9 +156,10 @@ def context_block(user, now: datetime | None = None) -> str | None:
     return (
         "## SUNDAY SIT-DOWN\n"
         f"{lead} Take their answer:\n"
-        "- yes → run it like a sit-down with a real coach: a few texts, one question at a time. What happened "
-        "against the week's target (GOAL block: 'so far this week'; a day with nothing logged is unknown, ask, don't "
-        "assume), what got in the way, then next week's target, sized from what they actually did. End by calling "
+        "- yes → run it like a sit-down with a real coach: a few texts, one question at a time. Open on the week "
+        "itself, no small talk: say where it stands in one line (GOAL block: 'so far this week'; a day with nothing "
+        "logged is unknown, ask, don't assume) and ask how it went or what got in the way. Then next week's target, "
+        "sized from what they actually did: propose it, and when they agree, close the review. End by calling "
         "update_goal_milestones(week_target=…, note=…), with focus/approach too if what they are working on should "
         "change. If the destination itself should change, ask, then set_goal.\n"
         "- later → ask when, then sunday_review_answer(answer='later', when_local='YYYY-MM-DD HH:MM').\n"
@@ -212,6 +214,35 @@ def answer(user_id: int, what: str, *, when_utc: datetime | None = None) -> dict
     _save(user_id, st)
     logger.info("SUNDAY_REVIEW_ANSWER user=%s answer=%s later_at=%s", user_id, what, st.get("later_at"))
     return {"ok": True, "state": st}
+
+
+# The coach's own bookkeeping, said out loud (live check 2026-12-04, to "not this week, got finals": "i didn't
+# save anything, since you didn't give a date for finals and i don't want to make one up." / "when r ur finals").
+_BOOKKEEPING = __import__("re").compile(
+    r"\b(i (didn'?t|did not|won'?t|can'?t|couldn'?t) (save|log|add|store|put)|didn'?t give (me )?a date|make one up|"
+    r"nothing (was )?saved)\b", __import__("re").I)
+
+
+def shape_no_reply(text: str | None) -> str:
+    """The reply to "not this week", held to what was asked for: one small line, no question, nothing
+    about the coach's own bookkeeping. If nothing usable is left, a plain line stands in, because the
+    card that follows must never go alone."""
+    import re
+    from nightly_recap import _one_bubble
+    t = re.split(r"\s*---\s*", (text or "").strip())[0]
+    parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+|\n+", t) if p.strip()]
+    keep = [p for p in parts if not p.endswith("?") and not _BOOKKEEPING.search(p)]
+    line = _one_bubble(" ".join(keep))
+    return line or NO_FALLBACK_LINE
+
+
+def mark_no_turn(user_id: int) -> None:
+    """Tell the reply path this turn is the answer to a Sunday "no": shape the line, guarantee the card."""
+    try:
+        from agent_tools import _TURN_STATE
+        _TURN_STATE.setdefault(user_id, {})["sunday_no"] = True
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def blocks_recap(user, d0: datetime) -> bool:
@@ -382,5 +413,7 @@ def handle_sunday_review_answer(user_id: int, tool_input: dict, *, message_id=No
         return f"error: {r['error']}"
     if r["state"].get("status") == "later":
         return "noted: you'll be brought back to it then. Tell them when, in a few words."
+    mark_no_turn(user_id)
     return ("noted. Now, in this same turn: one small line that fits what they said, then send_stat_card(kind='progress'). "
-            "No questions.")
+            "Your whole reply is that ONE line: no question, nothing to save or look up, nothing about dates. For "
+            "\"got finals\": \"all good, finals first. here's ur week at a glance for whenever u feel like looking\".")

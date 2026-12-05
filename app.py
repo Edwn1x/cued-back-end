@@ -1098,6 +1098,16 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
             logger.info("SENTINEL_SWALLOWED_AT_SEND user=%s", user.id)
             response_text = ""
         turn = pop_turn_state(user.id)
+        if turn.get("sunday_no") and not loop_raised:
+            # The answer to a Sunday "not this week" (sunday_review.py): one small line, no question,
+            # and the week card behind it whether or not the coach remembered to queue it.
+            try:
+                from sunday_review import shape_no_reply
+                response_text = shape_no_reply(response_text)
+                if "progress" not in (turn.get("stat_cards") or []):
+                    turn.setdefault("stat_cards", []).append("progress")
+            except Exception as e:  # noqa: BLE001
+                logger.warning("SUNDAY_NO_SHAPE_FAILED user=%s err=%s", user.id, e)
         _marks["loop_s"] = _monotonic() - _marks["loop_start"]
         _marks["loop_timing"] = turn.get("timing")
         _t_send = _monotonic()
