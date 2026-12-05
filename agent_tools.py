@@ -5659,7 +5659,75 @@ def _confirm_gate(user_id: int, proposal: dict, *, confirmed: bool, message_id, 
     if message_id is not None and pending.get("turn") == str(message_id):
         return (f"not {verb} — you staged this in the SAME turn; the user hasn't seen it yet. "
                 f"reflect it back ({reflect}) and wait for their yes; confirm in the next turn.")
+    if getattr(config, "CONFIRM_READS_REPLY_ENABLED", False):
+        # What they actually wrote since the read-back, not just "a later message exists" (check 23, item 2).
+        verdict, said = _reply_verdict(user_id, pending)
+        if verdict != "yes":
+            logger.info("CONFIRM_REFUSED user=%s tool=%s verdict=%s said=%r", user_id, tool, verdict, (said or "")[:80])
+            if verdict == "none":
+                return (f"not {verb} — there is nothing from them since you asked. Wait for their answer; "
+                        f"do not call again until they have replied.")
+            if verdict == "no":
+                return (f"not {verb} — their reply ({said[:80]!r}) reads as a no or a change. Do not call this again "
+                        f"with the same details. If they changed something, stage the changed version and reflect it back.")
+            return (f"not {verb} — their reply ({said[:80]!r}) does not say yes. Answer what they said; if this still "
+                    f"matters, ask once more in one short line, and confirm only after a clear yes.")
     return None
+
+
+# ── reading their reply to a read-back ───────────────────────────────────────
+_YES_RE = re.compile(
+    r"^\W*(?:(?:ok(?:ay)?|kk?|oh|ya+h?|yea+h?|yes+|yep+|yup+|sure|bet|please|pls|correct|right|exactly|perfect|"
+    r"great|cool|good|fine|alright|aight|totally|definitely|absolutely|confirm(?:ed)?|"
+    r"do it|go ahead|go for it|sounds good|that works|works for me|that'?s (?:right|correct|it|fine|good)|"
+    r"thats (?:right|correct|it|fine|good)|looks good|lgtm|save it|send it|book it|add it|delete it|move it)"
+    r"[\s,.!]*)+(?:thanks|thank you|ty|thx)?\W*$", re.I)
+_YES_LEAD_RE = re.compile(r"^\W*(?:ok(?:ay)?|ya+h?|yea+h?|yes+|yep+|yup+|sure|bet)\b", re.I)
+_YES_TAPBACK_RE = re.compile(r"^\W*(?:liked|loved|emphasized)\b|^[\s👍✅👌🙌💯🤙]+$", re.I)
+_NO_RE = re.compile(
+    r"\b(?:no+|nah+|nope|don'?t|dont|do not|not yet|not now|wait|hold on|hold up|stop|cancel|never ?mind|nvm|"
+    r"actually|instead|but|change|make it|rather|wrong|incorrect)\b", re.I)
+
+
+def reads_as(text: str) -> str:
+    """'yes' | 'no' | 'other' for one of their texts, as a reply to a read-back. A yes with a change in it is a no."""
+    t = " ".join((text or "").replace("’", "'").split())
+    if not t:
+        return "other"
+    if _YES_TAPBACK_RE.match(t):
+        return "yes"
+    if _NO_RE.search(t):
+        return "no"
+    if _YES_RE.match(t):
+        return "yes"
+    if _YES_LEAD_RE.match(t) and len(t) <= 40 and "?" not in t:
+        return "yes"                                   # "ok yeah save it", "yes that one"
+    return "other"
+
+
+def _reply_verdict(user_id: int, pending: dict) -> tuple:
+    """('yes' | 'no' | 'other' | 'none', the text it turned on) from their texts since the proposal was staged.
+    The LAST clear yes or no wins; an aside in between does not cancel a yes that follows it."""
+    try:
+        staged = datetime.fromisoformat(pending.get("staged_at"))
+    except (TypeError, ValueError):
+        return "other", ""
+    session = get_session()
+    try:
+        rows = (session.query(Message.body).filter(Message.user_id == user_id, Message.direction == "in",
+                                                   Message.created_at > staged)
+                .order_by(Message.created_at, Message.id).all())
+    finally:
+        session.close()
+    texts = [b for (b,) in rows if (b or "").strip()]
+    if not texts:
+        return "none", ""
+    verdict, said = "other", texts[-1]
+    for t in texts:
+        v = reads_as(t)
+        if v in ("yes", "no"):
+            verdict, said = v, t
+    return verdict, said
 
 
 def _primary_calendar_key(user_id: int) -> str:
@@ -6740,6 +6808,22 @@ def render_pending_block(user_id: int) -> str:
     lines = ["## WAITING ON THEIR YES (staged, NOT written — if their latest message is a yes / 👍 to one "
              "of these, call that tool again with confirmed=true and the same identifying fields; a no "
              "or a correction means don't call it, or stage the corrected one)"]
+    if getattr(config, "CONFIRM_READS_REPLY_ENABLED", False):
+        # Simulated 2026-12-05: a "yep" got a thumbs-up and the save landed a message late. Say it outright.
+        try:
+            session = get_session()
+            try:
+                last = (session.query(Message.body, Message.created_at)
+                        .filter(Message.user_id == user_id, Message.direction == "in")
+                        .order_by(Message.created_at.desc(), Message.id.desc()).first())
+            finally:
+                session.close()
+            newest = max((datetime.fromisoformat(p["staged_at"]) for p in items if p.get("staged_at")), default=None)
+            if last and newest and last[1] and last[1] > newest and reads_as(last[0]) == "yes":
+                lines.append("→ THEIR LATEST MESSAGE READS AS A YES. Call the tool(s) below with confirmed=true now, "
+                             "before anything else in this turn. A reaction alone is not enough: the write is the reply.")
+        except Exception as e:  # noqa: BLE001 — never break context over a hint
+            logger.warning("PENDING_YES_HINT_FAILED user=%s err=%s", user_id, e)
     for p in items[-6:]:
         tool = p.get("tool") or {"create": "create_calendar_event", "delete": "delete_calendar_event",
                                  "delete_all": "delete_calendar_event", "move": "move_calendar_event",
