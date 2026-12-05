@@ -1739,6 +1739,9 @@ ONBOARDING_WORKOUT_ASK_WINDOW_MIN = int(os.getenv("ONBOARDING_WORKOUT_ASK_WINDOW
 ONBOARDING_ASK_LIMIT_ENABLED = os.getenv("ONBOARDING_ASK_LIMIT_ENABLED", "true").lower() == "true"
 ONBOARDING_ASK_LIMIT = int(os.getenv("ONBOARDING_ASK_LIMIT", "2"))
 ONBOARDING_STEPS_OPTIONAL_AFTER_ASKS = int(os.getenv("ONBOARDING_STEPS_OPTIONAL_AFTER_ASKS", "2"))
+# "mon thru sat" is six days (build simulation 2026-12-04: stored as "mon,sat" → a 2-day program),
+# and a day named as the rest day is not a training day. Off = list the day names seen.
+DAY_RANGE_PARSE_ENABLED = os.getenv("DAY_RANGE_PARSE_ENABLED", "true").lower() == "true"
 # The stated sleep guess is code's numbers (live 2026-10-13: code pinned 9/1, the reply said 11/2).
 ONBOARDING_SLEEP_CLAUSE_IN_CODE_ENABLED = os.getenv("ONBOARDING_SLEEP_CLAUSE_IN_CODE_ENABLED", "true").lower() == "true"
 # iMessage typing bubble from the moment an inbound is buffered until the reply lands

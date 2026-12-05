@@ -1568,6 +1568,36 @@ _DAYS_N_RE = re.compile(r"\b([1-7])\s*(?:days?|x|times)\b(?:\s*(?:a|per|/|every)
 _DAY_NAMES = (("mon", r"\bmon(?:day)?s?\b"), ("tue", r"\btue(?:s|sday)?s?\b"), ("wed", r"\bwed(?:nesday)?s?\b"),
               ("thu", r"\bthu(?:r|rs|rsday)?s?\b"), ("fri", r"\bfri(?:day)?s?\b"), ("sat", r"\bsat(?:urday)?s?\b"),
               ("sun", r"\bsun(?:day)?s?\b"))
+_DAY_KEYS = [k for k, _ in _DAY_NAMES]
+_DAY_WORD = r"(?:mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)s?"
+_DAY_RANGE_RE = re.compile(rf"\b({_DAY_WORD})\s*(?:-|–|—|to|thru|through|till|til|until)\s*({_DAY_WORD})\b", re.I)
+_REST_WORD = r"(?:rest|off)"
+
+
+def days_named(text: str) -> list[str]:
+    """The training days a text names, in week order. A range ("mon thru sat", "mon-fri", "fri
+    to mon") is every day in it; "weekdays" is mon-fri; a day named as the rest day ("Sunday
+    (rest day)", "sat and sun off", "rest on wed") is left out. Pure."""
+    text = text or ""
+    found = {key for key, pat in _DAY_NAMES if re.search(pat, text, re.I)}
+    if not getattr(config, "DAY_RANGE_PARSE_ENABLED", True):
+        return [k for k in _DAY_KEYS if k in found]
+    for a, b in _DAY_RANGE_RE.findall(text):
+        i, j = _DAY_KEYS.index(a.lower()[:3]), _DAY_KEYS.index(b.lower()[:3])
+        found |= set(_DAY_KEYS[i:j + 1] if i <= j else _DAY_KEYS[i:] + _DAY_KEYS[:j + 1])
+    if re.search(r"\bweekdays\b", text, re.I):
+        found |= set(_DAY_KEYS[:5])
+    # "sat and sun off", "Sunday (rest day)", "rest on wed": a run of day names with the rest word
+    # right after it, or the rest word right before one.
+    rest = set()
+    text = _DAY_RANGE_RE.sub(" ; ", text)        # a range's own ends are never the rest days
+    for m in re.finditer(rf"({_DAY_WORD}(?:\s*(?:,|and|&|/)\s*{_DAY_WORD})*)\s*\(?\s*(?:is |are |= |: )?(?:my |a |the )?{_REST_WORD}\b", text, re.I):
+        rest |= {key for key, pat in _DAY_NAMES if re.search(pat, m.group(1), re.I)}
+    for m in re.finditer(rf"\b(?:rest(?: days?)?|off days?|days? off)(?: is| are| on|:)?\s+({_DAY_WORD}(?:\s*(?:,|and|&|/)\s*{_DAY_WORD})*)", text, re.I):
+        rest |= {key for key, pat in _DAY_NAMES if re.search(pat, m.group(1), re.I)}
+    return [k for k in _DAY_KEYS if k in found and k not in rest]
+
+
 _NO_INJURY_RE = re.compile(
     r"\bno injur\w*\b|\bnothing hurts?\b|\bnothing(?:'s| is)? (?:hurt|injured|wrong)\b|"
     r"\b(?:no|none|nothing|nah|nope)\b[^.!?\n]{0,20}\b(?:hurt\w*|injur\w*|pain)\b|"
@@ -1639,7 +1669,7 @@ def parse_stats(message: str) -> dict:
                     out["weight_lbs"] = v
                     break
 
-    days = [key for key, pat in _DAY_NAMES if re.search(pat, text, re.I)]
+    days = days_named(text)
     if len(days) >= 2:
         out["workout_days"] = ",".join(days)
     else:
