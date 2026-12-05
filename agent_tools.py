@@ -4372,8 +4372,8 @@ def handle_stock_pantry(user_id: int, tool_input: dict, *, message_type=None, me
 GET_WEATHER_TOOL = {
     "name": "get_weather",
     "description": (
-        "Get the CURRENT weather for the user's resolved location (their set city, else the "
-        "Berkeley default) — call this when they ask 'what's the weather', 'do i need a jacket', "
+        "Get the CURRENT weather for the city saved for them (a Berkeley student with none saved "
+        "gets Berkeley's; for anyone else with none saved the result tells you what to do) — call this when they ask 'what's the weather', 'do i need a jacket', "
         "'is it gonna rain', or you want to ground a training/clothing suggestion in today's "
         "conditions. Returns temp, sky, today's high/low, and a short actionable hint. Free, "
         "no key; if it can't pull the weather it says so — never make up conditions. Turn the "
@@ -4391,8 +4391,8 @@ SET_WEATHER_LOCATION_TOOL = {
         "RIGHT city. Call this the moment they state their location — 'i'm in LA this week', "
         "'i'm based in seattle now', 'back home in chicago'. `city` = whatever they said (a "
         "city, optionally with state/country: 'austin', 'portland, maine'). We geocode it (no "
-        "key) and remember it. Everyone defaults to Berkeley silently, so ONLY call this on an "
-        "explicit location statement — never guess from an area code or a passing mention of a "
+        "key) and remember it. Also call it when get_weather tells you no city is saved and to use "
+        "the city their school is in. Never guess from an area code or a passing mention of a "
         "place they aren't in."
     ),
     "input_schema": {
@@ -4435,7 +4435,37 @@ def handle_set_weather_location(user_id: int, tool_input: dict, *, message_id=No
     label = weather.set_weather_location_for_user(user_id, city)
     if not label:
         return f"error: couldn't find '{city}' — ask them to say the city again"
+    guess = _weather_city_is_a_guess(user_id, city)
+    if guess:
+        # Low stakes, so the coach went for it; the check is what makes a wrong guess cheap.
+        return (f"ok: weather location set to {label} — the brief + get_weather now use it. They did not say this city "
+                f"themselves: it is your guess from their school. Give the weather, and check the guess in the same reply "
+                f"(\"ur at {guess} rn right?\").")
     return f"ok: weather location set to {label} — the brief + get_weather now use it"
+
+
+def _weather_city_is_a_guess(user_id: int, city: str) -> str | None:
+    """Their school's name when the city being saved is not something they said in their recent texts
+    (so it came from the coach's guess), else None. Never raises."""
+    try:
+        from models import get_session, User, Message
+        import place_profiles
+        session = get_session()
+        try:
+            user = session.get(User, user_id)
+            if user is None or place_profiles.uses_berkeley(user):
+                return None
+            school = place_profiles.place_for(user).get("name")
+            if not school:
+                return None
+            said = " ".join((b or "") for (b,) in session.query(Message.body).filter(
+                Message.user_id == user_id, Message.direction == "in").order_by(Message.id.desc()).limit(4).all()).lower()
+        finally:
+            session.close()
+        words = [w for w in re.split(r"[^a-z]+", city.lower()) if len(w) >= 4]
+        return None if any(w in said for w in words) else school
+    except Exception:  # noqa: BLE001
+        return None
 
 
 SET_GOOGLE_ACCOUNT_TOOL = {
