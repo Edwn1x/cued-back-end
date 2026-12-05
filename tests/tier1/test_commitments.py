@@ -314,3 +314,56 @@ def test_switched_off_there_is_nothing(db, monkeypatch, sms_capture):
     assert commitments.tools() == [] and commitments.context_block(db.get(User, u.id), db) is None
     assert commitments.fire_due() == 0
     assert dispatch_tool("open_commitment", {"who": "user", "what": "go to the gym tomorrow"}, u.id).startswith("error:")
+
+
+# ── simulated 2026-12-05: "u were supposed to check in at 9 about food" ───────
+
+def test_the_coachs_own_promise_is_not_put_off_because_an_earlier_follow_up_went_unanswered(db, quiet_gate, writer, sms_capture):
+    """They asked for a check-in at 9. An unanswered 5 pm "how was the walk" is no reason to skip it."""
+    import commitments
+    u = _user(db)
+    now = _utcnow()
+    _msg(db, u, "in", "can u check in w me tomorrow night", at=now - timedelta(days=1))
+    _msg(db, u, "out", "How was the walk?", at=now - timedelta(hours=4), message_type="follow_up")
+    commitments.open_(u.id, "coach", "check in on how the day went food wise", due_at=now - timedelta(minutes=1))
+    commitments.open_(u.id, "user", "stretch before bed tonight", due_at=now - timedelta(minutes=1))
+    assert commitments.fire_due(now) == 1
+    assert writer[-1]["what"] == ["check in on how the day went food wise"] and writer[-1]["light"] is False
+    rows = _rows(db, u)
+    assert rows[0].status == "done" and rows[1].status == "open" and rows[1].light is True    # theirs still backs off
+
+
+def test_when_the_coach_finds_it_already_covered_its_promise_is_closed_not_retried(db, quiet_gate, monkeypatch, sms_capture):
+    import commitments
+    u = _user(db)
+    monkeypatch.setattr(commitments, "write_followup", lambda user, items, *, light: "[silent]")
+    commitments.open_(u.id, "coach", "check how the long run felt", due_at=_utcnow() - timedelta(minutes=1))
+    commitments.open_(u.id, "user", "long run on saturday morning", due_at=_utcnow() - timedelta(minutes=1))
+    assert commitments.fire_due() == 0 and _out(db, u) == []
+    mine, theirs = _rows(db, u)
+    assert mine.status == "dropped" and "already covered" in mine.outcome
+    assert theirs.status == "open" and theirs.next_check_at is None
+    assert commitments.fire_due(_utcnow() + timedelta(hours=2)) == 0
+
+
+def test_the_same_thing_with_a_few_more_words_is_still_one_row(db):
+    import commitments
+    u = _user(db)
+    a = commitments.open_(u.id, "user", "20 min walk after last class", due_at=_utcnow() + timedelta(hours=20))
+    b = commitments.open_(u.id, "user", "20 min walk after last class at 4pm", due_at=_utcnow() + timedelta(hours=19))
+    c = commitments.open_(u.id, "user", "call student health about the x-ray", due_at=_utcnow() + timedelta(hours=19))
+    assert a["id"] == b["id"] != c["id"] and len(_rows(db, u)) == 2
+    assert commitments.open_(u.id, "coach", "20 min walk after last class")["id"] not in (a["id"], c["id"])   # a different speaker is a different row
+
+
+def test_a_promise_of_the_coachs_that_is_past_due_is_called_out_in_its_context(db):
+    import commitments
+    from models import User
+    u = _user(db)
+    commitments.open_(u.id, "coach", "check in on how the day went food wise", due_at=_utcnow() - timedelta(minutes=40))
+    commitments.open_(u.id, "user", "walk after class", due_at=_utcnow() - timedelta(minutes=40))
+    db.expire_all()
+    block = commitments.context_block(db.get(User, u.id), db)
+    mine = next(l for l in block.split("\n") if "check in on how the day went" in l)
+    theirs = next(l for l in block.split("\n") if "walk after class" in l)
+    assert "YOU OWE THIS" in mine and "this reply" in mine and "YOU OWE THIS" not in theirs

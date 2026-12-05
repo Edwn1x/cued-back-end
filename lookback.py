@@ -49,7 +49,8 @@ Set it due shortly AFTER the thing would be done.
 - who="coach": the coach said it would come back to something or check on something ("I'll check in Monday", \
 "tell me how it goes"), or asked a question that matters for the plan and never got an answer. Set it due when \
 the coach said, or the next sensible moment.
-Close one (close_commitment) when the conversation shows it is resolved, did not happen, or no longer applies.
+Close one of THEIRS (close_commitment) when the conversation shows it is resolved, did not happen, or no longer \
+applies. You cannot close one of the coach's own ("YOU said you'd"): those close when the coach has come back to it.
 
 Rules:
 - Only what was actually said. A vague intention ("I should sleep more") is not a commitment.
@@ -165,6 +166,20 @@ def _dispatch(user_id: int, name: str, tool_input: dict) -> str:
     if name == "open_commitment":
         return commitments.handle_open_commitment(user_id, tool_input, source="lookback")
     if name == "close_commitment":
+        # The coach's own promise closes when the coach keeps it (its follow-up reached them, or the coach closes
+        # it in the conversation). A pass that cannot send must not mark it done.
+        import re
+        from models import Commitment
+        m = re.search(r"\d+", str((tool_input or {}).get("id") or ""))
+        if m:
+            session = get_session()
+            try:
+                row = session.get(Commitment, int(m.group(0)))
+                if row is not None and row.user_id == user_id and row.who == "coach":
+                    return ("error: that one is the coach's own promise. It closes when the coach has actually come "
+                            "back to it; you cannot close it. Leave it open.")
+            finally:
+                session.close()
         return commitments.handle_close_commitment(user_id, tool_input)
     return "error: you do not have that tool. You cannot send anything; only open_commitment and close_commitment."
 
