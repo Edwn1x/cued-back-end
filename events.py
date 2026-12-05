@@ -188,19 +188,24 @@ def upsert_external_events(user_id: int, *, source: str, rows: list[dict]) -> di
                 ev = Event(user_id=user_id, source=source, external_id=r["external_id"], event_type=etype,
                            title=title, raw_text=title, occurred_at=r["occurred_at"], ends_at=r.get("ends_at"),
                            all_day=all_day, series_id=series_id, deleted_at=None)
+                if "guests" in r:
+                    ev.guests = r.get("guests")
                 session.add(ev)
                 existing[r["external_id"]] = ev
                 counts["inserted"] += 1
                 continue
             same = (ev.title == title and ev.occurred_at == r["occurred_at"] and ev.ends_at == r.get("ends_at")
                     and bool(ev.all_day) == all_day and ev.event_type == etype and ev.deleted_at is None
-                    and (ev.series_id or None) == series_id)
+                    and (ev.series_id or None) == series_id
+                    and ("guests" not in r or ev.guests == r.get("guests")))
             if same:
                 counts["unchanged"] += 1
                 continue
             ev.title, ev.raw_text = title, title
             ev.occurred_at, ev.ends_at, ev.all_day, ev.event_type = r["occurred_at"], r.get("ends_at"), all_day, etype
             ev.series_id = series_id
+            if "guests" in r:
+                ev.guests = r.get("guests")
             ev.deleted_at = None
             counts["updated"] += 1
         if counts["inserted"] or counts["updated"]:
