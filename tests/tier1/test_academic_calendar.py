@@ -26,6 +26,7 @@ NYU = {"terms": [{"name": "fall semester", "starts": "2026-09-02", "ends": "2026
 @pytest.fixture(autouse=True)
 def _on(monkeypatch):
     monkeypatch.setattr(config, "SCHOOL_CALENDAR_ENABLED", True)
+    monkeypatch.setattr(config, "GOAL_RECORD_ENABLED", True)
 
 
 def _student(db, **over):
@@ -113,3 +114,38 @@ def test_switched_off_nothing_is_offered_or_read(db, monkeypatch):
     assert goal_horizon.suggest(_row(db, u), date(2026, 12, 5))["label"] != "end of spring semester"
     assert "save_term_dates" not in goal_horizon.describe(goal_horizon.suggest(_row(db, u), date(2026, 12, 5)))
     assert _call(u, dict(NYU), turn=3).startswith("error:")
+
+
+def test_setting_a_goal_reminds_the_coach_to_save_dates_it_looked_up(db):
+    """Simulated 2026-12-05: the coach looked NYU's dates up, moved the goal to the end of finals, and saved no dates."""
+    from agent_tools import dispatch_tool
+    from models import Message
+    u = _student(db)
+    db.add(Message(user_id=u.id, direction="in", body="i want to bench 185 by the end of finals", message_type="freeform"))
+    db.commit()
+    args = dict(destination="bench 185", by_date="2027-05-11", by_label="end of spring finals", goal_kind="muscle_building",
+                week_target="3 sessions", week_sessions=3, their_words="bench 185 by the end of finals")
+    out = dispatch_tool("set_goal", args, u.id)
+    assert not out.startswith("error"), out
+    assert "save_term_dates" in out
+    _call(u, dict(NYU), turn=1)
+    _call(u, {**NYU, "confirmed": True}, turn=2)
+    assert "save_term_dates" not in dispatch_tool("set_goal", {**args, "week_target": "4 sessions", "week_sessions": 4}, u.id)
+
+
+def test_a_change_of_date_alone_takes_their_yes_as_the_quote(db):
+    """Simulated 2026-12-05: "Yeah do that / May 12", and the coach asked them to type the whole goal again."""
+    from agent_tools import dispatch_tool
+    from models import Message
+    u = _student(db)
+    db.add(Message(user_id=u.id, direction="in", body="i want to bench 185 by the end of april", message_type="freeform"))
+    db.commit()
+    args = dict(destination="bench 185", by_date="2027-04-30", by_label="end of April", goal_kind="muscle_building",
+                week_target="3 sessions", week_sessions=3, their_words="bench 185 by the end of april")
+    assert not dispatch_tool("set_goal", args, u.id).startswith("error")
+    moved = {**args, "by_date": "2027-05-11", "by_label": "end of spring finals", "their_words": "move it to the end of finals"}
+    out = dispatch_tool("set_goal", moved, u.id)
+    assert out.startswith("error") and "Only the date is changing" in out and "Do NOT ask them to restate" in out
+    db.add(Message(user_id=u.id, direction="in", body="Yeah do that", message_type="freeform"))
+    db.commit()
+    assert not dispatch_tool("set_goal", {**moved, "their_words": "Yeah do that"}, u.id).startswith("error")

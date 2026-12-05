@@ -199,6 +199,11 @@ def set_goal(user_id: int, *, destination: str, by_date: str, by_label: str | No
             return {"ok": False, "error": (
                 "the destination has to be in their own words: their_words must quote something they texted in the "
                 "last few days, and nothing they sent matches it. " + (
+                    # Simulated 2026-12-05: "Yeah do that / May 12" to a new date, and the coach asked them to type
+                    # their whole goal out again. For the date alone, their yes is the quote.
+                    "Only the date is changing: quote their agreement to the new date exactly as they texted it "
+                    "(their last message, e.g. 'yeah do that') and call again now. Do NOT ask them to restate the goal."
+                    if (old and _norm(old["destination"]) == _norm(destination)) else
                     "They have not agreed to change the goal on file; ask, then call again with what they say."
                     if old else "Ask what they want, then call again with what they say."))}
         goal = {
@@ -437,7 +442,18 @@ def handle_set_goal(user_id: int, tool_input: dict, *, message_id=None) -> str:
         return (f"error: goal_kind is missing. Say what kind of goal this is from what they SAID "
                 f"(one or two of: {', '.join(GOAL_KINDS)}), then call again.")
     r = set_goal(user_id, **{k: tool_input.get(k) for k in keys}, today=_today(user) if user else None)
-    return _saved(r["goal"]) if r["ok"] else f"error: {r['error']}"
+    if not r["ok"]:
+        return f"error: {r['error']}"
+    out = _saved(r["goal"])
+    try:
+        import goal_horizon
+        import school_calendar
+        if school_calendar.enabled() and user is not None and goal_horizon._is_student(user) and goal_horizon._calendar(user) is None:
+            out += (" Their school's term dates are not on file. If this date came from their school's calendar, "
+                    "save those dates too (save_term_dates) so next time they are simply there.")
+    except Exception:  # noqa: BLE001
+        pass
+    return out
 
 
 def handle_update_goal_milestones(user_id: int, tool_input: dict, *, message_id=None) -> str:
