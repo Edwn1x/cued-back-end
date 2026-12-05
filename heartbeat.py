@@ -745,6 +745,14 @@ def _training_gap_signal(user, session) -> str | None:
             return None            # they said they're out (sick / away / exams): no inquest
     except Exception:  # noqa: BLE001
         pass
+    try:
+        # goals.py: someone whose first change is food, movement or sleep has not committed to
+        # sessions yet. "5 days, no workout" is not a gap for them; it is the plan.
+        import goals
+        if not goals.trains_now(user):
+            return None
+    except Exception:  # noqa: BLE001
+        pass
     per_week = _committed_per_week(user)
     threshold = math.ceil(7 / per_week) + 1
     now = _naive_utcnow()
