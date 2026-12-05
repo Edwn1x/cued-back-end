@@ -55,6 +55,10 @@ LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "")
 PROD_FLAGS_FILE = Path("~/.cache/cued/prod_flags.json").expanduser()
 FLAG_NAME = re.compile(r"^[A-Z0-9_]+_(ENABLED|MODE)$")
 NEVER_FROM_PROD = {"PHOTON_PROVISIONING_ENABLED", "IMESSAGE_CHANNEL_ENABLED"}     # the harness sets these itself
+OVERRIDE_NAME = re.compile(r"^[A-Z0-9_]+_(ENABLED|MODE|USER_IDS|SINCE)$")
+# "logged. back to setup", "ok back to it": the seam between two agents, said out loud.
+BACK_TO_SETUP = re.compile(r"\b(back to (the )?(setup|it|where we were|business)|anyway,? (back|where were we)|finish(ing)? (the )?setup|"
+                           r"once (we're|were|ur|you're) (set up|done with setup)|after (the )?setup)\b", re.I)
 REPLY_SECONDS = 14                               # what a reply turn takes on a phone: the model, then the bubbles
 
 
@@ -90,6 +94,28 @@ def apply_prod_flags(monkeypatch, path: Path | None = None) -> dict:
     # clock is controlled, so the gate is on, as in prod.
     if hasattr(config, "HEARTBEAT_STANDING_QUIET_ENABLED"):
         monkeypatch.setattr(config, "HEARTBEAT_STANDING_QUIET_ENABLED", True)
+    return applied
+
+
+def apply_overrides(monkeypatch, overrides: dict) -> dict:
+    """Named config values set on top of prod's switches, for a build that ships switched off.
+    true/false become booleans; anything else is parsed the way config would (ids, a time)."""
+    import config
+    applied = {}
+    for name, raw in overrides.items():
+        if not OVERRIDE_NAME.match(name) or name in NEVER_FROM_PROD or not hasattr(config, name):
+            raise ValueError(f"not a switch this harness may set: {name}")
+        v = str(raw).strip()
+        if v.lower() in ("true", "false"):
+            value = v.lower() == "true"
+        elif name.endswith("_USER_IDS"):
+            value = frozenset(int(x) for x in v.replace(" ", "").split(",") if x.isdigit())
+        elif name.endswith("_SINCE"):
+            value = config.parse_since(v)
+        else:
+            raise ValueError(f"{name}: only true/false, *_USER_IDS and *_SINCE can be overridden")
+        monkeypatch.setattr(config, name, value)
+        applied[name] = v
     return applied
 
 
@@ -196,7 +222,8 @@ class BuildSim:
     def __init__(self, client, monkeypatch, *, persona: str, mode: str = "realistic", seed: int = 1, days: int = 14,
                  kind: str = "student", school: str | None = None, job: str | None = None, budget: float = 5.0,
                  tick_minutes: int = TICK_MINUTES, writer=None, card: dict | None = None, data=None, out_dir=None,
-                 prod_flags: bool = True, flags_file=None, probes: list[str] | None = None):
+                 prod_flags: bool = True, flags_file=None, probes: list[str] | None = None,
+                 flag_overrides: dict | None = None, mid_probes: dict | None = None, tag: str | None = None):
         if mode not in pu.MODES:
             raise ValueError("mode is realistic or responsive")
         self.db_host = assert_throwaway_database()
@@ -208,6 +235,14 @@ class BuildSim:
         self.out_dir = Path(out_dir) if out_dir else tl.sessions_dir(data) / "build"
         self.sent: list = []
         self.flags = apply_prod_flags(monkeypatch, flags_file) if prod_flags else {}
+        # A build under test, switched on: named switches set on top of prod's (and said so in the result).
+        self.flag_overrides = apply_overrides(monkeypatch, flag_overrides or {})
+        self.tag = tag
+        # Scripted texts DURING setup: {n: text} sends `text` as the user's nth reply while setup is
+        # still open (n counts their replies after the opening text, from 1), instead of a persona-written one.
+        self.mid_probes = {int(k): v for k, v in (mid_probes or {}).items()}
+        self.replies_n = 0
+        self.setup_done_at: dict | None = None
         self.reads: list = []
         install_guards(monkeypatch, self.sent, self.reads)
         # The persona knows where it goes to school in this scenario; the card itself carries no school.
@@ -351,16 +386,29 @@ class BuildSim:
                 out.append({"type": "you", "t": i["t"], "messages": [i["text"]], "card": i["kind"] == "workout_card"})
         return out
 
-    def _next_probe(self) -> str | None:
-        if not self.probes:
-            return None
+    def _setup_done(self) -> bool:
         from models import User
         s = self._session()
         try:
             done = (s.get(User, self.user_id).onboarding_step or 0) >= 3
         finally:
             s.close()
-        return self.probes.pop(0) if done else None
+        if done and self.setup_done_at is None:
+            coach = [i for i in self.items if i["type"] == "coach" and i["kind"] not in NOT_A_TEXT]
+            self.setup_done_at = {"their_texts": sum(1 for i in self.items if i["type"] == "them"), "coach_texts": len(coach),
+                                  "minutes": round((self.now - self.start).total_seconds() / 60),
+                                  "questions_asked": sum(i["text"].count("?") for i in coach)}
+        return done
+
+    def _next_probe(self) -> tuple[str | None, bool]:
+        """The scripted text for this reply, and whether it lands during setup."""
+        self.replies_n += 1
+        done = self._setup_done()
+        if not done and self.replies_n in self.mid_probes:
+            return self.mid_probes.pop(self.replies_n), True
+        if done and self.probes:
+            return self.probes.pop(0), False
+        return None, False
 
     def _write(self, topic: str) -> list[str] | None:
         msgs = self.writer(self.card, self.hidden, self.start, self.now, self._persona_items(), topic)
@@ -439,14 +487,16 @@ class BuildSim:
                     self._tick()
                 elif ev["kind"] == "reply":
                     self.pending_reply = False
-                    probe = self._next_probe()
+                    probe, during = self._next_probe()
                     msgs = [probe] if probe else self._write("reply")
                     if msgs:
                         mark = len(self.items)
                         self._user_texts(msgs)
+                        self._setup_done()
                         if probe:
-                            self.probe_answers.append({"asked": probe, "cued": [i["text"] for i in self.items[mark:]
-                                                                               if i["type"] == "coach" and i["kind"] not in NOT_A_TEXT]})
+                            self.probe_answers.append({"asked": probe, "during_setup": during,
+                                                       "cued": [i["text"] for i in self.items[mark:]
+                                                                if i["type"] == "coach" and i["kind"] not in NOT_A_TEXT]})
                 elif ev["kind"] == "text_first":
                     d = self.hidden["days"][min(ck.DAYS - 1, ck.day_index(self.start, self.now))]
                     topic = pu.topic_for(self.card, d, self.now, self._rng())
@@ -512,6 +562,9 @@ class BuildSim:
             u = s.get(User, self.user_id)
             setup_done = (u.onboarding_step or 0) >= 3
             targets = (u.calorie_target, u.protein_target)
+            from models import Meal, Reminder
+            meals = [m.description[:80] for m in s.query(Meal).filter(Meal.user_id == self.user_id).order_by(Meal.id)]
+            reminders = [r.text[:80] for r in s.query(Reminder).filter(Reminder.user_id == self.user_id).order_by(Reminder.id)]
         finally:
             s.close()
         by_kind = {}
@@ -523,6 +576,8 @@ class BuildSim:
                 "coach_texts_per_day": per_day, "most_in_a_day": max(per_day.values(), default=0),
                 "largest_burst": burst, "most_questions_in_one_early_text": max((t.count("?") for t in first_ten), default=0),
                 "berkeley_words_to_a_non_berkeley_user": wrong, "setup_finished": setup_done, "targets": targets,
+                "setup_finished_after": self.setup_done_at, "meals_stored": meals, "reminders_stored": reminders,
+                "back_to_setup_lines": [i["text"][:140] for i in coach if BACK_TO_SETUP.search(i["text"])],
                 "replies_by_kind": by_kind, "kinds_sent": sorted({i["kind"] for i in coach}), "errors": len(self.errors)}
 
     def result(self) -> dict:
@@ -533,7 +588,7 @@ class BuildSim:
         return {"label": pu.LABEL, "mode": self.mode, "persona": self.persona, "kind": self.kind, "school": self.school,
                 "seed": self.seed, "days": self.days, "build": build, "database": self.db_host,
                 "start": ck.fmt(self.start), "ended_at": ck.fmt(self.now), "stopped": self.stopped,
-                "prod_flags_applied": len(self.flags), "flags": self.flags,
+                "prod_flags_applied": len(self.flags), "flags": self.flags, "flag_overrides": self.flag_overrides,
                 "items": self.items, "turns": self.turns, "hidden": self.hidden, "errors": self.errors,
                 "cost": self.cost(), "checks": self.checks(), "captured_sends": len(self.sent),
                 "probe_answers": self.probe_answers, "pages_read": self.reads}
@@ -541,7 +596,7 @@ class BuildSim:
     def save(self, result: dict) -> Path:
         self.out_dir.mkdir(parents=True, exist_ok=True)
         where = re.sub(r"[^a-z0-9]+", "", (self.school or ("noschool" if self.kind in ("student", "both") else self.kind)).lower())
-        stem = f"{result['build']}-{self.persona}-{where}-{self.mode}-s{self.seed}"
+        stem = f"{result['build']}-{self.persona}-{where}-{self.mode}-s{self.seed}" + (f"-{self.tag}" if self.tag else "")
         tl.save_json(self.out_dir / f"{stem}.json", result)
         (self.out_dir / f"{stem}.md").write_text(transcript_md(result), encoding="utf-8")
         return self.out_dir / f"{stem}.md"
@@ -562,7 +617,9 @@ def transcript_md(r: dict) -> str:
            f"> The coach is the app's own code at build {r['build']}. Signed up as: {r['kind']}"
            + (f" at {r['school']}" if r["school"] else "") + f". Seed {r['seed']}, {r['days']} simulated days. "
            + (f"Running with prod's {r['prod_flags_applied']} on/off switches." if r["prod_flags_applied"]
-              else "NOT running with prod's switches (no flags file): this is not the build users get."), ""]
+              else "NOT running with prod's switches (no flags file): this is not the build users get.")
+           + (" Switched on top of that for this run: " + ", ".join(f"{k}={v}" for k, v in r["flag_overrides"].items()) + "."
+              if r.get("flag_overrides") else ""), ""]
     day = None
     for i in r["items"]:
         if i["day"] != day:
@@ -578,7 +635,14 @@ def transcript_md(r: dict) -> str:
             f"- Cued sent {c['coach_texts']} texts, they sent {c['their_texts']}. Most in one day: {c['most_in_a_day']}. "
             f"Most bubbles in one go: {c['largest_burst']}.",
             f"- Most questions in one of the first ten texts: {c['most_questions_in_one_early_text']}.",
-            f"- Setup finished: {'yes' if c['setup_finished'] else 'no'}. Targets: {c['targets'][0]} cal, {c['targets'][1]} g protein.",
+            f"- Setup finished: {'yes' if c['setup_finished'] else 'no'}. Targets: {c['targets'][0]} cal, {c['targets'][1]} g protein."
+            + (f" Finished after {c['setup_finished_after']['their_texts']} of their texts, {c['setup_finished_after']['coach_texts']} of Cued's "
+               f"({c['setup_finished_after']['questions_asked']} question marks), {c['setup_finished_after']['minutes']} minutes in."
+               if c.get("setup_finished_after") else ""),
+            f"- Meals stored: {len(c.get('meals_stored') or [])}" + (": " + "; ".join(c["meals_stored"][:6]) if c.get("meals_stored") else "") + ".",
+            f"- Reminders stored: {len(c.get('reminders_stored') or [])}" + (": " + "; ".join(c["reminders_stored"][:6]) if c.get("reminders_stored") else "") + ".",
+            f"- Lines that drag the talk back to setup: {len(c.get('back_to_setup_lines') or [])}.",
+            *[f"  - {t}" for t in (c.get("back_to_setup_lines") or [])[:6]],
             f"- Berkeley words sent to someone not at Berkeley: {len(c['berkeley_words_to_a_non_berkeley_user'])}.",
             *[f"  - {t}" for t in c["berkeley_words_to_a_non_berkeley_user"][:8]],
             *[f"- {k}: {v['replied']} of {v['coach_turns']} coach turns answered (real person: {v['real']}; dice {v['dice']})"
@@ -589,7 +653,7 @@ def transcript_md(r: dict) -> str:
     if r.get("probe_answers"):
         out += ["", "## Scripted questions", ""]
         for p in r["probe_answers"]:
-            out += [f"- **Asked:** {p['asked']}"] + [f"  - Cued: {t}" for t in p["cued"]] + ([] if p["cued"] else ["  - Cued: (no text)"])
+            out += [f"- **Asked{' (during setup)' if p.get('during_setup') else ''}:** {p['asked']}"] + [f"  - Cued: {t}" for t in p["cued"]] + ([] if p["cued"] else ["  - Cued: (no text)"])
     if r["errors"]:
         out += ["", "## Errors", ""] + [f"- {e}" for e in r["errors"][:40]]
     out += ["", "## What the coach could not see", ""]

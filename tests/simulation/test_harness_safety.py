@@ -154,3 +154,16 @@ def test_reading_a_public_page_is_allowed_and_recorded(client, monkeypatch, tmp_
     assert requests.get("https://dining.example.edu/menu", timeout=1).text == "menu"
     assert calls == [("get", "https://dining.example.edu/menu")] or calls == [("GET", "https://dining.example.edu/menu")]
     assert sim.reads == ["dining.example.edu/menu"]
+
+
+def test_overrides_set_only_switches_and_refuse_anything_else(monkeypatch):
+    import config
+    from tests.simulation import harness as h
+    monkeypatch.setattr(config, "INTAKE_IN_LOOP_ENABLED", False, raising=False)
+    monkeypatch.setattr(config, "INTAKE_IN_LOOP_USER_IDS", frozenset(), raising=False)
+    got = h.apply_overrides(monkeypatch, {"INTAKE_IN_LOOP_ENABLED": "true", "INTAKE_IN_LOOP_USER_IDS": "4, 9"})
+    assert config.INTAKE_IN_LOOP_ENABLED is True and config.INTAKE_IN_LOOP_USER_IDS == frozenset({4, 9})
+    assert got == {"INTAKE_IN_LOOP_ENABLED": "true", "INTAKE_IN_LOOP_USER_IDS": "4, 9"}
+    for bad in ("DATABASE_URL", "ANTHROPIC_API_KEY", "IMESSAGE_CHANNEL_ENABLED", "NOT_A_REAL_THING_ENABLED"):
+        with pytest.raises(ValueError):
+            h.apply_overrides(monkeypatch, {bad: "true"})

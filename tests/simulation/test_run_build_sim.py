@@ -24,7 +24,12 @@ def test_run(client, monkeypatch):
                    seed=int(os.getenv("SIMB_SEED", "1")), days=int(os.getenv("SIMB_DAYS", "14")),
                    kind=os.getenv("SIMB_KIND", "student"), school=os.getenv("SIMB_SCHOOL") or None,
                    budget=float(os.getenv("SIMB_BUDGET", "5")),
-                   probes=[p.strip() for p in os.getenv("SIMB_PROBES", "").split("|") if p.strip()])
+                   probes=[p.strip() for p in os.getenv("SIMB_PROBES", "").split("|") if p.strip()],
+                   # SIMB_FLAGS="INTAKE_IN_LOOP_ENABLED=true;OTHER=false"   SIMB_MID_PROBES="2:text|4:text"   SIMB_TAG=oneloop
+                   flag_overrides=dict(x.split("=", 1) for x in os.getenv("SIMB_FLAGS", "").split(";") if "=" in x),
+                   mid_probes={int(x.split(":", 1)[0]): x.split(":", 1)[1].strip()
+                               for x in os.getenv("SIMB_MID_PROBES", "").split("|") if ":" in x},
+                   tag=os.getenv("SIMB_TAG") or None)
     r = sim.run_probes(sim.probes[:]) if os.getenv("SIMB_PROBES_ONLY") else sim.run()
     c = r["checks"]
     print(f"\n{persona} {r['mode']} seed {r['seed']}: {c['coach_texts']} coach texts, {c['their_texts']} from them, "
