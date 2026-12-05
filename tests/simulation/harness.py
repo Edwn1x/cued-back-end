@@ -56,7 +56,7 @@ LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "")
 PROD_FLAGS_FILE = Path("~/.cache/cued/prod_flags.json").expanduser()
 FLAG_NAME = re.compile(r"^[A-Z0-9_]+_(ENABLED|MODE)$")
 NEVER_FROM_PROD = {"PHOTON_PROVISIONING_ENABLED", "IMESSAGE_CHANNEL_ENABLED"}     # the harness sets these itself
-DECISION_LINE = re.compile(r"^(ONBOARDING_|INTAKE_|SETUP_|WEEK_ONE_|GOAL_|NIGHTLY_|STAT_CARD_|PROGRAM_|CARD_SETUP_|REPLY_|AGENT_LOOP_TOOL|TOOL_CALL|SILENT|REACTION_ONLY|BUFFER_|CODE_REPLY)")
+DECISION_LINE = re.compile(r"^(ONBOARDING_|INTAKE_|SETUP_|WEEK_ONE_|GOAL_|NIGHTLY_|SUNDAY_|STAT_CARD_|PROGRAM_|CARD_SETUP_|REPLY_|AGENT_LOOP_TOOL|TOOL_CALL|SILENT|REACTION_ONLY|BUFFER_|CODE_REPLY)")
 OVERRIDE_NAME = re.compile(r"^[A-Z0-9_]+_(ENABLED|MODE|USER_IDS|SINCE)$")
 # "logged. back to setup", "ok back to it": the seam between two agents, said out loud.
 BACK_TO_SETUP = re.compile(r"\b(back to (the )?(setup|it|where we were|business)|anyway,? (back|where were we)|finish(ing)? (the )?setup|"
@@ -557,6 +557,35 @@ class BuildSim:
                 s.commit()
             finally:
                 s.close()
+            if os.getenv("SIMB_SUNDAY_ASKED"):
+                # A goal set nine days ago with some of its week done, and the Sunday ask already on
+                # the floor: for checking how the coach takes each answer to it.
+                from datetime import date as _date
+                from models import Meal, WorkoutSession
+                now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
+                s2 = self._session()
+                try:
+                    u = s2.get(User, self.user_id)
+                    week_by = (self.now.date() + timedelta(days=(6 - self.now.weekday()) % 7)).isoformat()
+                    u.goal_record = {"destination": "bench 225 and actually look like i lift", "by": "2027-05-14",
+                                     "by_label": "end of spring semester", "focus": ["training", "food"],
+                                     "month": {"text": "3 sessions a week, bench 185 for 5", "by": "2027-02-04"},
+                                     "week": {"text": "3 sessions, log dinner 4 days", "by": week_by, "sessions": 3, "food_days": 4},
+                                     "status": "active", "history": [], "set_at": (now_utc - timedelta(days=9)).isoformat(),
+                                     "reviewed_at": (now_utc - timedelta(days=9)).isoformat()}
+                    f = dict(u.features_introduced or {})
+                    f["sunday_review"] = {"week": week_by, "asked_at": (now_utc - timedelta(minutes=20)).replace(microsecond=0).isoformat(),
+                                          "status": "asked", "later_at": None, "card_at": None}
+                    u.features_introduced = f
+                    for d in (1, 3):
+                        s2.add(WorkoutSession(user_id=u.id, date=now_utc - timedelta(days=d), template_key="push", status="done",
+                                              started_at=now_utc - timedelta(days=d), finished_at=now_utc - timedelta(days=d)))
+                    for d in (1, 2):
+                        s2.add(Meal(user_id=u.id, eaten_at=now_utc - timedelta(days=d), logged_at=now_utc - timedelta(days=d),
+                                    description="chicken and rice", calories=700, protein_g=45))
+                    s2.commit()
+                finally:
+                    s2.close()
             gap = int(os.getenv("SIMB_PROBE_GAP_MIN", "6"))      # minutes between scripted questions
             for probe in probes:
                 self._goto(self.now + timedelta(minutes=gap))
