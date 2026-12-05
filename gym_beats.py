@@ -197,6 +197,14 @@ def audience_skip_reason(user, session) -> str | None:
     occupation on file that isn't a college student — unknown passes), home_gym / bodyweight
     equipment, a gym on file that isn't the RSF, a training pause, or a user quiet longer
     than RSF_BEAT_MAX_QUIET_DAYS (the heartbeat already backs off for them)."""
+    try:
+        # goals.py: someone whose plan starts with food, movement or sleep is not being coached into
+        # the gym yet ("not everything should be about getting them into the gym right away").
+        import goals
+        if not goals.trains_now(user):
+            return "goal_focus=" + "+".join(goals.focus(user) or [])
+    except Exception:  # noqa: BLE001
+        pass
     equipment = (getattr(user, "equipment", None) or "").strip().lower()
     if equipment in ("home_gym", "bodyweight"):
         return f"equipment={equipment}"

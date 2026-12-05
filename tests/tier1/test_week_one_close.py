@@ -328,3 +328,10 @@ def test_a_grocery_list_weeks_later_is_not_the_exercise_list(db, sms_capture, ca
     row.onboarding_completed_at = row.onboarding_completed_at - timedelta(days=10)
     db.commit()
     assert handle_days_reply(user.id, "can u make me a grocery list") is None
+
+
+def test_after_a_reaction_bare_numbers_are_introduced(db, sms_capture, card, sequence):
+    user = _ready(db, reported_intake=0)                      # asked, no idea: no ramp, so the sentence starts with a number
+    _close(user, reaction="get that thumb looked at first.")
+    b0 = _bodies(sms_capture)[0]
+    assert b0.startswith("get that thumb looked at first. ur numbers: ") and "cal and" in b0

@@ -117,6 +117,8 @@ def numbers_bubble(user, targets: dict, clamp_note: str | None, reaction: str | 
     lead = (reaction or "").strip()
     if lead and lead[-1] not in ".!?":
         lead += "."                      # the model's line and code's numbers are two sentences
+    if lead and numbers[:1].isdigit():
+        numbers = "ur numbers: " + numbers       # after a reaction, a bare "3950 cal…" reads as part of it
     return f"{lead + ' ' if lead else ''}{numbers}. {SUMMARY_FOOD_CLAUSE}"
 
 
@@ -137,6 +139,11 @@ def week_bubble(user, prog: dict, *, channel: str, local_now: datetime, done_tod
         from workouts.templates import normalize_template_key
         same = first_label is None or normalize_template_key(first_label) == normalize_template_key(first[2])
         text += f" first one's {first[1]}, {day_label(first[2])}." if same else f" first one's {first[1]}."
+    # The goal's week one is often smaller than the full week (sim 2026-12-04: a 6-day week shown
+    # right after "this week all u need is 3 sessions" → "Thought u said 3 this week?").
+    target = _week_sessions(user)
+    if target and 0 < target < len(prog.get("days") or {}):
+        text += f" this week the target is {target} of those."
     if channel != "imessage":
         text += f" {LIST_OFFER}."
     early = too_early(user, prog)
@@ -152,6 +159,25 @@ def week_bubble(user, prog: dict, *, channel: str, local_now: datetime, done_tod
         return text, "time"
     text += " those days work, or wanna swap any?" if prog.get("days_source") == "default" else " that work?"
     return text, None
+
+
+def _start(user) -> list[str] | None:
+    try:
+        import goals
+        return goals.focus(user)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _week_sessions(user) -> int | None:
+    """The sessions in this week's target on their goal, when there is one (goals.py)."""
+    try:
+        import goals
+        g = goals.get(user) if goals.enabled() else None
+        n = ((g or {}).get("week") or {}).get("sessions")
+        return n if isinstance(n, int) else None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _card_view(user) -> tuple[bool, str | None]:
@@ -181,6 +207,14 @@ def send_close(user_id: int, targets: dict, *, clamp_note: str | None, reaction:
     b1 = numbers_bubble(user, targets, clamp_note, reaction)
     wants_program = bool(user.workout_days) and not _is_nutrition_only(user) \
         and (getattr(user, "coaching_branch", None) or "") != "nutrition_only"
+    # What week one starts with (goals.py). Training not in it: no week of sessions is recited and no
+    # program is built now; it comes when training joins the plan.
+    start = _start(user)
+    if start is not None and "training" not in start and not early:
+        if "food" in start:
+            send_sms(phone, b1, user_id=user_id, message_type="onboarding")
+        logger.info("WEEK_ONE_CLOSE user=%s kind=%s start=%s", user_id, "numbers" if "food" in start else "quiet", "+".join(start))
+        return "numbers" if "food" in start else "quiet"
     prog = None
     if wants_program:
         try:
