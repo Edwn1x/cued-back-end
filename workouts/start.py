@@ -119,7 +119,7 @@ def _when(workout_time) -> str:
 
 
 def intro_line(ws_state_exercises: list, key: str, *, first: bool = False, estimated: bool = False,
-               setup: bool = False, workout_time=None, replan_from: str | None = None) -> str:
+               setup: bool = False, workout_time=None, replan_from: str | None = None, bubbles: bool = False) -> str:
     """The one text before the card. `first` = their first card ever: there is no
     "usual" yet, so say where the numbers came from and point at the edit affordance.
     `estimated` = nothing known about their lifts, the loads are from their stats.
@@ -145,6 +145,13 @@ def intro_line(ws_state_exercises: list, key: str, *, first: bool = False, estim
         return f"here's ur first card, {day_label(key)} day. tap it now{later} (just open it — the sets r for when u lift)."
     if first and loaded:
         w = float(lead["sets"][0]["planned_weight"])
+        if bubbles:
+            # No card on this channel: the exercises arrive as texts, so there is nothing to tap. Simulated on
+            # plain SMS 2026-12-05: "first card … Tap a set and change the number if it's off".
+            src = ("first one, so the weights are my best guess from ur stats" if estimated
+                   else "first one, weights are off what u told me")
+            return (f"{day_label(key)} day. starting u at {_fmt(w)} on {lead['label']} — {src}. "
+                    f"if a number's off, text me the right one and i'll remember.")
         src = ("first card, so the weights are my best guess from ur stats" if estimated
                else "first card, weights are off what u told me")
         return (f"{day_label(key)} day. starting u at {_fmt(w)} on {lead['label']} — {src}. "
@@ -539,7 +546,8 @@ def _send_exercise_messages(user_id: int, phone: str, session_id: int, state: di
                             first: bool = False, estimated: bool = False) -> None:
     """Phase 5: one message per exercise; its provider id lands on that exercise's sets."""
     if intro:
-        send_sms(phone, intro_line(state["exercises"], state["session"]["template_key"], first=first, estimated=estimated)
+        send_sms(phone, intro_line(state["exercises"], state["session"]["template_key"], first=first, estimated=estimated,
+                                   bubbles=True)
                  + " 👍 an exercise when it's done as planned.",
                  user_id=user_id, message_type="workout_intro")
     for ex in state["exercises"]:
