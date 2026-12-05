@@ -1844,6 +1844,13 @@ def _proactive_context(user, session, *, state: dict | None = None) -> str:
         _gis = None
     if _gis:
         parts.append(_gis)
+    try:
+        import sunday_review as _sunday_review
+        _srs = _sunday_review.heartbeat_signal(user)
+    except Exception:  # noqa: BLE001
+        _srs = None
+    if _srs:
+        parts.append(_srs)
 
     # A parked card (workouts/park.py): the proactive coach doesn't nudge 'ur card's ready'
     # or push the session early — it sends itself when they say they're going.

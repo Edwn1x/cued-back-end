@@ -1,0 +1,386 @@
+"""
+The Sunday sit-down (build plan step 4.3).
+
+Founder, 2026-12-04: "the sunday recap, since its a bigger recap, should be like a sit-down
+session with a real coach, so it should ask something like 'hey got 10 minutes to talk about
+this'" ... "on the 'no' response, the coach shouldnt just dry send the card but also be like 'ok
+well heres your week at a glance for whenever you feel like reviewing it' ... something small,
+clear, brief, and direct".
+
+sweep() runs every few minutes:
+  - Sunday afternoon (their time), once a week, for someone whose goal has been on file at least
+    MIN_GOAL_AGE_DAYS: a poll, "got 10 min to go over ur week?" (in words when the poll cannot go)
+  - four hours on with no text from them: one line and the week card, from code. No line, no card.
+
+Their answer is a normal coach turn; the block below (reply turns only) says how to take it:
+  - yes   → the review, a few texts, ending with next week's target on the goal
+            (update_goal_milestones; that is what marks the review done)
+  - later → sunday_review_answer(later, when): it comes back then
+  - no    → sunday_review_answer(no), then one small line that fits what they said and the card
+
+State: users.features_introduced["sunday_review"] = {week, asked_at, status, later_at, card_at}.
+SUNDAY_REVIEW_ENABLED off (or goals off) = nothing here runs.
+"""
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timedelta, timezone
+
+import config
+
+logger = logging.getLogger("cued.sunday")
+
+KEY = "sunday_review"
+MESSAGE_TYPE = "sunday_review"
+POLL_TITLE = "got 10 min to go over ur week?"
+POLL_OPTIONS = ["yeah", "later today", "not this week"]
+WORDS = f"{POLL_TITLE} say yeah, later, or not this week"
+ASK_WINDOW_LOCAL = (16, 19)                  # the ask goes between 4 and 7pm their time
+NO_ANSWER_AFTER = timedelta(hours=4)
+ASK_LAPSES_AFTER = timedelta(hours=30)
+MIN_GOAL_AGE_DAYS = 4
+
+
+def enabled() -> bool:
+    if not getattr(config, "SUNDAY_REVIEW_ENABLED", False):
+        return False
+    import goals
+    return goals.enabled()
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _iso(dt: datetime) -> str:
+    return dt.replace(microsecond=0).isoformat()
+
+
+def _t(value) -> datetime | None:
+    try:
+        return datetime.fromisoformat(value) if value else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def state(user) -> dict:
+    f = getattr(user, "features_introduced", None)
+    s = (f or {}).get(KEY) if isinstance(f, dict) else None
+    return dict(s) if isinstance(s, dict) else {}
+
+
+def _save(user_id: int, st: dict) -> None:
+    from models import get_session, User
+    from sqlalchemy.orm.attributes import flag_modified
+    session = get_session()
+    try:
+        u = session.get(User, user_id)
+        if not u:
+            return
+        f = dict(u.features_introduced) if isinstance(u.features_introduced, dict) else {}
+        f[KEY] = st
+        u.features_introduced = f
+        flag_modified(u, "features_introduced")
+        session.commit()
+    finally:
+        session.close()
+
+
+def _local(user, now: datetime) -> datetime:
+    from timefmt import resolve_tz
+    return now.replace(tzinfo=timezone.utc).astimezone(resolve_tz(user))
+
+
+def _eligible(user, now: datetime) -> bool:
+    import goals
+    if not enabled() or (user.onboarding_step or 0) < 3 or not user.active or getattr(user, "opted_out", False):
+        return False
+    g = goals.get(user)
+    if not g:
+        return False
+    set_at = _t(g.get("set_at"))
+    return set_at is None or now - set_at >= timedelta(days=MIN_GOAL_AGE_DAYS)
+
+
+def _this_sunday(user, now: datetime):
+    local = _local(user, now)
+    return local.date() if local.weekday() == 6 else None
+
+
+def _open(st: dict, now: datetime) -> bool:
+    """The ask is on the floor: asked recently and not settled, or a 'later' whose time has come."""
+    asked = _t(st.get("asked_at"))
+    if not asked or now - asked > ASK_LAPSES_AFTER:
+        return False
+    if st.get("status") == "asked":
+        return True
+    later = _t(st.get("later_at"))
+    return st.get("status") == "later" and later is not None and now >= later
+
+
+def settle(user_id: int, now: datetime | None = None) -> None:
+    """Mark the review done once the goal was reviewed after the ask (update_goal_milestones)."""
+    import goals
+    from models import get_session, User
+    session = get_session()
+    try:
+        u = session.get(User, user_id)
+        if not u:
+            return
+        st, g = state(u), goals.get(u) or {}
+    finally:
+        session.close()
+    asked, reviewed = _t(st.get("asked_at")), _t(g.get("reviewed_at"))
+    if st.get("status") in ("asked", "later") and asked and reviewed and reviewed > asked:
+        st["status"] = "done"
+        _save(user_id, st)
+        logger.info("SUNDAY_REVIEW_DONE user=%s", user_id)
+
+
+def context_block(user, now: datetime | None = None) -> str | None:
+    """For a reply turn while the ask is open."""
+    now = now or _utcnow()
+    if not enabled():
+        return None
+    st = state(user)
+    import goals
+    g = goals.get(user) or {}
+    asked, reviewed = _t(st.get("asked_at")), _t(g.get("reviewed_at"))
+    if asked and reviewed and reviewed > asked:
+        return None
+    if not _open(st, now):
+        return None
+    lead = ("They said later and that time has come." if st.get("status") == "later"
+            else "You asked if they have 10 minutes to go over their week.")
+    return (
+        "## SUNDAY SIT-DOWN\n"
+        f"{lead} Take their answer:\n"
+        "- yes → run it like a sit-down with a real coach: a few texts, one question at a time. What happened "
+        "against the week's target (GOAL block: 'so far this week'; a day with nothing logged is unknown, ask, don't "
+        "assume), what got in the way, then next week's target, sized from what they actually did. End by calling "
+        "update_goal_milestones(week_target=…, note=…), with focus/approach too if what they are working on should "
+        "change. If the destination itself should change, ask, then set_goal.\n"
+        "- later → ask when, then sunday_review_answer(answer='later', when_local='YYYY-MM-DD HH:MM').\n"
+        "- no / not this week → sunday_review_answer(answer='no'), then ONE small line that fits what they said "
+        "(\"all good, here's ur week at a glance for whenever u feel like looking\") and send_stat_card(kind='progress'). "
+        "No questions, no pitch. Never the card without the line.\n"
+        "If their text is about something else entirely, deal with that first; the question stays open.")
+
+
+def for_reply_turn(user) -> str | None:
+    try:
+        settle(user.id)
+        return context_block(user)
+    except Exception as e:  # noqa: BLE001 — never cost a turn
+        logger.warning("SUNDAY_REVIEW_BLOCK_FAILED user=%s err=%s", getattr(user, "id", None), e)
+        return None
+
+
+def heartbeat_signal(user, now: datetime | None = None) -> str | None:
+    now = now or _utcnow()
+    if not enabled():
+        return None
+    st = state(user)
+    later = _t(st.get("later_at"))
+    if st.get("status") != "later" or later is None or now < later or not _open(st, now):
+        return None
+    return ("## SUNDAY SIT-DOWN THEY ASKED YOU TO COME BACK TO\nThey said later to going over their week, and that time "
+            "has come. If you speak on this tick, this is what to raise: one line asking if now works.")
+
+
+def answer(user_id: int, what: str, *, when_utc: datetime | None = None) -> dict:
+    from models import get_session, User
+    what = (what or "").strip().lower()
+    if what not in ("later", "no"):
+        return {"ok": False, "error": "answer must be 'later' or 'no' (for yes, just run the review)"}
+    session = get_session()
+    try:
+        u = session.get(User, user_id)
+        if not u:
+            return {"ok": False, "error": "user not found"}
+        st = state(u)
+    finally:
+        session.close()
+    now = _utcnow()
+    if what == "no":
+        st.update(status="no", later_at=None)
+    else:
+        if when_utc is None or when_utc <= now:
+            when_utc = now + timedelta(hours=3)
+        st.update(status="later", later_at=_iso(when_utc))
+    st.setdefault("asked_at", _iso(now))
+    _save(user_id, st)
+    logger.info("SUNDAY_REVIEW_ANSWER user=%s answer=%s later_at=%s", user_id, what, st.get("later_at"))
+    return {"ok": True, "state": st}
+
+
+def blocks_recap(user, d0: datetime) -> bool:
+    """The Sunday ask or its card went today: no nightly recap on top of it."""
+    st = state(user)
+    return any(t is not None and t >= d0 for t in (_t(st.get("asked_at")), _t(st.get("card_at"))))
+
+
+# ── what code sends ───────────────────────────────────────────────────────────
+
+def write_line(user, progress: dict) -> str | None:
+    """The one line that goes with the week card when they never answered. None = send nothing."""
+    import goals
+    import week_progress
+    from workouts.review import _call, _system
+    g = goals.get(user) or {}
+    instruction = (
+        "They did not answer when you asked for ten minutes to go over their week. Write the ONE small line that goes "
+        "with their week card, which follows your line. Something like \"no stress, here's ur week at a glance for "
+        "whenever u feel like looking\", in your words, fitted to their week.\n\n"
+        f"Their goal: \"{g.get('destination')}\". This week's target: {((g.get('week') or {}).get('text')) or 'none set'}.\n"
+        f"The week: {week_progress.line(progress)}.\n\n"
+        "One short line. No question, no guilt, no list, no '---', and do not re-list what the card shows. A day with "
+        "nothing logged is unknown, not a miss.")
+    try:
+        return _call(user.id, "sunday.line", _system(user.name or "them", getattr(user, "user_timezone", None)), instruction,
+                     max_tokens=400)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("SUNDAY_REVIEW_LINE_FAILED user=%s err=%s", user.id, e)
+        return None
+
+
+def _send_ask(user_id: int, sunday, now: datetime) -> bool:
+    import polls
+    from models import get_session, User
+    from sms import send_sms
+    out = polls.send_poll_to_user(user_id, POLL_TITLE, POLL_OPTIONS, topic="sunday review", source="sunday_review")
+    if not str(out).startswith("ok"):
+        session = get_session()
+        try:
+            u = session.get(User, user_id)
+            phone = u.phone if u else None
+        finally:
+            session.close()
+        if not phone:
+            return False
+        send_sms(phone, WORDS, user_id=user_id, message_type=MESSAGE_TYPE)
+    _save(user_id, {"week": sunday.isoformat(), "asked_at": _iso(now), "status": "asked", "later_at": None, "card_at": None})
+    logger.info("SUNDAY_REVIEW_ASKED user=%s poll=%s", user_id, str(out).startswith("ok"))
+    return True
+
+
+def _send_fallback(user_id: int, now: datetime) -> bool:
+    import stat_cards
+    import week_progress
+    from models import get_session, User
+    from nightly_recap import _one_bubble
+    from sms import send_sms
+    session = get_session()
+    try:
+        user = session.get(User, user_id)
+        progress = week_progress.progress(user, session, now=now)
+        st = state(user)
+        session.expunge(user)
+    finally:
+        session.close()
+    line = _one_bubble(write_line(user, progress))
+    if not line:
+        logger.info("SUNDAY_REVIEW_FALLBACK_SKIPPED user=%s reason=no_line", user_id)
+        return False
+    send_sms(user.phone, line, user_id=user_id, message_type=MESSAGE_TYPE)
+    st.update(status="no_answer", card_at=_iso(now))
+    _save(user_id, st)
+    try:
+        stat_cards.send_stat_card(user_id, "progress", now_utc=now.replace(tzinfo=timezone.utc))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("SUNDAY_REVIEW_CARD_FAILED user=%s err=%s", user_id, e)
+    logger.info("SUNDAY_REVIEW_FALLBACK_SENT user=%s", user_id)
+    return True
+
+
+def sweep(now: datetime | None = None) -> int:
+    if not enabled():
+        return 0
+    now = now or _utcnow()
+    from heartbeat import guardrail_reason
+    from models import get_session, User, Message
+    session = get_session()
+    asks, fallbacks = [], []
+    try:
+        users = session.query(User).filter(User.active.is_(True), User.onboarding_step >= 3,
+                                           User.goal_record.isnot(None)).all()
+        for u in users:
+            if not _eligible(u, now):
+                continue
+            st = state(u)
+            asked = _t(st.get("asked_at"))
+            if st.get("status") == "asked" and asked and NO_ANSWER_AFTER <= now - asked <= ASK_LAPSES_AFTER:
+                heard = (session.query(Message.id).filter(Message.user_id == u.id, Message.direction == "in",
+                                                          Message.created_at > asked).first())
+                if heard is None and not guardrail_reason(u, session, now=now):
+                    fallbacks.append(u.id)
+                continue
+            sunday = _this_sunday(u, now)
+            if sunday is None or st.get("week") == sunday.isoformat():
+                continue
+            if not (ASK_WINDOW_LOCAL[0] <= _local(u, now).hour < ASK_WINDOW_LOCAL[1]):
+                continue
+            reason = guardrail_reason(u, session, now=now)
+            if reason:
+                logger.info("SUNDAY_REVIEW_HELD user=%s reason=%s", u.id, reason)
+                continue
+            asks.append((u.id, sunday))
+    finally:
+        session.close()
+    n = 0
+    for uid, sunday in asks:
+        try:
+            n += 1 if _send_ask(uid, sunday, now) else 0
+        except Exception as e:  # noqa: BLE001
+            logger.warning("SUNDAY_REVIEW_ASK_FAILED user=%s err=%s", uid, e)
+    for uid in fallbacks:
+        try:
+            n += 1 if _send_fallback(uid, now) else 0
+        except Exception as e:  # noqa: BLE001
+            logger.warning("SUNDAY_REVIEW_FALLBACK_FAILED user=%s err=%s", uid, e)
+    return n
+
+
+SUNDAY_REVIEW_ANSWER_TOOL = {
+    "name": "sunday_review_answer",
+    "description": (
+        "Record their answer to the Sunday sit-down ask (10 minutes to go over their week): 'later' (with when_local "
+        "if they named a time; you are brought back to it then) or 'no' (not this week). For 'no', follow it in the "
+        "same turn with ONE small line that fits what they said and send_stat_card(kind='progress'): never the card "
+        "without the line. If they said yes, don't call this: run the review and end it with update_goal_milestones."),
+    "input_schema": {"type": "object", "properties": {
+        "answer": {"type": "string", "enum": ["later", "no"]},
+        "when_local": {"type": "string", "description": "'YYYY-MM-DD HH:MM' in their local time, when they named one"}},
+        "required": ["answer"]},
+}
+
+
+def tools() -> list[dict]:
+    return [SUNDAY_REVIEW_ANSWER_TOOL] if enabled() else []
+
+
+def handle_sunday_review_answer(user_id: int, tool_input: dict, *, message_id=None) -> str:
+    if not enabled():
+        return "error: not switched on"
+    when = None
+    raw = (tool_input.get("when_local") or "").strip()
+    if raw:
+        try:
+            from zoneinfo import ZoneInfo
+            from models import get_session, User
+            session = get_session()
+            try:
+                u = session.get(User, user_id)
+                tz = ZoneInfo((u.user_timezone if u else None) or "America/Los_Angeles")
+            finally:
+                session.close()
+            when = datetime.strptime(raw, "%Y-%m-%d %H:%M").replace(tzinfo=tz).astimezone(timezone.utc).replace(tzinfo=None)
+        except Exception:  # noqa: BLE001
+            return "error: when_local must look like 2026-12-13 20:00"
+    r = answer(user_id, tool_input.get("answer"), when_utc=when)
+    if not r["ok"]:
+        return f"error: {r['error']}"
+    if r["state"].get("status") == "later":
+        return "noted: you'll be brought back to it then. Tell them when, in a few words."
+    return ("noted. Now, in this same turn: one small line that fits what they said, then send_stat_card(kind='progress'). "
+            "No questions.")

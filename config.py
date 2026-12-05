@@ -67,6 +67,10 @@ NIGHTLY_RECAP_ENABLED = os.getenv("NIGHTLY_RECAP_ENABLED", "false").lower() == "
 # asks once, at the start of a conversation they opened, if they have a couple of minutes now or
 # later; "later" comes back at their time, "no" rests it. Needs GOAL_RECORD_ENABLED. Off = never asked.
 GOAL_INVITE_ENABLED = os.getenv("GOAL_INVITE_ENABLED", "false").lower() == "true"
+# The Sunday sit-down (sunday_review.py, build plan step 4.3): a poll asks for ten minutes to go over the
+# week; yes is a review ending in next week's target, later comes back, no (or no answer) gets one line
+# and the week card. Needs GOAL_RECORD_ENABLED. Off = the sweep does nothing.
+SUNDAY_REVIEW_ENABLED = os.getenv("SUNDAY_REVIEW_ENABLED", "false").lower() == "true"
 NIGHTLY_RECAP_SWEEP_MINUTES = int(os.getenv("NIGHTLY_RECAP_SWEEP_MINUTES", "10"))
 # Meals mid-setup (onboarding_meals.py, founder 2026-10-27): a meal text / any photo from a
 # user still in onboarding runs the normal agent loop (log_meal etc.), then code asks the

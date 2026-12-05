@@ -210,6 +210,12 @@ def due(session, user, now: datetime) -> tuple[bool, str]:
     d0, d1 = _evening_day_bounds(user, now)
     if any(at >= d0 for at in _log(user)):
         return False, "sent_today"
+    try:
+        import sunday_review
+        if sunday_review.blocks_recap(user, d0):
+            return False, "sunday_review_today"          # the Sunday ask or its card went today
+    except Exception:  # noqa: BLE001
+        pass
     done = getattr(user, "onboarding_completed_at", None)
     if done is not None and done >= d0:
         return False, "setup_today"                      # the night they signed up there is no week to look at yet
