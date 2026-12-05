@@ -425,6 +425,11 @@ LOWERCASE_REPLIES_ENABLED = os.getenv("LOWERCASE_REPLIES_ENABLED", "true").lower
 # re-spelled in code (u → you, ur → your / you're, sentences capitalized). 0 = age never decides.
 PLAIN_VOICE_ENABLED = os.getenv("PLAIN_VOICE_ENABLED", "true").lower() == "true"
 PLAIN_VOICE_MIN_AGE = int(os.getenv("PLAIN_VOICE_MIN_AGE", "40"))
+# The slang register is retired (founder, 2026-12-04: "this whole thing of 'hit u later' is really
+# embarrassing and not really working"). With this on, the plain-English mode above is the voice for
+# EVERYONE: standard spelling and capitals, a few everyday abbreviations kept (idk, wbu, hbu, btw).
+# Off = slang for the under-40s, as before. A hand-set users.plain_voice still wins either way.
+STANDARD_VOICE_ENABLED = os.getenv("STANDARD_VOICE_ENABLED", "false").lower() == "true"
 REMEMBER_TOOL_ENABLED = os.getenv("REMEMBER_TOOL_ENABLED", "false").lower() == "true"
 LOG_WORKOUT_TOOL_ENABLED = os.getenv("LOG_WORKOUT_TOOL_ENABLED", "false").lower() == "true"
 MANAGE_LOG_TOOL_ENABLED = os.getenv("MANAGE_LOG_TOOL_ENABLED", "false").lower() == "true"
