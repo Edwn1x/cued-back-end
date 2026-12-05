@@ -1726,6 +1726,9 @@ ONBOARDING_INJURIES_FROM_MEMORY_ENABLED = os.getenv("ONBOARDING_INJURIES_FROM_ME
 # none gets the next field's plain ask appended (founder, 2026-10-13: "no question with
 # that message puts the whole thing on the user").
 ONBOARDING_ALWAYS_ASK_ENABLED = os.getenv("ONBOARDING_ALWAYS_ASK_ENABLED", "true").lower() == "true"
+# "mon thru sat" is six days (build simulation 2026-12-04: stored as "mon,sat" → a 2-day program),
+# and a day named as the rest day is not a training day. Off = list the day names seen.
+DAY_RANGE_PARSE_ENABLED = os.getenv("DAY_RANGE_PARSE_ENABLED", "true").lower() == "true"
 # Setup never asks the same thing forever (build simulation 2026-12-04: "also, roughly how many
 # steps u get in a day?" glued onto 29 replies in a row after "ill check steps later"). The
 # backstop never appends an ask the coach has already made ONBOARDING_ASK_LIMIT times, and a
