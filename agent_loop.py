@@ -461,6 +461,16 @@ def build_loop_context(user, session) -> str:
     if _cb:
         parts.append(_cb)
 
+    # WHEN THEY ARE UP (wake_varies.py): for someone whose wake time varies, what the coach needs to reason
+    # about whether they are awake before it starts their day.
+    try:
+        import wake_varies as _wake_varies
+        _wv = _wake_varies.context_block(user, session)
+    except Exception:  # noqa: BLE001
+        _wv = None
+    if _wv:
+        parts.append(_wv)
+
     # Render every timestamp in the user's LOCAL zone (burn-in fix) — the model has no
     # local clock to reason "tomorrow/later" against otherwise, and bare UTC is 7h ahead.
     from timefmt import render_time, render_date, now_anchor, local_day_bounds, to_local
