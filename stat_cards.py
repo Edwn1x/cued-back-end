@@ -35,7 +35,7 @@ logger = logging.getLogger("cued.stat_cards")
 
 stat_bp = Blueprint("stat_cards", __name__)
 
-KINDS = ("rsf", "macros", "week")
+KINDS = ("rsf", "macros", "week", "progress")
 TOKEN_TTL_S = 7 * 24 * 3600   # a bubble scrolled back to a few days later still renders
 _TOKEN_BYTES = 18
 WEEK_DAYS = 5
@@ -316,6 +316,10 @@ def build_state(kind: str, user_id: int, *, now_utc: datetime | None = None) -> 
         return macros_state(user_id)
     if kind == "week":
         return week_state(user_id, now_utc=now_utc)
+    if kind == "progress":
+        # The goal's week at a glance (progress_card.py): the nightly recap's card.
+        import progress_card
+        return progress_card.state_for(user_id, now=now_utc.replace(tzinfo=None) if now_utc else None)
     raise ValueError(f"unknown stat card kind: {kind}")
 
 
@@ -400,6 +404,22 @@ PAGE_HTML = """<!doctype html>
   .chip.more { color: var(--muted); font-weight: 500; }
   .spacer { flex: 1; }
   .empty { font-size: 13px; color: var(--muted); text-align: center; margin-top: 6px; flex: none; }
+
+  /* progress: the target, one cell a day, the counts */
+  .progress .main { justify-content: space-evenly; }
+  .progress .label { display: flex; justify-content: space-between; }
+  .ptarget { font-size: 17px; font-weight: 600; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 3;
+             -webkit-box-orient: vertical; overflow: hidden; }
+  .pcells { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+  .pcell { height: 40px; border-radius: 8px; display: flex; align-items: center; justify-content: center;
+           font-size: 13px; font-weight: 600; color: var(--muted); background: var(--cell); }
+  .pcell.session, .pcell.both { background: var(--blue); color: #fff; }
+  .pcell.both { box-shadow: inset 0 -4px 0 var(--green-fg); }
+  .pcell.food { background: var(--green-bg); color: var(--green-fg); }
+  .pcell.future { background: transparent; border: 1.5px solid var(--track); }
+  .pcell.today { font-weight: 800; }
+  .pstats { font-size: 15px; color: var(--muted); }
+  .pstats b { color: var(--fg); font-weight: 600; }
 </style></head>
 <body class="{{ s.kind }}">
 <div class="label">{{ s.label }}</div>
@@ -434,6 +454,12 @@ PAGE_HTML = """<!doctype html>
       </div>{% endfor %}
     </div>
     {% if s.empty_note %}<div class="empty">{{ s.empty_note }}</div>{% endif %}
+  </div>
+{% elif s.kind == 'progress' %}
+  <div class="main">
+    <div class="ptarget">{{ s.headline }}</div>
+    <div class="pcells">{% for c in s.cells %}<div class="pcell {{ c.state }}{{ ' today' if c.today else '' }}">{{ c.dow }}</div>{% endfor %}</div>
+    <div class="pstats">{% for x in s.stats %}{% if not loop.first %} · {% endif %}<b>{{ x.value }}</b> {{ x.label }}{% endfor %}{% if s.foot %} · {{ s.foot }}{% endif %}</div>
   </div>
 {% endif %}
 </body></html>"""

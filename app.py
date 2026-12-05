@@ -825,6 +825,20 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
                 _code_reply_done(user.id)
                 return
 
+        # "stop the recaps" / "recaps back on" (nightly_recap.py): answered in code, like the
+        # water switch. Short texts only; anything else is a normal turn.
+        if (user.onboarding_step or 0) >= 3 and not image_url and getattr(config, "NIGHTLY_RECAP_ENABLED", False):
+            try:
+                from nightly_recap import handle_text as _recap_switch
+                rline = _recap_switch(user.id, combined_body)
+            except Exception as e:  # noqa: BLE001
+                logger.error("NIGHTLY_RECAP_SWITCH_FAILED user=%s err=%s", user.id, e, exc_info=True)
+                rline = None
+            if rline:
+                send_sms(user.phone, rline, user_id=user.id, message_type="nightly_recap_switch")
+                _code_reply_done(user.id)
+                return
+
         # Water-reminder offer: a yes/no to the pending one-line offer is answered in
         # code (water_offer.handle_reply) — creates the interval reminder or remembers
         # the no. Anything else lapses the offer and continues as a normal turn.
