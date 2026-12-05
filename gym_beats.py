@@ -205,6 +205,12 @@ def audience_skip_reason(user, session) -> str | None:
             return "goal_focus=" + "+".join(goals.focus(user) or [])
     except Exception:  # noqa: BLE001
         pass
+    try:
+        import person as _person
+        if _person.away(user):
+            return "away"                # home for break, travelling (where.py): not near the campus gym
+    except Exception:  # noqa: BLE001
+        pass
     equipment = (getattr(user, "equipment", None) or "").strip().lower()
     if equipment in ("home_gym", "bodyweight"):
         return f"equipment={equipment}"

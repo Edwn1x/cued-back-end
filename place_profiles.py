@@ -86,6 +86,8 @@ def validate_role(body: dict) -> list[str]:
 def uses_berkeley(user) -> bool:
     """Whether Berkeley's data and defaults are this person's. A declared row: only when their place
     is Berkeley. A row with nothing declared: yes, as it always was."""
+    if user is not None and person.away(user):
+        return False                     # home for break, travelling: the campus is not where they are
     if user is None or not person.declared(user):
         return True
     return person.place(user) == "berkeley"

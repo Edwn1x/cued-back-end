@@ -27,6 +27,9 @@ class User(Base):
     occupation_kind = Column(String(20), default=None)      # student | working | both | other
     job = Column(String(200), default=None)
     place_id = Column(String(40), default=None)             # berkeley | other | none
+    # where.py: where they are RIGHT NOW when it is not their usual place: {name, city, from, until,
+    # set_at, usual_weather}. None = at their usual place.
+    current_place = Column(JSON, default=None)
     goal = Column(String(200))  # comma-separated: fat_loss,muscle_building,etc.
     goal_other = Column(Text)  # freeform if they picked "other"
     biggest_obstacle = Column(String(50))  # consistency, nutrition, knowledge, time, motivation, injuries
