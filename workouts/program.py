@@ -393,7 +393,18 @@ def program_context(user, prog: dict | None = None, *, now=None) -> str:
     if prog.get("constraints"):
         lines.append("- honouring: " + "; ".join(prog["constraints"]))
     lines.append(f"- progression: {prog['progression']['text']}")
-    if not prog.get("days_confirmed") and getattr(config, "PROGRAM_DAYS_REPLY_BOUNDS_ENABLED", True):
+    if not prog.get("days_confirmed") and prog.get("ask") == "later":
+        # week_one.py, the early exit: they asked for a workout, so the week was built but never shown.
+        lines.append("- days NOT locked yet and they have NOT been shown this week (they asked for a workout "
+                     "first, so setup closed on that). Once the workout is done, or when they ask what's next, "
+                     "tell them the week in one line and ask if those days work; when they say it works, call "
+                     "adjust_program with no changes to lock it (the gym pings start then).")
+    elif not prog.get("days_confirmed") and prog.get("ask") == "time":
+        lines.append("- days NOT locked yet (u asked whether the session TIME works, 'want them later?', and got "
+                     "no clear answer): if they say the time is fine, call adjust_program with no changes to lock "
+                     "it (the gym pings start then); if they want it later or name a time, adjust_program with "
+                     "that time. Don't re-ask the question on its own.")
+    elif not prog.get("days_confirmed") and getattr(config, "PROGRAM_DAYS_REPLY_BOUNDS_ENABLED", True):
         lines.append("- days NOT locked yet (u asked 'those days work, or wanna swap any?' and got no clear answer): "
                      "if they say the week works, in any words, call adjust_program with no changes to lock it "
                      "(the gym pings start then); if they want other days, adjust_program with those days. "
@@ -571,6 +582,16 @@ def handle_days_reply(user_id: int, text: str) -> str | None:
     session = get_session()
     try:
         user = session.get(User, user_id)
+        # The week-one close (week_one.py) tells someone on SMS to say 'list' for the exercises.
+        # The offer stands for three days and does not depend on the days being unlocked: "yes"
+        # then "list", and "yeah send the list", both get the list.
+        offered = dict(user.program or {}) if user else {}
+        done_at = getattr(user, "onboarding_completed_at", None) if user else None
+        if (offered.get("list_offered") and len((text or "").strip()) <= 40
+                and re.search(r"\b(list|exercises)\b", (text or "").lower())
+                and done_at and (datetime.now(timezone.utc).replace(tzinfo=None) - done_at).days < 3):
+            from week_one import exercise_list
+            return exercise_list(offered) or None
         if not user or not _brief_pending(session, user):
             return None
         prog = dict(user.program or {})
@@ -581,10 +602,6 @@ def handle_days_reply(user_id: int, text: str) -> str | None:
     body = (text or "").strip()
     low = body.lower()
     days = _days_in(low)
-    # The week-one close (week_one.py) tells someone on SMS to say 'list' for the exercises.
-    if prog.get("list_offered") and re.fullmatch(r"(?:(?:send|text)(?: me)?(?: the)? )?(?:list|exercises)[.!]*", low):
-        from week_one import exercise_list
-        return exercise_list(prog) or None
     # A bare yes/no only counts while the brief still has the floor AND it's one short clause
     # (see _BARE_CLAUSE_TAIL). A list of days or a swap is unambiguous on its own and keeps
     # the whole PENDING_HOURS window. Anything else is the model's turn: it has the PROGRAM
