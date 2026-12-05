@@ -154,8 +154,13 @@ def _card_due(session, user) -> bool:
 
 def _water_due(session, user) -> bool:
     try:
-        from water_offer import eligible, _has_interval_reminder
-        return eligible(user) and not _has_interval_reminder(session, user.id)
+        from models import Reminder
+        from water_offer import eligible
+        # Ever had one, on or off: someone who set water reminders and then turned them off is not offered them
+        # back a minute later (simulated 2026-12-05).
+        had = (session.query(Reminder.id)
+               .filter(Reminder.user_id == user.id, Reminder.every_hours.isnot(None)).first()) is not None
+        return eligible(user) and not had
     except Exception:  # noqa: BLE001
         return False
 
