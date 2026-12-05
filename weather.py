@@ -103,9 +103,13 @@ def geocode(city: str) -> tuple[float, float, str] | None:
 
 # ─── forecast fetch (cached, fail-open) ───────────────────────────────────────
 
+FORECAST_DAYS = 3
+
+
 def get_forecast(lat: float, lng: float) -> dict | None:
-    """Current conditions + today's high/low for a lat/lng. Returns a dict:
-        {temp_f, high_f, low_f, code, precip, is_rain, is_snow, description}
+    """Current conditions + today's high/low for a lat/lng, and the next two days. Returns a dict:
+        {temp_f, high_f, low_f, code, precip, is_rain, is_snow, description,
+         days: [{label, date, high_f, low_f, description, is_rain, rain_chance}, ...]}
     or None on any failure (timeout / HTTP / payload). Cached per-process for
     config.WEATHER_CACHE_TTL_S keyed by rounded lat/lng."""
     key = (round(float(lat), 2), round(float(lng), 2))
@@ -119,10 +123,12 @@ def get_forecast(lat: float, lng: float) -> dict | None:
         resp = requests.get(FORECAST_URL, params={
             "latitude": lat, "longitude": lng,
             "current": "temperature_2m,weather_code,precipitation",
-            "daily": "temperature_2m_max,temperature_2m_min",
+            "daily": "temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max",
             "temperature_unit": "fahrenheit",
             "timezone": "auto",
-            "forecast_days": 1,
+            # Today plus the next two days: "what's it like tmrw morning" is answered from here. With one
+            # day (until 2026-12-04) the coach went to a web search for tomorrow and found old pages.
+            "forecast_days": FORECAST_DAYS,
         }, timeout=config.WEATHER_TIMEOUT_S)
         resp.raise_for_status()
         payload = resp.json()
@@ -173,7 +179,33 @@ def _parse_forecast(payload: dict) -> dict | None:
         "is_rain": _is_rain(code),
         "is_snow": _is_snow(code),
         "description": _weather_desc(code),
+        "days": _coming_days(daily),
     }
+
+
+def _coming_days(daily: dict) -> list[dict]:
+    """The days after today from the daily arrays: tomorrow, then by weekday name. Empty when the
+    payload carries only today; a day missing a number is skipped, never guessed."""
+    from datetime import date
+    dates = daily.get("time") or []
+    highs = daily.get("temperature_2m_max") or []
+    lows = daily.get("temperature_2m_min") or []
+    codes = daily.get("weather_code") or []
+    chances = daily.get("precipitation_probability_max") or []
+    out = []
+    for i in range(1, len(dates)):
+        try:
+            hi, lo, code = _num(highs[i]), _num(lows[i]), int(codes[i])
+            day = date.fromisoformat(str(dates[i]))
+        except (IndexError, TypeError, ValueError):
+            continue
+        if hi is None or lo is None:
+            continue
+        chance = _num(chances[i]) if i < len(chances) else None
+        out.append({"label": "tomorrow" if i == 1 else day.strftime("%A").lower(), "date": day.isoformat(),
+                    "high_f": round(hi), "low_f": round(lo), "description": _weather_desc(code),
+                    "is_rain": _is_rain(code), "rain_chance": round(chance) if chance is not None else None})
+    return out
 
 
 # ─── WMO weather-code interpretation ──────────────────────────────────────────
@@ -272,7 +304,14 @@ def weather_summary(user) -> str:
     hint = _hint(f)
     if hint:
         bits.append(hint)
-    return " — ".join(bits)
+    out = " — ".join(bits)
+    days = []
+    for d in f.get("days") or []:
+        rain = f" ({d['rain_chance']}% chance)" if d.get("is_rain") and d.get("rain_chance") is not None else ""
+        days.append(f"{d['label']}: low {d['low_f']}° / high {d['high_f']}°, {d['description']}{rain}")
+    if days:
+        out += ". " + "; ".join(days) + " (mornings start near the low, afternoons reach the high)"
+    return out
 
 
 def set_weather_location_for_user(user_id: int, city: str) -> str | None:
