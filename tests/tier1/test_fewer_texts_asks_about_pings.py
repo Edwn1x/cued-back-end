@@ -1,0 +1,50 @@
+"""Asked for fewer texts while standing pings are on: the coach asks about the pings, it does not stay silent on them.
+
+Simulated 2026-12-05 (and production the day before, user 51): "this is kind of annoying ngl" → "I'll stay quiet
+unless you text me". The water GIFs kept arriving every three hours, fourteen of them over the next two days.
+
+The founder's rule (2026-11-04) is that standing pings are never paused or cancelled on the coach's own judgement:
+"we should ask them if they want them to stop because what if they are actually using them?". So when check-ins
+are turned down and a standing ping is on, the tool tells the coach to ask about it in that same reply, and not
+to say it will "stay quiet" while they keep coming.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+from tests.factories import make_user
+
+
+def _ping(db, u, every_hours=3, active=True, text="drink water"):
+    from models import Reminder
+    db.add(Reminder(user_id=u.id, text=text, every_hours=every_hours, active=active, local_time="09:00",
+                    fire_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=1)))
+    db.commit()
+
+
+def _less(u):
+    from agent_tools import dispatch_tool
+    return dispatch_tool("set_checkin_level", {"level": "less"}, u.id)
+
+
+def test_with_a_standing_ping_on_the_coach_is_told_to_ask_about_it(db):
+    u = make_user(db, onboarding_step=3)
+    _ping(db, u)
+    out = _less(u)
+    assert out.startswith("ok:")
+    assert "every 3 hours" in out and "ask" in out and "stay quiet" in out
+    assert "do not cancel" in out.lower()
+
+
+def test_with_no_standing_ping_nothing_is_added(db):
+    u = make_user(db, onboarding_step=3)
+    _ping(db, u, active=False)
+    out = _less(u)
+    assert out.startswith("ok:") and "standing" not in out and "every 3 hours" not in out
+
+
+def test_turning_check_ins_up_does_not_raise_it(db):
+    from agent_tools import dispatch_tool
+    u = make_user(db, onboarding_step=3)
+    _ping(db, u)
+    assert "every 3 hours" not in dispatch_tool("set_checkin_level", {"level": "more"}, u.id)
