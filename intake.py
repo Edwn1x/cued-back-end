@@ -217,6 +217,21 @@ def context_block(user) -> str | None:
         missing = state.get("missing") or []
         unknown = "\n".join(f"- {desc}" for _f, desc in missing) or "- nothing — you have what you need"
         card = ", ".join(f[1].split(" — ")[0] for f in (state.get("card_missing") or [])) or "their stats, training days, anything that hurts"
+        import goal_first
+        if goal_first.enabled_for(user):
+            # The first conversation is about their goal (goal_first.py): the goal, the date, week one.
+            import goals
+            opening, how = goal_first.setup_rules(user, goal_on_file=goals.get(user) is not None,
+                                                  assume_rule=_assume_rule(user), card=card)
+            return (
+                f"## SETUP IN PROGRESS — {name} is new, this is still the first conversation\n"
+                f"{opening} {_NOT_DONE_LINE}\n\n"
+                f"EXPERIENCE CALIBRATION\n{_get_experience_context(user)}\n\n"
+                f"WHAT YOU KNOW ABOUT THEM (from signup + what they've told you)\n{_profile_lines(user)}\n\n"
+                f"STILL UNKNOWN (the only things week one needs)\n{unknown}\n\n"
+                f"{how}\n\n"
+                f"{_mode_lines(user, state)}"
+            )
         return (
             f"## SETUP IN PROGRESS — {name} is new, this is still the first conversation\n"
             f"You said it in your first text: a few texts to get to know them, then you run them through how you "
@@ -287,10 +302,15 @@ def handle_turn(user, combined_body: str, message_type: str, *, image_url=None, 
         logger.info("INTAKE_LOOP_COMPLETED user=%s", user_row.id)
         return True
 
-    wants_workout, card_missing, _early = oa.close_state(missing_after, combined_body, user_row.id)
+    wants_workout, card_missing, _early = oa.close_state(missing_after, combined_body, user_row.id,
+                                                            strict=oa._goal_first(user_row))
     mode = oa._intake_mode(combined_body, missing_after, oa._coach_turns(user_row.id),
                            big_ask_sent=oa._big_ask_sent(user_row.id))
     privacy = mode != "big_ask" and oa.is_privacy_question(combined_body)
+    import goal_first
+    goal_first_turn = goal_first.enabled_for(user_row)
+    if goal_first_turn and mode in ("big_ask", "bundle") and any(f[0] == "goal_talk" for f in missing_after):
+        mode = "friend"                  # their goal is talked through, never asked for in a list
     if continuation and prev_coach and not absorbed.assumption_note:
         mode = "continuation"
     elif wants_workout and card_missing:
@@ -317,6 +337,26 @@ def handle_turn(user, combined_body: str, message_type: str, *, image_url=None, 
     turn = pop_turn_state(user_row.id)
     if (text or "").strip().lower() == REACTION_ONLY_SENTINEL:
         text = ""
+    close_now = False
+    if goal_first_turn:
+        # The coach may have put the goal on file during this turn (set_goal). What is still
+        # unknown is re-read, so the backstop asks for what is REALLY open, and setup closes in
+        # this same turn when nothing is.
+        try:
+            from models import get_session, User as _User
+            _s = get_session()
+            try:
+                fresh = _s.get(_User, user_row.id)
+                _s.expunge(fresh)
+            finally:
+                _s.close()
+            missing_after = oa._get_missing_fields(fresh)
+            absorbed.missing_after = missing_after
+            absorbed.user_row = user_row = fresh
+            remaining = [f[0] for f in missing_after]
+            close_now = not missing_after and mode not in ("continuation", "privacy")
+        except Exception as e:  # noqa: BLE001 — the turn goes on with what it had
+            logger.warning("INTAKE_GOAL_FIRST_REFRESH_FAILED user=%s err=%s", user_row.id, e)
     out_type = oa.BIG_ASK_MESSAGE_TYPE if mode == "big_ask" else "onboarding"
 
     if mode == "continuation":
@@ -326,7 +366,7 @@ def handle_turn(user, combined_body: str, message_type: str, *, image_url=None, 
             logger.info("ONBOARDING_CONTINUATION_SUPPRESSED user=%s reason=silent still_unknown=%s path=loop",
                         user_row.id, remaining)
             typing_stop(user_row.id)
-        elif oa.is_duplicate_question(text, prev_coach):
+        elif oa.is_duplicate_question(text, prev_coach, topics=not goal_first_turn):
             logger.info("ONBOARDING_CONTINUATION_SUPPRESSED user=%s reason=dup_question reply=%r still_unknown=%s path=loop",
                         user_row.id, text[:120], remaining)
             oa._react_thumbs(user_row.id)
@@ -355,6 +395,14 @@ def handle_turn(user, combined_body: str, message_type: str, *, image_url=None, 
             if action == "send":
                 logger.info(f"ONBOARDING_REPLY mode={mode} user={user_row.id} still_unknown={remaining} path=loop"
                             f"{' sleep_estimated=True' if absorbed.assumption_note else ''}")
+    if close_now:
+        # The goal went on file this turn and week one's needs were already in: the coach's
+        # line above is the reaction; code sends the numbers and the week right behind it.
+        try:
+            oa._complete_onboarding(user_row, combined_body, early=False)
+            logger.info("INTAKE_LOOP_COMPLETED user=%s after=goal_set", user_row.id)
+        except Exception as e:  # noqa: BLE001 — the next text closes it
+            logger.error("INTAKE_GOAL_FIRST_CLOSE_FAILED user=%s err=%s", user_row.id, e, exc_info=True)
     # Stat cards the coach queued land after its line (none expected mid-setup, but the
     # tool list is the loop's).
     if turn.get("stat_cards"):

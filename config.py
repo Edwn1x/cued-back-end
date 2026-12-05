@@ -55,6 +55,10 @@ ROLE_PLACE_FIELDS_ENABLED = os.getenv("ROLE_PLACE_FIELDS_ENABLED", "true").lower
 # with a reasoned date (goal_horizon.py), the coach's one-month milestone and week target, a GOAL
 # block at the top of every context, and the three tools that fill it in. Off = no block, no tools.
 GOAL_RECORD_ENABLED = os.getenv("GOAL_RECORD_ENABLED", "false").lower() == "true"
+# The first conversation is about their goal (goal_first.py, build plan step 3.1): the first text
+# asks what they are going for, the coach reasons the date and sets the goal, and setup needs only
+# what week one needs. For the one-loop group, and only with GOAL_RECORD_ENABLED on. Off = today's setup.
+GOAL_FIRST_ENABLED = os.getenv("GOAL_FIRST_ENABLED", "false").lower() == "true"
 # Meals mid-setup (onboarding_meals.py, founder 2026-10-27): a meal text / any photo from a
 # user still in onboarding runs the normal agent loop (log_meal etc.), then code asks the
 # next intake field. Off → the intake agent answers every mid-setup text, as before.
