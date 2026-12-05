@@ -470,6 +470,9 @@ COMMITMENTS_ENABLED = os.getenv("COMMITMENTS_ENABLED", "false").lower() == "true
 LOOKBACK_ENABLED = os.getenv("LOOKBACK_ENABLED", "false").lower() == "true"
 LOOKBACK_MODEL = os.getenv("LOOKBACK_MODEL", "")              # empty = MEMORY_EXTRACTOR_MODEL
 LOOKBACK_SWEEP_MINUTES = int(os.getenv("LOOKBACK_SWEEP_MINUTES", "5"))
+# Facts the coach worked out are unconfirmed until it has checked once (person_facts.py, build plan step 5.4).
+# Off = the memory tool and the WHAT YOU REMEMBER block are exactly as before.
+UNCONFIRMED_FACTS_ENABLED = os.getenv("UNCONFIRMED_FACTS_ENABLED", "false").lower() == "true"
 REMEMBER_TOOL_ENABLED = os.getenv("REMEMBER_TOOL_ENABLED", "false").lower() == "true"
 LOG_WORKOUT_TOOL_ENABLED = os.getenv("LOG_WORKOUT_TOOL_ENABLED", "false").lower() == "true"
 MANAGE_LOG_TOOL_ENABLED = os.getenv("MANAGE_LOG_TOOL_ENABLED", "false").lower() == "true"

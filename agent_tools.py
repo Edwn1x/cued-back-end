@@ -115,12 +115,34 @@ def handle_remember(user_id: int, tool_input: dict, *, message_id=None) -> str:
                 "replaces_text": tool_input.get("replaces_text"),
                 "safety_critical": bool(tool_input.get("safety_critical")),
             }], user_id=user_id, user=user)
+            import person_facts
+            worked_out = (person_facts.enabled() and bool(tool_input.get("worked_out"))
+                          and person_facts.mark_worked_out(new_profile, category, text))
             user.user_profile_memory = new_profile
             flag_modified(user, "user_profile_memory")
             session.commit()
-            logger.info("REMEMBER_TOOL user=%s action=%s category=%s stats=%s",
-                        user_id, action, category, stats)
-            return f"ok: {action} '{text[:40]}' to {category} (stats={stats})"
+            logger.info("REMEMBER_TOOL user=%s action=%s category=%s stats=%s worked_out=%s",
+                        user_id, action, category, stats, worked_out)
+            note = (" Stored as WORKED OUT, not confirmed: check it with them once, in passing, then "
+                    "action=confirm (or invalidate). Call action=asked in the turn you ask.") if worked_out else ""
+            return f"ok: {action} '{text[:40]}' to {category} (stats={stats}){note}"
+
+        if action in ("confirm", "asked"):
+            import person_facts
+            if not person_facts.enabled():
+                return f"error: unknown action {action!r}"
+            entry_id = tool_input.get("entry_id")
+            if not entry_id:
+                return f"error: {action} requires entry_id"
+            from memory import _now_iso
+            if not person_facts.set_state(profile, entry_id, action, now_iso=_now_iso()):
+                return f"error: no worked-out fact with id {entry_id}"
+            user.user_profile_memory = profile
+            flag_modified(user, "user_profile_memory")
+            session.commit()
+            logger.info("REMEMBER_TOOL user=%s %s=%s", user_id, action, entry_id)
+            return ("ok: confirmed, it is a fact now." if action == "confirm"
+                    else "ok: noted that you asked. Do not ask about it again; confirm it when they answer.")
 
         if action == "invalidate":
             entry_id = tool_input.get("entry_id")
