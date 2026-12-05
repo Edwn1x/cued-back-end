@@ -1572,6 +1572,127 @@ _FOOD_NUMBERS_RE = re.compile(r"\b(?:macros?|nutrition\w*|calories?|cals?|protei
 _DEAD_END_FALLBACK = " — give me the size or send a pic and i'll log a solid estimate"
 
 
+_BACK_OFF_QUIET_HOURS = 12
+_PING_WORDS_RE = re.compile(r"\b(?:remind\w*|pings?|water|nudges?)\b", re.I)
+
+
+def _standing_pings(user_id: int, session) -> list:
+    from models import Reminder
+    return [(r.text or "a reminder", r.every_hours) for r in
+            session.query(Reminder).filter(Reminder.user_id == user_id, Reminder.active.is_(True),
+                                           Reminder.every_hours.isnot(None)).all()]
+
+
+def _asks_about_pings(text: str, pings: list) -> bool:
+    """The reply puts the keep-or-stop question to them: a question mark, and the ping named."""
+    if "?" not in (text or ""):
+        return False
+    if _PING_WORDS_RE.search(text):
+        return True
+    low = text.lower()
+    return any(w in low for t, _h in pings for w in re.findall(r"[a-z]{4,}", (t or "").lower()))
+
+
+def _owed_ping_block(user, session) -> str | None:
+    """Independent review, 2026-12-05: the coach says "I'll leave you alone" and calls no tool; code turns check-ins
+    down, but a water ping every three hours keeps arriving and nobody ever asks about it. Founder's rule (11-04):
+    standing pings are never stopped on the coach's own judgement, they are asked about. So the question is owed
+    until the coach asks it (or the ping is gone), and the coach is shown that it owes it."""
+    if not getattr(config, "BACK_OFF_BACKSTOP_ENABLED", False):
+        return None
+    f = user.features_introduced if isinstance(getattr(user, "features_introduced", None), dict) else {}
+    if not f.get("pings_ask_owed"):
+        return None
+    pings = _standing_pings(user.id, session)
+    if not pings:
+        return None
+    what = "; ".join(f"{t[:40]} every {int(h) if float(h).is_integer() else h} hours" for t, h in pings[:3])
+    return ("## A QUESTION YOU OWE THEM\n"
+            f"You told them you would back off, and check-ins are turned down. A standing ping is still on: {what}. "
+            "It is not part of that and it keeps going. The next time you are REPLYING to a text from them, ask ONCE, "
+            "in a few words, whether they want it to keep going or stop (cancel_reminder only on their yes; never "
+            "cancel it on your own). Never send a text just to ask this: it rides on a reply. If they are upset right "
+            "now or the turn is about something heavy, leave it for the next calm one. Once you have asked, this goes away.")
+
+
+def _settle_owed_ping(user, text: str) -> None:
+    """Clear the owed question once the reply asks it, or once there is no standing ping left to ask about."""
+    f = user.features_introduced if isinstance(getattr(user, "features_introduced", None), dict) else {}
+    if not f.get("pings_ask_owed"):
+        return
+    try:
+        from sqlalchemy.orm.attributes import flag_modified
+        session = get_session()
+        try:
+            row = session.get(User, user.id)
+            if row is None:
+                return
+            cur = dict(row.features_introduced) if isinstance(row.features_introduced, dict) else {}
+            if not cur.get("pings_ask_owed"):
+                return
+            pings = _standing_pings(user.id, session)
+            if pings and not _asks_about_pings(text, pings):
+                return
+            cur.pop("pings_ask_owed", None)
+            row.features_introduced = cur
+            flag_modified(row, "features_introduced")
+            session.commit()
+            logger.info("AGENT_LOOP_OWED_PING_SETTLED user=%s asked=%s", user.id, bool(pings))
+        finally:
+            session.close()
+    except Exception as e:  # noqa: BLE001 — never cost them the reply
+        logger.warning("OWED_PING_SETTLE_FAILED user=%s err=%s", getattr(user, "id", None), e)
+
+
+def _back_off_backstop(user, text: str) -> None:
+    """A promise to back off gets something behind it. Replayed from production twice on 2026-12-05: "Fuck off" →
+    "I'll back off", no tool call, check-in level unchanged. What counts as that promise is decided in one place
+    (texting_promises.promise), strictly: "I'll ease up on leg volume" and "I'll back off the weight" are not it.
+    Open-ended → check-ins go to "less". "Tonight" → a quiet stretch that an "ok" from them does not cancel.
+    Nothing when the coach called set_checkin_level itself."""
+    if not text or not getattr(config, "BACK_OFF_BACKSTOP_ENABLED", False):
+        return
+    try:
+        import texting_promises
+        kind = texting_promises.promise(text)
+        if kind is None:
+            return
+        from agent_tools import peek_turn_state
+        if "set_checkin_level" in (peek_turn_state(user.id).get("called") or set()):
+            return
+        from sqlalchemy.orm.attributes import flag_modified
+        session = get_session()
+        try:
+            row = session.get(User, user.id)
+            if row is None:
+                return
+            f = dict(row.features_introduced) if isinstance(row.features_introduced, dict) else {}
+            if kind == "scoped":
+                until = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=_BACK_OFF_QUIET_HOURS)
+                # users.quiet_until is cleared by their next text (app.py), so an "ok" would undo it: the promise
+                # is kept in its own field, which the check-in's guardrail reads (heartbeat: "backed_off").
+                f["backed_off_until"] = until.replace(microsecond=0).isoformat()
+                did = f"backed_off_until={until:%Y-%m-%d %H:%M}"
+            else:
+                if (row.checkin_level or "").strip().lower() == "less":
+                    return
+                row.checkin_level = "less"
+                # The standing-ping question was not asked on this path (no tool call): it is still owed. The coach
+                # is shown that on its next turn (_owed_ping_block), and set_checkin_level asks it if called first.
+                pings = _standing_pings(user.id, session)
+                if pings and not _asks_about_pings(text, pings):
+                    f["pings_ask_owed"] = True
+                did = "checkin_level=less"
+            row.features_introduced = f
+            flag_modified(row, "features_introduced")
+            session.commit()
+        finally:
+            session.close()
+        logger.info("AGENT_LOOP_BACK_OFF_BACKSTOP user=%s %s kind=%s", user.id, did, kind)
+    except Exception as e:  # noqa: BLE001 — never cost them the reply
+        logger.warning("BACK_OFF_BACKSTOP_FAILED user=%s err=%s", getattr(user, "id", None), e)
+
+
 def _dead_end_fallback(text: str, user_id: int) -> str:
     """Backstop for the voice.md rule: a reply that says the lookup failed and offers neither a
     number nor a question gets the one next step appended. A number (an estimate was given) or
@@ -2205,6 +2326,16 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
     session = get_session()
     try:
         context = build_loop_context(user, session)
+        # A QUESTION YOU OWE THEM: code turned check-ins down after "I'll back off", and a standing ping is still
+        # on. Reply turns only: the check-in and the follow-up build their own context and never see it, so the
+        # question cannot become a text of its own.
+        if not continuation:
+            try:
+                _op = _owed_ping_block(user, session)
+                if _op:
+                    context += "\n\n" + _op
+            except Exception:  # noqa: BLE001
+                pass
         # The goal conversation for someone already signed up (goal_invite.py): on a reply turn
         # that opens a conversation, never on a background tick, never mid-setup.
         if not continuation and (getattr(user, "onboarding_step", 0) or 0) >= 3:
@@ -2870,6 +3001,13 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
                     text = lowered
             # Restatement guard (layer B): a no-write turn that restates the reply sent
             # moments ago becomes an ack, never a second "already in — ur at 555".
+            _settle_owed_ping(user, text)
+            _back_off_backstop(user, text)
+            try:
+                import goal_invite as _goal_invite_settle
+                _goal_invite_settle.settle(user.id, text)    # a showing only if this reply raised it
+            except Exception:  # noqa: BLE001
+                pass
             return _apply_restatement_guard(user, _dead_end_fallback(text, user.id), combined_body, state)
 
         # A reaction-only turn: the tapback WAS the reply. Empty text is the correct

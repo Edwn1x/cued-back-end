@@ -41,6 +41,7 @@ WHAT_MIN, WHAT_MAX = 8, 200
 OPEN_MAX = 8                    # open rows per person
 FOLLOW_UP_LIMIT = 2             # unanswered follow-ups after which code sends nothing more
 LIGHT_DELAY = timedelta(hours=24)
+USER_FOLLOW_UP_GAP_H = 20       # at most one "how did it go" a day; the coach's own promises are not capped
 DEFER = timedelta(minutes=30)   # put off: live conversation, night, class, a send that did not land
 MAX_ATTEMPTS = 3                # tries to write/send one follow-up before it is parked
 EXPIRE_DAYS = 7                 # a parked item this far past due is dropped
@@ -252,7 +253,10 @@ OPEN_COMMITMENT_TOOL = {
         "'meal prep on Sunday', 'gym tomorrow at 7'), or something YOU said you'd come back to (who='coach': 'check "
         "how the three sessions went on Thursday'). Code has you follow up when it comes due and the conversation "
         "is quiet. Give the time as due_local (their local time) or in_minutes; for theirs, make it shortly AFTER "
-        "the thing would be done. Not for a reminder they asked for (set_reminder) or a lookup (schedule_task)."),
+        "the thing would be done. Not for a reminder they asked for (set_reminder) or a lookup (schedule_task). Not for a "
+        "single meal or snack they mention ('gonna grab In-N-Out', 'I'll send a pic when I eat'): that is what logging "
+        "is for. A commitment is something they are working toward or might skip: a session, a week's meal prep, a "
+        "weigh-in, an appointment, a habit they are starting."),
     "input_schema": {"type": "object", "properties": {
         "who": {"type": "string", "enum": list(WHO)},
         "what": {"type": "string", "description": "the thing itself, in a few plain words"},
@@ -322,12 +326,13 @@ def handle_close_commitment(user_id: int, tool_input: dict, **_kw) -> str:
 
 # ── the follow-up ────────────────────────────────────────────────────────────
 
-def _blocked(user, session, now: datetime) -> str | None:
+def _blocked(user, session, now: datetime, *, promised: bool = False) -> str | None:
     """Why a proactive text must not go right now, or None. The heartbeat's own guardrails (night, class,
     mid-workout, a live conversation, an unanswered nudge just sent), minus its 'still in setup' rule for
     people whose setup runs in the coach's own loop."""
     import heartbeat
-    reason = heartbeat.guardrail_reason(user, session, now=now.replace(tzinfo=timezone.utc))
+    kw = {"promised": True} if promised else {}
+    reason = heartbeat.guardrail_reason(user, session, now=now.replace(tzinfo=timezone.utc), **kw)
     if reason != "onboarding":
         return reason
     # In setup under the one loop: the heartbeat stops at 'onboarding', so check the ones that matter here.
@@ -478,6 +483,18 @@ def run_due(user_id: int, now: datetime) -> bool:
                         "opted_out" if getattr(user, "opted_out", False) else "no_coach_turn")
             return False
         reason = _blocked(user, session, now)
+        if reason == "waiting_for_them":
+            # The coach told them it would wait for them. A check-in it PROMISED still goes at its time ("I'll text
+            # you a lot less. I'll still check in tomorrow night like you asked"); "how did it go" waits with the rest.
+            theirs = [r.id for r in due if r.who != "coach"]
+            if theirs:
+                _put_off(session, theirs, now + DEFER)
+            due = [r for r in due if r.who == "coach"]
+            ids = [r.id for r in due]
+            if not ids:
+                logger.info("COMMITMENT_DEFERRED user=%s ids=%s reason=waiting_for_them", user_id, theirs)
+                return False
+            reason = _blocked(user, session, now, promised=True)     # night, class, mid-workout still hold it
         if reason in _NEVER:
             _put_off(session, ids, now + timedelta(hours=24))
             return False
@@ -527,6 +544,20 @@ def run_due(user_id: int, now: datetime) -> bool:
                 if not ids:
                     return False
             light = all(r.who == "user" for r in due)
+        # One "how did it go" a day. Simulated 2026-12-05: three in twenty hours, each answered, so the silence
+        # back-off below never applied. A check-in the coach promised is not held by this.
+        last_ask = (session.query(Message.created_at)
+                    .filter(Message.user_id == user_id, Message.direction == "out", Message.message_type == MESSAGE_TYPE)
+                    .order_by(Message.created_at.desc()).first())
+        if last_ask and last_ask[0] and (now - last_ask[0]) < timedelta(hours=USER_FOLLOW_UP_GAP_H):
+            theirs = [r.id for r in due if r.who == "user"]
+            if theirs:
+                _put_off(session, theirs, last_ask[0] + timedelta(hours=USER_FOLLOW_UP_GAP_H))
+                logger.info("COMMITMENT_DEFERRED user=%s ids=%s reason=one_a_day", user_id, theirs)
+                due = [r for r in due if r.id not in theirs]
+                ids = [r.id for r in due]
+                if not ids:
+                    return False
         over = [r.id for r in due if (r.attempts or 0) >= MAX_ATTEMPTS]
         if over:
             _put_off(session, over, None)

@@ -2733,6 +2733,12 @@ def maybe_complete(absorbed: "Absorbed", incoming_message: str, *, system_prompt
     if early:
         logger.info("ONBOARDING_EARLY_EXIT user=%s wants_workout=True learned_later=%s",
                     user_row.id, [f[0] for f in missing_after])
+        if any(f[0] == "goal_talk" for f in missing_after):
+            try:
+                import goal_invite
+                goal_invite.carry_from_setup(user_row.id, prev_coach, incoming_message)
+            except Exception as e:  # noqa: BLE001 — never cost them the workout they asked for
+                logger.warning("GOAL_CARRY_FAILED user=%s err=%s", user_row.id, e)
     return _complete_onboarding(user_row, incoming_message, early=early, reaction=reaction)
 
 

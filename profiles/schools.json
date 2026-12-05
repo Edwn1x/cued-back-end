@@ -1,0 +1,603 @@
+{
+ "about": "School text on a sign-up \u2192 the city that school is in, for the weather when no city is on file. Data only. Coordinates checked against the open-meteo geocoder on 2026-12-05.",
+ "schools": [
+  {
+   "name": "New York University",
+   "city": "New York",
+   "lat": 40.73,
+   "lng": -74.0,
+   "aliases": [
+    "nyu",
+    "new york university"
+   ],
+   "exact": []
+  },
+  {
+   "name": "Columbia University",
+   "city": "New York",
+   "lat": 40.81,
+   "lng": -73.96,
+   "aliases": [
+    "columbia university",
+    "barnard",
+    "barnard college",
+    "columbia college"
+   ],
+   "exact": [
+    "columbia"
+   ]
+  },
+  {
+   "name": "UC San Diego",
+   "city": "San Diego",
+   "lat": 32.88,
+   "lng": -117.23,
+   "aliases": [
+    "ucsd",
+    "uc san diego",
+    "university of california san diego"
+   ],
+   "exact": []
+  },
+  {
+   "name": "San Diego State",
+   "city": "San Diego",
+   "lat": 32.78,
+   "lng": -117.07,
+   "aliases": [
+    "sdsu",
+    "san diego state"
+   ],
+   "exact": []
+  },
+  {
+   "name": "UC Santa Barbara",
+   "city": "Santa Barbara",
+   "lat": 34.41,
+   "lng": -119.85,
+   "aliases": [
+    "ucsb",
+    "uc santa barbara",
+    "university of california santa barbara"
+   ],
+   "exact": []
+  },
+  {
+   "name": "UCLA",
+   "city": "Los Angeles",
+   "lat": 34.07,
+   "lng": -118.44,
+   "aliases": [
+    "ucla",
+    "uc los angeles",
+    "university of california los angeles"
+   ],
+   "exact": []
+  },
+  {
+   "name": "USC",
+   "city": "Los Angeles",
+   "lat": 34.02,
+   "lng": -118.29,
+   "aliases": [
+    "university of southern california"
+   ],
+   "exact": [
+    "usc"
+   ]
+  },
+  {
+   "name": "UC Merced",
+   "city": "Merced",
+   "lat": 37.37,
+   "lng": -120.42,
+   "aliases": [
+    "uc merced",
+    "ucm",
+    "university of california merced"
+   ],
+   "exact": []
+  },
+  {
+   "name": "UC Davis",
+   "city": "Davis",
+   "lat": 38.54,
+   "lng": -121.76,
+   "aliases": [
+    "uc davis",
+    "ucd",
+    "university of california davis"
+   ],
+   "exact": []
+  },
+  {
+   "name": "UC Irvine",
+   "city": "Irvine",
+   "lat": 33.64,
+   "lng": -117.84,
+   "aliases": [
+    "uc irvine",
+    "uci",
+    "university of california irvine"
+   ],
+   "exact": []
+  },
+  {
+   "name": "UC Riverside",
+   "city": "Riverside",
+   "lat": 33.97,
+   "lng": -117.33,
+   "aliases": [
+    "uc riverside",
+    "ucr",
+    "university of california riverside"
+   ],
+   "exact": []
+  },
+  {
+   "name": "UC Santa Cruz",
+   "city": "Santa Cruz",
+   "lat": 36.99,
+   "lng": -122.06,
+   "aliases": [
+    "uc santa cruz",
+    "ucsc",
+    "university of california santa cruz"
+   ],
+   "exact": []
+  },
+  {
+   "name": "The Claremont Colleges",
+   "city": "Claremont",
+   "lat": 34.1,
+   "lng": -117.71,
+   "aliases": [
+    "harvey mudd",
+    "pomona college",
+    "claremont mckenna",
+    "scripps college",
+    "pitzer",
+    "pitzer college",
+    "harvey mudd college",
+    "claremont mckenna college"
+   ],
+   "exact": [
+    "mudd",
+    "cmc"
+   ]
+  },
+  {
+   "name": "Stanford",
+   "city": "Stanford",
+   "lat": 37.43,
+   "lng": -122.17,
+   "aliases": [
+    "stanford"
+   ],
+   "exact": []
+  },
+  {
+   "name": "San Jose State",
+   "city": "San Jose",
+   "lat": 37.34,
+   "lng": -121.88,
+   "aliases": [
+    "sjsu",
+    "san jose state"
+   ],
+   "exact": []
+  },
+  {
+   "name": "San Francisco State",
+   "city": "San Francisco",
+   "lat": 37.72,
+   "lng": -122.48,
+   "aliases": [
+    "sfsu",
+    "sf state",
+    "san francisco state"
+   ],
+   "exact": []
+  },
+  {
+   "name": "Cal Poly San Luis Obispo",
+   "city": "San Luis Obispo",
+   "lat": 35.3,
+   "lng": -120.66,
+   "aliases": [
+    "cal poly slo",
+    "cal poly san luis obispo"
+   ],
+   "exact": [
+    "cal poly"
+   ]
+  },
+  {
+   "name": "Cornell",
+   "city": "Ithaca",
+   "lat": 42.45,
+   "lng": -76.48,
+   "aliases": [
+    "cornell"
+   ],
+   "exact": []
+  },
+  {
+   "name": "Harvard",
+   "city": "Cambridge",
+   "lat": 42.37,
+   "lng": -71.11,
+   "aliases": [
+    "harvard",
+    "harvard college"
+   ],
+   "exact": []
+  },
+  {
+   "name": "MIT",
+   "city": "Cambridge",
+   "lat": 42.36,
+   "lng": -71.09,
+   "aliases": [
+    "massachusetts institute of technology"
+   ],
+   "exact": [
+    "mit"
+   ]
+  },
+  {
+   "name": "Yale",
+   "city": "New Haven",
+   "lat": 41.31,
+   "lng": -72.92,
+   "aliases": [
+    "yale",
+    "yale college"
+   ],
+   "exact": []
+  },
+  {
+   "name": "Princeton",
+   "city": "Princeton",
+   "lat": 40.34,
+   "lng": -74.66,
+   "aliases": [
+    "princeton"
+   ],
+   "exact": []
+  },
+  {
+   "name": "University of Pennsylvania",
+   "city": "Philadelphia",
+   "lat": 39.95,
+   "lng": -75.19,
+   "aliases": [
+    "upenn",
+    "university of pennsylvania"
+   ],
+   "exact": [
+    "penn"
+   ]
+  },
+  {
+   "name": "Brown",
+   "city": "Providence",
+   "lat": 41.83,
+   "lng": -71.4,
+   "aliases": [
+    "brown university"
+   ],
+   "exact": [
+    "brown"
+   ]
+  },
+  {
+   "name": "Duke",
+   "city": "Durham",
+   "lat": 36.0,
+   "lng": -78.94,
+   "aliases": [
+    "duke"
+   ],
+   "exact": []
+  },
+  {
+   "name": "UNC Chapel Hill",
+   "city": "Chapel Hill",
+   "lat": 35.91,
+   "lng": -79.05,
+   "aliases": [
+    "unc chapel hill",
+    "university of north carolina",
+    "university of north carolina at chapel hill",
+    "university of north carolina chapel hill"
+   ],
+   "exact": [
+    "unc"
+   ]
+  },
+  {
+   "name": "Georgia Tech",
+   "city": "Atlanta",
+   "lat": 33.78,
+   "lng": -84.4,
+   "aliases": [
+    "georgia tech",
+    "georgia institute of technology",
+    "gatech",
+    "georgia tech atlanta"
+   ],
+   "exact": []
+  },
+  {
+   "name": "Emory",
+   "city": "Atlanta",
+   "lat": 33.79,
+   "lng": -84.32,
+   "aliases": [
+    "emory",
+    "emory college"
+   ],
+   "exact": []
+  },
+  {
+   "name": "UT Austin",
+   "city": "Austin",
+   "lat": 30.28,
+   "lng": -97.74,
+   "aliases": [
+    "ut austin",
+    "university of texas at austin",
+    "university of texas austin"
+   ],
+   "exact": []
+  },
+  {
+   "name": "University of Michigan",
+   "city": "Ann Arbor",
+   "lat": 42.28,
+   "lng": -83.74,
+   "aliases": [
+    "umich",
+    "university of michigan",
+    "university of michigan ann arbor"
+   ],
+   "exact": []
+  },
+  {
+   "name": "UIUC",
+   "city": "Champaign",
+   "lat": 40.1,
+   "lng": -88.23,
+   "aliases": [
+    "uiuc",
+    "university of illinois urbana",
+    "university of illinois urbana champaign",
+    "university of illinois at urbana champaign"
+   ],
+   "exact": []
+  },
+  {
+   "name": "Northwestern",
+   "city": "Evanston",
+   "lat": 42.06,
+   "lng": -87.68,
+   "aliases": [
+    "northwestern"
+   ],
+   "exact": []
+  },
+  {
+   "name": "University of Chicago",
+   "city": "Chicago",
+   "lat": 41.79,
+   "lng": -87.6,
+   "aliases": [
+    "uchicago",
+    "university of chicago"
+   ],
+   "exact": []
+  },
+  {
+   "name": "University of Washington",
+   "city": "Seattle",
+   "lat": 47.66,
+   "lng": -122.31,
+   "aliases": [
+    "university of washington",
+    "udub",
+    "university of washington seattle"
+   ],
+   "exact": []
+  },
+  {
+   "name": "Boston University",
+   "city": "Boston",
+   "lat": 42.35,
+   "lng": -71.1,
+   "aliases": [
+    "boston university"
+   ],
+   "exact": []
+  },
+  {
+   "name": "Northeastern",
+   "city": "Boston",
+   "lat": 42.34,
+   "lng": -71.09,
+   "aliases": [
+    "northeastern"
+   ],
+   "exact": []
+  },
+  {
+   "name": "Purdue",
+   "city": "West Lafayette",
+   "lat": 40.43,
+   "lng": -86.92,
+   "aliases": [
+    "purdue",
+    "purdue university west lafayette",
+    "purdue west lafayette"
+   ],
+   "exact": []
+  },
+  {
+   "name": "Ohio State",
+   "city": "Columbus",
+   "lat": 40.0,
+   "lng": -83.02,
+   "aliases": [
+    "ohio state"
+   ],
+   "exact": []
+  },
+  {
+   "name": "Penn State",
+   "city": "State College",
+   "lat": 40.8,
+   "lng": -77.86,
+   "aliases": [
+    "penn state",
+    "penn state university park"
+   ],
+   "exact": []
+  },
+  {
+   "name": "Arizona State",
+   "city": "Tempe",
+   "lat": 33.42,
+   "lng": -111.93,
+   "aliases": [
+    "arizona state",
+    "arizona state university tempe",
+    "arizona state tempe"
+   ],
+   "exact": [
+    "asu"
+   ]
+  },
+  {
+   "name": "University of Arizona",
+   "city": "Tucson",
+   "lat": 32.23,
+   "lng": -110.95,
+   "aliases": [
+    "university of arizona"
+   ],
+   "exact": []
+  },
+  {
+   "name": "CU Boulder",
+   "city": "Boulder",
+   "lat": 40.01,
+   "lng": -105.27,
+   "aliases": [
+    "cu boulder",
+    "university of colorado boulder",
+    "university of colorado at boulder"
+   ],
+   "exact": []
+  },
+  {
+   "name": "University of Florida",
+   "city": "Gainesville",
+   "lat": 29.65,
+   "lng": -82.34,
+   "aliases": [
+    "university of florida"
+   ],
+   "exact": []
+  },
+  {
+   "name": "Rice",
+   "city": "Houston",
+   "lat": 29.72,
+   "lng": -95.4,
+   "aliases": [
+    "rice university"
+   ],
+   "exact": [
+    "rice"
+   ]
+  },
+  {
+   "name": "Vanderbilt",
+   "city": "Nashville",
+   "lat": 36.14,
+   "lng": -86.8,
+   "aliases": [
+    "vanderbilt"
+   ],
+   "exact": []
+  },
+  {
+   "name": "Carnegie Mellon",
+   "city": "Pittsburgh",
+   "lat": 40.44,
+   "lng": -79.94,
+   "aliases": [
+    "carnegie mellon"
+   ],
+   "exact": [
+    "cmu"
+   ]
+  },
+  {
+   "name": "Georgetown",
+   "city": "Washington",
+   "lat": 38.91,
+   "lng": -77.07,
+   "aliases": [
+    "georgetown"
+   ],
+   "exact": []
+  },
+  {
+   "name": "Johns Hopkins",
+   "city": "Baltimore",
+   "lat": 39.33,
+   "lng": -76.62,
+   "aliases": [
+    "johns hopkins"
+   ],
+   "exact": []
+  },
+  {
+   "name": "University of Virginia",
+   "city": "Charlottesville",
+   "lat": 38.03,
+   "lng": -78.51,
+   "aliases": [
+    "university of virginia"
+   ],
+   "exact": [
+    "uva"
+   ]
+  },
+  {
+   "name": "Virginia Tech",
+   "city": "Blacksburg",
+   "lat": 37.23,
+   "lng": -80.42,
+   "aliases": [
+    "virginia tech"
+   ],
+   "exact": []
+  },
+  {
+   "name": "Texas A&M",
+   "city": "College Station",
+   "lat": 30.62,
+   "lng": -96.34,
+   "aliases": [
+    "texas a&m",
+    "texas a and m",
+    "tamu",
+    "texas a&m college station",
+    "texas a&m university college station"
+   ],
+   "exact": []
+  }
+ ]
+}

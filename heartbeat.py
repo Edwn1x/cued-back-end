@@ -510,7 +510,40 @@ def _max_per_day(user) -> int:
     return config.HEARTBEAT_MAX_PER_DAY
 
 
-def guardrail_reason(user, session, *, now=None) -> str | None:
+# The coach's own replies (not texts it started) are where it can hand the next move to them. What counts as that
+# is decided in texting_promises.promise, strictly: an independent review on 2026-12-05 found the first pattern
+# here matching "Text me if you want to swap anything", "I'll wait for your weigh-in" and "Text me if you need
+# anything before then", which would have silenced the check-in for three days after an ordinary reply.
+_HAND_OFF_TYPES = ("freeform", "workout_log", "image")
+
+
+def _waiting_for_them(user, session, *, now=None) -> bool:
+    """True when the coach's reply to their LAST text handed the next move to them and they have not texted
+    since, within config.WAIT_FOR_THEM_HOURS. Fail-open (False): a read error never silences anyone."""
+    try:
+        last_in = (session.query(Message.created_at)
+                   .filter(Message.user_id == user.id, Message.direction == "in")
+                   .order_by(Message.created_at.desc()).first())
+        if not last_in or not last_in[0]:
+            return False
+        ref = _naive(_ref(now)) if now else _naive_utcnow()
+        if ref - last_in[0] > timedelta(hours=int(getattr(config, "WAIT_FOR_THEM_HOURS", 72))):
+            return False
+        replies = (session.query(Message.body)
+                   .filter(Message.user_id == user.id, Message.direction == "out",
+                           Message.message_type.in_(_HAND_OFF_TYPES),
+                           Message.created_at >= last_in[0], Message.created_at <= last_in[0] + timedelta(minutes=10))
+                   .order_by(Message.created_at, Message.id).all())
+        import texting_promises
+        # one reply is often several bubbles ("my bad, way too many texts today" / "cutting it way down. text me
+        # whenever"): read them as the one reply they were
+        return texting_promises.promise(" --- ".join((b or "") for (b,) in replies)) is not None
+    except Exception as e:  # noqa: BLE001
+        logger.warning("WAIT_FOR_THEM_CHECK_FAILED user=%s err=%s", getattr(user, "id", None), e)
+        return False
+
+
+def guardrail_reason(user, session, *, now=None, promised: bool = False) -> str | None:
     """Return the first guardrail that blocks this tick, or None. Runs in code
     before any model call — the model can't talk past these."""
     # allowlist (burn-in: founder number only)
@@ -531,6 +564,20 @@ def guardrail_reason(user, session, *, now=None) -> str | None:
     # Opted out — no proactive contact until they resume with any inbound.
     if config.STOP_OPTOUT_ENABLED and getattr(user, "opted_out", False):
         return "opted_out"
+    # The coach said it would leave them alone for now ("I'll leave you alone tonight"): until then, nothing.
+    # Kept in its own field because users.quiet_until is cleared by their next text (agent_loop._back_off_backstop).
+    try:
+        _bo = (user.features_introduced or {}).get("backed_off_until") if isinstance(user.features_introduced, dict) else None
+        if _bo and (_naive(_ref(now)) if now else _naive_utcnow()) < datetime.fromisoformat(_bo):
+            return "backed_off"
+    except Exception:  # noqa: BLE001 — a bad stamp never silences anyone
+        pass
+    # The coach told them it would wait for them ("text me whenever", "I'll back off"): it waits.
+    # promised=True: the caller is sending a check-in the coach said it would send. Waiting for them does not hold
+    # that one; every other rule below still does.
+    if (not promised and getattr(config, "WAIT_FOR_THEM_ENABLED", False)
+            and _waiting_for_them(user, session, now=now)):
+        return "waiting_for_them"
     # Standing overnight quiet hours — no proactive send while they'd be asleep. This
     # is the always-on floor; quiet_until (a transient goodnight) is checked below too.
     if _in_standing_quiet_hours(user, now=now, session=session):
@@ -1551,7 +1598,7 @@ def _enforce_briefing(msg: str, parts: dict | None, user_id: int) -> str:
             times = parts.get("due_today_times") or {}
             bits = []
             for t in dropped_due:
-                name = re.sub(r"\s+due\s*$", "", t.strip(), flags=re.IGNORECASE).lower()
+                name = _spoken_title(re.sub(r"\s+due\s*$", "", t.strip(), flags=re.IGNORECASE))
                 bits.append(f"{name} due today by {times[t]}" if t in times else f"{name} due today")
             line = "also: " + " + ".join(bits)
             logger.info("BRIEFING_DUE_TODAY_APPENDED user=%s items=%r", user_id, dropped_due)
@@ -1571,8 +1618,8 @@ def _enforce_briefing(msg: str, parts: dict | None, user_id: int) -> str:
             if picks:
                 bits = []
                 for t in picks:
-                    name = re.sub(r"\s+due\s*$", "", t.strip(), flags=re.IGNORECASE).lower()
-                    bits.append(f"{name} due {when[t]}" if t in when else f"{name} due in {days[t]:.0f}d")
+                    name = _spoken_title(re.sub(r"\s+due\s*$", "", t.strip(), flags=re.IGNORECASE))
+                    bits.append(f"{name} due {_whole_weekday(when[t])}" if t in when else f"{name} due in {days[t]:.0f}d")
                 line = "heads up: " + " + ".join(bits)
                 logger.info("BRIEFING_DUE_SOON_APPENDED user=%s items=%r", user_id, picks)
                 out = f"{out.rstrip()}\n---\n{line}"
@@ -1580,6 +1627,63 @@ def _enforce_briefing(msg: str, parts: dict | None, user_id: int) -> str:
     except Exception as e:  # noqa: BLE001
         logger.warning("BRIEFING_ENFORCE_FAILED user=%s err=%s", user_id, e)
         return msg
+
+
+# A course-site title carries its course in a trailing bracket: "Milestone [HM CSCI 005.2 FA26]". Pasted raw and
+# lowercased it went out as "Heads up: milestone [hm csci 005.2 fa26] due mon" (production 2026-12-05, user 104).
+_COURSE_TAG_RE = re.compile(r"\s*\[([^\[\]]{2,40})\]\s*$")
+_TERM_TOKEN_RE = re.compile(r"^(?:fa|sp|su|wi|fall|spring|summer|winter)\d{2,4}$|^\d{4}$", re.I)
+_WEEKDAYS = {"mon": "Monday", "tue": "Tuesday", "tues": "Tuesday", "wed": "Wednesday", "thu": "Thursday",
+             "thur": "Thursday", "thurs": "Thursday", "fri": "Friday", "sat": "Saturday", "sun": "Sunday"}
+
+
+# Words that sit before a number without being a department: "[due 5pm]", "[week 3]", "[section 2]", "[hw4]".
+_NOT_A_DEPT = frozenset(
+    "due by at on in from until till week wk day section sec lab lecture lec dis discussion hw homework pset ps "
+    "problem set part pt ch chapter unit module quiz exam midterm final test page pg pages pp pts points room rm "
+    "version ver v draft group team period block session item no num number step task project proj essay paper "
+    "reading assignment asgn worth max min out of top the a an".split())
+
+
+def _course_from_tag(tag: str) -> str | None:
+    """'HM CSCI 005.2 FA26' → 'CSCI 5'; 'CS61C Fa26' → 'CS 61C'; 'R1B' → 'R1B'. None when the bracket is not a
+    course: 'see syllabus', 'due 5pm', 'week 3', 'Reading', '10 pts'."""
+    tokens = [t for t in re.split(r"[\s,/]+", tag.strip()) if t and not _TERM_TOKEN_RE.match(t)]
+    for i, tok in enumerate(tokens):
+        m = re.match(r"^([A-Za-z]{1,8})?0*(\d{1,3}[A-Za-z]{0,2})(?:[.\-]\d+)?$", tok)
+        if not m:
+            continue
+        dept, num = m.group(1), m.group(2).upper()
+        if re.search(r"\d(?:AM|PM|TH|ST|ND|RD)$", num):       # a clock time or a date ("5pm", "12th"), not a course
+            continue
+        if dept:                                             # "CS61C", "R1B"
+            if dept.lower() in _NOT_A_DEPT:                  # "hw4", "week3"
+                continue
+            return f"{dept.upper()} {num}" if len(dept) > 1 else f"{dept.upper()}{num}"
+        prev = tokens[i - 1] if i else ""
+        if re.match(r"^[A-Za-z]{2,8}$", prev) and prev.lower() not in _NOT_A_DEPT:
+            return f"{prev.upper()} {num}"                   # "CSCI 005.2": the letters just before the number
+    return None
+
+
+def _spoken_title(title: str) -> str:
+    """A deadline title the way a person would say it in a text. No course tag: lowercased, as before."""
+    t = (title or "").strip()
+    m = _COURSE_TAG_RE.search(t)
+    if not m:
+        return t.lower()
+    rest = t[:m.start()].strip().lower()
+    course = _course_from_tag(m.group(1))
+    if course:
+        return f"{course} {rest}".strip()
+    return rest or m.group(1).strip().lower() or t.lower()   # the bracket was the whole title ("[Reading]"): say it
+
+
+def _whole_weekday(when: str) -> str:
+    """'mon by 9:00am' → 'Monday by 9:00am' for the standard voice; unchanged otherwise."""
+    if not getattr(config, "STANDARD_VOICE_ENABLED", False):
+        return when
+    return re.sub(r"^([a-z]{3,5})\b", lambda m: _WEEKDAYS.get(m.group(1).lower(), m.group(1)), when or "")
 
 
 def _evening_close_signal(user, session, *, now=None) -> str | None:

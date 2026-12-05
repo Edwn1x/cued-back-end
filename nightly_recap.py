@@ -122,7 +122,8 @@ def in_window(user, now: datetime) -> bool:
     sleep = _hm(getattr(user, "sleep_time", None))
     if sleep is None:
         (h0, m0), (h1, m1) = DEFAULT_WINDOW
-        return h0 * 60 + m0 <= minute < h1 * 60 + m1
+        start, end = _before_quiet(user, now, h0 * 60 + m0, h1 * 60 + m1)
+        return start <= minute < end
     s = sleep[0] * 60 + sleep[1]
     if s < 12 * 60:                      # a bedtime after midnight belongs to the evening before
         s += 24 * 60
@@ -130,7 +131,32 @@ def in_window(user, now: datetime) -> bool:
         minute += 24 * 60
     start = min(s - WINDOW_BEFORE_SLEEP_MIN[0], LATEST_START_MIN)
     end = min(s - WINDOW_BEFORE_SLEEP_MIN[1], LATEST_END_MIN)
+    start, end = _before_quiet(user, now, start, end)
     return start <= minute < end
+
+
+QUIET_LEAD_MIN = 90
+
+
+def _before_quiet(user, now: datetime, start: int, end: int) -> tuple[int, int]:
+    """The window, moved so it ends when their quiet hours begin. Found by a fourteen-day simulation on 2026-12-05:
+    not one recap in two weeks. For anyone without both a wake and a sleep time on file the quiet hours start at
+    9 pm, and the window (9:00 to 10:30 pm by default) sat entirely inside them, so the guardrail held it every
+    night. With both times on file quiet starts half an hour before their sleep, which is where the window already
+    ends, so nothing changes for them."""
+    try:
+        import heartbeat
+        b = heartbeat._quiet_bounds(user, now=now.replace(tzinfo=timezone.utc))
+    except Exception:  # noqa: BLE001 — the window as computed
+        b = None
+    if not b:
+        return start, end
+    q = int(b[0])
+    if q < 12 * 60:                      # quiet that starts after midnight belongs to the evening before
+        q += 24 * 60
+    if end > q:
+        end, start = q, min(start, q - QUIET_LEAD_MIN)
+    return start, end
 
 
 def _evening_day_bounds(user, now: datetime) -> tuple[datetime, datetime]:
@@ -205,6 +231,13 @@ def due(session, user, now: datetime) -> tuple[bool, str]:
         return False, "no_goal"
     if is_off(user):
         return False, "turned_off"
+    # They asked for fewer texts (users.checkin_level = less). The coach is told that level means "no
+    # meal-gap/morning/evening check-ins", and the recap is an evening check-in: it stops with the rest unless they
+    # asked for it by name ("recaps back on"). Simulated 2026-12-05: "this is way too many texts" → "I'll back
+    # off", and the next evening a recap and its card, answered with "stop the recaps. too many texts".
+    if ((getattr(user, "checkin_level", None) or "").strip().lower() == "less"
+            and _prefs(user).get("nightly_recap") != "on"):
+        return False, "fewer_texts"
     if not in_window(user, now):
         return False, "outside_window"
     d0, d1 = _evening_day_bounds(user, now)
