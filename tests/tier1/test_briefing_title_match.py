@@ -50,7 +50,7 @@ def test_all_day_item_has_no_time_clause():
     import heartbeat
     parts = _parts(due_today=["Homework 4 [CS61C]"], due_today_times={})
     out = heartbeat._enforce_briefing("67° and overcast out", parts, 51)
-    assert out.endswith("\n---\nalso: homework 4 [cs61c] due today")
+    assert out.endswith("\n---\nalso: CS 61C homework 4 due today")
 
 
 def test_weather_prepend_and_due_today_append_compose():
