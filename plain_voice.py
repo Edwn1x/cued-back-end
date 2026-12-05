@@ -210,6 +210,7 @@ _URE_NOT_ING = {"morning", "evening", "thing", "something", "nothing", "anything
                 "spring", "bring", "cooking"}
 _UR_RE = re.compile(r"(?<![\w'’])([uU]r)(?![\w'’])(\s+([\w'’]+))?")
 _SENTENCE_START_RE = re.compile(r"(^|[.!?…]\s+|\n\s*)([a-z])")
+_LINK_START_RE = re.compile(r"(?:https?://|www\.)\S|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/\S", re.I)
 
 
 def _ur(m) -> str:
@@ -264,7 +265,9 @@ def plainify(text: str, *, keep: tuple = ()) -> str:
     t = re.sub(r"[ \t]{2,}", " ", t)                 # a dropped word ("bruh") leaves no double space
     for i, u in enumerate(held):
         t = t.replace(f"\x00{i}\x00", u)
-    t = _SENTENCE_START_RE.sub(lambda m: m.group(1) + m.group(2).upper(), t)
+    # A sentence that starts with a link keeps the link as it is ("Https://…" went out as a bubble, 2026-12-05).
+    t = _SENTENCE_START_RE.sub(
+        lambda m: m.group(0) if _LINK_START_RE.match(t, m.start(2)) else m.group(1) + m.group(2).upper(), t)
     return t
 
 

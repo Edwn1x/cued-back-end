@@ -1481,6 +1481,9 @@ _DEAD_END_RE = re.compile(
     r"(?:macros|nutrition|calories|numbers|cals|info)\b",
     re.IGNORECASE,
 )
+# The line it appends offers to estimate a MEAL. Simulated 2026-12-05: "so I can't get you a room … — give me the
+# size or send a pic and I'll log a solid estimate". It only belongs on a reply about a food's numbers.
+_FOOD_NUMBERS_RE = re.compile(r"\b(?:macros?|nutrition\w*|calories?|cals?|protein|carbs|labels?|numbers?)\b", re.I)
 _DEAD_END_FALLBACK = " — give me the size or send a pic and i'll log a solid estimate"
 
 
@@ -1494,6 +1497,8 @@ def _dead_end_fallback(text: str, user_id: int) -> str:
         return text
     if "?" in text or re.search(r"\d", text):
         return text
+    if not _FOOD_NUMBERS_RE.search(text):
+        return text                      # a room, a menu, a syllabus they couldn't find: not a meal to estimate
     logger.info("AGENT_LOOP_DEAD_END_BACKSTOP user=%s text=%r", user_id, text[:100])
     return text.rstrip().rstrip(".") + _DEAD_END_FALLBACK
 

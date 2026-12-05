@@ -112,3 +112,16 @@ def test_poll_options_get_the_voice_too(db, sms_capture, monkeypatch):
     assert out.startswith("ok"), out
     sent = sms_capture[-1][1]
     assert "You eat anything yet today" in sent and "Yeah, didn't log it" in sent and "Tomorrow" in sent
+
+
+@pytest.mark.parametrize("bubble", [
+    "https://web-production-90171c.up.railway.app/c/gcal/Lgs45PTS5jKD",
+    "cued.fit/c/abc",
+    "www.cued.fit/x",
+])
+def test_a_bubble_that_is_a_link_keeps_its_first_letter(bubble):
+    """Simulated 2026-12-05: the calendar link went out as its own bubble reading "Https://web-production…"."""
+    import plain_voice
+    assert plain_voice.plainify(bubble) == bubble
+    assert plain_voice.plainify(f"here u go\n{bubble}") == f"Here you go\n{bubble}"
+    assert plain_voice.plainify(f"tap this. {bubble} then tell me") == f"Tap this. {bubble} then tell me"
