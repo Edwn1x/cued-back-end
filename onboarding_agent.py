@@ -2000,7 +2000,9 @@ def _setup_asks_so_far(user_id) -> list[tuple[str, str]]:
         session.close()
 
 
-_ASK_COUNT_RES = {"avg_steps": re.compile(r"\b(steps?|step count)\b", re.I)}   # not "health app": a tools ask says that too
+_ASK_COUNT_RES = {"avg_steps": re.compile(r"\b(steps?|step count)\b", re.I),   # not "health app": a tools ask says that too
+                  # the first text's own question counts as the first ask about their goal
+                  "goal_talk": re.compile(r"a few months from now|want out of this|what (?:are|r) (?:you|u) going for", re.I)}
 
 
 def asked_times(field, asks: list[tuple[str, str]], user=None) -> int:
@@ -2014,10 +2016,18 @@ def asked_times(field, asks: list[tuple[str, str]], user=None) -> int:
     plain = _plain(field, user).split(" (")[0].strip().lower()
     if plain == field_name:
         plain = ""                      # no wording of its own on file: the topic decides
+    # Every sent text is re-spelled by the standard voice ("what u actually want" goes out as "what you actually
+    # want"), so the wording is looked for both ways. Until 2026-12-05 only the slang form was, nothing was ever
+    # counted, and the two-ask limit never applied.
+    try:
+        from plain_voice import plainify
+        plain_std = plainify(plain).lower() if plain else ""
+    except Exception:  # noqa: BLE001
+        plain_std = ""
     n = 0
     for mtype, body in asks:
         low = body.lower()
-        if plain and plain in low:
+        if plain and (plain in low or (plain_std and plain_std in low)):
             n += 1
         elif rx is not None and (rx.search(body) if mtype == BIG_ASK_MESSAGE_TYPE else rx.search(_question_part(body))):
             n += 1
@@ -2032,6 +2042,22 @@ def _steps_asked_enough(user) -> bool:
         return False
     asks = _setup_asks_so_far(getattr(user, "id", None))
     return asked_times("avg_steps", asks, user) >= config.ONBOARDING_STEPS_OPTIONAL_AFTER_ASKS
+
+
+# "Later" is an answer. Full gate 2026-12-05: "im at work rn can we do this later" … "bro im at work" … "later" got
+# the goal question glued onto eight replies in a row.
+_SAID_LATER_RE = re.compile(
+    r"\b(?:can we (?:do|finish|continue) (?:this|it) (?:later|tomorrow|tmrw|another time|after)"
+    r"|(?:do|finish) (?:this|it) (?:later|tomorrow|tmrw)"
+    r"|i'?ll (?:text|hit|message|get back to) (?:you|u)?\s*(?:up\s*)?(?:later|when|after|tomorrow|tmrw|back)"
+    r"|i'?ll text when|text (?:you|u) (?:later|when i)|talk later|maybe later|another time|not (?:right )?now|not rn"
+    r"|i'?m at work|at work rn|bro i'?m at work|in class rn|busy (?:rn|right now|atm))\b"
+    r"|^\W*(?:ok |okay |bro |nah |yeah |ya )?later(?: tonight| today| tn)?(?: prob| probably| maybe)?\W*$", re.I)
+
+
+def said_later(text: str) -> bool:
+    """They put setup off: 'later', 'im at work', 'can we do this tomorrow'. Not 'i lift later in the day'."""
+    return bool(_SAID_LATER_RE.search((text or "").replace("’", "'").strip()))
 
 
 def next_ask_field(user_row, missing_after: list):
@@ -2799,7 +2825,8 @@ def shape_reply(absorbed: "Absorbed", text: str, *, mode: str, privacy: bool = F
     if assumption_note and text and getattr(config, "ONBOARDING_SLEEP_CLAUSE_IN_CODE_ENABLED", True):
         text = _reconcile_sleep_guess(user_row, text)
     if (getattr(config, "ONBOARDING_ALWAYS_ASK_ENABLED", True) and text and missing_after
-            and mode != "big_ask" and not privacy and not _question_part(text)):
+            and mode != "big_ask" and not privacy and not _question_part(text)
+            and not said_later(absorbed.incoming_message)):
         field = next_ask_field(user_row, missing_after)
         if field is not None:
             appended = f"also, {_plain(field, user_row)}?"
