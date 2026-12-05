@@ -25,7 +25,7 @@ import pytest
 import config
 from tests.factories import make_user
 
-LATER = ("activity_level", "avg_steps", "cooking_situation", "current_intake", "diet", "wake_sleep", "existing_tools")
+LATER = ("activity_level", "avg_steps", "cooking_situation", "diet", "wake_sleep", "existing_tools")
 
 
 @pytest.fixture(autouse=True)
@@ -51,7 +51,7 @@ def _new(db, **over):
 
 
 WEEK_ONE_KNOWN = dict(onboarding_step=2, equipment="full_gym", height_ft=6, height_in=2, weight_lbs=165,
-                      workout_days="mon,wed,fri", workout_time="18:00", injuries="none")
+                      workout_days="mon,wed,fri", workout_time="18:00", injuries="none", reported_intake=2000)
 
 
 def _names(user, **kw):
@@ -83,7 +83,8 @@ def test_only_what_week_one_needs_is_asked_for_and_the_goal_comes_first(db):
     user = _new(db)
     names = _names(user)
     assert names[0] == "goal_talk"
-    assert set(names) == {"goal_talk", "equipment", "height_weight", "workout_days", "workout_time", "injuries"}
+    assert set(names) == {"goal_talk", "equipment", "height_weight", "workout_days", "workout_time", "injuries",
+                          "current_intake"}
     assert not set(names) & set(LATER)
 
 
@@ -301,3 +302,14 @@ def test_a_clear_request_for_a_workout_still_gets_one_first(db, loop, sms_captur
     intake.handle_turn(db.get(User, user.id), "im at the gym rn can i get a workout", "freeform")
     db.expire_all()
     assert started == [user.id] and db.get(User, user.id).onboarding_step == 3 and loop["calls"] == 0
+
+
+def test_what_they_eat_now_is_asked_so_the_first_number_lands_near_it(db):
+    """Sim 2026-12-04: without it the close said "3950 cal a day to start" to someone eating 2000."""
+    from macro_calculator import calculate_targets
+    user = _new(db, **{**WEEK_ONE_KNOWN, "reported_intake": None, "workout_days": "mon,tue,wed,thu,fri,sat"})
+    assert "current_intake" in _names(user)
+    full = calculate_targets(user)["calories"]
+    user.reported_intake = 2000
+    ramped = calculate_targets(user)
+    assert ramped["calories"] < full and ramped.get("ramp")

@@ -117,6 +117,8 @@ def numbers_bubble(user, targets: dict, clamp_note: str | None, reaction: str | 
     lead = (reaction or "").strip()
     if lead and lead[-1] not in ".!?":
         lead += "."                      # the model's line and code's numbers are two sentences
+    if lead and numbers[:1].isdigit():
+        numbers = "ur numbers: " + numbers       # after a reaction, a bare "3950 cal…" reads as part of it
     return f"{lead + ' ' if lead else ''}{numbers}. {SUMMARY_FOOD_CLAUSE}"
 
 
