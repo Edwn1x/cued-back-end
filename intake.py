@@ -330,8 +330,8 @@ def handle_turn(user, combined_body: str, message_type: str, *, image_url=None, 
             logger.info("ONBOARDING_REPLY mode=continuation user=%s still_unknown=%s path=loop", user_row.id, remaining)
     elif not text:
         # Silence is not a setup reply: the loop's 👍 went up, but setup needs its question.
-        if missing_after and not privacy:
-            field = next((f for f in missing_after if f[0] not in oa._BIG_ASK_NEVER), missing_after[0])
+        field = oa.next_ask_field(user_row, missing_after) if (missing_after and not privacy) else None
+        if field is not None:
             line = f"quick one: {oa._plain(field, user_row)}?"
             logger.info("ONBOARDING_QUESTION_APPENDED user=%s field=%s reply='' path=loop", user_row.id, field[0])
             send_sms(user_row.phone, line, user_id=user_row.id, message_type=out_type)
