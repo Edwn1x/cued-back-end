@@ -267,6 +267,15 @@ def _get_missing_fields(user, *, include_optional: bool = False) -> list:
     if user.existing_tools is None:
         missing.append(("existing_tools", "fitness apps or wearables they currently use"))
 
+    # The goal-first conversation (goal_first.py): setup needs the goal and only what week one
+    # needs. The rest is learned later, and still read by the extractor (include_optional).
+    if not include_optional:
+        try:
+            import goal_first
+            if goal_first.enabled_for(user):
+                missing = goal_first.filter_missing(user, missing)
+        except Exception as e:  # noqa: BLE001 — never cost a turn; today's list stands
+            logger.warning("GOAL_FIRST_FILTER_FAILED user=%s err=%s", getattr(user, "id", None), e)
     return missing
 
 
@@ -1499,11 +1508,12 @@ PLAIN_ASKS = {
     "injuries": "anything that hurts or u gotta work around",
     "wake_sleep": "roughly when ur up and when u sleep",
     "existing_tools": "any fitness apps or a watch u already use",
+    "goal_talk": "what u actually want out of this, a few months from now",
 }
 # The gym bits go together in the big ask; the rest are "day" bits; sleep is never in it
 # (asked once, on its own, as a rough range — a list answer is where "cooked" comes from).
 _BIG_ASK_GYM = ("current_split", "split_days", "workout_days", "workout_time", "injuries")
-_BIG_ASK_NEVER = ("wake_sleep",)
+_BIG_ASK_NEVER = ("wake_sleep", "goal_talk")      # their goal is a conversation, never an item on a list
 
 
 # The same asks for someone who is not a student (no major, no dining hall).
@@ -2284,6 +2294,14 @@ def send_onboarding_hook(user_id: int, *, reason: str = "signup") -> bool:
     hook = HOOK_TEMPLATES[0]
     text = (HOOK_ACTIVATED_TEXT if reason == "waitlist_activate" else hook["text"]).format(
         name=name, goal_label=_goal_label(goal))
+    hook_id = hook["id"]
+    try:
+        # The goal-first conversation (goal_first.py) opens on what they are going for.
+        import goal_first
+        if goal_first.enabled_for(user):
+            text, hook_id = goal_first.hook_text(user, _goal_label(goal) if goal else None), "hook_goal"
+    except Exception as e:  # noqa: BLE001 — today's first text stands
+        logger.warning("GOAL_FIRST_HOOK_FAILED user=%s err=%s", user_id, e)
     send_sms(phone, text, user_id=user_id, message_type="onboarding")
 
     session = get_session()
@@ -2291,11 +2309,11 @@ def send_onboarding_hook(user_id: int, *, reason: str = "signup") -> bool:
         user = session.get(UserModel, user_id)
         if user:
             user.onboarding_step = 1
-            user.onboarding_hook_template = hook["id"]
+            user.onboarding_hook_template = hook_id
             session.commit()
     finally:
         session.close()
-    logger.info("ONBOARDING_HOOK_SENT user=%s template=%s reason=%s", user_id, hook["id"], reason)
+    logger.info("ONBOARDING_HOOK_SENT user=%s template=%s reason=%s", user_id, hook_id, reason)
     return True
 
 
@@ -2626,12 +2644,22 @@ def absorb_turn(user, incoming_message: str, *, capture_reminder: bool = True):
                     incoming_message=incoming_message)
 
 
-def close_state(missing_after: list, incoming_message: str, user_id=None) -> tuple[bool, list, bool]:
+def _goal_first(user) -> bool:
+    try:
+        import goal_first
+        return goal_first.enabled_for(user)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def close_state(missing_after: list, incoming_message: str, user_id=None, *, strict: bool = False) -> tuple[bool, list, bool]:
     """(wants_workout, card_missing, early): they asked for the workout (in this text, or
     clearly in the last half hour: workout_owed); which card-critical basics are still
     unknown; and whether setup can close NOW because they want the card and the
     card-critical basics are in (the rest is learned later)."""
-    wants_workout = _wants_workout(incoming_message)
+    # strict (the goal-first conversation): only a clear request counts. The loose check fires on
+    # "i wanna look like i lift", which is someone stating their goal, not asking for a workout.
+    wants_workout = is_workout_request(incoming_message) if strict else _wants_workout(incoming_message)
     if not wants_workout and missing_after and workout_owed(user_id):
         wants_workout = True
         logger.info("ONBOARDING_WORKOUT_STILL_OWED user=%s", user_id)
@@ -2648,7 +2676,8 @@ def maybe_complete(absorbed: "Absorbed", incoming_message: str, *, system_prompt
     turn, False when setup continues (the caller writes the reply)."""
     user_row = absorbed.user_row
     missing_after = absorbed.missing_after
-    wants_workout, _card_missing, early = close_state(missing_after, incoming_message, user_row.id)
+    wants_workout, _card_missing, early = close_state(missing_after, incoming_message, user_row.id,
+                                                      strict=_goal_first(user_row))
     if missing_after and not early:
         return False
     if system_prompt is None:
@@ -2791,7 +2820,8 @@ def handle_onboarding_reply(user, incoming_message: str, *, continuation: bool =
         return True
 
     # ── They want the workout but the card can't be built yet → ask for exactly that ──
-    wants_workout, card_missing, _early = close_state(missing_after, incoming_message, user_row.id)
+    wants_workout, card_missing, _early = close_state(missing_after, incoming_message, user_row.id,
+                                                      strict=_goal_first(user_row))
     if wants_workout and card_missing:
         text = _build_card_ask(user_row, incoming_message, system_prompt, card_missing)
         send_sms(user_row.phone, text, user_id=user_row.id, message_type="onboarding")
