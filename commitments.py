@@ -362,6 +362,8 @@ def write_followup(user, items: list[dict], *, light: bool) -> str | None:
     if light:
         parts.append("Your last follow-up got no answer. Make this one lighter: ONE short line, no pressure, nothing "
                      "that reads as checking up on them, and it must be fine for them not to answer.")
+    parts.append("If their recent texts show they want space (they told you to stop, were upset with you, or you told "
+                 "them you would wait for them to text), send nothing: reply exactly [silent].")
     parts.append("Write only the text to send. One bubble, two at most (separate with a line of ---). At most ONE question. "
                  "No greeting by name, no 'just checking in', no recap of what they already know. If, from the context, "
                  "this is already answered or no longer makes sense to send, reply exactly [silent].")
@@ -443,6 +445,25 @@ def run_due(user_id: int, now: datetime) -> bool:
         if live_turn_in_progress(user_id):
             _put_off(session, ids, now + DEFER)
             return False
+        # They asked for fewer texts ("chill with the texts": users.checkin_level = less). Only a check-in the coach
+        # actually promised goes out. Anything the look-back opened is dropped when it comes due, and "how did it
+        # go" about their own plans waits for them to text (production 2026-12-05: a follow-up about small talk was
+        # queued for someone who had just told the coach to back off).
+        if (getattr(user, "checkin_level", None) or "").strip().lower() == "less":
+            keep = []
+            for r in due:
+                if r.source == "lookback":
+                    r.status, r.outcome, r.closed_at, r.next_check_at = "dropped", "not sent: they asked for fewer texts", now, None
+                elif r.who == "user":
+                    r.next_check_at = None
+                else:
+                    keep.append(r)
+            session.commit()
+            if len(keep) != len(due):
+                logger.info("COMMITMENT_HELD user=%s reason=fewer_texts kept=%s of=%s", user_id, [r.id for r in keep], ids)
+            due, ids = keep, [r.id for r in keep]
+            if not ids:
+                return False
         # Into silence: back off, then stop.
         quiet = unanswered(user_id, session)
         if quiet >= FOLLOW_UP_LIMIT:
