@@ -5,9 +5,11 @@ Founder, 2026-12-04: "for users that are already signed up it should bring up th
 point or if they dont want to have that convo at the beginning it can be pushed back to another
 time or something. convenience is also key".
 
-Someone past setup with no goal on file is invited by the coach, once, at the start of a
+Someone past setup with no goal RECORD on file is invited by the coach, once, at the start of a
 conversation THEY opened: the block below rides on that reply turn and tells the coach to deal
-with what they texted first, then ask if they have a couple of minutes now or later.
+with what they texted first, then ask if they have a couple of minutes now or later. They did
+say what they are going for (the sign-up form has it). The invite is about making that specific:
+what it looks like for them, by when, and a plan around it.
 
   - now    → the coach runs the goal conversation right there (goal_dates, a normal day, what
              to start with, set_goal)
@@ -135,20 +137,54 @@ def context_block(user, session, now: datetime | None = None) -> str | None:
     if not due(session, user, now):
         return None
     back = state(user).get("status") == "later"
-    lead = ("They asked you to come back about this around now." if back else
-            "They signed up before cued asked people what they are going for.")
+    # They DID say what they are going for: the sign-up form has it. What is missing is what that
+    # looks like for them and a plan built around it (founder, 2026-12-05: "its not that it doesnt
+    # know what their goal is, because they did put one down on the form, but its more about
+    # understanding what that looks like for them and setting up a plan around it").
+    label = _form_goal(user)
+    if label:
+        known = (f"They put down {label} on the sign-up form and you have been coaching toward that. What is not on "
+                 "file is what that looks like for THEM (in their words, by when) and a plan built around it.")
+        example = (f"\"Btw, you put down {label} when you signed up. I want to get specific about what that looks like "
+                   "for you and build the plan around it. Got a couple of minutes now, or should I check back later?\"")
+        first_ask = f"what {label} actually looks like for them a few months from now, in their words"
+    else:
+        known = ("The sign-up form has no goal for them. What you need is what they are going for, in their words and "
+                 "by when, and a plan built around it.")
+        example = ("\"Btw, I want to get specific about what you're going for and build the plan around it. Got a "
+                   "couple of minutes now, or should I check back later?\"")
+        first_ask = "what they are going for a few months from now, in their words"
+    lead = "They asked you to come back to this around now. " if back else ""
     return (
-        "## THEIR GOAL IS NOT ON FILE YET\n"
-        f"{lead} Deal with what they just texted FIRST. Then, once, if this is a natural moment (not if they are "
-        "upset, in a rush, or asked something that still needs a real answer), ask whether they have a couple of "
-        "minutes to get their actual goal down, now or later. Your words, one line, e.g. \"btw i never asked what ur "
-        "actually going for. got 2 min now or want me to hit u later\".\n"
-        "- now → run it right here: what they want a few months out; goal_dates and the date with its reason; walk "
-        "through a normal day; what to start with (food, movement, sleep or training: not training by default); "
+        "## THEIR GOAL, MADE SPECIFIC (not on file yet)\n"
+        f"{lead}{known} Deal with what they just texted FIRST. Then, once, if this is a natural moment (not if they "
+        "are upset, in a rush, or asked something that still needs a real answer), ask whether they have a couple of "
+        f"minutes for it, now or later. Your words, one line, along the lines of: {example}\n"
+        "Never say or imply you don't know their goal or never asked.\n"
+        f"- now → run it right here: {first_ask}; goal_dates and the date with its reason; then what to start with "
+        "(food, movement, sleep or training: not training by default). You already know a lot about their days from "
+        "what they have logged and told you: use it, and ask about a normal day only for what you don't know. Then "
         "set_goal.\n"
         "- later → ask when, then goal_invite_answer(answer='later', when_local='YYYY-MM-DD HH:MM'). You come back then.\n"
         "- not interested → goal_invite_answer(answer='no') and drop it. Don't sell it.\n"
         "If this is not the moment, say nothing about it; it will come up again.")
+
+
+def _form_goal(user) -> str | None:
+    """What they ticked on the sign-up form, in plain words ('building muscle and getting stronger')."""
+    raw = (getattr(user, "goal", None) or "").strip()
+    if not raw:
+        return None
+    try:
+        from onboarding_agent import GOAL_LABELS
+    except Exception:  # noqa: BLE001
+        GOAL_LABELS = {}
+    if raw in GOAL_LABELS:
+        return GOAL_LABELS[raw]
+    parts = [GOAL_LABELS.get(p.strip(), p.strip().replace("_", " ")) for p in raw.split(",") if p.strip()]
+    if not parts:
+        return None
+    return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
 
 
 def mark_shown(user_id: int, at: datetime | None = None) -> None:

@@ -60,8 +60,32 @@ def test_someone_with_no_goal_is_invited_at_the_start_of_a_conversation(db):
     _said(db, u)                                          # their first text in hours
     assert _due(db, u) is True
     block = gi.context_block(_row(db, u), db)
-    assert "goal is not on file" in block.lower() and "now or later" in block
+    assert block.startswith("## THEIR GOAL, MADE SPECIFIC") and "now or later" in block
     assert "goal_dates" in block and "set_goal" in block and "goal_invite_answer" in block
+
+
+def test_the_invite_starts_from_what_they_put_on_the_form(db):
+    """Founder, 2026-12-05: "its not that it doesnt know what their goal is, because they did put one
+    down on the form, but its more about understanding what that looks like for them and setting up
+    a plan around it"."""
+    import goal_invite as gi
+    u = _user(db, goal="muscle_building,strength")
+    _said(db, u)
+    block = gi.context_block(_row(db, u), db)
+    assert "They put down building muscle and getting stronger on the sign-up form" in block
+    assert "you put down building muscle and getting stronger when you signed up" in block
+    assert "what that looks like for you and build the plan around it" in block
+    assert "Never say or imply you don't know their goal or never asked" in block
+    assert "never asked what" not in block.replace("or never asked", "") and "hit u later" not in block
+    assert "ask about a normal day only for what you don't know" in block
+
+
+def test_with_nothing_on_the_form_it_does_not_pretend_there_was(db):
+    import goal_invite as gi
+    u = _user(db, goal=None)
+    _said(db, u)
+    block = gi.context_block(_row(db, u), db)
+    assert "The sign-up form has no goal for them" in block and "you put down" not in block
 
 
 def test_not_in_the_middle_of_a_conversation(db):
@@ -154,7 +178,7 @@ def test_a_reply_turn_shows_it_and_counts_it_but_a_background_tick_does_not(db):
     from agent_loop import build_loop_context
     u = _user(db)
     _said(db, u)
-    assert "goal is not on file" not in build_loop_context(_row(db, u), db).lower()   # what a heartbeat tick starts from
+    assert "THEIR GOAL, MADE SPECIFIC" not in build_loop_context(_row(db, u), db)     # what a heartbeat tick starts from
     assert gi.state(_row(db, u)).get("shown") in (None, [])
     block = gi.for_reply_turn(_row(db, u), db)
     assert block and len(gi.state(_row(db, u))["shown"]) == 1

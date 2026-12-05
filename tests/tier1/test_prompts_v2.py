@@ -97,3 +97,12 @@ def test_quoted_coach_lines_in_the_voice_file_are_out_of_the_old_register():
     new = _file("voice_v2.md")
     assert '"You skipped twice this week" then "What\'s going on"' in new
     assert '"u skipped twice this week"' not in new
+
+
+def test_the_coach_is_also_the_one_who_takes_things_off_their_plate():
+    """Founder, 2026-09-28: "personal fitness coach AND personal assistant for college students". The
+    rewrite must not narrow the coach to food and training only."""
+    v2 = _file("identity_v2.md")
+    assert "takes things off their plate" in v2 and "something that isn't fitness" in v2
+    for can in ("calendar", "reminders", "look\nthings up", "find something out and text them back"):
+        assert can in v2, can
