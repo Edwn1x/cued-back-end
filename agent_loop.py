@@ -91,9 +91,56 @@ def _voice_prompt() -> str:
     global _voice_cache
     if _voice_cache is None:
         v2 = getattr(config, "PROMPTS_V2_ENABLED", False)
-        with open(_prompt_path("voice_v2.md") if v2 else _VOICE_PATH, "r", encoding="utf-8") as f:
-            _voice_cache = identity_prompt() + "\n\n---\n\n" + f.read()
+        if getattr(config, "PLACE_PROMPTS_ENABLED", False):
+            # prompt_places: the same rules with no campus in them, so one prefix serves every place.
+            import prompt_places
+            with open(_VOICE_PATH, "r", encoding="utf-8") as f:
+                body = prompt_places.shared(f.read())
+            if v2:
+                from plain_voice import respell_prompt
+                body = respell_prompt(body)
+            _voice_cache = identity_prompt() + "\n\n---\n\n" + body
+        else:
+            with open(_prompt_path("voice_v2.md") if v2 else _VOICE_PATH, "r", encoding="utf-8") as f:
+                _voice_cache = identity_prompt() + "\n\n---\n\n" + f.read()
     return _voice_cache
+
+
+_place_doc_cache: dict = {}
+
+
+def _place_doc_text(place: str) -> str:
+    """The rules only this place has data for (prompt_places.place_doc), in the voice the prompt is in."""
+    v2 = bool(getattr(config, "PROMPTS_V2_ENABLED", False))
+    key = (place, v2)
+    if key not in _place_doc_cache:
+        import prompt_places
+        with open(_VOICE_PATH, "r", encoding="utf-8") as f:
+            doc = prompt_places.place_doc(f.read(), place)
+        if v2:
+            from plain_voice import respell_prompt
+            doc = respell_prompt(doc)
+        _place_doc_cache[key] = doc
+    return _place_doc_cache[key]
+
+
+def place_blocks(user) -> list[dict]:
+    """The system block(s) for this person's place, to go right after the shared stable prefix. Stable
+    text, so it is cached too: people at one campus share the entry. Empty when the split is off, and for
+    anyone who is not at a campus with rules of its own (place_profiles.uses_berkeley covers "away")."""
+    if not getattr(config, "PLACE_PROMPTS_ENABLED", False) or user is None:
+        return []
+    try:
+        import place_profiles
+        if not place_profiles.uses_berkeley(user):
+            return []
+        block = {"type": "text", "text": _place_doc_text("berkeley")}
+        if config.PROMPT_CACHING_ENABLED:
+            block["cache_control"] = stable_cache_control()
+        return [block]
+    except Exception as e:  # noqa: BLE001 — a missing campus block must not cost them the turn
+        logger.warning("PLACE_BLOCK_FAILED user=%s err=%s", getattr(user, "id", None), e)
+        return []
 
 
 def _meal_estimation_prompt() -> str:
@@ -2226,11 +2273,13 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         if routing:
             system.append({"type": "text", "text": routing,
                            "cache_control": stable_cache_control()})
+        system.extend(place_blocks(user))            # their campus's own rules, after the prefix everyone shares
         system.append({"type": "text", "text": context})
         if estimation:
             system.append({"type": "text", "text": estimation})
     else:
-        system = f"{voice}\n\n{routing}\n\n{context}" if routing else f"{voice}\n\n{context}"
+        _place = "".join("\n\n" + b["text"] for b in place_blocks(user))
+        system = (f"{voice}\n\n{routing}{_place}\n\n{context}" if routing else f"{voice}{_place}\n\n{context}")
         if estimation:
             system += f"\n\n{estimation}"
 
