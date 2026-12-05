@@ -124,6 +124,13 @@ def tool_info(name: str) -> dict | None:
     return None
 
 
+def _connected(user, session, providers: tuple) -> bool:
+    from models import Integration
+    return (session.query(Integration.id)
+            .filter(Integration.user_id == user.id, Integration.provider.in_(providers), Integration.status == "connected")
+            .first()) is not None
+
+
 def _gcal_connected(user, session) -> bool:
     from models import Integration
     return (session.query(Integration.id)
@@ -150,6 +157,9 @@ def status(row: dict, user, session) -> tuple[str, str]:
             if not _gcal_connected(user, session):
                 return _REASONS["gcal"]
         elif need == "wearable":
+            # Someone who already has a watch connected and syncing has it, whatever the offer switch says.
+            if _connected(user, session, ("google_health", "fitbit")):
+                return "ready", ""
             if not (getattr(config, "GOOGLE_HEALTH_ENABLED", False) and getattr(config, "GOOGLE_HEALTH_OFFER_ENABLED", False)):
                 return _REASONS["wearable"]
     except Exception as e:  # noqa: BLE001

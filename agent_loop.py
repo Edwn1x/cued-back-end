@@ -1572,6 +1572,58 @@ _FOOD_NUMBERS_RE = re.compile(r"\b(?:macros?|nutrition\w*|calories?|cals?|protei
 _DEAD_END_FALLBACK = " — give me the size or send a pic and i'll log a solid estimate"
 
 
+# The coach promising to text less: "I'll back off", "cutting it way down", "I'll stay quiet unless you text me",
+# "I'll leave you alone tonight". Not "I'll back off the weight", and not an offer ("want me to text you less?").
+_BACK_OFF_RE = re.compile(
+    r"\b(?:i'?ll|i will|i'?m going to|i'?m gonna|ima|imma)\b[^.?!\n]{0,40}?\b(?:"
+    r"back off(?!\s+(?:the\s+|your\s+|ur\s+)?(?:weight|load|volume|intensity|sets?|reps?|pace))|"
+    r"leave (?:you|u) alone|text (?:you|u) (?:a lot |way |much )?less|stop texting|stay quiet|go quiet|ease up|"
+    r"dial (?:it|the texts) (?:back|down))"
+    r"|\bcutting (?:it|the texts) (?:way )?down\b|\b(?:i'?m|im) backing off\b", re.I)
+_BACK_OFF_SCOPED_RE = re.compile(r"\b(?:tonight|today|for now|for the night|rest of the (?:day|night)|this evening)\b", re.I)
+_BACK_OFF_QUIET_HOURS = 12
+
+
+def _back_off_backstop(user, text: str) -> None:
+    """A promise to back off gets something behind it. Replayed from production twice on 2026-12-05: "Fuck off" →
+    "I'll back off", no tool call, check-in level unchanged. Open-ended → check-ins go to "less"; "tonight" →
+    a quiet stretch. Nothing when the coach called set_checkin_level itself, or is already at "less"."""
+    if not text or not getattr(config, "BACK_OFF_BACKSTOP_ENABLED", False):
+        return
+    plain = text.replace("’", "'")
+    m = _BACK_OFF_RE.search(plain)
+    if not m:
+        return
+    try:
+        from agent_tools import peek_turn_state
+        if "set_checkin_level" in (peek_turn_state(user.id).get("called") or set()):
+            return
+        # "tonight" only counts inside the promise's own sentence, from the promise on
+        end = re.search(r"[.!?\n]", plain[m.end():])
+        scoped = bool(_BACK_OFF_SCOPED_RE.search(plain[m.start(): m.end() + (end.start() if end else 40)]))
+        session = get_session()
+        try:
+            row = session.get(User, user.id)
+            if row is None:
+                return
+            if scoped:
+                until = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=_BACK_OFF_QUIET_HOURS)
+                if not row.quiet_until or row.quiet_until < until:
+                    row.quiet_until = until
+                did = f"quiet_until={until:%Y-%m-%d %H:%M}"
+            else:
+                if (row.checkin_level or "").strip().lower() == "less":
+                    return
+                row.checkin_level = "less"
+                did = "checkin_level=less"
+            session.commit()
+        finally:
+            session.close()
+        logger.info("AGENT_LOOP_BACK_OFF_BACKSTOP user=%s %s said=%r", user.id, did, m.group(0)[:60])
+    except Exception as e:  # noqa: BLE001 — never cost them the reply
+        logger.warning("BACK_OFF_BACKSTOP_FAILED user=%s err=%s", getattr(user, "id", None), e)
+
+
 def _dead_end_fallback(text: str, user_id: int) -> str:
     """Backstop for the voice.md rule: a reply that says the lookup failed and offers neither a
     number nor a question gets the one next step appended. A number (an estimate was given) or
@@ -2870,6 +2922,7 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
                     text = lowered
             # Restatement guard (layer B): a no-write turn that restates the reply sent
             # moments ago becomes an ack, never a second "already in — ur at 555".
+            _back_off_backstop(user, text)
             return _apply_restatement_guard(user, _dead_end_fallback(text, user.id), combined_body, state)
 
         # A reaction-only turn: the tapback WAS the reply. Empty text is the correct
