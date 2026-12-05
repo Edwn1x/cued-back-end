@@ -322,12 +322,13 @@ def handle_close_commitment(user_id: int, tool_input: dict, **_kw) -> str:
 
 # ── the follow-up ────────────────────────────────────────────────────────────
 
-def _blocked(user, session, now: datetime) -> str | None:
+def _blocked(user, session, now: datetime, *, promised: bool = False) -> str | None:
     """Why a proactive text must not go right now, or None. The heartbeat's own guardrails (night, class,
     mid-workout, a live conversation, an unanswered nudge just sent), minus its 'still in setup' rule for
     people whose setup runs in the coach's own loop."""
     import heartbeat
-    reason = heartbeat.guardrail_reason(user, session, now=now.replace(tzinfo=timezone.utc))
+    kw = {"promised": True} if promised else {}
+    reason = heartbeat.guardrail_reason(user, session, now=now.replace(tzinfo=timezone.utc), **kw)
     if reason != "onboarding":
         return reason
     # In setup under the one loop: the heartbeat stops at 'onboarding', so check the ones that matter here.
@@ -478,6 +479,18 @@ def run_due(user_id: int, now: datetime) -> bool:
                         "opted_out" if getattr(user, "opted_out", False) else "no_coach_turn")
             return False
         reason = _blocked(user, session, now)
+        if reason == "waiting_for_them":
+            # The coach told them it would wait for them. A check-in it PROMISED still goes at its time ("I'll text
+            # you a lot less. I'll still check in tomorrow night like you asked"); "how did it go" waits with the rest.
+            theirs = [r.id for r in due if r.who != "coach"]
+            if theirs:
+                _put_off(session, theirs, now + DEFER)
+            due = [r for r in due if r.who == "coach"]
+            ids = [r.id for r in due]
+            if not ids:
+                logger.info("COMMITMENT_DEFERRED user=%s ids=%s reason=waiting_for_them", user_id, theirs)
+                return False
+            reason = _blocked(user, session, now, promised=True)     # night, class, mid-workout still hold it
         if reason in _NEVER:
             _put_off(session, ids, now + timedelta(hours=24))
             return False
