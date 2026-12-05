@@ -2280,8 +2280,8 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
     # Assemble the enabled tool set (each behind its own flag, added one at a time).
     tools = []
     if config.REMEMBER_TOOL_ENABLED:
-        from agent_tools import REMEMBER_TOOL
-        tools.append(REMEMBER_TOOL)
+        import person_facts as _person_facts
+        tools.append(_person_facts.remember_tool())      # REMEMBER_TOOL itself unless unconfirmed facts are on
     if config.LOG_WORKOUT_TOOL_ENABLED:
         from agent_tools import LOG_WORKOUT_TOOL
         tools.append(LOG_WORKOUT_TOOL)
