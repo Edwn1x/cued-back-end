@@ -51,6 +51,10 @@ REPLY_HOLD_USER_IDS = frozenset(
 # gates read them for any row that has them. A row from before this keeps the old text reading.
 # false = every row takes the old path (the stored fields are still written).
 ROLE_PLACE_FIELDS_ENABLED = os.getenv("ROLE_PLACE_FIELDS_ENABLED", "true").lower() == "true"
+# A goal on file for every person (goals.py, build plan step 2.1): the destination in their words
+# with a reasoned date (goal_horizon.py), the coach's one-month milestone and week target, a GOAL
+# block at the top of every context, and the three tools that fill it in. Off = no block, no tools.
+GOAL_RECORD_ENABLED = os.getenv("GOAL_RECORD_ENABLED", "false").lower() == "true"
 # Meals mid-setup (onboarding_meals.py, founder 2026-10-27): a meal text / any photo from a
 # user still in onboarding runs the normal agent loop (log_meal etc.), then code asks the
 # next intake field. Off → the intake agent answers every mid-setup text, as before.
