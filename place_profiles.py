@@ -114,6 +114,10 @@ def place_for(user) -> dict:
             return places[raw]
         school = (getattr(user, "school", None) or "").strip() or None
         return {**places.get("blank", {"id": "blank"}), "name": school if "student" in person.roles(user) else None}
+    if user is not None and not uses_berkeley(user) and not person.away(user):
+        # nothing declared, but a school on file that is not Berkeley: the blank place with its name, not
+        # Berkeley's gyms, dining and term dates
+        return {**places.get("blank", {"id": "blank"}), "name": (getattr(user, "school", None) or "").strip() or None}
     return places.get("berkeley") or places.get("blank") or {"id": "blank", "name": None}
 
 

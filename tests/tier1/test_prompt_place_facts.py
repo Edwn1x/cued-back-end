@@ -140,3 +140,15 @@ def test_someone_with_nothing_declared_is_placed_by_the_school_on_file(prompts, 
                   occupation=f"student at {school}" if school else None)
     assert place_profiles.uses_berkeley(u) is berkeley
     assert bool(prompts.place_blocks(u)) is berkeley
+
+
+def test_and_their_place_profile_is_not_berkeleys(db):
+    """So an NYU student with nothing declared is not given Berkeley's term dates or its gym."""
+    import goal_horizon
+    import place_profiles
+    u = make_user(db, onboarding_step=3, occupation_kind=None, place_id=None, school="nyu", occupation="student at nyu")
+    prof = place_profiles.place_for(u)
+    assert prof["id"] == "blank" and prof["name"] == "nyu" and not prof.get("academic_calendar")
+    assert goal_horizon._calendar(u) is None
+    here = make_user(db, onboarding_step=3, occupation_kind=None, place_id=None, school="uc berkeley", phone="+15550009002")
+    assert place_profiles.place_for(here)["id"] == "berkeley"
