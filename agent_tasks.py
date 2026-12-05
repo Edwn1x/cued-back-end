@@ -441,7 +441,7 @@ def _tools_for_run(kind: str = "lookup") -> list:
 def _run_loop(user, row: AgentTask) -> tuple:
     """Bounded tool loop. Returns (outcome, payload): ("report", message) |
     ("nothing", reason, message) | ("failed", why). Never raises."""
-    from agent_loop import _voice_prompt, build_loop_context, _join_text, stable_cache_control
+    from agent_loop import _voice_prompt, build_loop_context, _join_text, stable_cache_control, place_blocks
     from agent_tools import dispatch_tool, begin_turn, pop_turn_state
     from llm_client import make_client
     from cost_tracking import track
@@ -462,6 +462,7 @@ def _run_loop(user, row: AgentTask) -> tuple:
             task_prompt = _TASK_PROMPT.format(kind=row.kind, goal=row.goal, watch_line=watch_line)
         system = [
             {"type": "text", "text": _voice_prompt(), "cache_control": stable_cache_control()},
+            *place_blocks(user),             # a lookup can read their campus's menus and rooms: it needs those rules
             {"type": "text", "text": task_prompt + "\n\n" + context},
         ]
         tools = _tools_for_run(row.kind)
