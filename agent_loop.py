@@ -378,7 +378,7 @@ def build_loop_context(user, session) -> str:
     # every path that starts here: a reply, a heartbeat tick, a setup turn.
     try:
         import goals as _goals
-        _gb = _goals.context_block(user)
+        _gb = _goals.context_block(user, session=session)
     except Exception:  # noqa: BLE001
         _gb = None
     if _gb:
