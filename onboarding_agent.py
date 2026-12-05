@@ -1739,6 +1739,12 @@ _SLEEP_EARLY_RE = re.compile(r"\b(early|early bird|before (?:7|8)|up at (?:6|7))
 _SLEEP_VAGUE_RE = re.compile(
     r"\b(cooked|all over|random|inconsistent|varies|depends|no schedule|whenever|messed up|"
     r"fucked|trash|bad|terrible|nonexistent|late|early|night owl|nocturnal|sleep in|stay(?:ing)? up)\b", re.I)
+# "I get sleepy in late evening" is someone who is done by the evening, not someone on a late schedule. Production
+# 2026-12-05 (user 107): the word "late" put them in the late bucket (up 11, down 2), so check-ins were allowed
+# until 2am and held until 11am for a person with morning class.
+_SLEEPY_EVENING_RE = re.compile(
+    r"\b(?:sleepy|tired|drowsy|exhausted|wiped|dead)\s+(?:in|by|around|at|come|during)\s+(?:the\s+)?"
+    r"(?:late\s+|early\s+|mid\s+)?(?:evenings?|nights?|night ?time)\b", re.I)
 SLEEP_ESTIMATES = {"late": ("11:00", "02:00"), "early": ("07:00", "23:00"), "random": ("09:00", "01:00")}
 _SLEEP_HOUR_RE = re.compile(
     r"\b(?:wake|woke|waking|up|bed|sleep|asleep|crash|down)\b[^.?!\n\d]{0,24}?"
@@ -1758,6 +1764,8 @@ def classify_sleep_answer(message: str, prev_coach: str | None) -> str | None:
         return None
     asked = bool(prev_coach and _SLEEP_ASK_RE.search(prev_coach))
     on_topic = bool(_SLEEP_TOPIC_RE.search(m))
+    if (asked or on_topic) and _SLEEPY_EVENING_RE.search(m):
+        return "early"                                # done by the evening: the guess that keeps texts out of their night
     if not (asked or on_topic) or not _SLEEP_VAGUE_RE.search(m):
         return None
     if _SLEEP_LATE_RE.search(m):
@@ -1788,14 +1796,20 @@ def pin_sleep_estimate(user_id: int, kind: str) -> tuple[str, str] | None:
 _SLEEP_CLAUSE_RE = re.compile(r"[^.!?\n]*\b(peg|guess|up around|down around|up at|down by|wake|crash)\b[^.!?\n]*\d[^.!?\n]*[.!?]?", re.I)
 
 
-_STATED_UP_RE = re.compile(r"\bup\s+(?:around|at|by|like)?\s*(\d{1,2})(?::(\d\d))?\s*(am|pm)?(?:ish)?\b", re.I)
-_STATED_DOWN_RE = re.compile(r"\b(?:down|crash|asleep|bed)\s+(?:around|at|by|like)?\s*(\d{1,2})(?::(\d\d))?\s*(am|pm)?(?:ish)?\b", re.I)
+_STATED_UP_RE = re.compile(r"\b(?:up|(?:wake|awake|waking)(?:\s+up)?)\s+(?:around|at|by|like)?\s*(\d{1,2})(?::(\d\d))?\s*(am|pm)?(?:ish)?\b", re.I)
+# "sleep around 1" / "out by 2" need the preposition: "sleep 7 hours" is not a bedtime.
+_STATED_DOWN_RE = re.compile(r"\b(?:(?:down|crash|asleep|bed)\s+(?:around|at|by|like)?|(?:sleep|sleeping|out)\s+(?:around|at|by|like))"
+                             r"\s*(\d{1,2})(?::(\d\d))?\s*(am|pm)?(?:ish)?\b", re.I)
+# A sentence of the coach's own that only says the guess can be changed. The code's clause already ends that way.
+_FIX_IT_SENTENCE_RE = re.compile(
+    r"(?:(?<=[.!?])\s+|^\s*)(?:and\s+)?(?:(?:you|u) can |feel free to |just )?(?:fix|change|correct|adjust) "
+    r"(?:it|that|this|them|those)\s+(?:anytime|any time|whenever(?: (?:you|u) want)?|later)\s*(?:[.!]+|$)", re.I)
 
 
 def parse_stated_sleep_guess(text: str) -> tuple[str, str] | None:
     """The wake/sleep pair the coach STATED as its guess ("peg u at up around 11, down around
     2ish") → ("11:00", "02:00"); None when the reply states no pair. am/pm by convention when
-    missing: a wake hour 1–11 is am, 12 is noon; a bed hour 0–5 is am, 6–11 is pm."""
+    missing: a wake hour 1–11 is am, 12 is noon; a bed hour 0–5 is am, 6–11 is pm, 12 is midnight."""
     up, down = _STATED_UP_RE.search(text or ""), _STATED_DOWN_RE.search(text or "")
     if not (up and down):
         return None
@@ -1808,7 +1822,9 @@ def parse_stated_sleep_guess(text: str) -> tuple[str, str] | None:
             h += 12
         elif ap == "am" and h == 12:
             h = 0
-        elif not ap and not wake and h >= 6 and h != 12:
+        elif not ap and not wake and h == 12:
+            h = 0                # "down by 12" is midnight, not noon
+        elif not ap and not wake and h >= 6:
             h += 12              # "down by 11" is 23:00; "down around 2" is 02:00
         return f"{h:02d}:{mm:02d}"
     w, sl = _hhmm(up, wake=True), _hhmm(down, wake=False)
@@ -1832,9 +1848,20 @@ def enforce_sleep_clause(text: str, wake: str, sleep: str) -> str:
         hrs = {h.replace(" ", "") for h in _hours(m.group(0))}
         found = True
         if hrs and not hrs <= {w.replace(" ", "") for w in want}:
-            out = out.replace(m.group(0), canon + ("." if m.group(0).rstrip().endswith((".", "!", "?")) else ""), 1)
+            lead = m.group(0)[:len(m.group(0)) - len(m.group(0).lstrip())]     # keep the space before the sentence
+            out = out.replace(m.group(0), lead + canon + ("." if m.group(0).rstrip().endswith((".", "!", "?")) else ""), 1)
     if not found:
         out = f"{out.rstrip()} {canon}".strip()
+    # Production 2026-12-05 (user 107): the coach wrote its guess as two sentences ("… Fix it anytime."), the first
+    # was replaced by the clause, and the text went out as "…, fix it anytime. Fix it anytime." Said once.
+    if canon in out:
+        i = out.index(canon)
+        head, tail, punct = out[:i], out[i + len(canon):], ""
+        if tail[:1] in (".", "!", "?"):
+            punct, tail = tail[0], tail[1:]
+            tail = _FIX_IT_SENTENCE_RE.sub(" ", "." + tail)[1:]     # the "." gives the pattern its sentence start
+        head = _FIX_IT_SENTENCE_RE.sub(" ", head)
+        out = re.sub(r"[ \t]{2,}", " ", head + canon + punct + tail).strip()
     return out
 
 
