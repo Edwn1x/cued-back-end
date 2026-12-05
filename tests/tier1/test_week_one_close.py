@@ -155,28 +155,41 @@ def test_a_time_that_fits_gets_the_plain_question_and_a_yes_locks_it(db, sms_cap
 
 @pytest.mark.parametrize("now,done_today,want", [
     (datetime(2027, 1, 5, 11, 0), False, ("tue", "today")),          # tuesday morning, session at 6pm
-    (datetime(2027, 1, 5, 19, 30), False, ("tue", "today")),         # past 6pm, not trained: still today, as the card says
+    (datetime(2027, 1, 5, 19, 30), False, ("wed", "tomorrow")),      # tuesday, past the session time
     (datetime(2027, 1, 5, 11, 0), True, ("wed", "tomorrow")),        # they already trained today
-    (datetime(2027, 1, 9, 20, 0), True, ("mon", "monday")),          # saturday, trained → monday
+    (datetime(2027, 1, 9, 20, 0), False, ("mon", "monday")),         # saturday night → monday
 ])
 def test_when_the_first_session_is(now, done_today, want):
-    """The card builder's rule (workouts.start.program_next_key), so the two cannot disagree."""
     import week_one
     prog = {"days": {d: "push" for d in ("mon", "tue", "wed", "thu", "fri", "sat")},
             "times": {d: "18:00" for d in ("mon", "tue", "wed", "thu", "fri", "sat")}}
     assert week_one.first_session(prog, now, done_today=done_today)[:2] == want
 
 
-def test_the_week_bubble_names_the_day_the_first_card_will_be(db, sms_capture, card, sequence, monkeypatch):
-    """Sim 2026-12-04: "first one's tomorrow, legs", then "here's ur first card, pull day" (they had
-    done push that morning; the card follows what they last trained)."""
-    import workouts.start as start
-    monkeypatch.setattr(start, "trained_today", lambda user, now=None: True)
-    monkeypatch.setattr(start, "infer_template", lambda user, now=None: "pull")
-    user = _ready(db)
-    _close(user)
-    b1 = _bodies(sms_capture)[1]
-    assert ", pull." in b1 and "first one's today" not in b1
+def test_a_session_with_no_clock_time_is_not_today_late_at_night():
+    import week_one
+    prog = {"days": {"tue": "upper", "thu": "lower"}, "times": {"tue": "", "thu": ""}}
+    assert week_one.first_session(prog, datetime(2027, 1, 5, 14, 0))[:2] == ("tue", "today")
+    assert week_one.first_session(prog, datetime(2027, 1, 5, 23, 0))[:2] == ("thu", "thursday")
+
+
+def _bubble(first_label, **kw):
+    import week_one
+    from types import SimpleNamespace
+    prog = {"split": "ppl", "days_source": "stated", "days": {"mon": "push", "tue": "pull", "wed": "legs"},
+            "times": {"mon": "18:00", "tue": "18:00", "wed": "18:00"}}
+    user = SimpleNamespace(wake_time=None, sleep_estimated=False)
+    return week_one.week_bubble(user, prog, channel="imessage", local_now=datetime(2027, 1, 5, 11, 0),
+                                first_label=first_label, **kw)[0]
+
+
+def test_the_first_day_is_named_only_when_the_card_would_be_the_same_day():
+    """Sim 2026-12-04: "first one's tomorrow, legs", then "here's ur first card, pull day" (the card
+    follows what they last trained). When the two differ the line says when and nothing more."""
+    assert "first one's today, pull." in _bubble("pull")
+    assert "first one's today, pull." in _bubble(None)
+    assert "first one's tomorrow." in _bubble("pull", done_today=True)          # calendar says legs, the card would say pull
+    assert "first one's tomorrow, legs." in _bubble("legs", done_today=True)
 
 
 def test_only_the_early_day_is_named_when_the_days_have_different_times():
