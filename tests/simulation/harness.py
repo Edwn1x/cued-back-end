@@ -372,7 +372,7 @@ class BuildSim:
     def _post_inbound(self, text: str) -> None:
         self.inbound_n += 1
         payload = {"phone": self.phone, "text": text, "provider_message_id": f"sim-in-{self.seed}-{self.inbound_n}",
-                   "chat_guid": f"any;-;{self.phone}", "service": "iMessage", "line_phone": "+15550000000",
+                   "chat_guid": f"any;-;{self.phone}", "service": os.getenv("SIMB_SERVICE", "iMessage"), "line_phone": "+15550000000",
                    "timestamp": self._utc(self.now).isoformat(), "attachments": []}
         r = self.client.post("/internal/inbound", data=json.dumps(payload), headers={"X-Internal-Secret": SECRET},
                              content_type="application/json")
@@ -662,6 +662,7 @@ class BuildSim:
                 ledger = None
             role_now = {"kind": u.occupation_kind, "school": u.school, "job": u.job, "place_id": u.place_id}
             level_now = getattr(u, "checkin_level", None)
+            channel_now = getattr(u, "preferred_channel", None)
             from models import Meal, Reminder
             meals = [m.description[:80] for m in s.query(Meal).filter(Meal.user_id == self.user_id).order_by(Meal.id)]
             reminders = [r.text[:80] for r in s.query(Reminder).filter(Reminder.user_id == self.user_id).order_by(Reminder.id)]
@@ -677,7 +678,7 @@ class BuildSim:
                 "largest_burst": burst, "most_questions_in_one_early_text": max((t.count("?") for t in first_ten), default=0),
                 "berkeley_words_to_a_non_berkeley_user": wrong, "setup_finished": setup_done, "targets": targets,
                 "setup_finished_after": self.setup_done_at, "meals_stored": meals, "reminders_stored": reminders,
-                "goal_on_file": goal, "current_place": place_now, "role_on_file": role_now, "checkin_level": level_now, "commitments": ledger,
+                "goal_on_file": goal, "current_place": place_now, "role_on_file": role_now, "checkin_level": level_now, "channel": channel_now, "commitments": ledger,
                 "back_to_setup_lines": [i["text"][:140] for i in coach if BACK_TO_SETUP.search(i["text"])],
                 "replies_by_kind": by_kind, "kinds_sent": sorted({i["kind"] for i in coach}), "errors": len(self.errors)}
 
