@@ -463,6 +463,11 @@ WEATHER_FROM_SCHOOL_ENABLED = os.getenv("WEATHER_FROM_SCHOOL_ENABLED", "false").
 # The read-back for moving or deleting a Google Calendar event says when other guests will be emailed about it
 # (check 23, item 1). The guest count is kept by the sync either way; this gates only the sentence.
 CALENDAR_GUESTS_NOTICE_ENABLED = os.getenv("CALENDAR_GUESTS_NOTICE_ENABLED", "false").lower() == "true"
+# After the coach's own reply hands the next move to them ("text me whenever", "I'll back off"), the check-in and
+# the follow-up sweep stay silent until they text again, for up to WAIT_FOR_THEM_HOURS (heartbeat._waiting_for_them;
+# production 2026-12-04, user 51). Off = the check-in decides as before.
+WAIT_FOR_THEM_ENABLED = os.getenv("WAIT_FOR_THEM_ENABLED", "false").lower() == "true"
+WAIT_FOR_THEM_HOURS = int(os.getenv("WAIT_FOR_THEM_HOURS", "72"))
 # A wake time that varies ("7 or 3pm depending on how late I stayed up") is kept as a range, and the coach is
 # given what it needs to reason about when to text (wake_varies.py; founder 2026-12-05). Off = nothing kept or shown.
 WAKE_VARIES_ENABLED = os.getenv("WAKE_VARIES_ENABLED", "false").lower() == "true"
