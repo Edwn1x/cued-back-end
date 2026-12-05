@@ -83,6 +83,32 @@ def validate_role(body: dict) -> list[str]:
     return _validate(body, ROLE_KEYS)
 
 
+_schools_cache: list | None = None
+
+
+def school_city(text) -> dict | None:
+    """The table row ({name, city, lat, lng}) for a school as someone typed it, or None. An alias is matched as a
+    whole phrase inside the text ("student at ucla"); an `exact` one only when it is the whole text ("mit", "rice")."""
+    import logging
+    global _schools_cache
+    t = " ".join(re.sub(r"[^a-z0-9&]+", " ", str(text or "").lower()).split())
+    if not t:
+        return None
+    if _schools_cache is None:
+        try:
+            with open(Path(__file__).resolve().parent / "profiles" / "schools.json", encoding="utf-8") as f:
+                _schools_cache = json.load(f).get("schools") or []
+        except Exception as e:  # noqa: BLE001 — no table means no guess, never an error
+            logging.getLogger("cued.place_profiles").warning("SCHOOLS_TABLE_FAILED err=%s", e)
+            _schools_cache = []
+    for row in _schools_cache:
+        if t in row.get("exact", ()) or t in row.get("aliases", ()):
+            return row
+        if any(re.search(rf"(?<![a-z0-9]){re.escape(a)}(?![a-z0-9])", t) for a in row.get("aliases", ())):
+            return row
+    return None
+
+
 def uses_berkeley(user) -> bool:
     """Whether Berkeley's data and defaults are this person's. A declared row: only when their place
     is Berkeley. A row with nothing declared: yes, as it always was."""
