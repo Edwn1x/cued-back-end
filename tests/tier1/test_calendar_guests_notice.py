@@ -87,3 +87,54 @@ def test_switched_off_the_read_back_is_as_before(db, monkeypatch):
     u = make_user(db, onboarding_step=3)
     ev = _event(db, u, guests=2)
     assert "emailed" not in _stage(u, "delete_calendar_event", {"event_id": ev.id})
+
+
+# ── independent review 2026-12-05: events synced before the count existed have none on file ─────────────────
+
+def _connected(monkeypatch, attendees, calls=None):
+    import agent_tools
+    from integrations import gcal
+
+    def get_event(user_id, cal_id, gid, *, integration_id=None):
+        if calls is not None:
+            calls.append((cal_id, gid))
+        if isinstance(attendees, Exception):
+            raise attendees
+        return {"id": gid, "attendees": attendees}
+    monkeypatch.setattr(agent_tools, "_gcal_rows", lambda user_id: [7])
+    monkeypatch.setattr(gcal, "get_event", get_event)
+
+
+def test_an_event_with_no_count_on_file_is_looked_up_once_and_kept(db, monkeypatch):
+    from models import Event
+    calls = []
+    _connected(monkeypatch, [{"email": "me@x.com", "self": True}, {"email": "a@x.com"}, {"email": "b@x.com"},
+                             {"email": "room@x.com", "resource": True}], calls)
+    u = make_user(db, onboarding_step=3)
+    ev = _event(db, u, guests=None)
+    assert ev.guests is None
+    out = _stage(u, "delete_calendar_event", {"event_id": ev.id})
+    assert out.startswith("not deleted yet") and "2 other people" in out and "emailed" in out
+    assert calls == [("primary", "projectsync")]
+    db.expire_all()
+    assert db.get(Event, ev.id).guests == 2
+    _stage(u, "move_calendar_event", {"event_id": ev.id, "new_start_time": "15:00"})
+    assert len(calls) == 1                                          # on file now: not asked again
+
+
+def test_when_google_cannot_be_asked_the_read_back_goes_out_without_it(db, monkeypatch):
+    _connected(monkeypatch, RuntimeError("no access"))
+    u = make_user(db, onboarding_step=3)
+    ev = _event(db, u, guests=None)
+    out = _stage(u, "delete_calendar_event", {"event_id": ev.id})
+    assert out.startswith("not deleted yet") and "emailed" not in out
+
+
+def test_switched_off_google_is_not_asked(db, monkeypatch):
+    calls = []
+    _connected(monkeypatch, [{"email": "a@x.com"}], calls)
+    monkeypatch.setattr(config, "CALENDAR_GUESTS_NOTICE_ENABLED", False)
+    u = make_user(db, onboarding_step=3)
+    ev = _event(db, u, guests=None)
+    assert "emailed" not in _stage(u, "delete_calendar_event", {"event_id": ev.id}) and calls == []
+
