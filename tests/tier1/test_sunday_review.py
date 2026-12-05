@@ -230,3 +230,27 @@ def test_the_coach_can_send_the_week_card_itself():
     from agent_tools import SEND_STAT_CARD_TOOL
     assert "progress" in SEND_STAT_CARD_TOOL["input_schema"]["properties"]["kind"]["enum"]
     assert "progress" in SEND_STAT_CARD_TOOL["description"]
+
+
+@pytest.mark.parametrize("raw,want", [
+    ("all good, finals first. here's ur week at a glance for whenever u feel like looking", None),
+    ("i didn't save anything, since you didn't give a date for finals and i don't want to make one up.\n---\nwhen r ur finals", "FALLBACK"),
+    ("no stress, finals come first. here's ur week for later. when r ur finals?", "no stress, finals come first. here's ur week for later."),
+    ("", "FALLBACK"), (None, "FALLBACK"),
+])
+def test_the_reply_to_no_is_held_to_one_small_line(raw, want):
+    """Live check 2026-12-04: "not this week, got finals" got "i didn't save anything, since you didn't
+    give a date for finals…" and "when r ur finals"."""
+    import sunday_review as sr
+    out_line = sr.shape_no_reply(raw)
+    assert out_line == (sr.NO_FALLBACK_LINE if want == "FALLBACK" else (want or raw))
+    assert "?" not in out_line and "---" not in out_line
+
+
+def test_a_no_turn_is_marked_so_the_card_cannot_be_forgotten(db, out):
+    from agent_tools import dispatch_tool, begin_turn, pop_turn_state
+    u = _user(db)
+    _sweep(ASK_TIME)
+    begin_turn(u.id)
+    dispatch_tool("sunday_review_answer", {"answer": "no"}, u.id)
+    assert pop_turn_state(u.id).get("sunday_no") is True
