@@ -2870,6 +2870,11 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
                     text = lowered
             # Restatement guard (layer B): a no-write turn that restates the reply sent
             # moments ago becomes an ack, never a second "already in — ur at 555".
+            try:
+                import goal_invite as _goal_invite_settle
+                _goal_invite_settle.settle(user.id, text)    # a showing only if this reply raised it
+            except Exception:  # noqa: BLE001
+                pass
             return _apply_restatement_guard(user, _dead_end_fallback(text, user.id), combined_body, state)
 
         # A reaction-only turn: the tapback WAS the reply. Empty text is the correct
