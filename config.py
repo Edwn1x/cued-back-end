@@ -473,6 +473,10 @@ LOOKBACK_SWEEP_MINUTES = int(os.getenv("LOOKBACK_SWEEP_MINUTES", "5"))
 # Facts the coach worked out are unconfirmed until it has checked once (person_facts.py, build plan step 5.4).
 # Off = the memory tool and the WHAT YOU REMEMBER block are exactly as before.
 UNCONFIRMED_FACTS_ENABLED = os.getenv("UNCONFIRMED_FACTS_ENABLED", "false").lower() == "true"
+# The capability index in the coach's context (capability_index.py, build plan steps 6.1 and 6.2): every
+# capability by group, with this person's status where it is not "ready" (needs a connection, not ready yet,
+# not available here). Off = no block; the table and its coverage test are always on.
+CAPABILITY_INDEX_ENABLED = os.getenv("CAPABILITY_INDEX_ENABLED", "false").lower() == "true"
 REMEMBER_TOOL_ENABLED = os.getenv("REMEMBER_TOOL_ENABLED", "false").lower() == "true"
 LOG_WORKOUT_TOOL_ENABLED = os.getenv("LOG_WORKOUT_TOOL_ENABLED", "false").lower() == "true"
 MANAGE_LOG_TOOL_ENABLED = os.getenv("MANAGE_LOG_TOOL_ENABLED", "false").lower() == "true"

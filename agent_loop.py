@@ -1069,6 +1069,16 @@ def build_loop_context(user, session) -> str:
         except Exception as e:  # noqa: BLE001 — never break a turn over an advisory hint
             logger.warning("WEARABLE_ACTIVITY_CONTEXT_FAILED user=%s err=%s", user.id, e)
 
+    # WHAT YOU CAN DO (capability_index.py): every capability by group, with this person's status where it
+    # is not "ready". On every path that builds from here.
+    try:
+        import capability_index as _capability_index
+        _ci = _capability_index.block(user, session)
+        if _ci:
+            parts.append(_ci)
+    except Exception as e:  # noqa: BLE001 — never break a turn over the index
+        logger.warning("CAPABILITY_INDEX_CONTEXT_FAILED user=%s err=%s", user.id, e)
+
     # Contextual reveals: capabilities they haven't touched yet (capabilities.py).
     # Post-onboarding only; the voice rule limits it to one clause when it fits.
     if (getattr(user, "onboarding_step", 0) or 0) >= 3:
