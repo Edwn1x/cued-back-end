@@ -3532,6 +3532,41 @@ def _quoted_lead(text: str):
     return None
 # The salvaged tail is a short closing line, not a second essay.
 _SALVAGE_MAX_CHARS = 200
+# The HEAD-NOTE shape (live 2026-12-04 14:31 ET, user 106, two turns in a row): a first
+# paragraph that is the model's note to itself — "she said she ate but didn't say what, so
+# i'll ask what she had." / "numbers match; no edit needed." — then a blank line, then the
+# real text ("what'd u have" / "i logged it: …"). Neither carried a _NARRATION_RE phrase or
+# two planning markers, so both went out verbatim. A head that opens in the third person
+# about the user, or says what the model is about to do, is the plan; the tail is the text.
+_HEAD_NOTE_RE = re.compile(
+    r"\bso i['’]?ll (ask|log|tell|send|say|check|keep|just)\b|\bi['’]?ll ask (what|them|her|him|about)\b|"
+    r"\bno (edit|change|update|fix) needed\b|\bnumbers (match|line up)\b|\bnothing to (edit|change|fix)\b",
+    re.IGNORECASE)
+
+
+# What a note to self REPORTS about the user ("she said she ate", "they didn't answer",
+# "he wants the card moved"). A third-person opener alone is not enough — "they're upset fr
+# / i'll back off" stays a reply (test_salvage_declines_when_there_is_no_clean_trailing_line).
+_USER_REPORT_RE = re.compile(
+    r"\b(said|says|asked|asks|answer(ed|s)?|didn['’]?t|hasn['’]?t|wants?|wanted|told|mentioned|sent|gave|replied|picked|tapped)\b",
+    re.IGNORECASE)
+
+
+def _head_note(text: str):
+    """The direct tail when the FIRST paragraph is a note to self — a _HEAD_NOTE_RE phrase, or
+    a third-person opener about the user that reports what they did — and every later
+    paragraph is direct and short; else None. Single-paragraph texts are never this shape."""
+    paras = [p.strip() for p in re.split(r"\n[ \t]*\n", (text or "").strip()) if p.strip()]
+    if len(paras) < 2:
+        return None
+    head, tail = paras[0], paras[1:]
+    note = _HEAD_NOTE_RE.search(head) or (_THIRD_PERSON_OPEN.match(head) and _USER_REPORT_RE.search(head))
+    if not note:
+        return None
+    kept = "\n\n".join(tail)
+    if len(kept) > _SALVAGE_MAX_CHARS or not all(_is_direct_paragraph(p) for p in tail):
+        return None
+    return kept
 
 
 def _planning_marker_hits(text: str, *, allow_back_off: bool = False) -> int:
@@ -3549,7 +3584,7 @@ def looks_like_narration(text: str) -> bool:
     t = text or ""
     if _NARRATION_RE.search(t):
         return True
-    if _quoted_lead(t):
+    if _quoted_lead(t) or _head_note(t):
         return True
     return _planning_marker_hits(t) >= 2
 
@@ -3584,6 +3619,9 @@ def salvage_direct_reply(text: str):
     ql = _quoted_lead(text)
     if ql and len(ql[0]) <= _SALVAGE_MAX_CHARS:
         return ql[0]                      # the quoted line IS the message; the rest was the plan
+    hn = _head_note(text)
+    if hn:
+        return hn                         # the first paragraph was the note to self; the rest is the text
     paras = [p.strip() for p in re.split(r"\n[ \t]*\n", (text or "").strip()) if p.strip()]
     if len(paras) < 2:
         return None
@@ -3933,7 +3971,9 @@ SEND_POLL_TOOL = {
         "statements they have to answer in words. Same for reminder times and frequency ('what time "
         "works' for study pings → after class / 5pm / 8pm; 'every week or just this weekend?') and "
         "for a yes-or-no on a setup you proposed ('want a wake-up reminder those mornings?' → yes / "
-        "no). Only for logistics or self-report where the options are genuinely theirs to pick. "
+        "no). And every did-you check — did the session happen, did they eat, did they submit it "
+        "('push happen after the quiz', 'u eat anything since chipotle', 'u submit it yet') → done / "
+        "not yet / skipping it. Only for logistics or self-report where the options are genuinely theirs to pick. "
         "Never for anything you should prescribe — exercises, sets, weights, program changes, what to "
         "eat — you're the coach, you decide and explain (never poll a beginner). Never during setup. "
         "Don't re-ask a question that's still out as a poll, and when two polls sit unanswered ask "
@@ -4332,8 +4372,8 @@ def handle_stock_pantry(user_id: int, tool_input: dict, *, message_type=None, me
 GET_WEATHER_TOOL = {
     "name": "get_weather",
     "description": (
-        "Get the CURRENT weather for the user's resolved location (their set city, else the "
-        "Berkeley default) — call this when they ask 'what's the weather', 'do i need a jacket', "
+        "Get the CURRENT weather for the city saved for them (a Berkeley student with none saved "
+        "gets Berkeley's; for anyone else with none saved the result tells you what to do) — call this when they ask 'what's the weather', 'do i need a jacket', "
         "'is it gonna rain', or you want to ground a training/clothing suggestion in today's "
         "conditions. Returns temp, sky, today's high/low, and a short actionable hint. Free, "
         "no key; if it can't pull the weather it says so — never make up conditions. Turn the "
@@ -4351,8 +4391,8 @@ SET_WEATHER_LOCATION_TOOL = {
         "RIGHT city. Call this the moment they state their location — 'i'm in LA this week', "
         "'i'm based in seattle now', 'back home in chicago'. `city` = whatever they said (a "
         "city, optionally with state/country: 'austin', 'portland, maine'). We geocode it (no "
-        "key) and remember it. Everyone defaults to Berkeley silently, so ONLY call this on an "
-        "explicit location statement — never guess from an area code or a passing mention of a "
+        "key) and remember it. Also call it when get_weather tells you no city is saved and to use "
+        "the city their school is in. Never guess from an area code or a passing mention of a "
         "place they aren't in."
     ),
     "input_schema": {
@@ -4395,7 +4435,37 @@ def handle_set_weather_location(user_id: int, tool_input: dict, *, message_id=No
     label = weather.set_weather_location_for_user(user_id, city)
     if not label:
         return f"error: couldn't find '{city}' — ask them to say the city again"
+    guess = _weather_city_is_a_guess(user_id, city)
+    if guess:
+        # Low stakes, so the coach went for it; the check is what makes a wrong guess cheap.
+        return (f"ok: weather location set to {label} — the brief + get_weather now use it. They did not say this city "
+                f"themselves: it is your guess from their school. Give the weather, and check the guess in the same reply "
+                f"(\"ur at {guess} rn right?\").")
     return f"ok: weather location set to {label} — the brief + get_weather now use it"
+
+
+def _weather_city_is_a_guess(user_id: int, city: str) -> str | None:
+    """Their school's name when the city being saved is not something they said in their recent texts
+    (so it came from the coach's guess), else None. Never raises."""
+    try:
+        from models import get_session, User, Message
+        import place_profiles
+        session = get_session()
+        try:
+            user = session.get(User, user_id)
+            if user is None or place_profiles.uses_berkeley(user):
+                return None
+            school = place_profiles.place_for(user).get("name")
+            if not school:
+                return None
+            said = " ".join((b or "") for (b,) in session.query(Message.body).filter(
+                Message.user_id == user_id, Message.direction == "in").order_by(Message.id.desc()).limit(4).all()).lower()
+        finally:
+            session.close()
+        words = [w for w in re.split(r"[^a-z]+", city.lower()) if len(w) >= 4]
+        return None if any(w in said for w in words) else school
+    except Exception:  # noqa: BLE001
+        return None
 
 
 SET_GOOGLE_ACCOUNT_TOOL = {
@@ -6743,6 +6813,44 @@ def turn_wrote(user_id: int) -> bool:
     return bool(_TURN_STATE.get(user_id, {}).get("wrote"))
 
 
+# Tools that only have Berkeley's data behind them, and the next real option for anyone else. Nothing
+# is locked: the tool stays reachable, and for someone whose place is not Berkeley it answers with
+# what is missing and what to do instead (coach rework, handoff update 6, changes 5 and 6).
+BERKELEY_ONLY_TOOLS = {
+    "get_dining_menu": ("dining hall menus", "search the web for their dining hall's menu, or ask them to send a photo of it"),
+    "match_dining_item": ("dining hall menus", "estimate it from what they describe, or ask for a photo of the menu or the plate"),
+    "find_study_space": ("library and study-room hours", "search the web for their library's hours or booking page"),
+    "send_study_room_link": ("library room booking", "search the web for their library's booking page and send that link"),
+    "send_gym_line_link": ("the gym's virtual line", "search the web for their gym's hours or how busy it gets"),
+}
+
+
+def _not_available_here(name: str, tool_input: dict, user_id: int) -> str | None:
+    """The plain 'not here' answer for a Berkeley-only tool, or None when the tool should run."""
+    berkeley_card = name == "send_stat_card" and str((tool_input or {}).get("kind") or "").strip().lower() == "rsf"
+    if name not in BERKELEY_ONLY_TOOLS and not berkeley_card:
+        return None
+    try:
+        from models import get_session, User
+        import place_profiles
+        session = get_session()
+        try:
+            user = session.get(User, user_id)
+            if user is None or place_profiles.uses_berkeley(user):
+                return None
+            where = place_profiles.place_for(user).get("name") or "where they are"
+        finally:
+            session.close()
+    except Exception as e:  # noqa: BLE001 — never block a tool on this read
+        logger.warning("PLACE_CHECK_FAILED tool=%s user=%s err=%s", name, user_id, e)
+        return None
+    what, instead = BERKELEY_ONLY_TOOLS.get(name) or ("the gym's live crowd meter", "search the web for their gym's hours")
+    logger.info("TOOL_NOT_AVAILABLE_HERE tool=%s user=%s place=%s", name, user_id, where)
+    return (f"not available here: Cued's own {what} only cover UC Berkeley, and this person is at {where}, not Berkeley. "
+            f"That is not the end of it and not a reason to say you can't. Do the next real thing now, in this same turn, "
+            f"instead: {instead}. Answer with what you find. Only if that turns up nothing, say in a few words what you tried.")
+
+
 def dispatch_tool(name: str, tool_input: dict, user_id: int, *, message_id=None) -> "str | list":
     """Run one tool. Returns the tool_result content: a string for almost every tool, or a
     LIST of content blocks (text + image / document) when a tool hands the model something
@@ -6750,6 +6858,9 @@ def dispatch_tool(name: str, tool_input: dict, user_id: int, *, message_id=None)
     handler = _HANDLERS.get(name)
     if handler is None:
         return f"error: unknown tool {name!r}"
+    missing = _not_available_here(name, tool_input, user_id)
+    if missing:
+        return missing
     try:
         out = handler(user_id, tool_input, message_id=message_id)
     except Exception as e:  # a tool failure must be reported, never claimed as success

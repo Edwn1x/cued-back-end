@@ -119,12 +119,13 @@ def test_admin_preview_sends_the_polished_set_in_order_or_one_by_name(db, client
 
 def test_admin_preview_all_is_still_only_the_gifs_and_unknown_lists_both_sets(db, client, mms_ok, monkeypatch):
     import time
-    from water_gif import gif_files, polished_files
+    from water_gif import clay_files, gif_files, polished_files
     monkeypatch.setattr(time, "sleep", lambda s: None)
     u = make_user(db)
     assert client.post("/admin/water-gif/send", data={"user_id": str(u.id), "name": "all"}).get_json()["sent"] == gif_files()
     r = client.post("/admin/water-gif/send", data={"user_id": str(u.id), "name": "polished/nope.png"})
-    assert r.status_code == 404 and r.get_json()["available"] == gif_files() + polished_files()
+    assert r.status_code == 404
+    assert r.get_json()["available"] == gif_files() + polished_files() + clay_files(".png") + clay_files(".gif")
 
 
 # ─── the files ───────────────────────────────────────────────────────────────────

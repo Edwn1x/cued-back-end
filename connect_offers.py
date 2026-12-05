@@ -58,6 +58,11 @@ STEP_GCAL_ASK_NONSTUDENT = ("connect ur google calendar so i plan workouts aroun
                             "which google account is it on")
 STEP_BCOURSES = ("bcourses. in bcourses go to calendar, then 'calendar feed' (bottom right), and paste me that "
                  "link — ur due dates go on my radar")
+# The same product under the school's own name. Live 2026-12-03 (user 104, Harvey Mudd):
+# "I have canvas, not bcourses" — the feed parser already took any Canvas host; only the
+# words were Berkeley's. A student whose school is named and isn't Berkeley hears "canvas".
+STEP_CANVAS = ("canvas. in canvas go to calendar, then 'calendar feed' (bottom right), and paste me that "
+               "link — ur due dates go on my radar")
 OFFER_GCAL_ASK = ("want me on ur google calendar? i plan ur workouts around ur week with it. "
                   "if yes, which google account is it on")
 # "u mentioned ur fitbit" asserted a chat mention that never happened: the device comes
@@ -68,6 +73,8 @@ OFFER_HEALTH_ASK = ("u put a {device} on ur signup. want me reading it? sleep, s
                     "easier on a 5h night. if yes, which google account is it on")
 OFFER_BCOURSES = ("if u want ur bcourses due dates on my radar: in bcourses go to calendar, then 'calendar feed' "
                   "(bottom right), and paste me that link. i'll track them from there")
+OFFER_CANVAS = ("if u want ur canvas due dates on my radar: in canvas go to calendar, then 'calendar feed' "
+                "(bottom right), and paste me that link. i'll track them from there")
 RECONNECT_LINE = {"gcal": "ur google calendar disconnected on google's end. tap to reconnect",
                   "google_health": "ur {device} disconnected on google's end. tap to reconnect"}
 ALLOWLISTED_LINE = {"gcal": "ur set on my end. tap to connect ur calendar",
@@ -120,11 +127,57 @@ _NOT_A_STUDENT_RE = re.compile(
     r"\bnon[- ]?student\b|\b(?:former|ex)[- ]student\b|\bgraduated\b", re.I)
 
 
+# Berkeley by any of its names; "cal poly" / "cal state" are other schools.
+_BERKELEY_RE = re.compile(r"\b(?:uc ?berkeley|berkeley|ucb|cal(?! ?(?:poly|state)))\b", re.I)
+# "student at ucsb" / "student at harvey mudd college" — the form's occupation row names the school.
+_SCHOOL_IN_OCC_RE = re.compile(r"\bstudent\b.*\bat\b\s+\S", re.I)
+
+
+def other_school(user) -> str | None:
+    """The school on file when it is NOT Berkeley, else None. A student whose `school` column
+    (the sign-up form's) or occupation row ("student at ucsb") names another campus is not on
+    the RSF, bCourses, the dining halls or the libraries — every Berkeley-only surface gates on
+    this. No school named (occupation "student") keeps the Berkeley default; non-students are
+    None here too (they have their own gate). A row with a declared kind (person.py) is read from
+    its stored fields: no school named means not known to be at Berkeley, not Berkeley by default."""
+    import person
+    if person.declared(user):
+        return person.other_school_name(user)
+    if not is_student(user):
+        return None
+    school = (getattr(user, "school", None) or "").strip()
+    occ = (getattr(user, "occupation", None) or "").strip()
+    if _BERKELEY_RE.search(f"{school} {occ}"):
+        return None
+    if school:
+        return school
+    m = _SCHOOL_IN_OCC_RE.search(occ)
+    return occ if m else None
+
+
+def uses_canvas(user) -> bool:
+    """A student whose school is on file and is NOT Berkeley: their LMS is Canvas under the
+    school's own name, so the feed step says "canvas", not "bcourses"."""
+    return other_school(user) is not None
+
+
+def bcourses_offer_text(user) -> str:
+    return OFFER_CANVAS if uses_canvas(user) else OFFER_BCOURSES
+
+
+def bcourses_step_text(user) -> str:
+    return STEP_CANVAS if uses_canvas(user) else STEP_BCOURSES
+
+
 def is_student(user) -> bool:
     """A COLLEGE student — the campus integrations (bCourses, dining halls, RSF, library
     rooms) are Berkeley's. A class year on file (the sign-up form's) counts; an occupation
     that names a school below college does not, even with 'student' in it, and neither does
-    one that says they are NOT a student."""
+    one that says they are NOT a student. A row with a declared kind (person.py) is read from
+    the form's own choice and the age on file, not from wording."""
+    import person
+    if person.declared(user):
+        return person.is_college_student(user)
     occ = (getattr(user, "occupation", None) or "").lower()
     if _NOT_COLLEGE_RE.search(occ):
         return False
@@ -431,7 +484,7 @@ def first_offer_candidates(session, user, *, offers: dict | None = None, state: 
             out.append(a)
     if config.BCOURSES_ENABLED and is_student(user) and "bcourses" not in offers \
             and _row(session, user.id, "bcourses") is None:
-        out.append(("offer_text", "bcourses", OFFER_BCOURSES))
+        out.append(("offer_text", "bcourses", bcourses_offer_text(user)))
     if config.GOOGLE_HEALTH_ENABLED and getattr(config, "GOOGLE_HEALTH_OFFER_ENABLED", False) and has_wearable(user):
         d = device_label(user)
         a = google_offer("google_health", OFFER_HEALTH_LINK.format(device=d), OFFER_HEALTH_ASK.format(device=d))
@@ -492,7 +545,7 @@ def _directive_text(kind: str, provider: str, text: str | None, lead: str | None
     if kind == "offer_ask" and provider == "gcal":
         return f"{lead} {STEP_GCAL_ASK_NONSTUDENT if non_student else STEP_GCAL_ASK}"
     if kind == "offer_text" and provider == "bcourses":
-        return f"{lead} {STEP_BCOURSES}"
+        return f"{lead} {bcourses_step_text(user)}"
     return f"{lead} {text}" if text else text
 
 

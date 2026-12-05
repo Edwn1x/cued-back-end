@@ -140,7 +140,11 @@ def _is_nutrition_only(user) -> bool:
 
 
 def _is_berkeley_student(user) -> bool:
-    """Heuristic: True if the user appears to be a Berkeley student."""
+    """Heuristic: True if the user appears to be a Berkeley student. A row with a declared kind
+    (person.py) is not a heuristic: it is their stored place."""
+    import person
+    if person.declared(user):
+        return person.at_berkeley(user)
     occ = (user.occupation or "").lower()
     if any(sig in occ for sig in ["uc berkeley", "berkeley", "cal student", "ucb"]):
         return True
@@ -155,6 +159,9 @@ def _assume_student(user) -> bool:
     """The safe bet that a number texting cued is a Berkeley student — unless what's on file
     says otherwise: an occupation that isn't a college student's, or (no class year, no
     Berkeley signal) a sign-up age past ONBOARDING_ASSUME_STUDENT_MAX_AGE."""
+    import person
+    if person.declared(user):
+        return person.is_college_student(user)
     if _is_berkeley_student(user):
         return True
     from connect_offers import is_student
@@ -253,7 +260,7 @@ def _get_missing_fields(user) -> list:
     if not nutrition_only and user.injuries is None:
         missing.append(("injuries", "any injuries or physical limitations"))
     if not user.wake_time or not user.sleep_time:
-        missing.append(("wake_sleep", "roughly when they're up and when they crash — ask ONCE, as a rough range ('roughly when r u up and when do u crash'); a vague answer ('late', 'all over the place') is final: code pins an estimate and you say it"))
+        missing.append(("wake_sleep", "roughly when they're up and when they go to sleep — ask ONCE, as a rough range ('roughly when r u up and when do u sleep'); say 'sleep', never 'crash'; a vague answer ('late', 'all over the place') is final: code pins an estimate and you say it"))
     if user.existing_tools is None:
         missing.append(("existing_tools", "fitness apps or wearables they currently use"))
 
@@ -443,7 +450,26 @@ def _build_system_prompt(user) -> str:
     else:
         unknown_block = "- nothing — you have what you need"
 
-    if _assume_student(user):
+    import person as _person
+    if _person.declared(user) and _person.is_college_student(user):
+        # Declared on the form: a fact to use, not an assumption to float. Only a Berkeley student
+        # gets Berkeley's campus; a student whose school is not on file is asked, never placed.
+        _school = (getattr(user, "school", None) or "").strip()
+        if _person.place(user) == "berkeley":
+            where = ("They told the sign-up form they are a student at Berkeley. Use it; do not ask whether "
+                     "they are a student.")
+        elif _school:
+            where = (f"They told the sign-up form they are a student at {_school}. That is NOT at Berkeley: no "
+                     "Berkeley campus detail (the RSF, Crossroads, bCourses, Moffitt) and no \"berkeley\". Their "
+                     "campus is theirs; ask about it if it helps.")
+        else:
+            where = ("They told the sign-up form they are a student, and you do not know which school. Never assume "
+                     "Berkeley and name no campus. When it is useful, ask where they go in one short question.")
+        assume_rule = (
+            "- Assume what's safe to assume, and SAY the assumption. Who they are is not one of them:\n"
+            f"  {where}\n"
+            "  If what they say differs from the form, take it in stride and go from there.")
+    elif _assume_student(user):
         assume_rule = (
             "- Assume what's safe to assume, and SAY the assumption. A number texting cued is a\n"
             "  Berkeley student: \"im assuming ur a berkeley student? what major, and any part time job\" (name berkeley the first time — never just \"here\")\n"
@@ -520,6 +546,10 @@ the time of day; read it here.
   from it; never claim you don't have something that's written there.
 - If they hand you several things at once, react to them like a person would — don't
   read a checklist back.
+- You have no meal, session, night's sleep or day of your own to report. "hbu" / "how
+  about you" / "u good?" gets one short beat ("all good on my end", "same, long day") and
+  goes straight back to them — never a meal you just ate, a lift you just did, or how you
+  slept. (Live 2026-12-03, user 104: "hbu" → "good, just ate after lifting lol." — invented.)
 - Never mention fields, profiles, forms, plans you're "building," or what you "need."
 - You cannot send a workout, a card, a plan, numbers, or a link — code sends the first
   card the moment the basics are in (their stats, training days, anything that hurts).
@@ -1011,8 +1041,8 @@ def _generate(system_prompt: str, instruction: str, user_id: int = None) -> str:
 
     tools = None
     if config.WEB_SEARCH_TOOL_ENABLED:
-        from agent_tools import WEB_SEARCH_TOOL
-        tools = [WEB_SEARCH_TOOL]
+        from place_profiles import web_search_tool_for_id
+        tools = [web_search_tool_for_id(user_id)]
 
     messages = [{"role": "user", "content": instruction}]
     last_text = ""
@@ -1449,7 +1479,7 @@ PLAIN_ASKS = {
     "current_intake": "roughly how many cals u eat in a normal day now (a guess is fine, so is 'no idea')",
     "diet": "anything u don't eat",
     "injuries": "anything that hurts or u gotta work around",
-    "wake_sleep": "roughly when ur up and when u crash",
+    "wake_sleep": "roughly when ur up and when u sleep",
     "existing_tools": "any fitness apps or a watch u already use",
 }
 # The gym bits go together in the big ask; the rest are "day" bits; sleep is never in it
@@ -1794,10 +1824,10 @@ _Q_LEAD_RE = re.compile(r"^(?:(?:roughly|about|approx(?:imately)?|so|and|also|ok
 
 # A question lead INSIDE the closing sentence, after a clause break and no "?" — how the
 # coach actually asks: "im assuming ur a berkeley student, what major and any part time job";
-# "i get that ur sleep is all over the place, but on most nights roughly when do u crash".
+# "i get that ur sleep is all over the place, but on most nights roughly when do u sleep".
 # Live 2026-10-27 (user 77): neither counted as a question, so the always-ask backstop glued
 # "also, what u do (im assuming berkeley student — what major, any part time job)?" onto the
-# first and "also, roughly when ur up and when u crash?" onto the second — the user read each
+# first and "also, roughly when ur up and when u sleep?" onto the second — the user read each
 # question twice. Only the LAST sentence is read this way (that is where the ask lives; a
 # mid-reply statement must not become a "question" for the duplicate-topic guard), and a
 # clause that reports what they TOLD us ("weights are off what u told me") is not an ask.

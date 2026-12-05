@@ -1,0 +1,30 @@
+{
+  "id": "blank",
+  "name": null,
+  "short_name": null,
+  "timezone": null,
+  "weather": null,
+  "search_location": null,
+  "gyms": [],
+  "dining": {
+    "venues": [],
+    "menu_source": null
+  },
+  "study": {
+    "spaces": [],
+    "source": null,
+    "booking": null
+  },
+  "lms": {
+    "type": null,
+    "name": null,
+    "base_url": null
+  },
+  "health": {
+    "name": null
+  },
+  "academic_calendar": null,
+  "glossary": {},
+  "capability_groups": [],
+  "knowledge_doc": null
+}

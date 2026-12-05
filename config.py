@@ -27,12 +27,30 @@ ONBOARDING_REENGAGE_SECOND_HOURS = int(os.getenv("ONBOARDING_REENGAGE_SECOND_HOU
 # a nudged mid-setup user's replies go to the agent loop for ONBOARDING_REENGAGE_FOOD_FIRST_HOURS
 # (log_meal + the numbers) until a meal is logged, then code asks the next intake field.
 ONBOARDING_REENGAGE_MODEL_COPY_ENABLED = os.getenv("ONBOARDING_REENGAGE_MODEL_COPY_ENABLED", "true").lower() == "true"
+# The first follow-up is LIGHT (founder 2026-12-04: "replace with lighter follow up"): one bubble,
+# nothing owed, no "u signed up so u want this" and no "lock in" — the push went out to people who
+# had not committed to anything, and 6 of 39 answered it. The food ask and the second ("last one")
+# follow-up are unchanged. false = the 2026-10-24 push copy.
+ONBOARDING_REENGAGE_LIGHT_ENABLED = os.getenv("ONBOARDING_REENGAGE_LIGHT_ENABLED", "true").lower() == "true"
 ONBOARDING_REENGAGE_FOOD_FIRST_ENABLED = os.getenv("ONBOARDING_REENGAGE_FOOD_FIRST_ENABLED", "true").lower() == "true"
 # Per-user hold (founder 2026-11-05, user 93: "do not send any other follow up text without
 # getting my approval first"): comma-separated user ids the stalled-setup sweep never nudges.
 # Their own texts are still answered; only the code-initiated nudge is held.
 ONBOARDING_REENGAGE_HOLD_USER_IDS = frozenset(
     int(x) for x in os.getenv("ONBOARDING_REENGAGE_HOLD_USER_IDS", "").replace(" ", "").split(",") if x.isdigit())
+# Per-user reply hold (founder 2026-12-02, user 101: "can we stop the cued replies then?" — he was
+# answering her by hand from the admin console while the setup flow kept answering over him):
+# comma-separated user ids whose texts are logged, marked read and shown in the admin thread but
+# never answered automatically — no buffer, no model turn, no setup step, no tapback. STOP still
+# works and the safety pre-pass still runs. Code-initiated sends (nudges, reminders, the
+# heartbeat) are NOT held by this; the setup nudge has its own list above.
+REPLY_HOLD_USER_IDS = frozenset(
+    int(x) for x in os.getenv("REPLY_HOLD_USER_IDS", "").replace(" ", "").split(",") if x.isdigit())
+# Role and place (person.py; coach rework, handoff update 6): the sign-up form's own answers
+# (student | working | both | other, the school, the job) are stored and the student / campus
+# gates read them for any row that has them. A row from before this keeps the old text reading.
+# false = every row takes the old path (the stored fields are still written).
+ROLE_PLACE_FIELDS_ENABLED = os.getenv("ROLE_PLACE_FIELDS_ENABLED", "true").lower() == "true"
 # Meals mid-setup (onboarding_meals.py, founder 2026-10-27): a meal text / any photo from a
 # user still in onboarding runs the normal agent loop (log_meal etc.), then code asks the
 # next intake field. Off → the intake agent answers every mid-setup text, as before.
@@ -485,6 +503,23 @@ SEND_POLL_USER_IDS = frozenset(
 POLL_LIFETIME_HOURS = int(os.getenv("POLL_LIFETIME_HOURS", "4"))
 POLL_MAX_OUTSTANDING = int(os.getenv("POLL_MAX_OUTSTANDING", "2"))
 POLL_MAX_OPTIONS = int(os.getenv("POLL_MAX_OPTIONS", "4"))
+# Before polls open to everyone (2026-11-26, from the 11-14→11-26 read: 6 polls, 6 taps, one user):
+# - A phone below iOS 26 can't show a poll and nothing tells us a recipient's iOS version, so a
+#   run of real polls with no tap — POLL_UNTAPPED_STREAK different questions, or twice that many
+#   polls of any question (2026-12-01: one recurring question is one signal) — stops polls for
+#   that person for POLL_UNTAPPED_RETRY_DAYS (polls.untapped_streak; 0 turns the check off).
+# - HEARTBEAT_POLL_NUDGE_ENABLED: a heartbeat send_text that is one lone short question
+#   (<= POLL_NUDGE_MAX_WORDS words; with a "?" or, since 2026-12-01, opening like one) goes back to the model ONCE — "lab get in?" went out in words
+#   on 11-25, after did-you checks became polls in the prompt. The model re-decides: send_poll, or
+#   the same send_text again when it isn't a pick.
+# - REMINDER_POLL_ENABLED: a reminder whose line IS a yes/no or pick question goes out as a poll
+#   (user 42: "got time for internship or research apps rn?" x3, the reminder path had no poll).
+# All three only bite for users send_poll already covers (SEND_POLL_TOOL_ENABLED / _USER_IDS).
+POLL_UNTAPPED_STREAK = int(os.getenv("POLL_UNTAPPED_STREAK", "3"))
+POLL_UNTAPPED_RETRY_DAYS = float(os.getenv("POLL_UNTAPPED_RETRY_DAYS", "14"))
+POLL_NUDGE_MAX_WORDS = int(os.getenv("POLL_NUDGE_MAX_WORDS", "12"))
+HEARTBEAT_POLL_NUDGE_ENABLED = os.getenv("HEARTBEAT_POLL_NUDGE_ENABLED", "true").lower() == "true"
+REMINDER_POLL_ENABLED = os.getenv("REMINDER_POLL_ENABLED", "true").lower() == "true"
 # read_image: send inbound MMS to the model's vision so IT routes food/calendar/
 # whiteboard/other in-call (no pre-classifier). Non-food schema is PROVISIONAL until
 # real screenshots refine it (see voice.md).
@@ -1232,7 +1267,11 @@ WATER_GIF_BASE_URL = os.getenv("WATER_GIF_BASE_URL", "")
 # "polished" = the polished animated-PNG set (static/water/polished/*.png: ring, porthole, ripple,
 # glass, type, logo drip, 3D figure — founder 2026-11-05: 60% size, fully transparent, "i like
 # them all") for iMessage users; SMS users keep the GIFs (an MMS flattens the animation and the
-# alpha). "both" = one shuffle over the two.
+# alpha). "both" = one shuffle over the two. "clay" = the final mascot, the clay figure
+# (static/water/clay/: sip, bottle, thirsty, sleepy — founder 2026-11-29: "update them with how
+# our actual final mascot design looks like"), as animated PNGs for iMessage and GIFs for SMS, and
+# nothing else: the sketch loops and the polished set's 3D ball are the OLD mascot. Names join
+# with "+": "clay+polished" = the clay four plus the polished six that are not a mascot.
 WATER_STICKER_SET = os.getenv("WATER_STICKER_SET", "sketch").strip().lower()
 # One line under the FIRST polished sticker each user gets, then never again
 # (water_gif.announce_new_stickers_once; founder 2026-11-05: "next time the water stickers go

@@ -264,7 +264,8 @@ def test_finish_closes_the_session_and_sends_the_summary_text(client, planned, s
         s.close()
     assert len(sms_capture) == 2            # the summary, then the first-ever-workout line (2026-10-18)
     text = sms_capture[0][1]
-    assert text.splitlines()[0].startswith("push · wed")
+    # SMS transliterates the "·" separator to "-" (sms_encoding, 2026-12-03); iMessage keeps it
+    assert text.splitlines()[0].startswith("push - wed")
     # the card's finish mirrors like the text path: legacy row + pointer + today confirmed
     from models import Workout, is_workout_confirmed_today
     from split_pointer import get_split_pointer
@@ -275,8 +276,8 @@ def test_finish_closes_the_session_and_sends_the_summary_text(client, planned, s
     finally:
         s.close()
     assert get_split_pointer(user.id)["day"] == "push" and is_workout_confirmed_today(user.id)
-    assert "bench press - 135x5 · 135x5 · 140x4 · 135x5" in text.replace("×", "x").replace("—", "-")
-    assert "2,585 lb total · 0 PRs" in text
+    assert "bench press - 135x5 - 135x5 - 140x4 - 135x5" in text.replace("×", "x").replace("—", "-")
+    assert "2,585 lb total - 0 PRs" in text
     assert "no app opened" not in text and "taps" not in text.split("PR")[-1]  # closer removed (voice rewrite)
     # a closed session refuses further taps; finishing again is idempotent
     assert client.post(f"/card/api/set/{ids[0]}", headers=_auth(tok), data=json.dumps({"done": False})).status_code == 409
