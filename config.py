@@ -1731,6 +1731,11 @@ ONBOARDING_ALWAYS_ASK_ENABLED = os.getenv("ONBOARDING_ALWAYS_ASK_ENABLED", "true
 # backstop never appends an ask the coach has already made ONBOARDING_ASK_LIMIT times, and a
 # step count stops being required after ONBOARDING_STEPS_OPTIONAL_AFTER_ASKS asks (the calorie
 # math falls back to how active they said they are).
+# A workout asked for during setup is owed until it is sent (build simulation 2026-12-04: "im at
+# the gym rn can i get a workout" → one card question → four more setup questions before the
+# card). A clear request in the last WINDOW minutes still counts on the turns after it.
+ONBOARDING_WORKOUT_ASK_STICKS_ENABLED = os.getenv("ONBOARDING_WORKOUT_ASK_STICKS_ENABLED", "true").lower() == "true"
+ONBOARDING_WORKOUT_ASK_WINDOW_MIN = int(os.getenv("ONBOARDING_WORKOUT_ASK_WINDOW_MIN", "30"))
 ONBOARDING_ASK_LIMIT_ENABLED = os.getenv("ONBOARDING_ASK_LIMIT_ENABLED", "true").lower() == "true"
 ONBOARDING_ASK_LIMIT = int(os.getenv("ONBOARDING_ASK_LIMIT", "2"))
 ONBOARDING_STEPS_OPTIONAL_AFTER_ASKS = int(os.getenv("ONBOARDING_STEPS_OPTIONAL_AFTER_ASKS", "2"))

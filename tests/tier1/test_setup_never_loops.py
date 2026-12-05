@@ -127,3 +127,41 @@ def test_switched_off_the_old_backstop_is_back(db, anthropic_stub, sms_capture, 
     anthropic_stub.reply_with(lambda kw: "{}" if _is_extract(kw) else NO_QUESTION)
     oa.handle_onboarding_reply(user, "said ill check steps later")
     assert _bodies(sms_capture) == [f"{NO_QUESTION} {GLUE}"]
+
+
+def test_a_number_in_the_very_next_text_is_still_stored(db, anthropic_stub, sms_capture, reactions, monkeypatch):
+    """Review finding: with steps the last unknown and asked twice, the extractor saw nothing
+    unknown and returned early, so "8400" closed setup without being stored."""
+    import onboarding_agent as oa
+    monkeypatch.setattr(oa, "_complete_onboarding", lambda *a, **k: True)
+    user = _nearly_done(db, reported_intake=2000)
+    _coach_said(user, ASK_1)
+    _coach_said(user, ASK_2)
+    assert _names(user) == []
+    assert [f[0] for f in oa._get_missing_fields(user, include_optional=True)] == ["avg_steps"]
+    anthropic_stub.reply_with(lambda kw: '{"avg_steps": 8400}' if _is_extract(kw) else "bet")
+    oa.handle_onboarding_reply(user, "8400")
+    from models import User
+    db.expire_all()
+    assert db.get(User, user.id).avg_steps == 8400
+
+
+def test_a_tools_question_is_not_a_step_count_ask(db):
+    import onboarding_agent as oa
+    asks = [("onboarding", "u use the health app or a watch for any of this?"), ("onboarding", ASK_1)]
+    assert oa.asked_times("avg_steps", asks) == 1
+
+
+def test_fields_without_a_topic_are_counted_by_the_backstop_wording(db):
+    import onboarding_agent as oa
+    goal = ("goal", "what they're training for — fat loss, muscle, strength")
+    asks = [("onboarding", "nice. also, what they're training for?"), ("onboarding", "ur goal sounds solid lol")]
+    assert oa.asked_times(goal, asks) == 1               # the glued wording counts; the word "goal" alone does not
+
+
+def test_the_nudge_days_later_can_still_ask_for_steps(db):
+    import onboarding_reengage as r
+    user = _nearly_done(db, reported_intake=2000)
+    _coach_said(user, ASK_1)
+    _coach_said(user, ASK_2)
+    assert "steps" in r._next_ask(user)

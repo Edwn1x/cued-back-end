@@ -187,8 +187,11 @@ def _split_hint(user) -> str:
             "have one: 'what split u run and which days u hit what' (ppl, upper/lower, full body, bro split)")
 
 
-def _get_missing_fields(user) -> list:
-    """Return list of (field_name, question_context) for fields still null."""
+def _get_missing_fields(user, *, include_optional: bool = False) -> list:
+    """Return list of (field_name, question_context) for fields still null.
+
+    include_optional=True also lists what setup has stopped waiting for (a step count after two
+    asks): the extractor reads with it, so a number that arrives late is still stored."""
     missing = []
     nutrition_only = _is_nutrition_only(user)
 
@@ -222,7 +225,7 @@ def _get_missing_fields(user) -> list:
     if not user.activity_level or user.activity_level == "lightly_active":
         missing.append(("activity_level", "how active they are outside the gym — sedentary desk life, walking around campus, on their feet all day"
                         if student else "how active they are outside the gym — at a desk most of the day, or on their feet"))
-    if user.avg_steps is None and not _steps_asked_enough(user):
+    if user.avg_steps is None and (include_optional or not _steps_asked_enough(user)):
         missing.append(("avg_steps", "average daily step count — if they don't know, tell them: iPhone Health app (Browse > Activity > Steps), or Google Fit / Samsung Health on Android. Most phones track this automatically."))
     if not nutrition_only:
         if not user.workout_days:
@@ -640,7 +643,7 @@ def _extract_data_from_message(user_message: str, user, last_asked_field: str = 
     Use a lightweight AI call to extract any data points from the user's message.
     Returns a dict of field names to values.
     """
-    missing = _get_missing_fields(user)
+    missing = _get_missing_fields(user, include_optional=True)
     if not missing:
         return {}
 
@@ -1943,12 +1946,20 @@ def _setup_asks_so_far(user_id) -> list[tuple[str, str]]:
         session.close()
 
 
-def asked_times(field_name: str, asks: list[tuple[str, str]], user=None) -> int:
-    """How many of the coach's setup texts already asked for this field: by the topic of the
-    text's question (the big ask lists its asks without question marks, so there the topic is
-    looked for in the whole text), or by the backstop's own wording for it. Pure."""
-    rx = _QUESTION_TOPIC_RES.get(_FIELD_TOPIC.get(field_name, ""))
-    plain = _plain((field_name, field_name), user).split(" (")[0].strip().lower()
+_ASK_COUNT_RES = {"avg_steps": re.compile(r"\b(steps?|step count)\b", re.I)}   # not "health app": a tools ask says that too
+
+
+def asked_times(field, asks: list[tuple[str, str]], user=None) -> int:
+    """How many of the coach's setup texts already asked for this field ((name, description), as
+    _get_missing_fields lists it): by the topic of the text's question (the big ask lists its
+    asks without question marks, so there the topic is looked for in the whole text), or by the
+    backstop's own wording for it. Pure."""
+    field = (field, field) if isinstance(field, str) else field
+    field_name = field[0]
+    rx = _ASK_COUNT_RES.get(field_name) or _QUESTION_TOPIC_RES.get(_FIELD_TOPIC.get(field_name, ""))
+    plain = _plain(field, user).split(" (")[0].strip().lower()
+    if plain == field_name:
+        plain = ""                      # no wording of its own on file: the topic decides
     n = 0
     for mtype, body in asks:
         low = body.lower()
@@ -1961,7 +1972,8 @@ def asked_times(field_name: str, asks: list[tuple[str, str]], user=None) -> int:
 
 def _steps_asked_enough(user) -> bool:
     """A step count is worth two asks. After that setup goes on without it: the calorie math
-    reads how active they said they are, and a number they send later is still stored."""
+    reads how active they said they are. The extractor still reads for it (include_optional),
+    so a number in the very next text is stored before setup closes."""
     if not getattr(config, "ONBOARDING_ASK_LIMIT_ENABLED", True):
         return False
     asks = _setup_asks_so_far(getattr(user, "id", None))
@@ -1975,7 +1987,7 @@ def next_ask_field(user_row, missing_after: list):
     pool = list(missing_after or [])
     if getattr(config, "ONBOARDING_ASK_LIMIT_ENABLED", True) and pool:
         asks = _setup_asks_so_far(getattr(user_row, "id", None))
-        fresh = [f for f in pool if asked_times(f[0], asks, user_row) < config.ONBOARDING_ASK_LIMIT]
+        fresh = [f for f in pool if asked_times(f, asks, user_row) < config.ONBOARDING_ASK_LIMIT]
         if len(fresh) != len(pool):
             logger.info("ONBOARDING_ASK_LIMIT user=%s dropped=%s", getattr(user_row, "id", None),
                         [f[0] for f in pool if f not in fresh])
@@ -2118,6 +2130,41 @@ _WANTS_WORKOUT = re.compile(
 
 def _wants_workout(message: str) -> bool:
     return bool(_WANTS_WORKOUT.search(message or ""))
+
+
+# A clear request for a workout NOW, stricter than _WANTS_WORKOUT (which fires on "i lift 4 days"
+# and is only safe on the text being answered). This one is remembered across turns.
+_WORKOUT_REQUEST = re.compile(
+    r"\b(?:send|give|need|want|show)\b[^.?!\n]{0,24}\b(?:work ?out|card|routine)\b"
+    r"|\b(?:can|could) (?:i|u|you) (?:get|have|send|give)\b[^.?!\n]{0,24}\b(?:work ?out|card|routine)\b"
+    r"|\b(?:im|i'?m|i am) (?:at|in) (?:the )?(?:gym|rsf|rec ?cen)\b"
+    r"|\b(?:at|in) (?:the )?(?:gym|rsf|rec ?cen)\b[^.?!\n]{0,16}\b(?:rn|now|right now)\b"
+    r"|\bwhat (?:should|do) i do (?:today|rn|now|here|at the gym)\b", re.IGNORECASE)
+
+
+def is_workout_request(message: str) -> bool:
+    return bool(_WORKOUT_REQUEST.search(message or ""))
+
+
+def workout_owed(user_id) -> bool:
+    """They clearly asked for a workout in the last ONBOARDING_WORKOUT_ASK_WINDOW_MIN minutes
+    and setup has not closed since (it cannot have: this is only read during setup). The ask
+    is not forgotten because the next text answered the coach's question instead of repeating it."""
+    if not user_id or not getattr(config, "ONBOARDING_WORKOUT_ASK_STICKS_ENABLED", True):
+        return False
+    from models import get_session, Message
+    since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=config.ONBOARDING_WORKOUT_ASK_WINDOW_MIN)
+    session = get_session()
+    try:
+        rows = (session.query(Message.body)
+                .filter(Message.user_id == user_id, Message.direction == "in", Message.created_at >= since)
+                .order_by(Message.id.desc()).limit(20).all())
+        return any(is_workout_request(b or "") for (b,) in rows)
+    except Exception as e:  # noqa: BLE001 — never cost a turn
+        logger.warning("ONBOARDING_WORKOUT_OWED_CHECK_FAILED user=%s err=%s", user_id, e)
+        return False
+    finally:
+        session.close()
 
 
 def _is_bare_answer(message: str, code_found: dict) -> bool:
@@ -2542,11 +2589,15 @@ def absorb_turn(user, incoming_message: str, *, capture_reminder: bool = True):
                     incoming_message=incoming_message)
 
 
-def close_state(missing_after: list, incoming_message: str) -> tuple[bool, list, bool]:
-    """(wants_workout, card_missing, early): they asked for the workout; which card-critical
-    basics are still unknown; and whether setup can close NOW because they want the card
-    and the card-critical basics are in (the rest is learned later)."""
+def close_state(missing_after: list, incoming_message: str, user_id=None) -> tuple[bool, list, bool]:
+    """(wants_workout, card_missing, early): they asked for the workout (in this text, or
+    clearly in the last half hour: workout_owed); which card-critical basics are still
+    unknown; and whether setup can close NOW because they want the card and the
+    card-critical basics are in (the rest is learned later)."""
     wants_workout = _wants_workout(incoming_message)
+    if not wants_workout and missing_after and workout_owed(user_id):
+        wants_workout = True
+        logger.info("ONBOARDING_WORKOUT_STILL_OWED user=%s", user_id)
     card_missing = [f for f in missing_after if f[0] in CARD_CRITICAL]
     early = bool(missing_after) and wants_workout and not card_missing
     return wants_workout, card_missing, early
@@ -2560,7 +2611,7 @@ def maybe_complete(absorbed: "Absorbed", incoming_message: str, *, system_prompt
     turn, False when setup continues (the caller writes the reply)."""
     user_row = absorbed.user_row
     missing_after = absorbed.missing_after
-    wants_workout, _card_missing, early = close_state(missing_after, incoming_message)
+    wants_workout, _card_missing, early = close_state(missing_after, incoming_message, user_row.id)
     if missing_after and not early:
         return False
     if system_prompt is None:
@@ -2699,7 +2750,7 @@ def handle_onboarding_reply(user, incoming_message: str, *, continuation: bool =
         return True
 
     # ── They want the workout but the card can't be built yet → ask for exactly that ──
-    wants_workout, card_missing, _early = close_state(missing_after, incoming_message)
+    wants_workout, card_missing, _early = close_state(missing_after, incoming_message, user_row.id)
     if wants_workout and card_missing:
         text = _build_card_ask(user_row, incoming_message, system_prompt, card_missing)
         send_sms(user_row.phone, text, user_id=user_row.id, message_type="onboarding")

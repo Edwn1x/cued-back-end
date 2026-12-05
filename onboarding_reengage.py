@@ -74,8 +74,10 @@ def _last_outbound_any(session, user_id: int):
 
 
 def _remaining(user) -> list:
+    # include_optional: days later, the nudge may still ask for what setup stopped waiting for
+    # (a step count), as it always has; "how's ur day going" is only for nothing unknown at all.
     from onboarding_agent import _get_missing_fields
-    return _get_missing_fields(user)
+    return _get_missing_fields(user, include_optional=True)
 
 
 def _next_ask(user) -> str:
