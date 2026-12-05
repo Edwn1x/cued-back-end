@@ -56,7 +56,8 @@ Rules:
 - Never a duplicate of one already open.
 - Nothing for a reminder they asked the coach to set, or for something the coach said it would look up: \
 other parts of the system keep those.
-- Most conversations need no change at all. When that is the case, call no tool and reply with the single word: none."""
+- Most conversations need no change at all. When that is the case, do not call any tool: just write the word \
+"none" as plain text. (There is no tool called none.)"""
 
 
 def enabled() -> bool:
