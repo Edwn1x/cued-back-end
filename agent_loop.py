@@ -374,6 +374,16 @@ def build_loop_context(user, session) -> str:
     if _pv:
         parts.append(_pv)
 
+    # GOAL (goals.py): what they are going for, the one-month mark, this week. At the top, on
+    # every path that starts here: a reply, a heartbeat tick, a setup turn.
+    try:
+        import goals as _goals
+        _gb = _goals.context_block(user)
+    except Exception:  # noqa: BLE001
+        _gb = None
+    if _gb:
+        parts.append(_gb)
+
     # Render every timestamp in the user's LOCAL zone (burn-in fix) — the model has no
     # local clock to reason "tomorrow/later" against otherwise, and bare UTC is 7h ahead.
     from timefmt import render_time, render_date, now_anchor, local_day_bounds, to_local
@@ -2411,6 +2421,12 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         # by app.py right after the reply text.
         from agent_tools import SEND_STAT_CARD_TOOL
         tools.append(SEND_STAT_CARD_TOOL)
+    # The goal on file (goals.py): work out the date, set it in their words, move the milestones.
+    try:
+        import goals as _goals_tools
+        tools.extend(_goals_tools.tools())
+    except Exception as e:  # noqa: BLE001 — never cost a turn
+        logger.warning("GOAL_TOOLS_FAILED user=%s err=%s", user.id, e)
 
     # Intake turn (intake.py): the same tools minus the ones that presume setup has closed.
     try:
