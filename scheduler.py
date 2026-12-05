@@ -255,6 +255,18 @@ def start_scheduler():
     scheduler.add_job(tasks_fire_due, trigger=_IT3(seconds=60), id="tasks_fire",
                       replace_existing=True, coalesce=True, max_instances=1)
 
+    # The commitments ledger: a commitment that came due gets the coach's follow-up, once, when the
+    # conversation is quiet (commitments.py). Flag-gated inside fire_due.
+    from commitments import fire_due as commitments_fire_due
+    scheduler.add_job(commitments_fire_due, trigger=_IT3(seconds=60), id="commitments_fire",
+                      replace_existing=True, coalesce=True, max_instances=1)
+
+    # The look-back: after a conversation has gone quiet, one cheap pass that keeps the commitments ledger
+    # true. It cannot send (lookback.py). Flag-gated inside sweep.
+    from lookback import sweep as lookback_sweep
+    scheduler.add_job(lookback_sweep, trigger=_IT3(minutes=config.LOOKBACK_SWEEP_MINUTES), id="lookback_sweep",
+                      replace_existing=True, coalesce=True, max_instances=1)
+
     # Held outbound (Photon outage): messages parked on an opted-in user's line
     # are re-tried here and delivered in order once Photon answers again; stale
     # ones expire. Cheap no-op when nothing is held. See held_outbound.drain.

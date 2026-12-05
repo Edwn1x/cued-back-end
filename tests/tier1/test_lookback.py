@@ -1,0 +1,226 @@
+"""The look-back after a conversation goes quiet (build plan step 5.3).
+
+In the middle of a conversation the coach is answering the last text. Promises get made in passing
+("I'll check in tomorrow", "ok I'll go at 7") and nobody writes them down. Once the conversation has
+been quiet for a while, one cheap pass reads it back and keeps the ledger true: it can open a
+commitment, close one, or set its own follow-up. That is all it can do.
+
+  - once per conversation: after the quiet gap, and not again until they have texted again
+  - it cannot send: no send tool in its set, and any text it writes is thrown away
+  - every write is logged
+  - a cost cap: a few passes a day per person, a few rounds per pass, nothing for a one-word exchange
+Behind LOOKBACK_ENABLED (and it needs the ledger, COMMITMENTS_ENABLED).
+"""
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import pytest
+
+import config
+from tests.factories import make_user
+
+
+def _utcnow():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+@pytest.fixture(autouse=True)
+def _on(monkeypatch):
+    monkeypatch.setattr(config, "COMMITMENTS_ENABLED", True)
+    monkeypatch.setattr(config, "LOOKBACK_ENABLED", True)
+
+
+def _text(t="nothing to change"):
+    return SimpleNamespace(content=[SimpleNamespace(type="text", text=t)], stop_reason="end_turn", usage=None)
+
+
+def _use(name, args, n=1):
+    return SimpleNamespace(content=[SimpleNamespace(type="tool_use", id=f"tu{n}", name=name, input=args)],
+                           stop_reason="tool_use", usage=None)
+
+
+@pytest.fixture
+def model(monkeypatch):
+    """The pass's model, scripted: a list of responses handed out in order (the last one repeats)."""
+    import lookback
+    box = {"script": [_text()], "calls": []}
+
+    def _create(**kw):
+        box["calls"].append(kw)
+        i = min(len(box["calls"]) - 1, len(box["script"]) - 1)
+        return box["script"][i]
+    monkeypatch.setattr(lookback, "_create", _create)
+    return box
+
+
+def _user(db, **over):
+    kw = dict(onboarding_step=3, name="Riley", user_timezone="America/Los_Angeles")
+    kw.update(over)
+    return make_user(db, **kw)
+
+
+def _msg(db, user, direction, body, minutes_ago, message_type="freeform"):
+    from models import Message
+    db.add(Message(user_id=user.id, direction=direction, body=body, message_type=message_type,
+                   created_at=_utcnow() - timedelta(minutes=minutes_ago)))
+    db.commit()
+
+
+def _conversation(db, user, ended_minutes_ago=60):
+    _msg(db, user, "in", "ok ill do the meal prep sunday night, can u check in monday about it", ended_minutes_ago + 4)
+    _msg(db, user, "out", "Sounds good. I'll check in Monday.", ended_minutes_ago + 3)
+    _msg(db, user, "in", "bet", ended_minutes_ago)
+
+
+def _rows(db, user):
+    from models import Commitment
+    db.expire_all()
+    return db.query(Commitment).filter(Commitment.user_id == user.id).order_by(Commitment.id).all()
+
+
+def _outbound(db, user):
+    from models import Message
+    db.expire_all()
+    return db.query(Message).filter(Message.user_id == user.id, Message.direction == "out").count()
+
+
+def test_it_runs_once_after_the_conversation_goes_quiet(db, model):
+    import lookback
+    u = _user(db)
+    _conversation(db, u)
+    assert lookback.sweep() == 1 and len(model["calls"]) == 1
+    assert lookback.sweep() == 0 and lookback.sweep(_utcnow() + timedelta(hours=3)) == 0     # same conversation: never again
+    assert len(model["calls"]) == 1
+    # they text again, it goes quiet again: one more pass, for the new part only
+    _msg(db, u, "in", "did the prep, six boxes", 0)
+    assert lookback.sweep(_utcnow() + timedelta(minutes=10)) == 0                            # still live
+    assert lookback.sweep(_utcnow() + timedelta(hours=1)) == 1
+    said = model["calls"][-1]["messages"][0]["content"]
+    assert "six boxes" in said and "ill do the meal prep sunday night" not in said
+
+
+def test_not_while_they_are_still_talking(db, model):
+    import lookback
+    u = _user(db)
+    _conversation(db, u, ended_minutes_ago=5)
+    assert lookback.sweep() == 0 and model["calls"] == []
+
+
+def test_a_text_the_coach_started_does_not_make_a_conversation(db, model):
+    import lookback
+    u = _user(db)
+    _msg(db, u, "out", "Morning. Legs today at 5.", 90, message_type="heartbeat")
+    assert lookback.sweep() == 0 and model["calls"] == []
+
+
+def test_it_can_open_and_close_commitments_and_every_write_is_logged(db, model, caplog):
+    import commitments
+    import lookback
+    u = _user(db)
+    old = commitments.open_(u.id, "user", "weigh in on friday morning")
+    _conversation(db, u)
+    model["script"] = [
+        _use("open_commitment", {"who": "coach", "what": "check in about the meal prep", "in_minutes": 1440}, 1),
+        _use("close_commitment", {"id": f"c{old['id']}", "outcome": "weighed in, 171"}, 2),
+        _text("done"),
+    ]
+    with caplog.at_level(logging.INFO):
+        assert lookback.sweep() == 1
+    rows = _rows(db, u)
+    assert [(r.who, r.status) for r in rows] == [("user", "done"), ("coach", "open")]
+    assert rows[1].source == "lookback"
+    writes = [r.getMessage() for r in caplog.records if "LOOKBACK_WRITE" in r.getMessage()]
+    assert len(writes) == 2 and "open_commitment" in writes[0] and "close_commitment" in writes[1]
+    # the pass was shown the conversation and what is already open
+    first = model["calls"][0]
+    assert "check in monday" in first["messages"][0]["content"] and "weigh in on friday morning" in first["messages"][0]["content"]
+
+
+def test_it_cannot_send_anything(db, model, sms_capture):
+    import lookback
+    u = _user(db)
+    _conversation(db, u)
+    names = {t["name"] for t in lookback.tools()}
+    assert names == {"open_commitment", "close_commitment"}
+    before = _outbound(db, u)
+    model["script"] = [_use("send_text", {"text": "hey just checking in"}, 1),
+                       _use("send_poll", {"title": "did you go?"}, 2),
+                       _text("Hey Riley, how did the prep go?")]
+    assert lookback.sweep() == 1
+    assert _outbound(db, u) == before and sms_capture == []               # a tool it does not have is refused; its text goes nowhere
+    assert {t["name"] for t in model["calls"][0]["tools"]} == names
+
+
+def test_a_pass_stops_after_a_few_rounds(db, model):
+    import lookback
+    u = _user(db)
+    _conversation(db, u)
+    model["script"] = [_use("open_commitment", {"who": "user", "what": f"thing number {i} they said"}, i) for i in range(20)]
+    assert lookback.sweep() == 1
+    assert len(model["calls"]) == lookback.MAX_ROUNDS
+    assert len(_rows(db, u)) <= lookback.MAX_ROUNDS
+
+
+def test_a_few_passes_a_day_at_most(db, model):
+    import lookback
+    u = _user(db)
+    now = _utcnow()
+    ran = 0
+    for i in range(lookback.MAX_PER_DAY + 3):
+        _msg(db, u, "in", f"another thing i wanted to tell you number {i}", 0)
+        from models import Message
+        db.query(Message).filter(Message.user_id == u.id, Message.body.like(f"%number {i}")).update(
+            {"created_at": now + timedelta(minutes=i * 60)})
+        db.commit()
+        ran += lookback.sweep(now + timedelta(minutes=i * 60 + 50))
+    assert ran == lookback.MAX_PER_DAY
+
+
+def test_a_one_word_exchange_is_not_worth_a_pass(db, model):
+    import lookback
+    u = _user(db)
+    _msg(db, u, "in", "ok", 60)
+    assert lookback.sweep() == 0 and model["calls"] == []
+    assert lookback.sweep() == 0                                          # and it is not looked at again
+
+
+def test_a_failed_pass_is_not_retried_forever(db, monkeypatch):
+    import lookback
+    u = _user(db)
+    _conversation(db, u)
+    calls = []
+
+    def boom(**kw):
+        calls.append(1)
+        raise RuntimeError("model down")
+    monkeypatch.setattr(lookback, "_create", boom)
+    assert lookback.sweep() == 0 and lookback.sweep() == 0
+    assert len(calls) == 1
+
+
+def test_switched_off_or_without_the_ledger_nothing_runs(db, model, monkeypatch):
+    import lookback
+    u = _user(db)
+    _conversation(db, u)
+    monkeypatch.setattr(config, "LOOKBACK_ENABLED", False)
+    assert lookback.sweep() == 0
+    monkeypatch.setattr(config, "LOOKBACK_ENABLED", True)
+    monkeypatch.setattr(config, "COMMITMENTS_ENABLED", False)
+    assert lookback.sweep() == 0 and model["calls"] == []
+
+
+def test_it_cannot_close_the_coachs_own_promise(db, model, caplog):
+    """Simulated 2026-12-05: a 9 pm check-in the coach never made was closed by the look-back as done."""
+    import commitments
+    import lookback
+    u = _user(db)
+    mine = commitments.open_(u.id, "coach", "check in on how the day went food wise")
+    _conversation(db, u)
+    model["script"] = [_use("close_commitment", {"id": f"c{mine['id']}", "outcome": "day ended, carries to tomorrow"}, 1), _text("none")]
+    assert lookback.sweep() == 1
+    assert _rows(db, u)[0].status == "open"
+    result = model["calls"][1]["messages"][-1]["content"][0]["content"]
+    assert result.startswith("error:") and "coach" in result

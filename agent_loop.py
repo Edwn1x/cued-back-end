@@ -452,6 +452,14 @@ def build_loop_context(user, session) -> str:
         _wb = None
     if _wb:
         parts.append(_wb)
+    # OPEN COMMITMENTS (commitments.py): what they said they'd do, what the coach said it would come back to.
+    try:
+        import commitments as _commitments
+        _cb = _commitments.context_block(user, session)
+    except Exception:  # noqa: BLE001
+        _cb = None
+    if _cb:
+        parts.append(_cb)
 
     # Render every timestamp in the user's LOCAL zone (burn-in fix) — the model has no
     # local clock to reason "tomorrow/later" against otherwise, and bare UTC is 7h ahead.
@@ -2521,6 +2529,8 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         tools.extend(_goals_tools.tools())
         import where as _where_tools
         tools.extend(_where_tools.tools())
+        import commitments as _commitments_tools
+        tools.extend(_commitments_tools.tools())
         import goal_invite as _goal_invite_tools
         tools.extend(_goal_invite_tools.tools())
         import sunday_review as _sunday_review_tools

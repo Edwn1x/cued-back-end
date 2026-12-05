@@ -446,6 +446,26 @@ MIGRATIONS = [
         created_at TIMESTAMP DEFAULT NOW()
     )""",
     "CREATE INDEX IF NOT EXISTS idx_agent_tasks_due ON agent_tasks (status, run_at)",
+    # The commitments ledger (commitments.py, 2026-12-05): what they said they'd do / what the coach said it'd come back to
+    """CREATE TABLE IF NOT EXISTS commitments (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        who VARCHAR(8) NOT NULL,
+        what VARCHAR(200) NOT NULL,
+        due_at TIMESTAMP,
+        next_check_at TIMESTAMP,
+        status VARCHAR(10) DEFAULT 'open',
+        outcome VARCHAR(300),
+        source VARCHAR(20) DEFAULT 'model',
+        follow_ups INTEGER DEFAULT 0,
+        attempts INTEGER DEFAULT 0,
+        light BOOLEAN DEFAULT FALSE,
+        last_follow_up_at TIMESTAMP,
+        opened_at TIMESTAMP DEFAULT NOW(),
+        closed_at TIMESTAMP
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_commitments_user ON commitments (user_id)",
+    "CREATE INDEX IF NOT EXISTS idx_commitments_due ON commitments (status, next_check_at)",
     # Sources on file + routines (sources.py / agent_tasks routine kind, 2026-11-02): where
     # their stuff is posted, and the recurring check that proposes (never commits) from it.
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS sources JSON",
