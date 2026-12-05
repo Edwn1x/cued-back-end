@@ -75,6 +75,12 @@ NIGHTLY_RECAP_ENABLED = os.getenv("NIGHTLY_RECAP_ENABLED", "false").lower() == "
 # asks once, at the start of a conversation they opened, if they have a couple of minutes now or
 # later; "later" comes back at their time, "no" rests it. Needs GOAL_RECORD_ENABLED. Off = never asked.
 GOAL_INVITE_ENABLED = os.getenv("GOAL_INVITE_ENABLED", "false").lower() == "true"
+# A goal that was talked about is not lost (goal_invite.py). (1) Setup can end early when they ask for a workout
+# in the middle of the goal talk; if they had just said yes to a target the coach proposed, that is carried to
+# their next text so the coach saves it instead of dropping it. (2) The invite above counts as "shown" only
+# when the coach actually raised it; a turn where it rightly kept quiet (they were upset, or in a rush) no
+# longer uses up the invite. Off = as before.
+GOAL_NOT_LOST_ENABLED = os.getenv("GOAL_NOT_LOST_ENABLED", "false").lower() == "true"
 # The Sunday sit-down (sunday_review.py, build plan step 4.3): a poll asks for ten minutes to go over the
 # week; yes is a review ending in next week's target, later comes back, no (or no answer) gets one line
 # and the week card. Needs GOAL_RECORD_ENABLED. Off = the sweep does nothing.
