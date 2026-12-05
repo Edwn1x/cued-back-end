@@ -510,7 +510,40 @@ def _max_per_day(user) -> int:
     return config.HEARTBEAT_MAX_PER_DAY
 
 
-def guardrail_reason(user, session, *, now=None) -> str | None:
+# The coach's own replies (not texts it started) are where it can hand the next move to them. What counts as that
+# is decided in texting_promises.promise, strictly: an independent review on 2026-12-05 found the first pattern
+# here matching "Text me if you want to swap anything", "I'll wait for your weigh-in" and "Text me if you need
+# anything before then", which would have silenced the check-in for three days after an ordinary reply.
+_HAND_OFF_TYPES = ("freeform", "workout_log", "image")
+
+
+def _waiting_for_them(user, session, *, now=None) -> bool:
+    """True when the coach's reply to their LAST text handed the next move to them and they have not texted
+    since, within config.WAIT_FOR_THEM_HOURS. Fail-open (False): a read error never silences anyone."""
+    try:
+        last_in = (session.query(Message.created_at)
+                   .filter(Message.user_id == user.id, Message.direction == "in")
+                   .order_by(Message.created_at.desc()).first())
+        if not last_in or not last_in[0]:
+            return False
+        ref = _naive(_ref(now)) if now else _naive_utcnow()
+        if ref - last_in[0] > timedelta(hours=int(getattr(config, "WAIT_FOR_THEM_HOURS", 72))):
+            return False
+        replies = (session.query(Message.body)
+                   .filter(Message.user_id == user.id, Message.direction == "out",
+                           Message.message_type.in_(_HAND_OFF_TYPES),
+                           Message.created_at >= last_in[0], Message.created_at <= last_in[0] + timedelta(minutes=10))
+                   .order_by(Message.created_at, Message.id).all())
+        import texting_promises
+        # one reply is often several bubbles ("my bad, way too many texts today" / "cutting it way down. text me
+        # whenever"): read them as the one reply they were
+        return texting_promises.promise(" --- ".join((b or "") for (b,) in replies)) is not None
+    except Exception as e:  # noqa: BLE001
+        logger.warning("WAIT_FOR_THEM_CHECK_FAILED user=%s err=%s", getattr(user, "id", None), e)
+        return False
+
+
+def guardrail_reason(user, session, *, now=None, promised: bool = False) -> str | None:
     """Return the first guardrail that blocks this tick, or None. Runs in code
     before any model call — the model can't talk past these."""
     # allowlist (burn-in: founder number only)
@@ -531,6 +564,12 @@ def guardrail_reason(user, session, *, now=None) -> str | None:
     # Opted out — no proactive contact until they resume with any inbound.
     if config.STOP_OPTOUT_ENABLED and getattr(user, "opted_out", False):
         return "opted_out"
+    # The coach told them it would wait for them ("text me whenever", "I'll back off"): it waits.
+    # promised=True: the caller is sending a check-in the coach said it would send. Waiting for them does not hold
+    # that one; every other rule below still does.
+    if (not promised and getattr(config, "WAIT_FOR_THEM_ENABLED", False)
+            and _waiting_for_them(user, session, now=now)):
+        return "waiting_for_them"
     # Standing overnight quiet hours — no proactive send while they'd be asleep. This
     # is the always-on floor; quiet_until (a transient goodnight) is checked below too.
     if _in_standing_quiet_hours(user, now=now, session=session):
