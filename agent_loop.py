@@ -2116,7 +2116,7 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
             # The Sunday sit-down's ask is open (sunday_review.py): how to take their answer.
             try:
                 import sunday_review as _sunday_review
-                _sr = _sunday_review.for_reply_turn(user)
+                _sr = _sunday_review.for_reply_turn(user, session)
                 if _sr:
                     context += "\n\n" + _sr
             except Exception:  # noqa: BLE001
