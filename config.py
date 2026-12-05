@@ -460,6 +460,9 @@ PROMPTS_V2_ENABLED = os.getenv("PROMPTS_V2_ENABLED", "false").lower() == "true"
 # A wake time that varies ("7 or 3pm depending on how late I stayed up") is kept as a range, and the coach is
 # given what it needs to reason about when to text (wake_varies.py; founder 2026-12-05). Off = nothing kept or shown.
 WAKE_VARIES_ENABLED = os.getenv("WAKE_VARIES_ENABLED", "false").lower() == "true"
+# When the coach's reply promises to back off and it called no tool, code backs off for it: fewer check-ins, or a
+# quiet stretch for "tonight" (agent_loop._back_off_backstop; replayed from user 51's thread, 2026-12-05).
+BACK_OFF_BACKSTOP_ENABLED = os.getenv("BACK_OFF_BACKSTOP_ENABLED", "false").lower() == "true"
 # Place facts out of the shared prompt (prompt_places.py, build plan step 1.4): everyone shares one tool-rules
 # prompt that names no campus; someone at Berkeley also gets Berkeley's rules (dining menus, the gym line,
 # study rooms) as their own block. Off = every surface gets the files it gets today.
