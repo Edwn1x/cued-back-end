@@ -54,7 +54,7 @@ def test_summary_is_one_bubble_with_the_numbers_and_the_link(db):
     head, link = s.rsplit("\n", 1)
     assert link == profile_url(u)
     assert head.startswith("ok so far this is what i have: ur 5'6 141, training 4 days a week in the evenings, "
-                           "up around 11 down around 2 (my guess, fix it anytime), tryna lose fat")
+                           "up around 11am down around 2am (my guess, fix it anytime), tryna lose fat")
     assert ". so " in head and " cal and " in head and "g protein a day to start, we adjust in a few weeks. " in head
     assert head.endswith(oa.SUMMARY_CLOSER_SHORT + ". " + oa.SUMMARY_FOOD_CLAUSE), "directive steps: the food clause rides the tail"
     assert "im thinking" not in head and oa.SUMMARY_CLOSER not in head
@@ -126,11 +126,11 @@ def test_completion_is_summary_then_short_rundown(db, all_on, anthropic_stub, sm
     u = _done(db, wake_time=None, sleep_time=None, sleep_estimated=False)
     _coach_said(u, "last thing — roughly when ur up and when u crash")
     sms_capture.clear()
-    anthropic_stub.reply_with(lambda kw: "{}" if _is_extract(kw) else "ima guess up around 11 and down by 2, fix it anytime")
+    anthropic_stub.reply_with(lambda kw: "{}" if _is_extract(kw) else "ima guess up around 11am and down by 2am, fix it anytime")
 
     assert oa.handle_onboarding_reply(u, "idk my sleep schedule is cooked") is True
     b = _bodies(sms_capture)
-    assert b[0] == "ima guess up around 11 and down by 2, fix it anytime"
+    assert b[0] == "ima guess up around 11am and down by 2am, fix it anytime"
     assert b[1].startswith("ok so far this is what i have: ur 5'6 141") and b[1].endswith(profile_url(u)) and ". so " in b[1]
     assert b[2].startswith("quick version: text me what u eat or send a pic, say 'starting workout' for a card, and i can hook into ur calendar + bcourses. ")
     assert len(b) == 3, b
