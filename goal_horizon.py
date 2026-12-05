@@ -57,6 +57,12 @@ def _calendar(user) -> dict | None:
         cal = (place_profiles.place_for(user) or {}).get("academic_calendar")
     except Exception:  # noqa: BLE001
         cal = None
+    if not (isinstance(cal, dict) and cal.get("terms")):
+        try:
+            import school_calendar           # another school: the dates they confirmed, when on file
+            cal = school_calendar.stored(user)
+        except Exception:  # noqa: BLE001
+            cal = None
     return cal if isinstance(cal, dict) and cal.get("terms") else None
 
 
@@ -161,5 +167,15 @@ def describe(h: dict) -> str:
                  + (f". between now and then: {'; '.join(h['before_month_mark'])}" if h["before_month_mark"] else "") + ".")
     lines.append(f"end of week one: {_d(h['week_one_by']).strftime('%a %b %-d')}.")
     if h["ask"]:
-        lines.append(f"worth asking before you settle the date: {h['ask']}.")
+        try:
+            import school_calendar
+            lookup = school_calendar.enabled()
+        except Exception:  # noqa: BLE001
+            lookup = False
+        if lookup:
+            lines.append("no term dates on file for their school. Do not ask them when the semester ends: look up the "
+                         "school's own academic calendar (web_search, then fetch_page), tell them the two dates that "
+                         "matter in one line and ask if that is right, then save_term_dates after their yes.")
+        else:
+            lines.append(f"worth asking before you settle the date: {h['ask']}.")
     return "\n".join(lines)

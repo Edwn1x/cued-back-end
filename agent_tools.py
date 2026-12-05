@@ -6931,6 +6931,7 @@ _HANDLERS = {
     "set_role": lambda user_id, tool_input, **kw: __import__("where").handle_set_role(user_id, tool_input, **kw),
     "open_commitment": lambda user_id, tool_input, **kw: __import__("commitments").handle_open_commitment(user_id, tool_input, **kw),
     "close_commitment": lambda user_id, tool_input, **kw: __import__("commitments").handle_close_commitment(user_id, tool_input, **kw),
+    "save_term_dates": lambda user_id, tool_input, **kw: __import__("school_calendar").handle_save_term_dates(user_id, tool_input, **kw),
     "goal_dates": lambda user_id, tool_input, **kw: __import__("goals").handle_goal_dates(user_id, tool_input, **kw),
     "set_goal": lambda user_id, tool_input, **kw: __import__("goals").handle_set_goal(user_id, tool_input, **kw),
     "update_goal_milestones": lambda user_id, tool_input, **kw: __import__("goals").handle_update_goal_milestones(user_id, tool_input, **kw),
