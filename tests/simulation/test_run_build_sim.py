@@ -25,7 +25,7 @@ def test_run(client, monkeypatch):
                    kind=os.getenv("SIMB_KIND", "student"), school=os.getenv("SIMB_SCHOOL") or None,
                    budget=float(os.getenv("SIMB_BUDGET", "5")),
                    probes=[p.strip() for p in os.getenv("SIMB_PROBES", "").split("|") if p.strip()])
-    r = sim.run()
+    r = sim.run_probes(sim.probes[:]) if os.getenv("SIMB_PROBES_ONLY") else sim.run()
     c = r["checks"]
     print(f"\n{persona} {r['mode']} seed {r['seed']}: {c['coach_texts']} coach texts, {c['their_texts']} from them, "
           f"most in a day {c['most_in_a_day']}, most in one go {c['largest_burst']}, setup finished {c['setup_finished']}, "

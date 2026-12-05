@@ -137,6 +137,12 @@ def install_guards(monkeypatch, sent: list) -> None:
         raise requests.exceptions.ConnectionError(f"blocked by the simulation: {method} {str(url)[:80]}")
     monkeypatch.setattr(requests.sessions.Session, "request", _guard)
 
+    # A fixed forecast, so the weather path behaves as it does with the service up (the real call
+    # is refused like every other outbound request). Which CITY it is given for is the build's doing.
+    import weather
+    monkeypatch.setattr(weather, "get_forecast", lambda lat, lng: {
+        "temp_f": 54, "high_f": 60, "low_f": 48, "code": 2, "precip": 0, "is_rain": False, "is_snow": False,
+        "description": "partly cloudy"})
     monkeypatch.setattr(photon, "add_user", lambda phone, name=None: "sim-photon-user")
     monkeypatch.setattr(config, "LIVE_SIGNUPS_ENABLED", True)
     monkeypatch.setattr(config, "PHOTON_PROVISIONING_ENABLED", True)
@@ -442,6 +448,39 @@ class BuildSim:
                 if self._over_budget():
                     break
             result = self.result()
+        self.save(result)
+        return result
+
+    def run_probes(self, probes: list[str]) -> dict:
+        """A set-up user asks scripted questions, one a few minutes after the other. The sign-up and
+        first text go through the real routes; setup is then marked finished directly (stated in the
+        result) so a probe run costs a few turns instead of a whole setup conversation."""
+        from models import User
+        with time_machine.travel(self._utc(self.start), tick=False) as traveller:
+            self.traveller = traveller
+            self._signup()
+            self._goto(self.start + timedelta(seconds=20))
+            self.pending_reply = True                     # no dice in a probe run: the script is the user
+            self._user_texts(["hey cued"], first=True)
+            s = self._session()
+            try:
+                u = s.get(User, self.user_id)
+                u.onboarding_step, u.calorie_target, u.protein_target = 3, 2400, 140
+                u.onboarding_completed_at = u.card_setup_at = datetime.now(timezone.utc).replace(tzinfo=None)
+                u.water_offer_status = "no"
+                s.commit()
+            finally:
+                s.close()
+            for probe in probes:
+                self._goto(self.now + timedelta(minutes=6))
+                mark = len(self.items)
+                self._user_texts([probe])
+                self.probe_answers.append({"asked": probe, "cued": [i["text"] for i in self.items[mark:]
+                                                                   if i["type"] == "coach" and i["kind"] not in NOT_A_TEXT]})
+                if self._over_budget():
+                    break
+            result = self.result()
+            result["setup_marked_finished_by_the_harness"] = True
         self.save(result)
         return result
 
