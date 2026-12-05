@@ -234,8 +234,11 @@ def answer(user_id: int, what: str, *, when_utc: datetime | None = None) -> dict
     _save(user_id, st)
     import commitments                   # "later" is a promise to come back: on the ledger when there is one
     if what == "later":
-        commitments.promise(user_id, LEDGER_SOURCE, "come back to going over their week (the Sunday sit-down they put "
-                            "off): ask if now works", when_utc)
+        # Simulated 2026-12-05: at the time they picked, the coach opened with "Food didn't happen. No meals logged
+        # all week." instead of asking. The come-back is ONE line asking if now works; the week waits for their yes.
+        commitments.promise(user_id, LEDGER_SOURCE, "come back to the Sunday sit-down they put off: ONE line asking if "
+                            "now works. Nothing about their week until they say yes; nothing logged is unknown, not a miss",
+                            when_utc)
     else:
         commitments.close_by_source(user_id, LEDGER_SOURCE, "they said no to the sit-down this week")
     logger.info("SUNDAY_REVIEW_ANSWER user=%s answer=%s later_at=%s", user_id, what, st.get("later_at"))
