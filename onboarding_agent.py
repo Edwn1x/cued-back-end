@@ -1740,6 +1740,9 @@ _SLEEP_VAGUE_RE = re.compile(
     r"\b(cooked|all over|random|inconsistent|varies|depends|no schedule|whenever|messed up|"
     r"fucked|trash|bad|terrible|nonexistent|late|early|night owl|nocturnal|sleep in|stay(?:ing)? up)\b", re.I)
 SLEEP_ESTIMATES = {"late": ("11:00", "02:00"), "early": ("07:00", "23:00"), "random": ("09:00", "01:00")}
+_SLEEP_HOUR_RE = re.compile(
+    r"\b(?:wake|woke|waking|up|bed|sleep|asleep|crash|down)\b[^.?!\n\d]{0,24}?"
+    r"\b(?:at|around|by|like|till|til|until)\s+(?:like\s+)?\d{1,2}\b", re.I)
 
 
 def classify_sleep_answer(message: str, prev_coach: str | None) -> str | None:
@@ -1749,6 +1752,10 @@ def classify_sleep_answer(message: str, prev_coach: str | None) -> str | None:
     m = message or ""
     if re.search(r"\b\d{1,2}(:\d\d)?\s*(am|pm)?\b", m) and re.search(r"\b(am|pm|:\d\d)\b", m, re.I):
         return None                                   # it has a clock time: the extractor's job
+    # "3pm" has no word break before "pm", so the check above missed it; and a bare hour tied to waking or
+    # sleeping ("wake up at 7", "up till 1 or 2", "crash at like 3") is a time they gave, not a vague answer.
+    if re.search(r"\b\d{1,2}(?::\d\d)?\s*(?:am|pm)\b", m, re.I) or _SLEEP_HOUR_RE.search(m):
+        return None
     asked = bool(prev_coach and _SLEEP_ASK_RE.search(prev_coach))
     on_topic = bool(_SLEEP_TOPIC_RE.search(m))
     if not (asked or on_topic) or not _SLEEP_VAGUE_RE.search(m):
@@ -2530,6 +2537,14 @@ def absorb_turn(user, incoming_message: str, *, capture_reminder: bool = True):
     # ESTIMATE (sleep_estimated=True, the summary says "my guess"). Live 2026-10-11 19:08
     # (user 50): the extractor turned that sentence into wake 12:00 / sleep 02:00 as fact,
     # the reply said "ima guess", and the summary would have read "up at 12 down by 2".
+    # A wake time that varies ("7 or 3pm depending on how late I stayed up") is kept as a range, so the coach
+    # can reason about when to text instead of trusting one morning time (wake_varies.py).
+    try:
+        import wake_varies
+        if wake_varies.note(user_row.id, incoming_message):
+            extracted["wake_time"] = wake_varies.parse(incoming_message)["early"]
+    except Exception as e:  # noqa: BLE001 — never cost a setup turn
+        logger.warning("ONBOARDING_WAKE_VARIES_FAILED user=%s err=%s", user_row.id, e)
     sleep_kind = None
     if config.ONBOARDING_SLEEP_ESTIMATE_ENABLED and not (user_row.wake_time or user_row.sleep_time):
         sleep_text = incoming_message
