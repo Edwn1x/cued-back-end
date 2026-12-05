@@ -3569,6 +3569,36 @@ def _head_note(text: str):
     return kept
 
 
+# A note to self in ONE paragraph (live check 2026-12-04): 'he only said "finals coming up," and putting
+# them on my radar with a made-up date would be worse … better to ask him for the date, in a bubble like:
+# when's ur first final'. Three things together: it opens about the user in the third person, it reports
+# what they did, and it says what the model means to do ABOUT them. Talking about the user's friend or
+# trainer ("he said he'd come? bring him") has the first two and never the third.
+_SELF_PLAN_RE = re.compile(
+    r"\b(better|best|safer|easier|should|need|going|have|want) to (ask|check with|confirm with) (him|her|them)\b|"
+    r"\bshould (ask|check with|confirm with) (him|her|them)\b|\bso (it['’]?s|i['’]?ll|i should)\b[^.?!]{0,20}\bask (him|her|them)\b|"
+    r"\bin a bubble\b|\bbubble like\b|\bon my radar\b", re.IGNORECASE)
+_PLANNED_LINE_RE = re.compile(r"\b(?:in a bubble like|bubble like|something like|say|send|reply)\s*:\s*[\"“']?(?P<line>[^\"”\n]{3,200}?)[\"”']?\s*$",
+                              re.IGNORECASE)
+
+
+def _single_note(text: str) -> bool:
+    t = (text or "").strip()
+    if not t or "\n\n" in t:
+        return False
+    first = re.split(r"(?<=[.!?])\s+", t, maxsplit=1)[0]
+    return bool(_THIRD_PERSON_OPEN.match(t) and _USER_REPORT_RE.search(first) and _SELF_PLAN_RE.search(t))
+
+
+def _planned_line(text: str):
+    """The line a single-paragraph note says it will send ('… in a bubble like: when's ur first final')."""
+    if not _single_note(text):
+        return None
+    m = _PLANNED_LINE_RE.search((text or "").strip())
+    line = (m.group("line").strip() if m else "")
+    return line if line and len(line) <= _SALVAGE_MAX_CHARS and not _THIRD_PERSON_OPEN.match(line) else None
+
+
 def _planning_marker_hits(text: str, *, allow_back_off: bool = False) -> int:
     """Count of DISTINCT planning markers present (a repeated phrase counts once)."""
     t = text or ""
@@ -3584,7 +3614,7 @@ def looks_like_narration(text: str) -> bool:
     t = text or ""
     if _NARRATION_RE.search(t):
         return True
-    if _quoted_lead(t) or _head_note(t):
+    if _quoted_lead(t) or _head_note(t) or _single_note(t):
         return True
     return _planning_marker_hits(t) >= 2
 
@@ -3622,6 +3652,9 @@ def salvage_direct_reply(text: str):
     hn = _head_note(text)
     if hn:
         return hn                         # the first paragraph was the note to self; the rest is the text
+    pl = _planned_line(text)
+    if pl:
+        return pl                         # one paragraph of plan that ends by quoting the line it meant to send
     paras = [p.strip() for p in re.split(r"\n[ \t]*\n", (text or "").strip()) if p.strip()]
     if len(paras) < 2:
         return None
