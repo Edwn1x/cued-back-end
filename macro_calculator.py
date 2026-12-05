@@ -34,6 +34,8 @@ number rides in the result as `ramp` so the summary can say where this is headin
 biweekly adaptive cycle steps the target from there off the scale (adaptive_targets
 clamps ±150 from the CURRENT target, so a ramped start grows). Downward (a cut whose
 target is far below what they eat) is NOT ramped — the deficit ceilings already bound it.
+And since 2026-12-05 a cut is never ramped UP either (TARGET_RAMP_GAIN_ONLY_ENABLED): the
+step-up is for people gaining.
 
 Under 18 (2026-09-22, founder's call after the user-32 review): the adult equations
 were validated on adults and run LOW for a growing teenager. Live: a 16-year-old at
@@ -468,6 +470,11 @@ def calculate_targets(user, session=None) -> dict:
     # the infeasible case (live user 77: ate ~2000, handed 3100).
     ramp = None
     eats = reported_intake(user) if getattr(config, "TARGET_RAMP_ENABLED", True) else None
+    # Not on a cut (founder, 2026-12-05, after three sims): the computed number is already a deficit,
+    # a reported intake below it is usually a low guess, and "you're at 1750 now, so 2100, we step up
+    # to it" is the wrong thing to tell someone who wants to lose weight (and 0.8 g/lb the wrong protein).
+    if eats and g["pct"] < 0 and getattr(config, "TARGET_RAMP_GAIN_ONLY_ENABLED", True):
+        eats = None
     if eats and calories > ramp_cap(eats):
         full_cal, full_pro = calories, protein
         calories = max(ramp_cap(eats), CALORIE_FLOOR)

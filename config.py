@@ -1646,6 +1646,9 @@ TEEN_EER_OVERWEIGHT_ENABLED = os.getenv("TEEN_EER_OVERWEIGHT_ENABLED", "true").l
 # (users.reported_intake, asked at setup / set_targets current_intake); the adaptive cycle grows it.
 TEN_HAAF_EXPERIENCE_GATE_ENABLED = os.getenv("TEN_HAAF_EXPERIENCE_GATE_ENABLED", "true").lower() == "true"
 TARGET_RAMP_ENABLED = os.getenv("TARGET_RAMP_ENABLED", "true").lower() == "true"
+# The step-up from reported intake is for people gaining (founder, 2026-12-05). On a cut the first
+# target is the computed deficit, never "what you eat now plus a step". Off = stepped up on a cut too.
+TARGET_RAMP_GAIN_ONLY_ENABLED = os.getenv("TARGET_RAMP_GAIN_ONLY_ENABLED", "true").lower() == "true"
 INTAKE_ASK_ENABLED = os.getenv("INTAKE_ASK_ENABLED", "true").lower() == "true"   # the setup ask itself
 # Intake in the loop (intake.py, founder 2026-11-21): a mid-setup turn is the agent loop's turn
 # with the SETUP block in context — every tool the coach has, minus the post-setup ones — instead
