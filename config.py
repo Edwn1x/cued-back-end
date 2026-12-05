@@ -461,6 +461,10 @@ PROMPTS_V2_ENABLED = os.getenv("PROMPTS_V2_ENABLED", "false").lower() == "true"
 # prompt that names no campus; someone at Berkeley also gets Berkeley's rules (dining menus, the gym line,
 # study rooms) as their own block. Off = every surface gets the files it gets today.
 PLACE_PROMPTS_ENABLED = os.getenv("PLACE_PROMPTS_ENABLED", "false").lower() == "true"
+# The commitments ledger (commitments.py, build plan step 2.3): what they said they'd do and what the coach said
+# it would come back to are rows; the coach sees the open ones and follows up when one comes due. Off = no tools,
+# no context block, no sweep.
+COMMITMENTS_ENABLED = os.getenv("COMMITMENTS_ENABLED", "false").lower() == "true"
 REMEMBER_TOOL_ENABLED = os.getenv("REMEMBER_TOOL_ENABLED", "false").lower() == "true"
 LOG_WORKOUT_TOOL_ENABLED = os.getenv("LOG_WORKOUT_TOOL_ENABLED", "false").lower() == "true"
 MANAGE_LOG_TOOL_ENABLED = os.getenv("MANAGE_LOG_TOOL_ENABLED", "false").lower() == "true"

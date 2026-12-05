@@ -1316,6 +1316,28 @@ class AgentTask(Base):
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
 
 
+class Commitment(Base):
+    """Something they said they'd do, or something the coach said it would come back to (commitments.py).
+    who: user | coach. next_check_at is when the sweep next acts on it (None = parked: waiting on their
+    answer, or code has stopped following up); due_at is what was actually said."""
+    __tablename__ = "commitments"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    who = Column(String(8), nullable=False)
+    what = Column(String(200), nullable=False)
+    due_at = Column(DateTime, default=None)
+    next_check_at = Column(DateTime, default=None, index=True)
+    status = Column(String(10), default="open")          # open | done | dropped
+    outcome = Column(String(300), default=None)
+    source = Column(String(20), default="model")
+    follow_ups = Column(Integer, default=0)
+    attempts = Column(Integer, default=0)
+    light = Column(Boolean, default=False)               # put off once because the last follow-up went unanswered
+    last_follow_up_at = Column(DateTime, default=None)
+    opened_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    closed_at = Column(DateTime, default=None)
+
+
 def init_db():
     """Create all tables."""
     Base.metadata.create_all(engine)

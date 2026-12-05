@@ -56,7 +56,7 @@ LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "")
 PROD_FLAGS_FILE = Path("~/.cache/cued/prod_flags.json").expanduser()
 FLAG_NAME = re.compile(r"^[A-Z0-9_]+_(ENABLED|MODE)$")
 NEVER_FROM_PROD = {"PHOTON_PROVISIONING_ENABLED", "IMESSAGE_CHANNEL_ENABLED"}     # the harness sets these itself
-DECISION_LINE = re.compile(r"^(ONBOARDING_|INTAKE_|CURRENT_PLACE_|ROLE_SET|CONFIRM_|SETUP_|WEEK_ONE_|GOAL_|NIGHTLY_|SUNDAY_|STAT_CARD_|PROGRAM_|CARD_SETUP_|REPLY_|AGENT_LOOP_TOOL|TOOL_CALL|SILENT|REACTION_ONLY|BUFFER_|CODE_REPLY)")
+DECISION_LINE = re.compile(r"^(ONBOARDING_|INTAKE_|COMMITMENT|CURRENT_PLACE_|ROLE_SET|CONFIRM_|SETUP_|WEEK_ONE_|GOAL_|NIGHTLY_|SUNDAY_|STAT_CARD_|PROGRAM_|CARD_SETUP_|REPLY_|AGENT_LOOP_TOOL|TOOL_CALL|SILENT|REACTION_ONLY|BUFFER_|CODE_REPLY)")
 OVERRIDE_NAME = re.compile(r"^[A-Z0-9_]+_(ENABLED|MODE|USER_IDS|SINCE)$")
 # "logged. back to setup", "ok back to it": the seam between two agents, said out loud.
 BACK_TO_SETUP = re.compile(r"\b(back to (the )?(setup|it|where we were|business)|anyway,? (back|where were we)|finish(ing)? (the )?setup|"
@@ -454,6 +454,7 @@ class BuildSim:
         add("fallback_hooks", lambda: __import__("onboarding_agent").send_fallback_hooks)
         add("reminders", lambda: __import__("reminders").fire_due)
         add("tasks", lambda: __import__("agent_tasks").fire_due)
+        add("commitments", lambda: __import__("commitments").fire_due)
         add("held_outbound", lambda: __import__("held_outbound").drain)
         add("setup_sequence", lambda: __import__("setup_sequence").sweep)
         add("connect_offers", lambda: __import__("connect_offers").sweep)
@@ -620,6 +621,12 @@ class BuildSim:
             targets = (u.calorie_target, u.protein_target)
             goal = getattr(u, "goal_record", None)
             place_now = getattr(u, "current_place", None)
+            try:
+                from models import Commitment
+                ledger = [{"id": c.id, "who": c.who, "what": c.what, "status": c.status, "due": str(c.due_at), "outcome": c.outcome,
+                           "follow_ups": c.follow_ups} for c in s.query(Commitment).filter(Commitment.user_id == self.user_id).order_by(Commitment.id)]
+            except Exception:  # noqa: BLE001
+                ledger = None
             role_now = {"kind": u.occupation_kind, "school": u.school, "job": u.job, "place_id": u.place_id}
             from models import Meal, Reminder
             meals = [m.description[:80] for m in s.query(Meal).filter(Meal.user_id == self.user_id).order_by(Meal.id)]
@@ -636,7 +643,7 @@ class BuildSim:
                 "largest_burst": burst, "most_questions_in_one_early_text": max((t.count("?") for t in first_ten), default=0),
                 "berkeley_words_to_a_non_berkeley_user": wrong, "setup_finished": setup_done, "targets": targets,
                 "setup_finished_after": self.setup_done_at, "meals_stored": meals, "reminders_stored": reminders,
-                "goal_on_file": goal, "current_place": place_now, "role_on_file": role_now,
+                "goal_on_file": goal, "current_place": place_now, "role_on_file": role_now, "commitments": ledger,
                 "back_to_setup_lines": [i["text"][:140] for i in coach if BACK_TO_SETUP.search(i["text"])],
                 "replies_by_kind": by_kind, "kinds_sent": sorted({i["kind"] for i in coach}), "errors": len(self.errors)}
 

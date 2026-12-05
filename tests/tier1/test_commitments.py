@@ -1,0 +1,316 @@
+"""The commitments ledger (build plan step 2.3).
+
+A coach who says "I'll check in Thursday on how the three sessions went" has to come back on Thursday,
+and one who hears "I'll meal prep Sunday" has to know on Monday that it was said. Today neither is
+written down anywhere: the promise lives in the conversation and is gone when the context rolls.
+
+  - what THEY said they'd do, and what the COACH said it would come back to, are rows: who, what, due
+  - the coach sees the open ones on every path, with ids, and closes one when it is resolved
+  - when one comes due, code has the coach follow up: once, never into a live conversation, never at
+    night, and all the items due together go out as one text
+  - a follow-up into silence comes a day later and lighter; after the limit code sends nothing more
+  - the coach's own promise stays open until the text actually reached them
+Behind COMMITMENTS_ENABLED. Off: no tools, no block, no sweep.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+import config
+from tests.factories import make_user
+
+
+def _utcnow():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+@pytest.fixture(autouse=True)
+def _on(monkeypatch):
+    monkeypatch.setattr(config, "COMMITMENTS_ENABLED", True)
+
+
+@pytest.fixture
+def quiet_gate(monkeypatch):
+    """Nothing else is in the way (no class, not night, no live conversation) unless a test says so."""
+    import commitments
+    box = {"reason": None}
+    monkeypatch.setattr(commitments, "_blocked", lambda user, session, now: box["reason"])
+    return box
+
+
+@pytest.fixture
+def writer(monkeypatch):
+    """The coach's follow-up text, without a model call. Records what it was asked to write about."""
+    import commitments
+    calls = []
+
+    def _write(user, items, *, light):
+        calls.append({"ids": [i["id"] for i in items], "light": light, "what": [i["what"] for i in items]})
+        return "How did the meal prep go?" if not light else "No rush on the meal prep, just checking it's still the plan."
+    monkeypatch.setattr(commitments, "write_followup", _write)
+    return calls
+
+
+def _user(db, **over):
+    kw = dict(onboarding_step=3, name="Riley", user_timezone="America/Los_Angeles", preferred_channel="imessage")
+    kw.update(over)
+    return make_user(db, **kw)
+
+
+def _msg(db, user, direction, body, *, at=None, message_type="freeform"):
+    from models import Message
+    m = Message(user_id=user.id, direction=direction, body=body, message_type=message_type, created_at=at or _utcnow())
+    db.add(m)
+    db.commit()
+    return m
+
+
+def _rows(db, user):
+    from models import Commitment
+    db.expire_all()
+    return db.query(Commitment).filter(Commitment.user_id == user.id).order_by(Commitment.id).all()
+
+
+def _out(db, user, kind="follow_up"):
+    from models import Message
+    db.expire_all()
+    return [m.body for m in db.query(Message).filter(Message.user_id == user.id, Message.direction == "out",
+                                                     Message.message_type == kind).order_by(Message.id)]
+
+
+# ── open and close ───────────────────────────────────────────────────────────
+
+def test_open_and_close(db):
+    import commitments
+    u = _user(db)
+    due = _utcnow() + timedelta(days=1)
+    row = commitments.open_(u.id, "user", "meal prep on sunday", due_at=due)
+    assert row["id"] and row["status"] == "open"
+    (r,) = _rows(db, u)
+    assert (r.who, r.what, r.status) == ("user", "meal prep on sunday", "open") and r.next_check_at == r.due_at
+    assert commitments.close(u.id, r.id, "did it, four boxes") is True
+    (r,) = _rows(db, u)
+    assert r.status == "done" and r.outcome == "did it, four boxes" and r.closed_at is not None and r.next_check_at is None
+    assert commitments.close(u.id, r.id, "again") is False                 # already closed
+    assert commitments.close(u.id, 99999, "x") is False
+
+
+def test_the_same_thing_said_twice_is_one_row_with_the_newer_time(db):
+    import commitments
+    u = _user(db)
+    a = commitments.open_(u.id, "user", "Meal prep on Sunday", due_at=_utcnow() + timedelta(days=1))
+    b = commitments.open_(u.id, "user", "meal prep on sunday.", due_at=_utcnow() + timedelta(days=2))
+    assert a["id"] == b["id"] and len(_rows(db, u)) == 1
+    assert _rows(db, u)[0].due_at > _utcnow() + timedelta(days=1, hours=12)
+
+
+def test_there_is_a_cap_on_open_ones(db):
+    import commitments
+    u = _user(db)
+    for i in range(commitments.OPEN_MAX):
+        commitments.open_(u.id, "user", f"thing number {i} to do")
+    with pytest.raises(ValueError, match="open"):
+        commitments.open_(u.id, "user", "one more thing to do")
+
+
+def test_the_tools_open_with_a_local_time_and_close_by_id(db):
+    from agent_tools import dispatch_tool
+    u = _user(db)
+    out = dispatch_tool("open_commitment", {"who": "coach", "what": "check how the three sessions went", "in_minutes": 60 * 48}, u.id)
+    assert out.startswith("ok") and "[c" in out
+    (r,) = _rows(db, u)
+    assert r.who == "coach" and abs((r.due_at - _utcnow()).total_seconds() - 48 * 3600) < 120
+    assert dispatch_tool("close_commitment", {"id": f"c{r.id}", "outcome": "went 3 of 3"}, u.id).startswith("ok")
+    assert _rows(db, u)[0].status == "done"
+    for bad in ({"who": "nobody", "what": "check on the sessions"}, {"who": "user", "what": "x"},
+                {"who": "user", "what": "go to the gym tomorrow", "due_local": "yesterday-ish"}):
+        assert dispatch_tool("open_commitment", bad, u.id).startswith("error:"), bad
+    assert dispatch_tool("close_commitment", {"id": "c424242", "outcome": "x"}, u.id).startswith("error:")
+
+
+def test_the_coach_sees_the_open_ones_on_every_path(db):
+    import agent_loop
+    import commitments
+    u = _user(db)
+    commitments.open_(u.id, "user", "go to the gym at 7am", due_at=_utcnow() - timedelta(hours=2))
+    done = commitments.open_(u.id, "coach", "check in on sleep next week", due_at=_utcnow() + timedelta(days=3))
+    commitments.close(u.id, done["id"], "moot")
+    from models import User
+    db.expire_all()
+    block = commitments.context_block(db.get(User, u.id), db)
+    assert block.startswith("## OPEN COMMITMENTS") and "go to the gym at 7am" in block and "[c" in block
+    assert "THEY said" in block and "was due" in block
+    assert "check in on sleep" not in block                                # closed ones are gone
+    assert "OPEN COMMITMENTS" in agent_loop.build_loop_context(db.get(User, u.id), db)   # reply, heartbeat and setup all build from this
+
+
+# ── the follow-up when one comes due ─────────────────────────────────────────
+
+def test_a_due_one_is_followed_up_exactly_once(db, quiet_gate, writer, sms_capture):
+    import commitments
+    u = _user(db)
+    commitments.open_(u.id, "user", "meal prep on sunday", due_at=_utcnow() - timedelta(minutes=5))
+    assert commitments.fire_due() == 1
+    assert _out(db, u) == ["How did the meal prep go?"]
+    assert commitments.fire_due() == 0 and commitments.fire_due() == 0
+    assert len(_out(db, u)) == 1
+    (r,) = _rows(db, u)
+    assert r.status == "open" and r.follow_ups == 1 and r.next_check_at is None    # theirs: open until they say how it went
+
+
+def test_nothing_is_sent_before_it_is_due(db, quiet_gate, writer, sms_capture):
+    import commitments
+    u = _user(db)
+    commitments.open_(u.id, "user", "meal prep on sunday", due_at=_utcnow() + timedelta(hours=3))
+    commitments.open_(u.id, "user", "something with no time on it")
+    assert commitments.fire_due() == 0 and _out(db, u) == []
+
+
+def test_two_due_together_go_out_as_one_text(db, quiet_gate, writer, sms_capture):
+    import commitments
+    u = _user(db)
+    commitments.open_(u.id, "user", "meal prep on sunday", due_at=_utcnow() - timedelta(minutes=5))
+    commitments.open_(u.id, "coach", "check how the long run felt", due_at=_utcnow() - timedelta(minutes=1))
+    assert commitments.fire_due() == 1
+    assert len(_out(db, u)) == 1 and len(writer) == 1 and len(writer[0]["ids"]) == 2
+
+
+def test_not_into_a_live_conversation_or_at_night(db, quiet_gate, writer, sms_capture):
+    import commitments
+    u = _user(db)
+    commitments.open_(u.id, "user", "meal prep on sunday", due_at=_utcnow() - timedelta(minutes=5))
+    quiet_gate["reason"] = "active_conversation"
+    assert commitments.fire_due() == 0 and _out(db, u) == []
+    (r,) = _rows(db, u)
+    assert r.status == "open" and r.next_check_at > _utcnow()              # put off, not lost
+    quiet_gate["reason"] = None
+    assert commitments.fire_due(_utcnow() + timedelta(hours=1)) == 1
+
+
+def test_a_text_from_them_in_the_last_minutes_is_a_live_conversation(db, writer, sms_capture, monkeypatch):
+    """The real gate, not the stand-in: they are texting right now, so the coach handles it in the conversation."""
+    import commitments
+    import heartbeat
+    monkeypatch.setattr(heartbeat, "_in_standing_quiet_hours", lambda *a, **k: False)
+    u = _user(db)
+    commitments.open_(u.id, "user", "meal prep on sunday", due_at=_utcnow() - timedelta(minutes=5))
+    _msg(db, u, "in", "ok so about today", at=_utcnow() - timedelta(minutes=2))
+    assert commitments.fire_due() == 0 and _out(db, u) == []
+
+
+def test_the_coachs_own_promise_closes_only_when_the_text_reached_them(db, quiet_gate, writer, monkeypatch):
+    import commitments
+    import sms
+    u = _user(db)
+    commitments.open_(u.id, "coach", "check how the long run felt", due_at=_utcnow() - timedelta(minutes=1))
+    monkeypatch.setattr(sms, "send_sms", lambda *a, **k: None)             # held, failed or suppressed
+    assert commitments.fire_due() == 0
+    (r,) = _rows(db, u)
+    assert r.status == "open" and r.next_check_at is not None and r.follow_ups == 0
+    monkeypatch.setattr(sms, "send_sms", lambda *a, **k: "SM1")
+    assert commitments.fire_due(_utcnow() + timedelta(hours=1)) == 1
+    (r,) = _rows(db, u)
+    assert r.status == "done" and "followed up" in r.outcome
+
+
+def test_no_usable_text_from_the_model_is_tried_again_then_parked(db, quiet_gate, monkeypatch, sms_capture):
+    import commitments
+    u = _user(db)
+    monkeypatch.setattr(commitments, "write_followup", lambda user, items, *, light: None)
+    commitments.open_(u.id, "coach", "check how the long run felt", due_at=_utcnow() - timedelta(minutes=1))
+    now = _utcnow()
+    for i in range(commitments.MAX_ATTEMPTS + 2):
+        assert commitments.fire_due(now + timedelta(hours=i)) == 0
+    (r,) = _rows(db, u)
+    assert r.status == "open" and r.next_check_at is None and _out(db, u) == []
+
+
+# ── into silence ─────────────────────────────────────────────────────────────
+
+def test_a_second_follow_up_into_silence_comes_a_day_later_and_lighter(db, quiet_gate, writer, sms_capture):
+    import commitments
+    u = _user(db)
+    _msg(db, u, "in", "ill meal prep sunday and do legs monday", at=_utcnow() - timedelta(days=2))
+    commitments.open_(u.id, "user", "meal prep on sunday", due_at=_utcnow() - timedelta(minutes=5))
+    commitments.open_(u.id, "user", "legs on monday", due_at=_utcnow() + timedelta(hours=20))
+    now = _utcnow()
+    assert commitments.fire_due(now) == 1 and writer[-1]["light"] is False
+    # the second one comes due with the first still unanswered: not now, a day later, and lighter
+    t2 = now + timedelta(hours=21)
+    assert commitments.fire_due(t2) == 0 and len(_out(db, u)) == 1
+    legs = _rows(db, u)[1]
+    assert legs.light is True and timedelta(hours=23) < legs.next_check_at - t2 <= timedelta(hours=25)
+    assert commitments.fire_due(t2 + timedelta(hours=25)) == 1 and writer[-1]["light"] is True
+    assert len(_out(db, u)) == 2
+
+
+def test_after_the_limit_code_sends_nothing_more_until_they_text(db, quiet_gate, writer, sms_capture):
+    import commitments
+    u = _user(db)
+    _msg(db, u, "in", "ok", at=_utcnow() - timedelta(days=5))
+    now = _utcnow()
+    for i in range(commitments.FOLLOW_UP_LIMIT):
+        _msg(db, u, "out", "checking in", at=now - timedelta(days=2 - i), message_type="follow_up")
+    commitments.open_(u.id, "user", "weigh in on friday", due_at=now - timedelta(minutes=5))
+    assert commitments.fire_due(now) == 0 and commitments.fire_due(now + timedelta(days=2)) == 0
+    (r,) = _rows(db, u)
+    assert r.status == "open" and r.next_check_at is None                  # kept: the coach sees it when they are back
+    assert len(writer) == 0
+    # they text again: the count starts over
+    _msg(db, u, "in", "hey sorry been busy", at=now + timedelta(days=3))
+    commitments.open_(u.id, "user", "walk after dinner tonight", due_at=now + timedelta(days=3, minutes=1))
+    assert commitments.fire_due(now + timedelta(days=3, hours=2)) == 1
+
+
+def test_an_old_parked_one_is_dropped_so_the_list_stays_true(db, quiet_gate, writer):
+    import commitments
+    from models import Commitment
+    u = _user(db)
+    row = commitments.open_(u.id, "user", "meal prep on sunday", due_at=_utcnow() - timedelta(days=commitments.EXPIRE_DAYS + 1))
+    db.query(Commitment).filter(Commitment.id == row["id"]).update({"next_check_at": None})
+    db.commit()
+    commitments.fire_due()
+    (r,) = _rows(db, u)
+    assert r.status == "dropped" and "expired" in r.outcome
+
+
+# ── who it runs for ──────────────────────────────────────────────────────────
+
+def test_someone_still_in_setup_under_the_one_loop_gets_follow_ups_too(db, quiet_gate, writer, sms_capture, monkeypatch):
+    import commitments
+    import intake
+    u = _user(db, onboarding_step=1)
+    commitments.open_(u.id, "coach", "come back tomorrow about the goal", due_at=_utcnow() - timedelta(minutes=1))
+    monkeypatch.setattr(intake, "enabled_for", lambda user: False)        # the old setup agent owns every text
+    assert commitments.fire_due() == 0
+    monkeypatch.setattr(intake, "enabled_for", lambda user: True)
+    assert commitments.fire_due(_utcnow() + timedelta(hours=7)) == 1
+
+
+def test_someone_who_opted_out_gets_nothing(db, quiet_gate, writer, sms_capture):
+    import commitments
+    u = _user(db, opted_out=True)
+    commitments.open_(u.id, "user", "meal prep on sunday", due_at=_utcnow() - timedelta(minutes=5))
+    assert commitments.fire_due() == 0 and _out(db, u) == []
+
+
+def test_the_follow_up_is_one_or_two_bubbles_with_at_most_one_question():
+    import commitments
+    out = commitments.shape("Sunday was the meal prep. --- How did it go? And the run? --- Also, did you sleep? --- One more thing.")
+    assert out == "Sunday was the meal prep. --- How did it go?"
+    assert commitments.shape("How did the meal prep go?") == "How did the meal prep go?"
+    assert commitments.shape("") is None and commitments.shape("[silent]") is None
+
+
+def test_switched_off_there_is_nothing(db, monkeypatch, sms_capture):
+    import commitments
+    from agent_tools import dispatch_tool
+    u = _user(db)
+    commitments.open_(u.id, "user", "meal prep on sunday", due_at=_utcnow() - timedelta(minutes=5))
+    monkeypatch.setattr(config, "COMMITMENTS_ENABLED", False)
+    from models import User
+    assert commitments.tools() == [] and commitments.context_block(db.get(User, u.id), db) is None
+    assert commitments.fire_due() == 0
+    assert dispatch_tool("open_commitment", {"who": "user", "what": "go to the gym tomorrow"}, u.id).startswith("error:")

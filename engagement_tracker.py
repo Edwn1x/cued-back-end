@@ -103,7 +103,8 @@ def has_unanswered_outbound(user_id: int) -> bool:
 # sent it — a heartbeat tick, a reminder that went out as a poll, the coach. Without it a
 # nudge could land on top of an untapped poll (2026-11-26, before polls opened to everyone).
 PROACTIVE_MESSAGE_TYPES = {"heartbeat", "reminder", "water_offer", "task",
-                           "connect_offer", "connect_link", "card_setup", "poll"}
+                           "connect_offer", "connect_link", "card_setup", "poll",
+                           "follow_up"}      # commitments.py: a due commitment's follow-up
 
 # A standing interval ping — "drink water" every N hours (reminders.every_hours) — goes
 # out as WATER_REMINDER_TYPE and is deliberately NOT proactive here. It fires on its own
