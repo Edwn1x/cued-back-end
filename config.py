@@ -1639,6 +1639,33 @@ TEEN_EER_OVERWEIGHT_ENABLED = os.getenv("TEEN_EER_OVERWEIGHT_ENABLED", "true").l
 TEN_HAAF_EXPERIENCE_GATE_ENABLED = os.getenv("TEN_HAAF_EXPERIENCE_GATE_ENABLED", "true").lower() == "true"
 TARGET_RAMP_ENABLED = os.getenv("TARGET_RAMP_ENABLED", "true").lower() == "true"
 INTAKE_ASK_ENABLED = os.getenv("INTAKE_ASK_ENABLED", "true").lower() == "true"   # the setup ask itself
+# Intake in the loop (intake.py, founder 2026-11-21): a mid-setup turn is the agent loop's turn
+# with the SETUP block in context — every tool the coach has, minus the post-setup ones — instead
+# of the separate intake agent (which had no tools: "i can't move us over from my end"). Off by
+# default; INTAKE_IN_LOOP_USER_IDS narrows the flag to named users for a staged rollout.
+INTAKE_IN_LOOP_ENABLED = os.getenv("INTAKE_IN_LOOP_ENABLED", "false").lower() == "true"
+INTAKE_IN_LOOP_USER_IDS = frozenset(
+    int(x) for x in os.getenv("INTAKE_IN_LOOP_USER_IDS", "").replace(" ", "").split(",") if x.isdigit())
+
+
+def parse_since(raw):
+    """An ISO time from the environment as a naive UTC datetime (how users.created_at is stored);
+    None when unset or unreadable, so a typo opens nothing."""
+    from datetime import datetime, timezone
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+    try:
+        t = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t.astimezone(timezone.utc).replace(tzinfo=None) if t.tzinfo else t
+
+
+# The second door (2026-12-04): a list of ids cannot name someone who signs up and finishes setup
+# minutes later. Everyone whose row was created at or after this UTC moment gets the one loop from
+# their first text; people already part-way through the old setup stay on it unless named above.
+INTAKE_IN_LOOP_SINCE = parse_since(os.getenv("INTAKE_IN_LOOP_SINCE", ""))
 # A question the coach asks mid-sentence after a comma, no "?" ("…berkeley student, what major and
 # any part time job") counts as the reply's question, so the always-ask backstop doesn't glue a
 # second copy on (live 2026-10-27, user 77: two doubled asks in one setup).
@@ -1702,6 +1729,14 @@ ONBOARDING_ALWAYS_ASK_ENABLED = os.getenv("ONBOARDING_ALWAYS_ASK_ENABLED", "true
 # "mon thru sat" is six days (build simulation 2026-12-04: stored as "mon,sat" → a 2-day program),
 # and a day named as the rest day is not a training day. Off = list the day names seen.
 DAY_RANGE_PARSE_ENABLED = os.getenv("DAY_RANGE_PARSE_ENABLED", "true").lower() == "true"
+# Setup never asks the same thing forever (build simulation 2026-12-04: "also, roughly how many
+# steps u get in a day?" glued onto 29 replies in a row after "ill check steps later"). The
+# backstop never appends an ask the coach has already made ONBOARDING_ASK_LIMIT times, and a
+# step count stops being required after ONBOARDING_STEPS_OPTIONAL_AFTER_ASKS asks (the calorie
+# math falls back to how active they said they are).
+ONBOARDING_ASK_LIMIT_ENABLED = os.getenv("ONBOARDING_ASK_LIMIT_ENABLED", "true").lower() == "true"
+ONBOARDING_ASK_LIMIT = int(os.getenv("ONBOARDING_ASK_LIMIT", "2"))
+ONBOARDING_STEPS_OPTIONAL_AFTER_ASKS = int(os.getenv("ONBOARDING_STEPS_OPTIONAL_AFTER_ASKS", "2"))
 # The stated sleep guess is code's numbers (live 2026-10-13: code pinned 9/1, the reply said 11/2).
 ONBOARDING_SLEEP_CLAUSE_IN_CODE_ENABLED = os.getenv("ONBOARDING_SLEEP_CLAUSE_IN_CODE_ENABLED", "true").lower() == "true"
 # iMessage typing bubble from the moment an inbound is buffered until the reply lands
