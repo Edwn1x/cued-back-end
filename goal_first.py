@@ -89,7 +89,11 @@ def hook_texts(user, goal_label: str | None) -> tuple[str, str]:
     name = (getattr(user, "name", None) or "").split()[0] if getattr(user, "name", None) else "there"
     hello = HOOK_HELLO.format(name=name)
     if getattr(user, "goal", None) and goal_label:
-        return hello, HOOK_WITH_GOAL.format(goal_label=goal_label.replace(",", " and ").replace("_", " "))
+        # "a and b" for two (the founder's wording); "a, b, c and d" for more (someone who ticked every box read
+        # "fat loss and muscle building and strength and general fitness and endurance").
+        parts = [p.strip().replace("_", " ") for p in goal_label.split(",") if p.strip()]
+        label = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1] if parts else goal_label
+        return hello, HOOK_WITH_GOAL.format(goal_label=label)
     return hello, HOOK_PLAIN
 
 

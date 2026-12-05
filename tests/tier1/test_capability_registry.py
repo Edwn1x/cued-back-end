@@ -151,3 +151,18 @@ def test_a_capability_that_is_switched_off_for_everyone_is_not_listed(db, flags_
     assert "what they and you said you'd do" in ci.block(u, db)
     monkeypatch.setattr(config, "COMMITMENTS_ENABLED", False)
     assert "what they and you said you'd do" not in ci.block(u, db)
+
+
+def test_a_watch_that_is_already_connected_reads_as_ready(db, flags_on, monkeypatch):
+    """Production: one person connected a Fitbit through Google Health on 2026-12-03 and the coach reads their sleep
+    and steps. The index told the coach, for everyone, that watch data is NOT READY YET."""
+    from models import Integration
+    monkeypatch.setattr(config, "GOOGLE_HEALTH_OFFER_ENABLED", False)
+    u = make_user(db, onboarding_step=3, existing_tools="fitbit")
+    assert _status(u, db, "wearable")[0] == "not_ready"
+    db.add(Integration(user_id=u.id, provider="google_health", status="connected"))
+    db.commit()
+    st, why = _status(u, db, "wearable")
+    assert st == "ready" and why == ""
+    other = make_user(db, onboarding_step=3, phone="+15550011002")
+    assert _status(other, db, "wearable")[0] == "not_ready"              # still not offered to anyone else
