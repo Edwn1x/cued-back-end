@@ -392,6 +392,31 @@ def start_at() -> datetime | None:
     return dt.astimezone(timezone.utc).replace(tzinfo=None) if dt.tzinfo else dt
 
 
+NIGHT_SLEEP_HOURS = 8           # after a text between midnight and 5 am, nothing for this long
+
+
+def _probably_asleep(session, user, now: datetime) -> str | None:
+    """Why this is a bad moment for THIS person, or None. Their own night when they told us one; otherwise a
+    night's sleep after a text sent in the small hours. Deferred, never dropped: the sweep comes round again."""
+    if not getattr(config, "SETUP_FOLLOWUP_RESPECTS_SLEEP_ENABLED", False):
+        return None
+    try:
+        from heartbeat import _in_standing_quiet_hours
+        from timefmt import resolve_tz
+        if (getattr(user, "wake_time", None) or getattr(user, "sleep_time", None)) and \
+                _in_standing_quiet_hours(user, now=now.replace(tzinfo=timezone.utc), session=session):
+            return "their_night"
+        last_in = (session.query(Message.created_at).filter(Message.user_id == user.id, Message.direction == "in")
+                   .order_by(Message.created_at.desc()).first())
+        if last_in and last_in[0] and (now - last_in[0]) < timedelta(hours=NIGHT_SLEEP_HOURS):
+            local = last_in[0].replace(tzinfo=timezone.utc).astimezone(resolve_tz(user))
+            if 0 <= local.hour < 5:
+                return f"texted_at_{local.hour:02d}{local.minute:02d}"
+    except Exception as e:  # noqa: BLE001 — a timing check must never stop the follow-up for good
+        logger.warning("ONBOARDING_REENGAGE_SLEEP_CHECK_FAILED user=%s err=%s", getattr(user, "id", None), e)
+    return None
+
+
 def sweep(now: datetime | None = None) -> int:
     if not config.ONBOARDING_REENGAGE_ENABLED:
         return 0
@@ -414,6 +439,10 @@ def sweep(now: datetime | None = None) -> int:
             h = _local_hour(u, now)
             if not (LOCAL_HOURS[0] <= h < LOCAL_HOURS[1]):
                 logger.info("ONBOARDING_REENGAGE_DEFERRED user=%s n=%s reason=local_hour=%s", u.id, n, h)
+                continue
+            asleep = _probably_asleep(session, u, now)
+            if asleep:
+                logger.info("ONBOARDING_REENGAGE_DEFERRED user=%s n=%s reason=%s", u.id, n, asleep)
                 continue
             text = (model_first_nudge(session, u, replied=replied, now=now) if n == 1 else None) \
                 or nudge_text(u, n, replied=replied, now=now)

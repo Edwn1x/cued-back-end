@@ -116,3 +116,16 @@ def test_the_identity_says_who_it_works_for_and_to_act_on_the_obvious():
     assert "one they would be worse off without" in v2
     assert "**Think long, text short.**" in v2 and "**Do the obvious next step now.**" in v2
     assert "a change to their calendar, their\n  goal or their targets, or anything another person will see" in v2
+
+
+def test_the_identity_covers_being_angry_at_the_coach_and_a_day_gone_wrong():
+    """From replaying real threads on 2026-12-05: after "Is that what you wanted to hear" the coach asked "Which
+    class was it?", and "i overslept what do i DO" was answered with a rest-day note and a meal suggestion."""
+    v2 = _file("identity_v2.md")
+    assert "**When they're angry at you**" in v2 and "set_checkin_level" in v2
+    assert "**When their day has gone wrong**" in v2 and "What did you miss?" in v2
+    assert "> fuck off" in v2 and "> i overslept what do i do" in v2
+    # Founder, 2026-12-05, on his own "Fuck off": "i didnt mean stop texting me it was more a figure of speech to
+    # show how angry i was". Anger is not a request for fewer texts; only asking for fewer is.
+    assert "It is not a\nrequest" in v2 and "only\nwhen they actually ask for fewer texts" in v2
+    assert "I'll back off.** *(check-ins turned down)*" not in v2 and "> ok this is way too many texts" in v2

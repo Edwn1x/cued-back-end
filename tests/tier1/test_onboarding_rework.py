@@ -192,7 +192,7 @@ def test_bare_last_answer_gets_only_the_summary(db, anthropic_stub, sms_capture,
     assert oa.handle_onboarding_reply(user, "no injuries") is True
     b = _bodies(sms_capture)
     assert len(b) == 2 and b[0] == ("ok so far this is what i have: ur 5'6 120, training 3 days a week in the evenings, "
-                                    "up at 9:30 down by 12, tryna build muscle"), b
+                                    "up at 9:30am down by 12am, tryna build muscle"), b
 
 
 def test_completion_reaction_failure_never_blocks_the_summary(db, anthropic_stub, sms_capture, quiet_completion):

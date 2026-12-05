@@ -68,6 +68,11 @@ def eligible(user) -> bool:
         return False
     if config.STOP_OPTOUT_ENABLED and getattr(user, "opted_out", False):
         return False
+    # They asked for fewer texts: a ping every few hours is not offered, by the menu or on its own. They can still
+    # ask for one. Simulated 2026-12-05: "honestly too many texts, chill", and the next day "Want to connect any
+    # of these: Google calendar, canvas, water reminders?". The offer comes back if the level does.
+    if (getattr(user, "checkin_level", None) or "").strip().lower() == "less":
+        return False
     # Not on day one: the rundown already names water reminders (founder 2026-10-09);
     # the yes/no bubble waits WATER_OFFER_MIN_HOURS_ONBOARDED after completion.
     done_at = getattr(user, "onboarding_completed_at", None)
@@ -84,6 +89,13 @@ def _has_interval_reminder(session, user_id: int) -> bool:
                     Reminder.every_hours.isnot(None)).first()) is not None
 
 
+def _had_interval_reminder(session, user_id: int) -> bool:
+    """Ever, on or off."""
+    from models import Reminder
+    return (session.query(Reminder.id)
+            .filter(Reminder.user_id == user_id, Reminder.every_hours.isnot(None)).first()) is not None
+
+
 def send_offer(user_id: int, *, source: str = "sweep") -> bool:
     """Send the one line and mark the row 'offered'. Idempotent: a second call for the
     same user is a no-op. Returns True when a message went out."""
@@ -98,6 +110,15 @@ def send_offer(user_id: int, *, source: str = "sweep") -> bool:
             user.water_offer_status = STATUS_YES     # they already have one — nothing to offer
             user.water_offered_at = _naive_utcnow()
             session.commit()
+            return False
+        if _had_interval_reminder(session, user_id):
+            # They set water reminders up themselves and then turned them off. That is a no, and it is remembered
+            # like one: neither the setup menu nor this sweep offers them back (independent review 2026-12-05: the
+            # menu was fixed, the sweep would still have asked a day later).
+            user.water_offer_status = STATUS_NO
+            user.water_offered_at = _naive_utcnow()
+            session.commit()
+            logger.info("WATER_OFFER_SKIPPED user=%s reason=turned_off_their_own source=%s", user_id, source)
             return False
         # Mark BEFORE sending so a send-side retry can't double-offer.
         user.water_offer_status = STATUS_OFFERED

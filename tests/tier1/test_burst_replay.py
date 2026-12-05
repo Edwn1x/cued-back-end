@@ -30,7 +30,7 @@ from tests.tier1.test_onboarding_restructure_1 import _bodies, _row, _coach_said
 LIVE_6222 = ("10k daily is actually a lot, that bumps u up from what i figured. and yeah cs sleep is "
              "always cooked lol — ima just peg u at like up around 11, down around 3, fix it whenever.")
 LIVE_6224 = ("ok so far this is what i have: ur 5'6 141, training 4 days a week, evenings or afternoons, "
-             "up around 11 down around 2 (my guess, fix it anytime), tryna lose fat while building muscle")
+             "up around 11am down around 2am (my guess, fix it anytime), tryna lose fat while building muscle")
 
 
 def _they_said(user, *texts):
@@ -68,7 +68,7 @@ def test_sleep_classifier_reads_the_held_texts_of_the_burst(db, anthropic_stub, 
         if _is_extract(kw):
             return "{}"
         seen["instruction"] = kw["messages"][0]["content"]
-        return "10k daily is a lot. ima guess up around 11 and down by 2, fix it anytime"
+        return "10k daily is a lot. ima guess up around 11am and down by 2am, fix it anytime"
     anthropic_stub.reply_with(_handler)
 
     done = oa.handle_onboarding_reply(user, "No I mean like 10k daily on average a week")
@@ -78,7 +78,7 @@ def test_sleep_classifier_reads_the_held_texts_of_the_burst(db, anthropic_stub, 
     assert done is True
     assert "code's default is up around 11" in seen["instruction"]
     summary = [b for b in _bodies(sms_capture) if b.startswith("ok so")][0]
-    assert "up around 11 down around 2 (my guess, fix it anytime)" in summary
+    assert "up around 11am down around 2am (my guess, fix it anytime)" in summary
 
 
 def test_burst_scan_off_reads_only_the_flushed_text(db, anthropic_stub, sms_capture, monkeypatch):
@@ -133,7 +133,7 @@ def test_continuation_completion_skips_the_reaction_bubble(db, anthropic_stub, s
     row = _row(db, user.id)
     assert (row.wake_time, row.sleep_time) == ("11:00", "02:00")
     bodies = _bodies(sms_capture)
-    assert bodies[0].startswith("ok so") and "up around 11 down around 2 (my guess" in bodies[0], bodies
+    assert bodies[0].startswith("ok so") and "up around 11am down around 2am (my guess" in bodies[0], bodies
     assert not any("peg u at" in b for b in bodies), "no second peg line — the previous reply was the reaction"
     assert generated == [], "the completion reaction was never generated"
     assert "ONBOARDING_CONTINUATION_COMPLETION" in caplog.text and "reaction=skipped" in caplog.text
@@ -144,10 +144,10 @@ def test_fresh_turn_completion_keeps_the_reaction_bubble(db, anthropic_stub, sms
     user = _all_but_sleep(db)
     _coach_said(user, "last thing — roughly when ur up and when u crash")
     sms_capture.clear()
-    anthropic_stub.reply_with(lambda kw: "{}" if _is_extract(kw) else "ima guess up around 11 and down by 2, fix it anytime")
+    anthropic_stub.reply_with(lambda kw: "{}" if _is_extract(kw) else "ima guess up around 11am and down by 2am, fix it anytime")
     assert oa.handle_onboarding_reply(user, "And idk, sleep schedule is cooked") is True
     bodies = _bodies(sms_capture)
-    assert bodies[0] == "ima guess up around 11 and down by 2, fix it anytime", "a fresh turn keeps the stated-guess bubble"
+    assert bodies[0] == "ima guess up around 11am and down by 2am, fix it anytime", "a fresh turn keeps the stated-guess bubble"
     assert bodies[1].startswith("ok so")
 
 
@@ -177,7 +177,7 @@ def test_continuation_block_quotes_the_reply_that_already_went(db):
         assert "ur last reply went out AFTER it" not in blk, "nothing sent yet → nothing to quote"
         _coach_said(u, LIVE_6224)
         blk = _continuation_block(row, "Like look at the time rn", s)
-        assert "ur last reply went out AFTER it" in blk and "up around 11 down around 2" in blk
+        assert "ur last reply went out AFTER it" in blk and "up around 11am down around 2am" in blk
     finally:
         s.close()
 
@@ -201,7 +201,7 @@ def test_loop_continuation_silent_becomes_a_thumbs(db, anthropic_stub, reactions
         s.close()
     assert reply == ""
     assert reactions == [(u.id, "like")]
-    assert seen and CONTINUATION_HDR in seen[0] and "up around 11 down around 2" in seen[0]
+    assert seen and CONTINUATION_HDR in seen[0] and "up around 11am down around 2am" in seen[0]
 
 
 def test_loop_fresh_turn_has_no_block_and_answers(db, anthropic_stub, reactions, sms_capture):

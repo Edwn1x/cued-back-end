@@ -1122,12 +1122,40 @@ def _morning_open_signal(user, session, *, now=None, state: dict | None = None,
         if state is not None:
             state["briefing"] = parts
         brief = _render_briefing_extras(parts)
-        return (base + brief + (_REACTIVE_BRIEFING_INSTRUCTION if reactive else _BRIEFING_INSTRUCTION))
+        owed = "" if reactive else _briefing_owed_line(user, session, now=now)
+        return (base + brief + (_REACTIVE_BRIEFING_INSTRUCTION if reactive else _BRIEFING_INSTRUCTION) + owed)
 
     return (base +
             "One short line — a friend's morning text, not a briefing: no plan dump, no totals, no "
             "question stack. Once — if TICK HISTORY / RECENT PROACTIVE MESSAGES show a morning text "
             "already today, this is not a reason to speak.")
+
+
+_BRIEFING_OWED = (
+    "\nTHIS ONE IS OWED. The morning text is the one text of the day they signed up for, and they have texted you "
+    "within the last {days} days, so it goes out this morning. Them being quiet for a day or two, or not having "
+    "answered your recent texts, is NOT a reason to skip it or to send something else in its place. Hold it only if "
+    "they have asked you not to text in the morning, or it already went out today. If something of theirs is due "
+    "within the hour, keep it to the weather, the water line and that one thing.")
+
+
+def _briefing_owed_line(user, session, *, now=None) -> str:
+    """'' unless BRIEFING_OWED_ENABLED and they have texted in the last BRIEFING_OWED_DAYS days."""
+    if not getattr(config, "BRIEFING_OWED_ENABLED", False):
+        return ""
+    try:
+        days = int(getattr(config, "BRIEFING_OWED_DAYS", 7))
+        last_in = (session.query(Message.created_at)
+                   .filter(Message.user_id == user.id, Message.direction == "in")
+                   .order_by(Message.created_at.desc()).first())
+        if not last_in or not last_in[0]:
+            return ""
+        if _naive(_ref(now)) - last_in[0] > timedelta(days=days):
+            return ""
+        return _BRIEFING_OWED.format(days=days)
+    except Exception as e:  # noqa: BLE001 — the briefing material still goes without the line
+        logger.warning("BRIEFING_OWED_LINE_FAILED user=%s err=%s", getattr(user, "id", None), e)
+        return ""
 
 
 _BRIEFING_REQUIRED = (
@@ -1551,7 +1579,7 @@ def _enforce_briefing(msg: str, parts: dict | None, user_id: int) -> str:
             times = parts.get("due_today_times") or {}
             bits = []
             for t in dropped_due:
-                name = re.sub(r"\s+due\s*$", "", t.strip(), flags=re.IGNORECASE).lower()
+                name = _spoken_title(re.sub(r"\s+due\s*$", "", t.strip(), flags=re.IGNORECASE))
                 bits.append(f"{name} due today by {times[t]}" if t in times else f"{name} due today")
             line = "also: " + " + ".join(bits)
             logger.info("BRIEFING_DUE_TODAY_APPENDED user=%s items=%r", user_id, dropped_due)
@@ -1571,8 +1599,8 @@ def _enforce_briefing(msg: str, parts: dict | None, user_id: int) -> str:
             if picks:
                 bits = []
                 for t in picks:
-                    name = re.sub(r"\s+due\s*$", "", t.strip(), flags=re.IGNORECASE).lower()
-                    bits.append(f"{name} due {when[t]}" if t in when else f"{name} due in {days[t]:.0f}d")
+                    name = _spoken_title(re.sub(r"\s+due\s*$", "", t.strip(), flags=re.IGNORECASE))
+                    bits.append(f"{name} due {_whole_weekday(when[t])}" if t in when else f"{name} due in {days[t]:.0f}d")
                 line = "heads up: " + " + ".join(bits)
                 logger.info("BRIEFING_DUE_SOON_APPENDED user=%s items=%r", user_id, picks)
                 out = f"{out.rstrip()}\n---\n{line}"
@@ -1580,6 +1608,63 @@ def _enforce_briefing(msg: str, parts: dict | None, user_id: int) -> str:
     except Exception as e:  # noqa: BLE001
         logger.warning("BRIEFING_ENFORCE_FAILED user=%s err=%s", user_id, e)
         return msg
+
+
+# A course-site title carries its course in a trailing bracket: "Milestone [HM CSCI 005.2 FA26]". Pasted raw and
+# lowercased it went out as "Heads up: milestone [hm csci 005.2 fa26] due mon" (production 2026-12-05, user 104).
+_COURSE_TAG_RE = re.compile(r"\s*\[([^\[\]]{2,40})\]\s*$")
+_TERM_TOKEN_RE = re.compile(r"^(?:fa|sp|su|wi|fall|spring|summer|winter)\d{2,4}$|^\d{4}$", re.I)
+_WEEKDAYS = {"mon": "Monday", "tue": "Tuesday", "tues": "Tuesday", "wed": "Wednesday", "thu": "Thursday",
+             "thur": "Thursday", "thurs": "Thursday", "fri": "Friday", "sat": "Saturday", "sun": "Sunday"}
+
+
+# Words that sit before a number without being a department: "[due 5pm]", "[week 3]", "[section 2]", "[hw4]".
+_NOT_A_DEPT = frozenset(
+    "due by at on in from until till week wk day section sec lab lecture lec dis discussion hw homework pset ps "
+    "problem set part pt ch chapter unit module quiz exam midterm final test page pg pages pp pts points room rm "
+    "version ver v draft group team period block session item no num number step task project proj essay paper "
+    "reading assignment asgn worth max min out of top the a an".split())
+
+
+def _course_from_tag(tag: str) -> str | None:
+    """'HM CSCI 005.2 FA26' → 'CSCI 5'; 'CS61C Fa26' → 'CS 61C'; 'R1B' → 'R1B'. None when the bracket is not a
+    course: 'see syllabus', 'due 5pm', 'week 3', 'Reading', '10 pts'."""
+    tokens = [t for t in re.split(r"[\s,/]+", tag.strip()) if t and not _TERM_TOKEN_RE.match(t)]
+    for i, tok in enumerate(tokens):
+        m = re.match(r"^([A-Za-z]{1,8})?0*(\d{1,3}[A-Za-z]{0,2})(?:[.\-]\d+)?$", tok)
+        if not m:
+            continue
+        dept, num = m.group(1), m.group(2).upper()
+        if re.search(r"\d(?:AM|PM|TH|ST|ND|RD)$", num):       # a clock time or a date ("5pm", "12th"), not a course
+            continue
+        if dept:                                             # "CS61C", "R1B"
+            if dept.lower() in _NOT_A_DEPT:                  # "hw4", "week3"
+                continue
+            return f"{dept.upper()} {num}" if len(dept) > 1 else f"{dept.upper()}{num}"
+        prev = tokens[i - 1] if i else ""
+        if re.match(r"^[A-Za-z]{2,8}$", prev) and prev.lower() not in _NOT_A_DEPT:
+            return f"{prev.upper()} {num}"                   # "CSCI 005.2": the letters just before the number
+    return None
+
+
+def _spoken_title(title: str) -> str:
+    """A deadline title the way a person would say it in a text. No course tag: lowercased, as before."""
+    t = (title or "").strip()
+    m = _COURSE_TAG_RE.search(t)
+    if not m:
+        return t.lower()
+    rest = t[:m.start()].strip().lower()
+    course = _course_from_tag(m.group(1))
+    if course:
+        return f"{course} {rest}".strip()
+    return rest or m.group(1).strip().lower() or t.lower()   # the bracket was the whole title ("[Reading]"): say it
+
+
+def _whole_weekday(when: str) -> str:
+    """'mon by 9:00am' → 'Monday by 9:00am' for the standard voice; unchanged otherwise."""
+    if not getattr(config, "STANDARD_VOICE_ENABLED", False):
+        return when
+    return re.sub(r"^([a-z]{3,5})\b", lambda m: _WEEKDAYS.get(m.group(1).lower(), m.group(1)), when or "")
 
 
 def _evening_close_signal(user, session, *, now=None) -> str | None:

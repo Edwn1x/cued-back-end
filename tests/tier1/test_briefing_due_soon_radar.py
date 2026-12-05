@@ -44,7 +44,7 @@ def test_a_due_today_day_gets_only_the_due_today_line_never_both():
     import heartbeat
     parts = _parts(due_today=["Homework 4 [CS61C]"], due_today_times={"Homework 4 [CS61C]": "11:59pm"})
     out = heartbeat._enforce_briefing("67° and clear out", parts, 51)
-    assert out.endswith("also: homework 4 [cs61c] due today by 11:59pm")
+    assert out.endswith("also: CS 61C homework 4 due today by 11:59pm")
     assert "heads up" not in out
 
 
@@ -93,3 +93,40 @@ def test_parts_carry_the_weekday_and_time_for_each_due_soon_item(db, monkeypatch
 def test_flags_default():
     import config
     assert config.BRIEFING_DUE_SOON_RADAR_ENABLED is True and config.BRIEFING_DUE_SOON_RADAR_DAYS == 5
+
+
+# ── production 2026-12-05 7:35 am, user 104: "Heads up: milestone [hm csci 005.2 fa26] due mon" ────────────
+
+@pytest.mark.parametrize("title,spoken", [
+    ("Milestone [HM CSCI 005.2 FA26]", "CSCI 5 milestone"),
+    ("Homework 4: RISC-V [CS61C Fa26]", "CS 61C homework 4: risc-v"),
+    ("Peer Review [WRIT 001 HM-03 FA26]", "WRIT 1 peer review"),
+    ("Essay 2 [R1B]", "R1B essay 2"),
+    ("CS 70 HW", "cs 70 hw"),                               # no course tag: as before
+    ("Lab report [see syllabus]", "lab report"),            # a bracket that is not a course: dropped, nothing invented
+    # Independent review, 2026-12-05: any trailing bracket was read as a course.
+    ("Homework 4 [due 5pm]", "homework 4"),                 # was "DUE 5PM homework 4"
+    ("Problem set [Week 3]", "problem set"),
+    ("Worksheet [hw4]", "worksheet"),
+    ("Quiz [Section 2]", "quiz"),
+    ("Essay [10 pts]", "essay"),
+    ("Project [Dec 12th]", "project"),
+    ("[Reading]", "reading"),                               # was an empty name: "heads up:  due Monday"
+    ("[CS61A Fa26]", "CS 61A"),
+    ("Lab 3 [EE 16A]", "EE 16A lab 3"),
+    ("Final [MATH 1B SP27]", "MATH 1B final"),
+])
+def test_a_course_site_title_is_said_the_way_a_person_would(title, spoken):
+    import heartbeat
+    assert heartbeat._spoken_title(title) == spoken
+
+
+def test_the_appended_line_uses_the_spoken_title_and_a_whole_weekday(monkeypatch):
+    import config, heartbeat
+    monkeypatch.setattr(config, "BRIEFING_DUE_SOON_RADAR_DAYS", 5, raising=False)
+    monkeypatch.setattr(config, "STANDARD_VOICE_ENABLED", True, raising=False)
+    parts = _parts(due_soon=[("Milestone [HM CSCI 005.2 FA26]", 2.2)], due_soon_when={"Milestone [HM CSCI 005.2 FA26]": "mon"})
+    out = heartbeat._enforce_briefing("50° and sunny, high of 60", parts, 104)
+    assert out.endswith("heads up: CSCI 5 milestone due Monday"), out
+    parts = _parts(due_soon=[("CS 70 HW Due", 4.1)], due_soon_when={"CS 70 HW Due": "wed by 4:00pm"})
+    assert heartbeat._enforce_briefing("67° and clear out", parts, 51).endswith("heads up: cs 70 hw due Wednesday by 4:00pm")
