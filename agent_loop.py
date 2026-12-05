@@ -91,9 +91,56 @@ def _voice_prompt() -> str:
     global _voice_cache
     if _voice_cache is None:
         v2 = getattr(config, "PROMPTS_V2_ENABLED", False)
-        with open(_prompt_path("voice_v2.md") if v2 else _VOICE_PATH, "r", encoding="utf-8") as f:
-            _voice_cache = identity_prompt() + "\n\n---\n\n" + f.read()
+        if getattr(config, "PLACE_PROMPTS_ENABLED", False):
+            # prompt_places: the same rules with no campus in them, so one prefix serves every place.
+            import prompt_places
+            with open(_VOICE_PATH, "r", encoding="utf-8") as f:
+                body = prompt_places.shared(f.read())
+            if v2:
+                from plain_voice import respell_prompt
+                body = respell_prompt(body)
+            _voice_cache = identity_prompt() + "\n\n---\n\n" + body
+        else:
+            with open(_prompt_path("voice_v2.md") if v2 else _VOICE_PATH, "r", encoding="utf-8") as f:
+                _voice_cache = identity_prompt() + "\n\n---\n\n" + f.read()
     return _voice_cache
+
+
+_place_doc_cache: dict = {}
+
+
+def _place_doc_text(place: str) -> str:
+    """The rules only this place has data for (prompt_places.place_doc), in the voice the prompt is in."""
+    v2 = bool(getattr(config, "PROMPTS_V2_ENABLED", False))
+    key = (place, v2)
+    if key not in _place_doc_cache:
+        import prompt_places
+        with open(_VOICE_PATH, "r", encoding="utf-8") as f:
+            doc = prompt_places.place_doc(f.read(), place)
+        if v2:
+            from plain_voice import respell_prompt
+            doc = respell_prompt(doc)
+        _place_doc_cache[key] = doc
+    return _place_doc_cache[key]
+
+
+def place_blocks(user) -> list[dict]:
+    """The system block(s) for this person's place, to go right after the shared stable prefix. Stable
+    text, so it is cached too: people at one campus share the entry. Empty when the split is off, and for
+    anyone who is not at a campus with rules of its own (place_profiles.uses_berkeley covers "away")."""
+    if not getattr(config, "PLACE_PROMPTS_ENABLED", False) or user is None:
+        return []
+    try:
+        import place_profiles
+        if not place_profiles.uses_berkeley(user):
+            return []
+        block = {"type": "text", "text": _place_doc_text("berkeley")}
+        if config.PROMPT_CACHING_ENABLED:
+            block["cache_control"] = stable_cache_control()
+        return [block]
+    except Exception as e:  # noqa: BLE001 — a missing campus block must not cost them the turn
+        logger.warning("PLACE_BLOCK_FAILED user=%s err=%s", getattr(user, "id", None), e)
+        return []
 
 
 def _meal_estimation_prompt() -> str:
@@ -395,6 +442,24 @@ def build_loop_context(user, session) -> str:
         _gb = None
     if _gb:
         parts.append(_gb)
+
+    # WHERE THEY ARE (where.py): the usual place, and a current one when they are away.
+    try:
+        import where as _where
+        _where.settle(user.id)
+        _wb = _where.context_block(user)
+    except Exception:  # noqa: BLE001
+        _wb = None
+    if _wb:
+        parts.append(_wb)
+    # OPEN COMMITMENTS (commitments.py): what they said they'd do, what the coach said it would come back to.
+    try:
+        import commitments as _commitments
+        _cb = _commitments.context_block(user, session)
+    except Exception:  # noqa: BLE001
+        _cb = None
+    if _cb:
+        parts.append(_cb)
 
     # Render every timestamp in the user's LOCAL zone (burn-in fix) — the model has no
     # local clock to reason "tomorrow/later" against otherwise, and bare UTC is 7h ahead.
@@ -1004,6 +1069,16 @@ def build_loop_context(user, session) -> str:
         except Exception as e:  # noqa: BLE001 — never break a turn over an advisory hint
             logger.warning("WEARABLE_ACTIVITY_CONTEXT_FAILED user=%s err=%s", user.id, e)
 
+    # WHAT YOU CAN DO (capability_index.py): every capability by group, with this person's status where it
+    # is not "ready". On every path that builds from here.
+    try:
+        import capability_index as _capability_index
+        _ci = _capability_index.block(user, session)
+        if _ci:
+            parts.append(_ci)
+    except Exception as e:  # noqa: BLE001 — never break a turn over the index
+        logger.warning("CAPABILITY_INDEX_CONTEXT_FAILED user=%s err=%s", user.id, e)
+
     # Contextual reveals: capabilities they haven't touched yet (capabilities.py).
     # Post-onboarding only; the voice rule limits it to one clause when it fits.
     if (getattr(user, "onboarding_step", 0) or 0) >= 3:
@@ -1481,6 +1556,9 @@ _DEAD_END_RE = re.compile(
     r"(?:macros|nutrition|calories|numbers|cals|info)\b",
     re.IGNORECASE,
 )
+# The line it appends offers to estimate a MEAL. Simulated 2026-12-05: "so I can't get you a room … — give me the
+# size or send a pic and I'll log a solid estimate". It only belongs on a reply about a food's numbers.
+_FOOD_NUMBERS_RE = re.compile(r"\b(?:macros?|nutrition\w*|calories?|cals?|protein|carbs|labels?|numbers?)\b", re.I)
 _DEAD_END_FALLBACK = " — give me the size or send a pic and i'll log a solid estimate"
 
 
@@ -1494,6 +1572,8 @@ def _dead_end_fallback(text: str, user_id: int) -> str:
         return text
     if "?" in text or re.search(r"\d", text):
         return text
+    if not _FOOD_NUMBERS_RE.search(text):
+        return text                      # a room, a menu, a syllabus they couldn't find: not a meal to estimate
     logger.info("AGENT_LOOP_DEAD_END_BACKSTOP user=%s text=%r", user_id, text[:100])
     return text.rstrip().rstrip(".") + _DEAD_END_FALLBACK
 
@@ -2226,11 +2306,13 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         if routing:
             system.append({"type": "text", "text": routing,
                            "cache_control": stable_cache_control()})
+        system.extend(place_blocks(user))            # their campus's own rules, after the prefix everyone shares
         system.append({"type": "text", "text": context})
         if estimation:
             system.append({"type": "text", "text": estimation})
     else:
-        system = f"{voice}\n\n{routing}\n\n{context}" if routing else f"{voice}\n\n{context}"
+        _place = "".join("\n\n" + b["text"] for b in place_blocks(user))
+        system = (f"{voice}\n\n{routing}{_place}\n\n{context}" if routing else f"{voice}{_place}\n\n{context}")
         if estimation:
             system += f"\n\n{estimation}"
 
@@ -2280,8 +2362,8 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
     # Assemble the enabled tool set (each behind its own flag, added one at a time).
     tools = []
     if config.REMEMBER_TOOL_ENABLED:
-        from agent_tools import REMEMBER_TOOL
-        tools.append(REMEMBER_TOOL)
+        import person_facts as _person_facts
+        tools.append(_person_facts.remember_tool())      # REMEMBER_TOOL itself unless unconfirmed facts are on
     if config.LOG_WORKOUT_TOOL_ENABLED:
         from agent_tools import LOG_WORKOUT_TOOL
         tools.append(LOG_WORKOUT_TOOL)
@@ -2455,6 +2537,12 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
     try:
         import goals as _goals_tools
         tools.extend(_goals_tools.tools())
+        import where as _where_tools
+        tools.extend(_where_tools.tools())
+        import commitments as _commitments_tools
+        tools.extend(_commitments_tools.tools())
+        import school_calendar as _school_calendar_tools
+        tools.extend(_school_calendar_tools.tools())
         import goal_invite as _goal_invite_tools
         tools.extend(_goal_invite_tools.tools())
         import sunday_review as _sunday_review_tools

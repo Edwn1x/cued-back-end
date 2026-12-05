@@ -27,6 +27,9 @@ class User(Base):
     occupation_kind = Column(String(20), default=None)      # student | working | both | other
     job = Column(String(200), default=None)
     place_id = Column(String(40), default=None)             # berkeley | other | none
+    # where.py: where they are RIGHT NOW when it is not their usual place: {name, city, from, until,
+    # set_at, usual_weather}. None = at their usual place.
+    current_place = Column(JSON, default=None)
     goal = Column(String(200))  # comma-separated: fat_loss,muscle_building,etc.
     goal_other = Column(Text)  # freeform if they picked "other"
     biggest_obstacle = Column(String(50))  # consistency, nutrition, knowledge, time, motivation, injuries
@@ -208,6 +211,9 @@ class User(Base):
     # goals.py: {destination (their words), by, by_label, why, month{text,by}, week{text,by,sessions,food_days},
     # status, set_at, reviewed_at, their_words, history[]}. None = no goal on file.
     goal_record = Column(JSON, default=None)
+    # school_calendar.py: their school's term dates, looked up once and confirmed by them (same shape as a
+    # place profile's academic_calendar). None for Berkeley (its dates are in the profile) and non-students.
+    school_calendar = Column(JSON, default=None)
     # Per-exercise NEXT targets from the post-session review (workouts/review.py):
     # {slug: {weight, reps, why, session_id, set_at, consumed}} — honoured once by
     # plan.next_targets, then marked consumed.
@@ -1311,6 +1317,28 @@ class AgentTask(Base):
     weekday = Column(Integer, default=None)              # 0=Mon … 6=Sun for a weekly routine; None = daily
     cycle_at = Column(DateTime, default=None)            # when the current cycle was due (retries hang off it)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+
+
+class Commitment(Base):
+    """Something they said they'd do, or something the coach said it would come back to (commitments.py).
+    who: user | coach. next_check_at is when the sweep next acts on it (None = parked: waiting on their
+    answer, or code has stopped following up); due_at is what was actually said."""
+    __tablename__ = "commitments"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    who = Column(String(8), nullable=False)
+    what = Column(String(200), nullable=False)
+    due_at = Column(DateTime, default=None)
+    next_check_at = Column(DateTime, default=None, index=True)
+    status = Column(String(10), default="open")          # open | done | dropped
+    outcome = Column(String(300), default=None)
+    source = Column(String(20), default="model")
+    follow_ups = Column(Integer, default=0)
+    attempts = Column(Integer, default=0)
+    light = Column(Boolean, default=False)               # put off once because the last follow-up went unanswered
+    last_follow_up_at = Column(DateTime, default=None)
+    opened_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    closed_at = Column(DateTime, default=None)
 
 
 def init_db():

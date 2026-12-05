@@ -115,12 +115,34 @@ def handle_remember(user_id: int, tool_input: dict, *, message_id=None) -> str:
                 "replaces_text": tool_input.get("replaces_text"),
                 "safety_critical": bool(tool_input.get("safety_critical")),
             }], user_id=user_id, user=user)
+            import person_facts
+            worked_out = (person_facts.enabled() and bool(tool_input.get("worked_out"))
+                          and person_facts.mark_worked_out(new_profile, category, text))
             user.user_profile_memory = new_profile
             flag_modified(user, "user_profile_memory")
             session.commit()
-            logger.info("REMEMBER_TOOL user=%s action=%s category=%s stats=%s",
-                        user_id, action, category, stats)
-            return f"ok: {action} '{text[:40]}' to {category} (stats={stats})"
+            logger.info("REMEMBER_TOOL user=%s action=%s category=%s stats=%s worked_out=%s",
+                        user_id, action, category, stats, worked_out)
+            note = (" Stored as WORKED OUT, not confirmed: check it with them once, in passing, then "
+                    "action=confirm (or invalidate). Call action=asked in the turn you ask.") if worked_out else ""
+            return f"ok: {action} '{text[:40]}' to {category} (stats={stats}){note}"
+
+        if action in ("confirm", "asked"):
+            import person_facts
+            if not person_facts.enabled():
+                return f"error: unknown action {action!r}"
+            entry_id = tool_input.get("entry_id")
+            if not entry_id:
+                return f"error: {action} requires entry_id"
+            from memory import _now_iso
+            if not person_facts.set_state(profile, entry_id, action, now_iso=_now_iso()):
+                return f"error: no worked-out fact with id {entry_id}"
+            user.user_profile_memory = profile
+            flag_modified(user, "user_profile_memory")
+            session.commit()
+            logger.info("REMEMBER_TOOL user=%s %s=%s", user_id, action, entry_id)
+            return ("ok: confirmed, it is a fact now." if action == "confirm"
+                    else "ok: noted that you asked. Do not ask about it again; confirm it when they answer.")
 
         if action == "invalidate":
             entry_id = tool_input.get("entry_id")
@@ -5659,7 +5681,75 @@ def _confirm_gate(user_id: int, proposal: dict, *, confirmed: bool, message_id, 
     if message_id is not None and pending.get("turn") == str(message_id):
         return (f"not {verb} — you staged this in the SAME turn; the user hasn't seen it yet. "
                 f"reflect it back ({reflect}) and wait for their yes; confirm in the next turn.")
+    if getattr(config, "CONFIRM_READS_REPLY_ENABLED", False):
+        # What they actually wrote since the read-back, not just "a later message exists" (check 23, item 2).
+        verdict, said = _reply_verdict(user_id, pending)
+        if verdict != "yes":
+            logger.info("CONFIRM_REFUSED user=%s tool=%s verdict=%s said=%r", user_id, tool, verdict, (said or "")[:80])
+            if verdict == "none":
+                return (f"not {verb} — there is nothing from them since you asked. Wait for their answer; "
+                        f"do not call again until they have replied.")
+            if verdict == "no":
+                return (f"not {verb} — their reply ({said[:80]!r}) reads as a no or a change. Do not call this again "
+                        f"with the same details. If they changed something, stage the changed version and reflect it back.")
+            return (f"not {verb} — their reply ({said[:80]!r}) does not say yes. Answer what they said; if this still "
+                    f"matters, ask once more in one short line, and confirm only after a clear yes.")
     return None
+
+
+# ── reading their reply to a read-back ───────────────────────────────────────
+_YES_RE = re.compile(
+    r"^\W*(?:(?:ok(?:ay)?|kk?|oh|ya+h?|yea+h?|yes+|yep+|yup+|sure|bet|please|pls|correct|right|exactly|perfect|"
+    r"great|cool|good|fine|alright|aight|totally|definitely|absolutely|confirm(?:ed)?|"
+    r"do it|go ahead|go for it|sounds good|that works|works for me|that'?s (?:right|correct|it|fine|good)|"
+    r"thats (?:right|correct|it|fine|good)|looks good|lgtm|save it|send it|book it|add it|delete it|move it)"
+    r"[\s,.!]*)+(?:thanks|thank you|ty|thx)?\W*$", re.I)
+_YES_LEAD_RE = re.compile(r"^\W*(?:ok(?:ay)?|ya+h?|yea+h?|yes+|yep+|yup+|sure|bet)\b", re.I)
+_YES_TAPBACK_RE = re.compile(r"^\W*(?:liked|loved|emphasized)\b|^[\s👍✅👌🙌💯🤙]+$", re.I)
+_NO_RE = re.compile(
+    r"\b(?:no+|nah+|nope|don'?t|dont|do not|not yet|not now|wait|hold on|hold up|stop|cancel|never ?mind|nvm|"
+    r"actually|instead|but|change|make it|rather|wrong|incorrect)\b", re.I)
+
+
+def reads_as(text: str) -> str:
+    """'yes' | 'no' | 'other' for one of their texts, as a reply to a read-back. A yes with a change in it is a no."""
+    t = " ".join((text or "").replace("’", "'").split())
+    if not t:
+        return "other"
+    if _YES_TAPBACK_RE.match(t):
+        return "yes"
+    if _NO_RE.search(t):
+        return "no"
+    if _YES_RE.match(t):
+        return "yes"
+    if _YES_LEAD_RE.match(t) and len(t) <= 40 and "?" not in t:
+        return "yes"                                   # "ok yeah save it", "yes that one"
+    return "other"
+
+
+def _reply_verdict(user_id: int, pending: dict) -> tuple:
+    """('yes' | 'no' | 'other' | 'none', the text it turned on) from their texts since the proposal was staged.
+    The LAST clear yes or no wins; an aside in between does not cancel a yes that follows it."""
+    try:
+        staged = datetime.fromisoformat(pending.get("staged_at"))
+    except (TypeError, ValueError):
+        return "other", ""
+    session = get_session()
+    try:
+        rows = (session.query(Message.body).filter(Message.user_id == user_id, Message.direction == "in",
+                                                   Message.created_at > staged)
+                .order_by(Message.created_at, Message.id).all())
+    finally:
+        session.close()
+    texts = [b for (b,) in rows if (b or "").strip()]
+    if not texts:
+        return "none", ""
+    verdict, said = "other", texts[-1]
+    for t in texts:
+        v = reads_as(t)
+        if v in ("yes", "no"):
+            verdict, said = v, t
+    return verdict, said
 
 
 def _primary_calendar_key(user_id: int) -> str:
@@ -6740,6 +6830,22 @@ def render_pending_block(user_id: int) -> str:
     lines = ["## WAITING ON THEIR YES (staged, NOT written — if their latest message is a yes / 👍 to one "
              "of these, call that tool again with confirmed=true and the same identifying fields; a no "
              "or a correction means don't call it, or stage the corrected one)"]
+    if getattr(config, "CONFIRM_READS_REPLY_ENABLED", False):
+        # Simulated 2026-12-05: a "yep" got a thumbs-up and the save landed a message late. Say it outright.
+        try:
+            session = get_session()
+            try:
+                last = (session.query(Message.body, Message.created_at)
+                        .filter(Message.user_id == user_id, Message.direction == "in")
+                        .order_by(Message.created_at.desc(), Message.id.desc()).first())
+            finally:
+                session.close()
+            newest = max((datetime.fromisoformat(p["staged_at"]) for p in items if p.get("staged_at")), default=None)
+            if last and newest and last[1] and last[1] > newest and reads_as(last[0]) == "yes":
+                lines.append("→ THEIR LATEST MESSAGE READS AS A YES. Call the tool(s) below with confirmed=true now, "
+                             "before anything else in this turn. A reaction alone is not enough: the write is the reply.")
+        except Exception as e:  # noqa: BLE001 — never break context over a hint
+            logger.warning("PENDING_YES_HINT_FAILED user=%s err=%s", user_id, e)
     for p in items[-6:]:
         tool = p.get("tool") or {"create": "create_calendar_event", "delete": "delete_calendar_event",
                                  "delete_all": "delete_calendar_event", "move": "move_calendar_event",
@@ -6821,6 +6927,11 @@ _HANDLERS = {
     "set_reminder": handle_set_reminder,
     "goal_invite_answer": lambda user_id, tool_input, **kw: __import__("goal_invite").handle_goal_invite_answer(user_id, tool_input, **kw),
     "sunday_review_answer": lambda user_id, tool_input, **kw: __import__("sunday_review").handle_sunday_review_answer(user_id, tool_input, **kw),
+    "set_current_place": lambda user_id, tool_input, **kw: __import__("where").handle_set_current_place(user_id, tool_input, **kw),
+    "set_role": lambda user_id, tool_input, **kw: __import__("where").handle_set_role(user_id, tool_input, **kw),
+    "open_commitment": lambda user_id, tool_input, **kw: __import__("commitments").handle_open_commitment(user_id, tool_input, **kw),
+    "close_commitment": lambda user_id, tool_input, **kw: __import__("commitments").handle_close_commitment(user_id, tool_input, **kw),
+    "save_term_dates": lambda user_id, tool_input, **kw: __import__("school_calendar").handle_save_term_dates(user_id, tool_input, **kw),
     "goal_dates": lambda user_id, tool_input, **kw: __import__("goals").handle_goal_dates(user_id, tool_input, **kw),
     "set_goal": lambda user_id, tool_input, **kw: __import__("goals").handle_set_goal(user_id, tool_input, **kw),
     "update_goal_milestones": lambda user_id, tool_input, **kw: __import__("goals").handle_update_goal_milestones(user_id, tool_input, **kw),

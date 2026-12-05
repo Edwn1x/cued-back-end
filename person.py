@@ -73,6 +73,15 @@ def place(user) -> str | None:
     return "other" if p else None          # a campus that has its own profile file is still not Berkeley
 
 
+def away(user) -> bool:
+    """They are somewhere other than their usual place right now (where.py)."""
+    try:
+        import where
+        return where.current(user) is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def is_college_student(user) -> bool:
     """A declared student who is an adult: the campus and school-system surfaces are for them.
     Under 18 is a student too, at a school those surfaces are not built for."""

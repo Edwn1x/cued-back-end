@@ -1070,7 +1070,9 @@ def render_categories(profile, categories, *, include_safety_universal=True,
     injected_ids = []
 
     def _fmt(entry):
-        return f"- {entry['text']} [id:{entry['id']}]" if show_ids else f"- {entry['text']}"
+        import person_facts
+        note = person_facts.label(entry)             # '' unless it is a fact the coach worked out (step 5.4)
+        return f"- {entry['text']}{note} [id:{entry['id']}]" if show_ids else f"- {entry['text']}{note}"
 
     for cat in categories:
         for e in profile.get(cat) or []:
