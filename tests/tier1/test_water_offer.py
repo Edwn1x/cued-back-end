@@ -251,3 +251,18 @@ def test_a_fired_water_ping_does_not_take_the_floor_from_the_offer(db, offer_on,
         s.close()
     assert handle_reply(u.id, "Nahh I drink a lot of water") == NO_REPLY
     assert _u(u.id).water_offer_status == "no" and _reminders(u.id) == []
+
+
+def test_water_reminders_they_turned_off_are_never_offered_back_by_the_sweep_either(db, offer_on, sms_capture):
+    """Independent review, 2026-12-05: the setup menu stopped offering water to someone who had set it up and turned
+    it off, but this offer still would have, a day later."""
+    from models import Reminder
+    from water_offer import send_offer
+    u = make_user(db)
+    db.add(Reminder(user_id=u.id, text="drink some water", every_hours=2, active=False, local_time="09:00",
+                    fire_at=_now(), cancelled_at=_now()))
+    db.commit()
+    assert send_offer(u.id, source="sweep") is False and sms_capture == []
+    assert _u(u.id).water_offer_status == "no"                      # remembered, so nothing asks again
+    assert send_offer(u.id, source="kickoff") is False and sms_capture == []
+
