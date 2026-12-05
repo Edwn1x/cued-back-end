@@ -2061,7 +2061,7 @@ def said_later(text: str) -> bool:
 
 
 _REPLY_PUTS_OFF_RE = re.compile(
-    r"\b(?:i'?ll (?:text|message|hit) (?:you|u)(?: up)?\b(?! (?:the|your|ur|a) )|text me when(?:ever)?\b|talk (?:later|then|soon)"
+    r"\b(?:i'?ll (?:text|message|hit) (?:you|u)(?: up)?\b(?! (?:the|your|ur) | a (?:link|card|pic|picture|video|clip|copy)\b)|text me when(?:ever)?\b|talk (?:later|then|soon)"
     r"|no rush|whenever (?:you'?re|ur|u'?re) (?:off|free|ready|done)|pick (?:it|this) (?:back )?up (?:later|then|when|after))", re.I)
 
 
