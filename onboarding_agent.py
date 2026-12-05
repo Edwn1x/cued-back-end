@@ -2299,13 +2299,17 @@ def send_onboarding_hook(user_id: int, *, reason: str = "signup") -> bool:
     text = (HOOK_ACTIVATED_TEXT if reason == "waitlist_activate" else hook["text"]).format(
         name=name, goal_label=_goal_label(goal))
     hook_id = hook["id"]
+    hello = None
     try:
-        # The goal-first conversation (goal_first.py) opens on what they are going for.
+        # The goal-first conversation (goal_first.py) opens with a hello, then what they are going for.
         import goal_first
         if goal_first.enabled_for(user):
-            text, hook_id = goal_first.hook_text(user, _goal_label(goal) if goal else None), "hook_goal"
+            hello, text = goal_first.hook_texts(user, _goal_label(goal) if goal else None)
+            hook_id = "hook_goal"
     except Exception as e:  # noqa: BLE001 — today's first text stands
         logger.warning("GOAL_FIRST_HOOK_FAILED user=%s err=%s", user_id, e)
+    if hello:
+        send_sms(phone, hello, user_id=user_id, message_type=goal_first.HELLO_TYPE)
     send_sms(phone, text, user_id=user_id, message_type="onboarding")
 
     session = get_session()

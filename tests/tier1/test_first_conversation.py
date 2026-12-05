@@ -59,6 +59,12 @@ WEEK_ONE_KNOWN = dict(onboarding_step=2, equipment="full_gym", height_ft=6, heig
                       workout_days="mon,wed,fri", workout_time="18:00", injuries="none", reported_intake=2000)
 
 
+def _out_types(db, user):
+    from models import Message
+    db.expire_all()
+    return [m.message_type for m in db.query(Message).filter(Message.user_id == user.id, Message.direction == "out").order_by(Message.id)]
+
+
 def _names(user, **kw):
     import onboarding_agent as oa
     return [f[0] for f in oa._get_missing_fields(user, **kw)]
@@ -146,21 +152,26 @@ def test_people_who_signed_up_before_the_switch_keep_todays_setup(db, monkeypatc
 
 # ── the first text ────────────────────────────────────────────────────────────
 
-def test_the_first_text_asks_what_they_are_going_for(db, sms_capture):
+def test_the_first_two_texts_are_a_hello_and_the_goal_question(db, sms_capture):
+    """The founder's wording, 2026-12-04."""
     import onboarding_agent as oa
     user = _new(db, onboarding_step=0)
     assert oa.send_onboarding_hook(user.id) is True
-    text = sms_capture[0][1]
-    assert text.startswith("hey Jordan, it's cued. ur in.") and "building muscle" in text
-    assert text.count("?") == 1 and "how's ur day going" not in text and "quick setup" not in text
+    assert [b for _p, b in sms_capture] == [
+        "Hey Jordan, it's your cued coach! \U0001F44B",
+        "You put down building muscle on the form. To get a better understanding of your goals, what does that "
+        "actually look like for you a few months from now?"]
+    assert _out_types(db, user) == ["onboarding_hello", "onboarding"]
+    assert oa._coach_turns(user.id) == 0                # the hello is not a setup turn
 
 
 def test_with_no_goal_on_the_form_it_still_asks_one_thing(db, sms_capture):
     import onboarding_agent as oa
     user = _new(db, onboarding_step=0, goal=None)
     oa.send_onboarding_hook(user.id)
-    text = sms_capture[0][1]
-    assert text.count("?") == 1 and "going for" in text and "None" not in text
+    hello, ask = [b for _p, b in sms_capture]
+    assert hello.startswith("Hey Jordan, it's your cued coach!")
+    assert ask.count("?") == 1 and "going for" in ask and "None" not in ask and "form" not in ask
 
 
 def test_everyone_else_gets_todays_first_text(db, sms_capture, monkeypatch):
@@ -429,8 +440,8 @@ def test_a_food_start_set_this_turn_closes_with_the_coachs_line_and_the_numbers(
 
 
 def test_what_they_say_wins_over_the_forms_goal_for_the_numbers(db):
-    """Sim 2026-12-04: the form said building muscle, they said "lose like 15 lbs", and the close told
-    them to eat 350 cal more than they do now."""
+    """The form's tick is a starting guess: "building muscle" ticked, then "tbh i just wanna lose like
+    15 lbs". The category the numbers are computed from follows what they said."""
     import goals
     from macro_calculator import calculate_targets
     from models import User

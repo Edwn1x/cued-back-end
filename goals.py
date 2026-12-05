@@ -35,8 +35,8 @@ HISTORY_LIMIT = 12
 # whether its food, being more active in general, getting more steps, sleeping more or better".
 FOCI = ("food", "movement", "sleep", "training")
 # The category the calorie math reads (users.goal). The form asks it, but what they say in the goal
-# conversation wins: sim 2026-12-04, form said "building muscle", they said "lose like 15 lbs", and the
-# close told them to eat 350 cal MORE than they do now.
+# conversation wins: the form's tick is a starting guess ("building muscle" ticked, then "tbh i just
+# wanna lose like 15 lbs"). The setup extractor usually catches such a change; this makes it certain.
 GOAL_KINDS = ("fat_loss", "muscle_building", "strength", "general_fitness", "endurance")
 WORDS_WINDOW_DAYS = 3          # how far back "something they said" may be
 MAX_YEARS_OUT = 2
@@ -421,8 +421,7 @@ def handle_set_goal(user_id: int, tool_input: dict, *, message_id=None) -> str:
             "week_sessions", "week_food_days", "their_words", "change_reason", "focus", "approach", "goal_kind")
     user = _user_row(user_id)
     if not tool_input.get("goal_kind"):
-        # Their numbers are computed from it. Left to the form's answer, someone who says "lose 15 lbs"
-        # after ticking "build muscle" is told to eat more (sim 2026-12-04, twice).
+        # Their numbers are computed from it, so it is stated from what they said, not left to the form.
         return (f"error: goal_kind is missing. Say what kind of goal this is from what they SAID "
                 f"(one or two of: {', '.join(GOAL_KINDS)}), then call again.")
     r = set_goal(user_id, **{k: tool_input.get(k) for k in keys}, today=_today(user) if user else None)

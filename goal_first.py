@@ -8,7 +8,8 @@ who texted at least twice and never finished setup, most still had about five th
 
 For the people the one loop is on for (intake.in_cohort), with goals on and GOAL_FIRST_ENABLED:
 
-  - the first text asks what they are going for, using what the form said
+  - the first two texts are a hello and the question of what they are going for, using what
+    the form said
   - the coach works out the date (goal_dates) and says why
   - it asks them to walk through a normal day, reasons about what to start with (food, movement,
     sleep or training: not training by default) and records that with the goal
@@ -58,9 +59,13 @@ def needed_fields(user) -> frozenset:
     return frozenset(need)
 
 
-HOOK_WITH_GOAL = ("hey {name}, it's cued. ur in. u put down {goal_label} on the form. what does that actually look "
-                  "like for u a few months from now?")
-HOOK_PLAIN = "hey {name}, it's cued. ur in. first thing: what are u actually going for, a few months from now?"
+# The first two texts, in the founder's words (2026-12-04): a hello, then the goal question.
+# Two separate texts. The no-goal-on-the-form variant of the second is adapted from his.
+HOOK_HELLO = "Hey {name}, it's your cued coach! \U0001F44B"
+HOOK_WITH_GOAL = ("You put down {goal_label} on the form. To get a better understanding of your goals, what does that "
+                  "actually look like for you a few months from now?")
+HOOK_PLAIN = "To get a better understanding of your goals, what are you actually going for a few months from now?"
+HELLO_TYPE = "onboarding_hello"      # the hello is not a setup turn: it is not counted as one
 
 
 def enabled_for(user) -> bool:
@@ -79,11 +84,13 @@ def filter_missing(user, missing: list) -> list:
     return ([GOAL_FIELD] if goals.get(user) is None else []) + out
 
 
-def hook_text(user, goal_label: str | None) -> str:
+def hook_texts(user, goal_label: str | None) -> tuple[str, str]:
+    """(the hello, the goal question): two texts."""
     name = (getattr(user, "name", None) or "").split()[0] if getattr(user, "name", None) else "there"
+    hello = HOOK_HELLO.format(name=name)
     if getattr(user, "goal", None) and goal_label:
-        return HOOK_WITH_GOAL.format(name=name, goal_label=goal_label.replace(",", " and ").replace("_", " "))
-    return HOOK_PLAIN.format(name=name)
+        return hello, HOOK_WITH_GOAL.format(goal_label=goal_label.replace(",", " and ").replace("_", " "))
+    return hello, HOOK_PLAIN
 
 
 def setup_rules(user, *, goal_on_file: bool, assume_rule: str, card: str) -> tuple[str, str]:
