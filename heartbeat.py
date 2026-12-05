@@ -1836,6 +1836,15 @@ def _proactive_context(user, session, *, state: dict | None = None) -> str:
     if gap:
         parts.append(gap)
 
+    # They said "later" to the goal conversation and that time has come (goal_invite.py).
+    try:
+        import goal_invite as _goal_invite
+        _gis = _goal_invite.heartbeat_signal(user)
+    except Exception:  # noqa: BLE001
+        _gis = None
+    if _gis:
+        parts.append(_gis)
+
     # A parked card (workouts/park.py): the proactive coach doesn't nudge 'ur card's ready'
     # or push the session early — it sends itself when they say they're going.
     try:
