@@ -48,3 +48,14 @@ def test_turning_check_ins_up_does_not_raise_it(db):
     u = make_user(db, onboarding_step=3)
     _ping(db, u)
     assert "every 3 hours" not in dispatch_tool("set_checkin_level", {"level": "more"}, u.id)
+
+
+def test_it_is_asked_once_not_every_time_the_level_is_touched(db):
+    """Replayed 2026-12-05: the coach set "less" on four turns in a row, and each time the tool told it to ask about
+    the water pings. It asked twice; the second "Do you still want the water reminders?" got "Alr fuck you"."""
+    u = make_user(db, onboarding_step=3)
+    _ping(db, u)
+    first = _less(u)
+    assert "every 3 hours" in first
+    again = _less(u)
+    assert again.startswith("ok:") and "every 3 hours" not in again and "already" in again
