@@ -1285,6 +1285,11 @@ WATER_REMINDER_GATES_ENABLED = os.getenv("WATER_REMINDER_GATES_ENABLED", "true")
 # ≥ LONG_BLOCK_MIN doesn't gate; an exam title always does; a gated ping re-arms to block end +
 # CATCHUP_MIN instead of the next grid slot; a ping deferred MAX_DEFER_H hours fires through a short block.
 INTERVAL_GATE_V2_ENABLED = os.getenv("INTERVAL_GATE_V2_ENABLED", "true").lower() == "true"
+# A standing water ping does not land mid-conversation: with a text from them in the last
+# WATER_LIVE_CONVERSATION_MIN minutes it waits until the conversation has been quiet that long, then lands
+# (production 2026-12-04, user 51: the GIF arrived one minute after an angry text). It slides, never drops.
+WATER_LIVE_CONVERSATION_GATE_ENABLED = os.getenv("WATER_LIVE_CONVERSATION_GATE_ENABLED", "false").lower() == "true"
+WATER_LIVE_CONVERSATION_MIN = int(os.getenv("WATER_LIVE_CONVERSATION_MIN", "15"))
 INTERVAL_GATE_LONG_BLOCK_MIN = int(os.getenv("INTERVAL_GATE_LONG_BLOCK_MIN", "120"))
 INTERVAL_GATE_CATCHUP_MIN = int(os.getenv("INTERVAL_GATE_CATCHUP_MIN", "5"))
 INTERVAL_GATE_MAX_DEFER_H = float(os.getenv("INTERVAL_GATE_MAX_DEFER_H", "4"))
