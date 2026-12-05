@@ -156,3 +156,23 @@ def test_the_coach_is_still_told_what_they_have_not_used(db):
     import inspect
     import agent_loop
     assert "unused_context" in inspect.getsource(agent_loop.build_loop_context)
+
+
+def test_water_reminders_they_turned_off_are_not_offered_back(db, monkeypatch, sms_capture):
+    """Simulated twice on 2026-12-05: "stop the water reminders" → "I turned off the water reminders", and a minute
+    later the menu: "Want to connect any of these: Google calendar, water reminders?"."""
+    import connect_offers
+    import setup_sequence as ss
+    from models import Reminder, User
+    monkeypatch.setattr(config, "WATER_OFFER_ENABLED", True)
+    monkeypatch.setattr(config, "WATER_REMINDERS_ENABLED", True)
+    monkeypatch.setattr(config, "REMINDERS_ENABLED", True)
+    monkeypatch.setattr(connect_offers, "first_offer_candidates", lambda session, user, **kw: [("offer_link", "gcal", "x")])
+    user = _done(db)
+    db.expire_all()
+    assert ss._water_due(db, db.get(User, user.id)) is True
+    db.add(Reminder(user_id=user.id, text="drink some water", every_hours=2, active=False, local_time="09:00",
+                    fire_at=_utcnow(), cancelled_at=_utcnow()))
+    db.commit()
+    assert ss._water_due(db, db.get(User, user.id)) is False
+    assert not any("water" in item for item in ss.menu_items(db, db.get(User, user.id)))
