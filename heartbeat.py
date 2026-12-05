@@ -531,6 +531,14 @@ def guardrail_reason(user, session, *, now=None) -> str | None:
     # Opted out — no proactive contact until they resume with any inbound.
     if config.STOP_OPTOUT_ENABLED and getattr(user, "opted_out", False):
         return "opted_out"
+    # The coach said it would leave them alone for now ("I'll leave you alone tonight"): until then, nothing.
+    # Kept in its own field because users.quiet_until is cleared by their next text (agent_loop._back_off_backstop).
+    try:
+        _bo = (user.features_introduced or {}).get("backed_off_until") if isinstance(user.features_introduced, dict) else None
+        if _bo and (_naive(_ref(now)) if now else _naive_utcnow()) < datetime.fromisoformat(_bo):
+            return "backed_off"
+    except Exception:  # noqa: BLE001 — a bad stamp never silences anyone
+        pass
     # Standing overnight quiet hours — no proactive send while they'd be asleep. This
     # is the always-on floor; quiet_until (a transient goodnight) is checked below too.
     if _in_standing_quiet_hours(user, now=now, session=session):
