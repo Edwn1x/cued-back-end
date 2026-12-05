@@ -297,3 +297,21 @@ def test_more_ways_of_stating_the_pair_are_the_coachs_guess(reply, pair):
     import onboarding_agent as oa
     assert oa.parse_stated_sleep_guess(reply) == pair
 
+
+ASKED_DAY = "Can you walk me through a normal day, from waking up to sleeping: what you eat, when you move, and when you crash?"
+
+
+@pytest.mark.parametrize("msg, want", [
+    ("Wake up class eat study then gym or gym then study. I get sleepy in late evening", "early"),   # production, user 107
+    ("im tired by the evening honestly", "early"),
+    ("i get sleepy at night", "early"),
+    ("tired all day, up late at night", "late"),             # a late schedule is still a late schedule
+    ("i stay up late", "late"),
+    ("its all over the place", "random"),
+])
+def test_sleepy_in_the_evening_is_not_a_late_schedule(msg, want):
+    """Production 2026-12-05 (user 107): "I get sleepy in late evening" was read as a late schedule because of the
+    word "late": up 11, down 2. Texts were allowed until 2am and held until 11am for someone with morning class."""
+    import onboarding_agent as oa
+    assert oa.classify_sleep_answer(msg, ASKED_DAY) == want
+

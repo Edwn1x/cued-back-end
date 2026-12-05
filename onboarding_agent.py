@@ -1739,6 +1739,12 @@ _SLEEP_EARLY_RE = re.compile(r"\b(early|early bird|before (?:7|8)|up at (?:6|7))
 _SLEEP_VAGUE_RE = re.compile(
     r"\b(cooked|all over|random|inconsistent|varies|depends|no schedule|whenever|messed up|"
     r"fucked|trash|bad|terrible|nonexistent|late|early|night owl|nocturnal|sleep in|stay(?:ing)? up)\b", re.I)
+# "I get sleepy in late evening" is someone who is done by the evening, not someone on a late schedule. Production
+# 2026-12-05 (user 107): the word "late" put them in the late bucket (up 11, down 2), so check-ins were allowed
+# until 2am and held until 11am for a person with morning class.
+_SLEEPY_EVENING_RE = re.compile(
+    r"\b(?:sleepy|tired|drowsy|exhausted|wiped|dead)\s+(?:in|by|around|at|come|during)\s+(?:the\s+)?"
+    r"(?:late\s+|early\s+|mid\s+)?(?:evenings?|nights?|night ?time)\b", re.I)
 SLEEP_ESTIMATES = {"late": ("11:00", "02:00"), "early": ("07:00", "23:00"), "random": ("09:00", "01:00")}
 _SLEEP_HOUR_RE = re.compile(
     r"\b(?:wake|woke|waking|up|bed|sleep|asleep|crash|down)\b[^.?!\n\d]{0,24}?"
@@ -1758,6 +1764,8 @@ def classify_sleep_answer(message: str, prev_coach: str | None) -> str | None:
         return None
     asked = bool(prev_coach and _SLEEP_ASK_RE.search(prev_coach))
     on_topic = bool(_SLEEP_TOPIC_RE.search(m))
+    if (asked or on_topic) and _SLEEPY_EVENING_RE.search(m):
+        return "early"                                # done by the evening: the guess that keeps texts out of their night
     if not (asked or on_topic) or not _SLEEP_VAGUE_RE.search(m):
         return None
     if _SLEEP_LATE_RE.search(m):
