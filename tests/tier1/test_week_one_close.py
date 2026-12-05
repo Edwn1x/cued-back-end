@@ -155,15 +155,41 @@ def test_a_time_that_fits_gets_the_plain_question_and_a_yes_locks_it(db, sms_cap
 
 @pytest.mark.parametrize("now,done_today,want", [
     (datetime(2027, 1, 5, 11, 0), False, ("tue", "today")),          # tuesday morning, session at 6pm
-    (datetime(2027, 1, 5, 19, 30), False, ("wed", "tomorrow")),      # tuesday, past the session time
+    (datetime(2027, 1, 5, 19, 30), False, ("tue", "today")),         # past 6pm, not trained: still today, as the card says
     (datetime(2027, 1, 5, 11, 0), True, ("wed", "tomorrow")),        # they already trained today
-    (datetime(2027, 1, 9, 20, 0), False, ("mon", "monday")),         # saturday night → monday
+    (datetime(2027, 1, 9, 20, 0), True, ("mon", "monday")),          # saturday, trained → monday
 ])
 def test_when_the_first_session_is(now, done_today, want):
+    """The card builder's rule (workouts.start.program_next_key), so the two cannot disagree."""
     import week_one
     prog = {"days": {d: "push" for d in ("mon", "tue", "wed", "thu", "fri", "sat")},
             "times": {d: "18:00" for d in ("mon", "tue", "wed", "thu", "fri", "sat")}}
     assert week_one.first_session(prog, now, done_today=done_today)[:2] == want
+
+
+def test_the_week_bubble_names_the_day_the_first_card_will_be(db, sms_capture, card, sequence, monkeypatch):
+    """Sim 2026-12-04: "first one's tomorrow, legs", then "here's ur first card, pull day" (they had
+    done push that morning; the card follows what they last trained)."""
+    import workouts.start as start
+    monkeypatch.setattr(start, "trained_today", lambda user, now=None: True)
+    monkeypatch.setattr(start, "infer_template", lambda user, now=None: "pull")
+    user = _ready(db)
+    _close(user)
+    b1 = _bodies(sms_capture)[1]
+    assert ", pull." in b1 and "first one's today" not in b1
+
+
+def test_only_the_early_day_is_named_when_the_days_have_different_times():
+    import week_one
+    from types import SimpleNamespace
+    prog = {"days": {"mon": "upper", "thu": "lower"}, "times": {"mon": "08:00", "thu": "18:00"}}
+    user = SimpleNamespace(wake_time="09:30", sleep_estimated=False)
+    assert week_one.too_early(user, prog) == ("08:00", "09:30", "mon")
+    text, ask = week_one.week_bubble(user, {**prog, "split": "upper_lower", "days_source": "stated"}, channel="imessage",
+                                     local_now=datetime(2027, 1, 5, 11, 0))
+    assert ask == "time" and "mon's at 8am" in text and "these are at" not in text and text.count("?") == 1
+    same = {"days": prog["days"], "times": {"mon": "08:00", "thu": "08:00"}}
+    assert week_one.too_early(user, same) == ("08:00", "09:30", None)
 
 
 def test_someone_on_sms_is_told_how_to_get_the_exercises(db, sms_capture, card, sequence, monkeypatch):
@@ -233,3 +259,59 @@ def test_a_reaction_without_a_full_stop_does_not_run_into_the_numbers(db, sms_ca
     user = _ready(db, cooking_situation=None)
     _close(user, early=True, reaction="ur workout's coming right after this")
     assert _bodies(sms_capture)[0].startswith("ur workout's coming right after this. ")
+
+
+def test_a_food_only_person_who_asked_for_a_workout_still_gets_it(db, sms_capture, card, sequence, monkeypatch):
+    import onboarding_agent as oa
+    monkeypatch.setattr(oa, "_is_nutrition_only", lambda u: True)
+    user = _ready(db)
+    _close(user, early=True, reaction="ur workout's coming.")
+    assert card == [(user.id, {"no_anchors": True})] and len(_bodies(sms_capture)) == 1
+
+
+def test_the_coach_is_told_the_week_was_never_shown_after_an_owed_workout(db, sms_capture, card, sequence):
+    from models import User
+    from workouts.program import program_context
+    user = _ready(db, cooking_situation=None)
+    _close(user, early=True)
+    db.expire_all()
+    row = db.get(User, user.id)
+    assert (row.program or {}).get("ask") == "later"
+    block = program_context(row)
+    assert "have NOT been shown this week" in block and "u asked 'those days work" not in block
+
+
+def test_the_coach_is_told_the_question_was_about_the_time(db, sms_capture, card, sequence):
+    from models import User
+    from workouts.program import program_context
+    user = _ready(db, workout_time="08:00", wake_time="09:30")
+    _close(user)
+    db.expire_all()
+    block = program_context(db.get(User, user.id))
+    assert "whether the session TIME works" in block and "u asked 'those days work" not in block
+
+
+@pytest.mark.parametrize("text", ["list", "yeah send the list", "send me the exercises"])
+def test_the_list_offer_stands_after_they_said_yes(db, sms_capture, card, sequence, monkeypatch, text):
+    import week_one
+    from workouts.program import handle_days_reply
+    user = _ready(db)
+    monkeypatch.setattr(week_one, "_channel", lambda uid: "sms")
+    _close(user)
+    assert (handle_days_reply(user.id, "yes") or "").startswith("locked in.")
+    line = handle_days_reply(user.id, text)
+    assert line and "push = bench press" in line
+
+
+def test_a_grocery_list_weeks_later_is_not_the_exercise_list(db, sms_capture, card, sequence, monkeypatch):
+    import week_one
+    from models import User
+    from workouts.program import handle_days_reply
+    user = _ready(db)
+    monkeypatch.setattr(week_one, "_channel", lambda uid: "sms")
+    _close(user)
+    db.expire_all()
+    row = db.get(User, user.id)
+    row.onboarding_completed_at = row.onboarding_completed_at - timedelta(days=10)
+    db.commit()
+    assert handle_days_reply(user.id, "can u make me a grocery list") is None

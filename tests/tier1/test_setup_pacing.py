@@ -66,7 +66,8 @@ def _step(db, user):
     return ss.next_step(db, db.get(User, user.id))
 
 
-@pytest.mark.parametrize("already", ["connect_offer", "water_offer", "card_setup", "workout_card"])
+@pytest.mark.parametrize("already", ["connect_offer", "water_offer", "card_setup", "workout_card",
+                                     "workout_intro", "workout_exercise"])      # the last two: a workout sent as texts on SMS
 def test_one_step_a_day(db, owed, already):
     user = _done(db)
     assert _step(db, user) in ("connect", "card")
@@ -124,8 +125,10 @@ def test_the_sequence_stays_the_only_sender_after_the_card_went(db, monkeypatch)
     import setup_sequence as ss
     user = _done(db, card_setup_at=_utcnow())
     assert ss.owns(user) is True                         # so connect_offers.sweep and water_offer.sweep stay out
-    old = _done(db, card_setup_at=_utcnow(), onboarding_completed_at=_utcnow() - timedelta(hours=60))
-    assert ss.owns(old) is False                         # past the setup window: the usual sweeps take over
+    day3 = _done(db, card_setup_at=_utcnow(), onboarding_completed_at=_utcnow() - timedelta(hours=60))
+    assert ss.owns(day3) is True                         # one step a day needs more than 48 hours: five days for this group
+    old = _done(db, card_setup_at=_utcnow(), onboarding_completed_at=_utcnow() - timedelta(hours=130))
+    assert ss.owns(old) is False                         # past the window: the usual sweeps take over
     monkeypatch.setattr(config, "WEEK_ONE_CLOSE_ENABLED", False)
     assert ss.owns(user) is False                        # today's rule
 
@@ -139,3 +142,10 @@ def test_the_sweep_still_reaches_them_after_the_card_went(db, owed, monkeypatch)
     monkeypatch.setattr(ss, "run_step", lambda uid, step, now=None, trigger="": ran.append((uid, step)) or "ok")
     user = _done(db, card_setup_at=_utcnow() - timedelta(hours=26), onboarding_completed_at=_utcnow() - timedelta(hours=26))
     assert ss.sweep() == 1 and ran and ran[0][0] == user.id
+
+
+def test_the_longer_window_is_only_for_this_group(db, owed, monkeypatch):
+    user = _done(db, onboarding_completed_at=_utcnow() - timedelta(hours=60))
+    assert _step(db, user) is not None                   # day three: a step is still owed and still goes
+    monkeypatch.setattr(config, "WEEK_ONE_CLOSE_ENABLED", False)
+    assert _step(db, user) is None                       # today's rule: 48 hours

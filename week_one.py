@@ -70,34 +70,34 @@ def _local_now(user) -> datetime:
 
 def first_session(prog: dict, local_now: datetime, *, done_today: bool = False) -> tuple[str, str, str] | None:
     """(weekday key, 'today' | 'tomorrow' | the weekday's name, day key) of the first session of
-    the week they are about to start. Today counts when it is a training day, its time has not
-    passed and they have not already trained. Pure."""
+    the week they are about to start. The card builder's rule (workouts.start.program_next_key),
+    so the week bubble and the first card name the same day: today counts when it is a training
+    day they have not trained on yet, whatever the clock says; otherwise the next training day.
+    Pure."""
     days = prog.get("days") or {}
     if not days:
         return None
     for ahead in range(0, 8):
         d = WEEKDAYS[(local_now.weekday() + ahead) % 7]
-        if d not in days:
+        if d not in days or (ahead == 0 and done_today):
             continue
-        if ahead == 0:
-            at = _minutes((prog.get("times") or {}).get(d))
-            if done_today or (at is not None and local_now.hour * 60 + local_now.minute >= at):
-                continue
         when = "today" if ahead == 0 else "tomorrow" if ahead == 1 else DAY_WORDS[d]
         return d, when, days[d]
     return None
 
 
-def too_early(user, prog: dict) -> tuple[str, str] | None:
-    """(session time, wake time) when the earliest session of the week starts before they are
-    up (or within EARLY_MARGIN_MIN of it), else None. Pure."""
+def too_early(user, prog: dict) -> tuple[str, str, str | None] | None:
+    """(session time, wake time, weekday or None) when the earliest session of the week starts
+    before they are up (or within EARLY_MARGIN_MIN of it), else None. The weekday is named only
+    when the days have different times, so "these are at 8am" is never said of a week where one
+    day is. Pure."""
     wake = _minutes(getattr(user, "wake_time", None))
-    times = sorted({t for t in (prog.get("times") or {}).values() if _minutes(t) is not None}, key=_minutes)
-    if wake is None or not times:
+    by_day = [(d, t) for d, t in (prog.get("times") or {}).items() if d in WEEKDAYS and _minutes(t) is not None]
+    if wake is None or not by_day:
         return None
-    first = times[0]
+    day, first = min(by_day, key=lambda x: (_minutes(x[1]), WEEKDAYS.index(x[0])))
     if _minutes(first) < wake + EARLY_MARGIN_MIN and _minutes(first) >= 4 * 60:      # a 1am lifter is not "early"
-        return first, getattr(user, "wake_time")
+        return first, getattr(user, "wake_time"), (day if len({t for _d, t in by_day}) > 1 else None)
     return None
 
 
@@ -114,7 +114,8 @@ def numbers_bubble(user, targets: dict, clamp_note: str | None, reaction: str | 
     return f"{lead + ' ' if lead else ''}{numbers}. {SUMMARY_FOOD_CLAUSE}"
 
 
-def week_bubble(user, prog: dict, *, channel: str, local_now: datetime, done_today: bool = False) -> tuple[str, str | None]:
+def week_bubble(user, prog: dict, *, channel: str, local_now: datetime, done_today: bool = False,
+                first_label: str | None = None) -> tuple[str, str | None]:
     """Bubble 2 and what its question is about ('time' when the session time is in doubt, else
     None: the days). Exactly one question mark."""
     from workouts.program import describe_week, day_label
@@ -123,33 +124,35 @@ def week_bubble(user, prog: dict, *, channel: str, local_now: datetime, done_tod
     text = f"week one: {describe_week(prog)}."
     first = first_session(prog, local_now, done_today=done_today)
     if first:
-        text += f" first one's {first[1]}, {day_label(first[2])}."
+        # first_label: the day the card builder would pick right now (it follows what they last
+        # trained, not only the calendar), so this line and the first card agree.
+        text += f" first one's {first[1]}, {day_label(first_label or first[2])}."
     if channel != "imessage":
         text += f" {LIST_OFFER}."
     early = too_early(user, prog)
     if early:
         # A wake time code guessed from a vague answer is said as a guess, never as their words
         # (sim 2026-12-04: "u said ur up around 9" → "I said 7 or 3 not 9").
+        what = f"{early[2]}'s at {_when(early[0])}" if early[2] else f"these are at {_when(early[0])}"
+        ask = "want it later?" if early[2] else "want them later?"
         if getattr(user, "sleep_estimated", False):
-            text += f" i guessed ur up around {_clock(early[1])} tho, and these are at {_when(early[0])}. want them later?"
+            text += f" i guessed ur up around {_clock(early[1])} tho, and {what}. {ask}"
         else:
-            text += f" u said ur up at {_clock(early[1])} tho, and these are at {_when(early[0])}. want them later?"
+            text += f" u said ur up at {_clock(early[1])} tho, and {what}. {ask}"
         return text, "time"
     text += " those days work, or wanna swap any?" if prog.get("days_source") == "default" else " that work?"
     return text, None
 
 
-def _trained_today(user_id: int, local_now: datetime, user) -> bool:
-    """They already logged a session today (so the first session of the plan is not today)."""
+def _card_view(user) -> tuple[bool, str | None]:
+    """(they already trained today, the day the first card would be) by the card builder's own
+    rules, so the week bubble cannot disagree with the card that follows it."""
     try:
-        at = getattr(user, "split_pointer_at", None)
-        if at is None:
-            return False
-        from zoneinfo import ZoneInfo
-        tz = ZoneInfo(getattr(user, "user_timezone", None) or "America/Los_Angeles")
-        return at.replace(tzinfo=timezone.utc).astimezone(tz).date() == local_now.date()
-    except Exception:  # noqa: BLE001
-        return False
+        from workouts.start import trained_today, infer_template
+        return bool(trained_today(user)), infer_template(user)
+    except Exception as e:  # noqa: BLE001
+        logger.info("WEEK_ONE_CARD_VIEW_FAILED user=%s err=%s", getattr(user, "id", None), e)
+        return False, None
 
 
 def send_close(user_id: int, targets: dict, *, clamp_note: str | None, reaction: str | None, early: bool) -> str:
@@ -168,25 +171,30 @@ def send_close(user_id: int, targets: dict, *, clamp_note: str | None, reaction:
     b1 = numbers_bubble(user, targets, clamp_note, reaction)
     wants_program = bool(user.workout_days) and not _is_nutrition_only(user) \
         and (getattr(user, "coaching_branch", None) or "") != "nutrition_only"
-    if not wants_program:
-        send_sms(phone, f"{b1}. {FOOD_QUESTION}", user_id=user_id, message_type="onboarding")
-        logger.info("WEEK_ONE_CLOSE user=%s kind=food", user_id)
-        return "food"
-
     prog = None
-    try:
-        from workouts.program import apply_program
-        prog = apply_program(user_id, source="brief")
-    except Exception as e:  # noqa: BLE001 — the numbers still go
-        logger.warning("WEEK_ONE_PROGRAM_FAILED user=%s err=%s", user_id, e)
+    if wants_program:
+        try:
+            from workouts.program import apply_program
+            prog = apply_program(user_id, source="brief")
+        except Exception as e:  # noqa: BLE001 — the numbers still go
+            logger.warning("WEEK_ONE_PROGRAM_FAILED user=%s err=%s", user_id, e)
 
     if early:
-        # A workout is owed: the numbers, then the card on starting guesses. No lift ask, no
-        # rundown, no offer in between (sim 2026-12-04: three texts stood between them and it).
+        # A workout is owed (also to someone here mostly for food: they asked): the numbers, then
+        # the workout on starting guesses. No lift ask, no rundown, no offer in between (sim
+        # 2026-12-04: three texts stood between them and it). The week exists but has not been
+        # shown; the PROGRAM block tells the coach so (ask="later").
+        if prog:
+            _mark(user_id, ask="later", list_offered=False)
         send_sms(phone, b1, user_id=user_id, message_type="onboarding")
         result = _send_owed_workout(user_id)
         logger.info("WEEK_ONE_CLOSE user=%s kind=card card=%s", user_id, result)
         return "card"
+
+    if not wants_program:
+        send_sms(phone, f"{b1}. {FOOD_QUESTION}", user_id=user_id, message_type="onboarding")
+        logger.info("WEEK_ONE_CLOSE user=%s kind=food", user_id)
+        return "food"
 
     if not prog:
         send_sms(phone, b1, user_id=user_id, message_type="onboarding")
@@ -195,8 +203,9 @@ def send_close(user_id: int, targets: dict, *, clamp_note: str | None, reaction:
 
     local_now = _local_now(user)
     channel = _channel(user_id)
+    done_today, first_label = _card_view(_fresh(user_id))
     b2, ask = week_bubble(user, prog, channel=channel, local_now=local_now,
-                          done_today=_trained_today(user_id, local_now, user))
+                          done_today=done_today, first_label=first_label)
     _mark(user_id, ask=ask, list_offered=(channel != "imessage"))
     from workouts.program import BRIEF_TYPE
     send_sms(phone, b1, user_id=user_id, message_type="onboarding")
@@ -224,6 +233,18 @@ def _send_owed_workout(user_id: int) -> str:
     except Exception as e:  # noqa: BLE001 — the numbers went; the coach still has the start tool
         logger.warning("WEEK_ONE_WORKOUT_FAILED user=%s err=%s", user_id, e)
         return "failed"
+
+
+def _fresh(user_id: int):
+    """The row as apply_program left it (the program and its mirrors), detached."""
+    from models import get_session, User
+    session = get_session()
+    try:
+        user = session.get(User, user_id)
+        session.expunge(user)
+        return user
+    finally:
+        session.close()
 
 
 def _mark(user_id: int, *, ask: str | None, list_offered: bool) -> None:

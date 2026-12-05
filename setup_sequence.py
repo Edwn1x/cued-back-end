@@ -59,7 +59,7 @@ def owns(user, now: datetime | None = None) -> bool:
     if _paced_group(user):
         # One step a day (see paced): the sequence stays the only sender for the whole window,
         # also after the card went, so the other two sweeps cannot slip a step in.
-        return in_setup_window(user, now or _naive_utcnow())
+        return _in_window(user, now or _naive_utcnow())
     if getattr(user, "card_setup_at", None):
         return False
     return in_setup_window(user, now or _naive_utcnow())
@@ -70,7 +70,17 @@ def owns(user, now: datetime | None = None) -> bool:
 # at 9:36 and the water yes/no at 9:37, each glued under a reply mid-workout. "Answered" meant
 # any text. For this group: one setup step a local day, none while a workout is open, and the
 # card first when the first session is today or tomorrow.
-DAY_STEP_TYPES = ("connect_offer", "water_offer", "card_setup", "workout_card")
+DAY_STEP_TYPES = ("connect_offer", "water_offer", "card_setup", "workout_card", "workout_intro", "workout_exercise")
+
+
+def _in_window(user, now: datetime) -> bool:
+    """Inside the setup window. At one step a day the usual 48 hours fits two or three of up to
+    four steps, so the paced group gets SETUP_WINDOW_HOURS_PACED (five days) to finish them."""
+    if not _paced_group(user):
+        from connect_offers import in_setup_window
+        return in_setup_window(user, now)
+    done = getattr(user, "onboarding_completed_at", None)
+    return bool(enabled() and done and now - done < timedelta(hours=getattr(config, "SETUP_WINDOW_HOURS_PACED", 120)))
 
 
 def _paced_group(user) -> bool:
@@ -198,8 +208,8 @@ def next_step(session, user, now: datetime | None = None, *, require_settled: bo
         return None
     if config.STOP_OPTOUT_ENABLED and getattr(user, "opted_out", False):
         return None
-    from connect_offers import in_setup_window, first_offer_candidates
-    if not in_setup_window(user, now):
+    from connect_offers import first_offer_candidates
+    if not _in_window(user, now):
         return None
     if require_settled and not _previous_step_settled(session, user, now):
         return None
@@ -340,13 +350,16 @@ def sweep(now: datetime | None = None) -> int:
     session = get_session()
     todo = []
     try:
-        since = now - timedelta(hours=getattr(config, "SETUP_WINDOW_HOURS", 48))
+        since = now - timedelta(hours=max(getattr(config, "SETUP_WINDOW_HOURS", 48),
+                                          getattr(config, "SETUP_WINDOW_HOURS_PACED", 120)))
         users = (session.query(User)
                  .filter(User.active.is_(True), User.onboarding_step >= 3,
                          User.onboarding_completed_at >= since).all())
         for u in users:
             if u.card_setup_at is not None and not _paced_group(u):
                 continue                 # today's rule: once the card went, the other sweeps take over
+            if not _in_window(u, now):
+                continue                 # the query reaches back the longer (paced) window
             if guardrail_reason(u, session, now=now):
                 continue
             if _briefing_owed(session, u, now):
