@@ -203,6 +203,9 @@ _URE_NEXT = re.compile(
     r"tired|sore|close|about|still|already|just|basically|probably|definitely|def|prolly|also|only|"
     r"really|so|too|very|pretty|gonna|going|supposed|allowed|able|ready|sure|solid|through|like|"
     r"exhausted|wiped|drained|stressed|sorted|covered|logged|locked|booked|good|better|worse|off|"
+    # sent to every new iMessage user as "If your familiar with iMessage games" until 2026-12-05
+    r"familiar|busy|stuck|lost|awake|asleep|hurt|injured|unsure|comfortable|happy|almost|halfway|currently|"
+    r"technically|never|always|usually|"
     r"\w+in')$", re.I)
 _URE_ING_RE = re.compile(r"^\w+ing$", re.I)
 _URE_NOT_ING = {"morning", "evening", "thing", "something", "nothing", "anything", "everything", "training",

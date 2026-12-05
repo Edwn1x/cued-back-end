@@ -88,7 +88,15 @@ def uses_berkeley(user) -> bool:
     is Berkeley. A row with nothing declared: yes, as it always was."""
     if user is not None and person.away(user):
         return False                     # home for break, travelling: the campus is not where they are
-    if user is None or not person.declared(user):
+    if user is None:
+        return True
+    if not person.declared(user):
+        # Nothing declared, but a school on file (sign-ups before the form asked): the school decides. Four people
+        # at other schools were being read as Berkeley (production 2026-12-05). No school on file: as it always was.
+        import config
+        school = (getattr(user, "school", None) or "").strip()
+        if school and getattr(config, "ROLE_PLACE_FIELDS_ENABLED", True):
+            return person.place_for("student", school) == "berkeley"
         return True
     return person.place(user) == "berkeley"
 
@@ -106,6 +114,10 @@ def place_for(user) -> dict:
             return places[raw]
         school = (getattr(user, "school", None) or "").strip() or None
         return {**places.get("blank", {"id": "blank"}), "name": school if "student" in person.roles(user) else None}
+    if user is not None and not uses_berkeley(user) and not person.away(user):
+        # nothing declared, but a school on file that is not Berkeley: the blank place with its name, not
+        # Berkeley's gyms, dining and term dates
+        return {**places.get("blank", {"id": "blank"}), "name": (getattr(user, "school", None) or "").strip() or None}
     return places.get("berkeley") or places.get("blank") or {"id": "blank", "name": None}
 
 

@@ -699,6 +699,20 @@ def _interval_gate(user, now: datetime, row: Reminder | None = None, session=Non
             return {"reason": "quiet_hours", "until": None}
     except Exception as e:  # noqa: BLE001 — a gate import/eval failure must never drop the ping
         logger.warning("INTERVAL_GATE_QUIET_FAILED user=%s err=%s", getattr(user, "id", None), e)
+    if getattr(config, "WATER_LIVE_CONVERSATION_GATE_ENABLED", False) and session is not None:
+        # They are texting right now: wait until the conversation has been quiet for a few minutes.
+        try:
+            from models import Message
+            last_in = (session.query(Message.created_at)
+                       .filter(Message.user_id == user.id, Message.direction == "in")
+                       .order_by(Message.created_at.desc()).first())
+            hold = timedelta(minutes=int(getattr(config, "WATER_LIVE_CONVERSATION_MIN", 15)))
+            if last_in and last_in[0] and timedelta(0) <= (now - last_in[0]) < hold:
+                # _catchup_fire_at adds INTERVAL_GATE_CATCHUP_MIN on top of `until`
+                until = last_in[0] + hold - timedelta(minutes=int(getattr(config, "INTERVAL_GATE_CATCHUP_MIN", 5)))
+                return {"reason": "live_conversation", "until": max(until, now)}
+        except Exception as e:  # noqa: BLE001 — a gate failure must never drop the ping
+            logger.warning("INTERVAL_GATE_LIVE_FAILED user=%s err=%s", getattr(user, "id", None), e)
     if not getattr(config, "INTERVAL_GATE_V2_ENABLED", True):
         try:
             from events import calendar_block_soon
@@ -1086,7 +1100,8 @@ def _fire_one(rid: int, now: datetime) -> bool:
         if row.every_hours:
             gate = _interval_gate(user, now, row, session=session)
             if gate["reason"]:
-                if gate["reason"] in ("calendar_block", "exam") and getattr(config, "INTERVAL_GATE_V2_ENABLED", True):
+                if gate["reason"] == "live_conversation" or (
+                        gate["reason"] in ("calendar_block", "exam") and getattr(config, "INTERVAL_GATE_V2_ENABLED", True)):
                     nxt = _catchup_fire_at(user, row, tz, now, gate.get("until"), session=session)
                 elif gate["reason"] == "quiet_hours" and getattr(config, "INTERVAL_QUIET_CATCHUP_ENABLED", True):
                     # Land right after quiet ends when that beats the next grid slot — a row
