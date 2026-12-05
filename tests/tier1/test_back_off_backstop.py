@@ -112,3 +112,60 @@ def test_switched_off_nothing_happens(db, monkeypatch):
     u = make_user(db, onboarding_step=3)
     _turn(u, "I'll back off. Text me when you want something.")
     assert _row(db, u).checkin_level in (None, "")
+
+
+def _water(db, u, active=True):
+    from models import Reminder
+    db.add(Reminder(user_id=u.id, text="drink water", every_hours=3, active=active, local_time="09:00",
+                    fire_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=1)))
+    db.commit()
+
+
+def test_the_coach_is_shown_the_question_it_owes_until_it_asks(db):
+    """Independent review, 2026-12-05: the flag was set and nothing ever read it, so on this path the standing-ping
+    question was never asked at all."""
+    import agent_loop
+    u = make_user(db, onboarding_step=3)
+    _water(db, u)
+    _turn(u, "Fair, that was too many texts at once. I'll back off.")
+    block = agent_loop._owed_ping_block(_row(db, u), db)
+    assert block and "drink water every 3 hours" in block and "ONCE" in block
+    assert "never cancel" in block.replace("\n", " ") and "Never send a text just to ask" in block   # the check-in reads this too
+    assert "A QUESTION YOU OWE THEM" in agent_loop.build_loop_context(_row(db, u), db)
+
+    agent_loop._settle_owed_ping(_row(db, u), "That sucks.")                       # not asked yet: still owed
+    assert _row(db, u).features_introduced.get("pings_ask_owed") is True
+    agent_loop._settle_owed_ping(_row(db, u), "Do you still want the water reminders, or should I stop those too?")
+    assert "pings_ask_owed" not in _row(db, u).features_introduced
+    assert agent_loop._owed_ping_block(_row(db, u), db) is None
+
+
+def test_nothing_is_owed_when_the_same_reply_already_asked(db):
+    u = make_user(db, onboarding_step=3)
+    _water(db, u)
+    _turn(u, "Fair, too many texts. I'll back off. --- Do you want the water reminders to keep going?")
+    row = _row(db, u)
+    assert row.checkin_level == "less" and not (row.features_introduced or {}).get("pings_ask_owed")
+
+
+def test_it_stops_being_owed_when_the_ping_is_gone(db):
+    import agent_loop
+    from models import Reminder
+    u = make_user(db, onboarding_step=3)
+    _water(db, u)
+    _turn(u, "Fair, that was too many texts at once. I'll back off.")
+    db.query(Reminder).filter(Reminder.user_id == u.id).update({"active": False})
+    db.commit()
+    assert agent_loop._owed_ping_block(_row(db, u), db) is None
+    agent_loop._settle_owed_ping(_row(db, u), "Ok.")
+    assert "pings_ask_owed" not in _row(db, u).features_introduced
+
+
+def test_with_the_switch_off_nothing_is_shown(db, monkeypatch):
+    import agent_loop
+    u = make_user(db, onboarding_step=3)
+    _water(db, u)
+    _turn(u, "Fair, that was too many texts at once. I'll back off.")
+    monkeypatch.setattr(config, "BACK_OFF_BACKSTOP_ENABLED", False)
+    assert agent_loop._owed_ping_block(_row(db, u), db) is None
+
