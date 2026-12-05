@@ -92,6 +92,7 @@ def test_putting_off_the_sunday_sit_down_does_the_same(db):
     assert sunday_review.answer(u.id, "later", when_utc=when)["ok"]
     (r,) = _rows(db, u)
     assert (r.who, r.source) == ("coach", "sunday_review") and "week" in r.what
+    assert "ONE line asking if now works" in r.what and "unknown" in r.what and len(r.what) <= 200
     assert sunday_review.heartbeat_signal(_row(db, u), now=when + timedelta(minutes=5)) is None
     sunday_review.answer(u.id, "no")
     assert _rows(db, u)[0].status == "dropped"
