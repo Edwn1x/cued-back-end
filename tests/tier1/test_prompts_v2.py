@@ -106,3 +106,13 @@ def test_the_coach_is_also_the_one_who_takes_things_off_their_plate():
     assert "takes things off their plate" in v2 and "something that isn't fitness" in v2
     for can in ("calendar", "reminders", "look\nthings up", "find something out and text them back"):
         assert can in v2, can
+
+
+
+def test_the_identity_says_who_it_works_for_and_to_act_on_the_obvious():
+    """Build plan step 5.1, the three principles that were still missing (handoff change 10 and section 6)."""
+    v2 = _file("identity_v2.md")
+    assert "You work for this person and the goal they set, not for engagement." in v2
+    assert "one they would be worse off without" in v2
+    assert "**Think long, text short.**" in v2 and "**Do the obvious next step now.**" in v2
+    assert "a change to their calendar, their\n  goal or their targets, or anything another person will see" in v2
