@@ -215,6 +215,9 @@ def for_reply_turn(user, session) -> str | None:
         return None
 
 
+LEDGER_SOURCE = "goal_invite"
+
+
 def answer(user_id: int, what: str, *, when_utc: datetime | None = None) -> dict:
     from models import get_session, User
     what = (what or "").strip().lower()
@@ -244,6 +247,13 @@ def answer(user_id: int, what: str, *, when_utc: datetime | None = None) -> dict
             when_utc = local.replace(hour=19, minute=0, second=0, microsecond=0).astimezone(timezone.utc).replace(tzinfo=None)
         st.update(status="later", later_at=_iso(when_utc))
     _save(user_id, st)
+    # "Later" is a promise to come back: it goes on the ledger when there is one (commitments.py).
+    import commitments
+    if what == "later":
+        commitments.promise(user_id, LEDGER_SOURCE, "come back to the goal talk they put off: ask if now works for the "
+                            "couple of minutes it takes", when_utc)
+    else:
+        commitments.close_by_source(user_id, LEDGER_SOURCE, "they said no to the goal talk")
     logger.info("GOAL_INVITE_ANSWER user=%s answer=%s later_at=%s nos=%s", user_id, what, st.get("later_at"), st.get("nos"))
     return {"ok": True, "state": st}
 
@@ -252,6 +262,9 @@ def heartbeat_signal(user, now: datetime | None = None) -> str | None:
     """For a check-in: they said 'later' and that time has come."""
     if not _eligible(user):
         return None
+    import commitments
+    if commitments.enabled():
+        return None                      # the ledger comes back at the time; the check-in must not do it as well
     st = state(user)
     later = _times([st.get("later_at")]) if st.get("status") == "later" else []
     now = now or _utcnow()
