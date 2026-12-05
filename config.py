@@ -71,12 +71,6 @@ NIGHTLY_RECAP_ENABLED = os.getenv("NIGHTLY_RECAP_ENABLED", "false").lower() == "
 # asks once, at the start of a conversation they opened, if they have a couple of minutes now or
 # later; "later" comes back at their time, "no" rests it. Needs GOAL_RECORD_ENABLED. Off = never asked.
 GOAL_INVITE_ENABLED = os.getenv("GOAL_INVITE_ENABLED", "false").lower() == "true"
-# The morning briefing is owed, not optional, for anyone who has texted in the last BRIEFING_OWED_DAYS days
-# (heartbeat._morning_open_signal). Production 2026-12-05: someone quiet for 44 hours got no briefing because the
-# coach judged it "would just get in the way", and the first text of her day was a water GIF. Longer silence keeps
-# today's weekly-nudge behaviour. Off = the coach decides, as before.
-BRIEFING_OWED_ENABLED = os.getenv("BRIEFING_OWED_ENABLED", "false").lower() == "true"
-BRIEFING_OWED_DAYS = int(os.getenv("BRIEFING_OWED_DAYS", "7"))
 # The Sunday sit-down (sunday_review.py, build plan step 4.3): a poll asks for ten minutes to go over the
 # week; yes is a review ending in next week's target, later comes back, no (or no answer) gets one line
 # and the week card. Needs GOAL_RECORD_ENABLED. Off = the sweep does nothing.
@@ -1475,6 +1469,12 @@ CALENDAR_HIGH_LOAD_TONE_ENABLED = os.getenv("CALENDAR_HIGH_LOAD_TONE_ENABLED", "
 # Feature 4 — daily briefing: a concise morning rundown (classes + due dates + a
 # suggested gym window + nutrition status) extending the existing MORNING OPEN condition.
 CALENDAR_DAILY_BRIEFING_ENABLED = os.getenv("CALENDAR_DAILY_BRIEFING_ENABLED", "true").lower() == "true"
+# The morning briefing is owed, not optional, for anyone who has texted in the last BRIEFING_OWED_DAYS days
+# (heartbeat._morning_open_signal). Production 2026-12-05: someone quiet for 44 hours got no briefing because the
+# coach judged it "would just get in the way", and the first text of her day was a water GIF. Longer silence keeps
+# today's weekly-nudge behaviour. Off = the coach decides, as before.
+BRIEFING_OWED_ENABLED = os.getenv("BRIEFING_OWED_ENABLED", "false").lower() == "true"
+BRIEFING_OWED_DAYS = int(os.getenv("BRIEFING_OWED_DAYS", "7"))
 # Feature 5 — meal timing around schedule: when back-to-back blocks leave no eating gap.
 CALENDAR_MEAL_TIMING_ENABLED = os.getenv("CALENDAR_MEAL_TIMING_ENABLED", "true").lower() == "true"
 # Feature 6 — deadline-driven reminders: let the coach OFFER to remind/block study time
