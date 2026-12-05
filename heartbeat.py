@@ -1122,12 +1122,40 @@ def _morning_open_signal(user, session, *, now=None, state: dict | None = None,
         if state is not None:
             state["briefing"] = parts
         brief = _render_briefing_extras(parts)
-        return (base + brief + (_REACTIVE_BRIEFING_INSTRUCTION if reactive else _BRIEFING_INSTRUCTION))
+        owed = "" if reactive else _briefing_owed_line(user, session, now=now)
+        return (base + brief + (_REACTIVE_BRIEFING_INSTRUCTION if reactive else _BRIEFING_INSTRUCTION) + owed)
 
     return (base +
             "One short line — a friend's morning text, not a briefing: no plan dump, no totals, no "
             "question stack. Once — if TICK HISTORY / RECENT PROACTIVE MESSAGES show a morning text "
             "already today, this is not a reason to speak.")
+
+
+_BRIEFING_OWED = (
+    "\nTHIS ONE IS OWED. The morning text is the one text of the day they signed up for, and they have texted you "
+    "within the last {days} days, so it goes out this morning. Them being quiet for a day or two, or not having "
+    "answered your recent texts, is NOT a reason to skip it or to send something else in its place. Hold it only if "
+    "they have asked you not to text in the morning, or it already went out today. If something of theirs is due "
+    "within the hour, keep it to the weather, the water line and that one thing.")
+
+
+def _briefing_owed_line(user, session, *, now=None) -> str:
+    """'' unless BRIEFING_OWED_ENABLED and they have texted in the last BRIEFING_OWED_DAYS days."""
+    if not getattr(config, "BRIEFING_OWED_ENABLED", False):
+        return ""
+    try:
+        days = int(getattr(config, "BRIEFING_OWED_DAYS", 7))
+        last_in = (session.query(Message.created_at)
+                   .filter(Message.user_id == user.id, Message.direction == "in")
+                   .order_by(Message.created_at.desc()).first())
+        if not last_in or not last_in[0]:
+            return ""
+        if _naive(_ref(now)) - last_in[0] > timedelta(days=days):
+            return ""
+        return _BRIEFING_OWED.format(days=days)
+    except Exception as e:  # noqa: BLE001 — the briefing material still goes without the line
+        logger.warning("BRIEFING_OWED_LINE_FAILED user=%s err=%s", getattr(user, "id", None), e)
+        return ""
 
 
 _BRIEFING_REQUIRED = (
