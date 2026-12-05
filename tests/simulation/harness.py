@@ -371,6 +371,13 @@ class BuildSim:
     # ---- the user's side
     def _post_inbound(self, text: str) -> None:
         self.inbound_n += 1
+        if os.getenv("SIMB_SERVICE", "").upper() == "SMS":
+            # a plain-SMS user: the carrier webhook, not the iMessage sidecar
+            r = self.client.post("/webhook", data={"From": self.phone, "Body": text, "NumMedia": "0",
+                                                   "MessageSid": f"SMsim{self.seed:04d}{self.inbound_n:024d}"})
+            if r.status_code != 200:
+                self.errors.append(f"{ck.label(self.now)}: inbound refused ({r.status_code})")
+            return
         payload = {"phone": self.phone, "text": text, "provider_message_id": f"sim-in-{self.seed}-{self.inbound_n}",
                    "chat_guid": f"any;-;{self.phone}", "service": os.getenv("SIMB_SERVICE", "iMessage"), "line_phone": "+15550000000",
                    "timestamp": self._utc(self.now).isoformat(), "attachments": []}
@@ -491,6 +498,14 @@ class BuildSim:
             s.close()
         if not self.user_id:
             raise RuntimeError("the sign-up made no row")
+        if os.getenv("SIMB_SERVICE", "").upper() == "SMS":
+            s = self._session()
+            try:
+                u = s.get(User, self.user_id)
+                u.preferred_channel, u.photon_user_id = "sms", None
+                s.commit()
+            finally:
+                s.close()
 
     def run(self) -> dict:
         with time_machine.travel(self._utc(self.start), tick=False) as traveller:
