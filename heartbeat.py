@@ -1589,7 +1589,7 @@ def _enforce_briefing(msg: str, parts: dict | None, user_id: int) -> str:
             times = parts.get("due_today_times") or {}
             bits = []
             for t in dropped_due:
-                name = re.sub(r"\s+due\s*$", "", t.strip(), flags=re.IGNORECASE).lower()
+                name = _spoken_title(re.sub(r"\s+due\s*$", "", t.strip(), flags=re.IGNORECASE))
                 bits.append(f"{name} due today by {times[t]}" if t in times else f"{name} due today")
             line = "also: " + " + ".join(bits)
             logger.info("BRIEFING_DUE_TODAY_APPENDED user=%s items=%r", user_id, dropped_due)
@@ -1609,8 +1609,8 @@ def _enforce_briefing(msg: str, parts: dict | None, user_id: int) -> str:
             if picks:
                 bits = []
                 for t in picks:
-                    name = re.sub(r"\s+due\s*$", "", t.strip(), flags=re.IGNORECASE).lower()
-                    bits.append(f"{name} due {when[t]}" if t in when else f"{name} due in {days[t]:.0f}d")
+                    name = _spoken_title(re.sub(r"\s+due\s*$", "", t.strip(), flags=re.IGNORECASE))
+                    bits.append(f"{name} due {_whole_weekday(when[t])}" if t in when else f"{name} due in {days[t]:.0f}d")
                 line = "heads up: " + " + ".join(bits)
                 logger.info("BRIEFING_DUE_SOON_APPENDED user=%s items=%r", user_id, picks)
                 out = f"{out.rstrip()}\n---\n{line}"
@@ -1618,6 +1618,48 @@ def _enforce_briefing(msg: str, parts: dict | None, user_id: int) -> str:
     except Exception as e:  # noqa: BLE001
         logger.warning("BRIEFING_ENFORCE_FAILED user=%s err=%s", user_id, e)
         return msg
+
+
+# A course-site title carries its course in a trailing bracket: "Milestone [HM CSCI 005.2 FA26]". Pasted raw and
+# lowercased it went out as "Heads up: milestone [hm csci 005.2 fa26] due mon" (production 2026-12-05, user 104).
+_COURSE_TAG_RE = re.compile(r"\s*\[([^\[\]]{2,40})\]\s*$")
+_TERM_TOKEN_RE = re.compile(r"^(?:fa|sp|su|wi|fall|spring|summer|winter)\d{2,4}$|^\d{4}$", re.I)
+_WEEKDAYS = {"mon": "Monday", "tue": "Tuesday", "tues": "Tuesday", "wed": "Wednesday", "thu": "Thursday",
+             "thur": "Thursday", "thurs": "Thursday", "fri": "Friday", "sat": "Saturday", "sun": "Sunday"}
+
+
+def _course_from_tag(tag: str) -> str | None:
+    """'HM CSCI 005.2 FA26' → 'CSCI 5'; 'CS61C Fa26' → 'CS 61C'; 'R1B' → 'R1B'; 'see syllabus' → None."""
+    tokens = [t for t in re.split(r"[\s,/]+", tag.strip()) if t and not _TERM_TOKEN_RE.match(t)]
+    for i, tok in enumerate(tokens):
+        m = re.match(r"^([A-Za-z]{1,8})?0*(\d{1,3}[A-Za-z]{0,2})(?:[.\-]\d+)?$", tok)
+        if not m:
+            continue
+        dept, num = m.group(1), m.group(2).upper()
+        if dept:                                             # "CS61C", "R1B"
+            return f"{dept.upper()} {num}" if len(dept) > 1 else f"{dept.upper()}{num}"
+        prev = tokens[i - 1] if i else ""
+        if re.match(r"^[A-Za-z]{2,8}$", prev):               # "CSCI 005.2": the letters just before the number
+            return f"{prev.upper()} {num}"
+    return None
+
+
+def _spoken_title(title: str) -> str:
+    """A deadline title the way a person would say it in a text. No course tag: lowercased, as before."""
+    t = (title or "").strip()
+    m = _COURSE_TAG_RE.search(t)
+    if not m:
+        return t.lower()
+    rest = t[:m.start()].strip().lower()
+    course = _course_from_tag(m.group(1))
+    return f"{course} {rest}".strip() if course else rest
+
+
+def _whole_weekday(when: str) -> str:
+    """'mon by 9:00am' → 'Monday by 9:00am' for the standard voice; unchanged otherwise."""
+    if not getattr(config, "STANDARD_VOICE_ENABLED", False):
+        return when
+    return re.sub(r"^([a-z]{3,5})\b", lambda m: _WEEKDAYS.get(m.group(1).lower(), m.group(1)), when or "")
 
 
 def _evening_close_signal(user, session, *, now=None) -> str | None:
