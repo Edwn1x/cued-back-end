@@ -55,10 +55,59 @@ def owns(user, now: datetime | None = None) -> bool:
     time in the decided order (offers → water → card)."""
     if not (enabled() and config.CARD_SETUP_ENABLED):
         return False
+    from connect_offers import in_setup_window
+    if _paced_group(user):
+        # One step a day (see paced): the sequence stays the only sender for the whole window,
+        # also after the card went, so the other two sweeps cannot slip a step in.
+        return in_setup_window(user, now or _naive_utcnow())
     if getattr(user, "card_setup_at", None):
         return False
-    from connect_offers import in_setup_window
     return in_setup_window(user, now or _naive_utcnow())
+
+
+# ── pacing, for the people the week-one close is on for (build plan step 3.3) ────────────
+# Sim 2026-12-04: the card went at 9:35 pm to someone at the gym, then "first thing: bcourses…"
+# at 9:36 and the water yes/no at 9:37, each glued under a reply mid-workout. "Answered" meant
+# any text. For this group: one setup step a local day, none while a workout is open, and the
+# card first when the first session is today or tomorrow.
+DAY_STEP_TYPES = ("connect_offer", "water_offer", "card_setup", "workout_card")
+
+
+def _paced_group(user) -> bool:
+    try:
+        import week_one
+        return week_one.enabled_for(user)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def paced(session, user, now: datetime) -> str | None:
+    """Why no setup step may go to this user right now ('open_session' | 'one_a_day'), or None."""
+    from workouts.session_ops import active_session_id
+    if active_session_id(user.id) is not None:
+        return "open_session"
+    from zoneinfo import ZoneInfo
+    from models import Message
+    try:
+        tz = ZoneInfo(getattr(user, "user_timezone", None) or "America/Los_Angeles")
+    except Exception:  # noqa: BLE001
+        tz = ZoneInfo("America/Los_Angeles")
+    local = now.replace(tzinfo=timezone.utc).astimezone(tz)
+    midnight = local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).replace(tzinfo=None)
+    today = (session.query(Message.id)
+             .filter(Message.user_id == user.id, Message.direction == "out",
+                     Message.message_type.in_(DAY_STEP_TYPES), Message.created_at >= midnight).first())
+    return "one_a_day" if today is not None else None
+
+
+def _first_session_soon(user) -> bool:
+    """Their first planned session is today or tomorrow (so the card is the step worth sending)."""
+    try:
+        import week_one
+        first = week_one.first_session(getattr(user, "program", None) or {}, week_one._local_now(user))
+        return bool(first and first[1] in ("today", "tomorrow"))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _briefing_owed(session, user, now: datetime) -> bool:
@@ -154,6 +203,13 @@ def next_step(session, user, now: datetime | None = None, *, require_settled: bo
         return None
     if require_settled and not _previous_step_settled(session, user, now):
         return None
+    if _paced_group(user):
+        why = paced(session, user, now)
+        if why:
+            logger.info("SETUP_STEP_PACED user=%s reason=%s", user.id, why)
+            return None
+        if _card_due(session, user) and _first_session_soon(user):
+            return "card"
     if first_offer_candidates(session, user):
         return "connect"
     if _water_due(session, user):
@@ -287,8 +343,10 @@ def sweep(now: datetime | None = None) -> int:
         since = now - timedelta(hours=getattr(config, "SETUP_WINDOW_HOURS", 48))
         users = (session.query(User)
                  .filter(User.active.is_(True), User.onboarding_step >= 3,
-                         User.card_setup_at.is_(None), User.onboarding_completed_at >= since).all())
+                         User.onboarding_completed_at >= since).all())
         for u in users:
+            if u.card_setup_at is not None and not _paced_group(u):
+                continue                 # today's rule: once the card went, the other sweeps take over
             if guardrail_reason(u, session, now=now):
                 continue
             if _briefing_owed(session, u, now):

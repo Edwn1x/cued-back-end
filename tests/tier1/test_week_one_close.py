@@ -38,10 +38,13 @@ def _flags(monkeypatch):
 
 @pytest.fixture
 def card(monkeypatch):
-    """The first-card step, recorded instead of run."""
+    """Starting a workout session, recorded instead of run."""
+    import workouts.start as start
     import workouts.card_setup as cs
     calls = []
-    monkeypatch.setattr(cs, "run_onboarding_setup", lambda uid, **kw: calls.append((uid, kw)) or "sent")
+    monkeypatch.setattr(start, "start_workout_session",
+                        lambda uid, *a, **kw: calls.append((uid, kw)) or {"surface": "card"})
+    monkeypatch.setattr(cs, "run_onboarding_setup", lambda uid, **kw: calls.append(("setup card", uid)) or "sent")
     return calls
 
 
@@ -137,7 +140,8 @@ def test_a_session_before_they_are_awake_is_asked_about(db, sms_capture, card, s
 def test_a_guessed_wake_time_is_said_as_a_guess(db, sms_capture, card, sequence):
     user = _ready(db, workout_time="08:00", wake_time="11:00", sleep_estimated=True)
     _close(user)
-    assert "up around 11" in _bodies(sms_capture)[1]
+    b1 = _bodies(sms_capture)[1]
+    assert "i guessed ur up around 11" in b1 and "u said" not in b1 and b1.count("?") == 1
 
 
 def test_a_time_that_fits_gets_the_plain_question_and_a_yes_locks_it(db, sms_capture, card, sequence):
@@ -188,7 +192,8 @@ def test_a_workout_that_is_owed_gets_the_numbers_then_the_card(db, sms_capture, 
     _close(user, early=True, reaction="ok, no overhead pressing for now.")
     b = _bodies(sms_capture)
     assert len(b) == 1 and b[0].startswith("ok, no overhead pressing for now. ") and "cal and" in b[0]
-    assert card == [(user.id, {"no_anchors": True})]       # built on starting guesses, no "got any number at all?"
+    # a live session on starting guesses: no "got any number at all?", and not the at-home setup card
+    assert card == [(user.id, {"no_anchors": True})]
     assert sequence == []
     db.expire_all()
     assert (db.get(User, user.id).program or {}).get("days")     # the week exists; it is just not recited now
@@ -224,15 +229,7 @@ def test_only_for_the_people_the_one_loop_is_on_for(db, sms_capture, card, seque
     assert not week_one.enabled_for(new)
 
 
-def test_a_workout_owed_to_someone_on_sms_goes_as_texts(db, sms_capture, sequence, monkeypatch):
-    """Today's early exit sends an SMS user the summary and the rundown, and no workout."""
-    import workouts.card_setup as cs
-    import workouts.start as start
-    started = []
-    monkeypatch.setattr(cs, "run_onboarding_setup", lambda uid, **kw: "skipped:sms")
-    monkeypatch.setattr(start, "start_workout_session",
-                        lambda uid, *a, **kw: started.append((uid, kw)) or {"surface": "messages"})
+def test_a_reaction_without_a_full_stop_does_not_run_into_the_numbers(db, sms_capture, card, sequence):
     user = _ready(db, cooking_situation=None)
-    _close(user, early=True)
-    assert started == [(user.id, {"no_anchors": True})]
-    assert len(_bodies(sms_capture)) == 1
+    _close(user, early=True, reaction="ur workout's coming right after this")
+    assert _bodies(sms_capture)[0].startswith("ur workout's coming right after this. ")
