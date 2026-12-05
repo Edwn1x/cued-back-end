@@ -128,3 +128,27 @@ def test_the_surfaces_that_use_those_tools_add_the_block():
 def test_the_respell_script_and_the_app_share_one_respeller():
     import plain_voice
     assert plain_voice.respell_prompt(_file("voice.md")) == _file("voice_v2.md").split("\n", 1)[1]
+
+
+@pytest.mark.parametrize("school,berkeley", [("nyu", False), ("UCSD", False), ("harvey mudd college", False),
+                                             ("uc berkeley", True), ("", True), (None, True)])
+def test_someone_with_nothing_declared_is_placed_by_the_school_on_file(prompts, db, school, berkeley):
+    """Production 2026-12-05: four sign-ups at other schools had a school on file and no declared place. "Nothing
+    declared" read as Berkeley, so the split handed them the Berkeley block. No school on file still reads as before."""
+    import place_profiles
+    u = make_user(db, onboarding_step=3, occupation_kind=None, place_id=None, school=school,
+                  occupation=f"student at {school}" if school else None)
+    assert place_profiles.uses_berkeley(u) is berkeley
+    assert bool(prompts.place_blocks(u)) is berkeley
+
+
+def test_and_their_place_profile_is_not_berkeleys(db):
+    """So an NYU student with nothing declared is not given Berkeley's term dates or its gym."""
+    import goal_horizon
+    import place_profiles
+    u = make_user(db, onboarding_step=3, occupation_kind=None, place_id=None, school="nyu", occupation="student at nyu")
+    prof = place_profiles.place_for(u)
+    assert prof["id"] == "blank" and prof["name"] == "nyu" and not prof.get("academic_calendar")
+    assert goal_horizon._calendar(u) is None
+    here = make_user(db, onboarding_step=3, occupation_kind=None, place_id=None, school="uc berkeley", phone="+15550009002")
+    assert place_profiles.place_for(here)["id"] == "berkeley"

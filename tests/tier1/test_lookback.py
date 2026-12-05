@@ -123,7 +123,8 @@ def test_it_can_open_and_close_commitments_and_every_write_is_logged(db, model, 
     old = commitments.open_(u.id, "user", "weigh in on friday morning")
     _conversation(db, u)
     model["script"] = [
-        _use("open_commitment", {"who": "coach", "what": "check in about the meal prep", "in_minutes": 1440}, 1),
+        _use("open_commitment", {"who": "coach", "what": "check in about the meal prep", "in_minutes": 1440,
+                                 "said": "I'll check in Monday"}, 1),
         _use("close_commitment", {"id": f"c{old['id']}", "outcome": "weighed in, 171"}, 2),
         _text("done"),
     ]
@@ -224,3 +225,49 @@ def test_it_cannot_close_the_coachs_own_promise(db, model, caplog):
     assert _rows(db, u)[0].status == "open"
     result = model["calls"][1]["messages"][-1]["content"][0]["content"]
     assert result.startswith("error:") and "coach" in result
+
+
+# ── production, 2026-12-05 03:48 PT, first sweep ─────────────────────────────
+# A user had told the coach to back off and asked for fewer texts. The look-back opened "follow up on how the
+# alumni house thing went (never answered)" for the next morning: a question the coach had asked in passing.
+
+def test_it_only_writes_down_what_was_actually_said_and_must_quote_it(db, model):
+    import lookback
+    u = _user(db)
+    _conversation(db, u)                       # they: "ill do the meal prep sunday night, can u check in monday about it" / coach: "I'll check in Monday."
+    model["script"] = [
+        _use("open_commitment", {"who": "coach", "what": "follow up on how the alumni house thing went", "in_minutes": 600}, 1),
+        _use("open_commitment", {"who": "coach", "what": "follow up on the alumni house thing", "in_minutes": 600,
+                                 "said": "how was the alumni house thing"}, 2),
+        _use("open_commitment", {"who": "coach", "what": "check in about the meal prep", "in_minutes": 1440,
+                                 "said": "I'll check in Monday"}, 3),
+        _use("open_commitment", {"who": "user", "what": "meal prep on sunday night", "in_minutes": 2000,
+                                 "said": "ill do the meal prep sunday night"}, 4),
+    ]
+    assert lookback.sweep() == 1
+    rows = _rows(db, u)
+    assert [(r.who, r.what) for r in rows] == [("coach", "check in about the meal prep"), ("user", "meal prep on sunday night")]
+    refused = model["calls"][1]["messages"][-1]["content"][0]["content"]
+    assert refused.startswith("error:") and "quote" in refused
+    not_said = model["calls"][2]["messages"][-1]["content"][0]["content"]
+    assert not_said.startswith("error:") and "not in the conversation" in not_said
+
+
+def test_a_question_the_coach_asked_is_not_a_promise(db, model):
+    """The quote exists, but it is a question, not the coach saying it will come back."""
+    import lookback
+    u = _user(db)
+    _msg(db, u, "in", "going to the alumni house thing tonight, should be fun", 70)
+    _msg(db, u, "out", "how was the alumni house thing", 60)
+    model["script"] = [_use("open_commitment", {"who": "coach", "what": "follow up on the alumni house thing", "in_minutes": 600,
+                                                "said": "how was the alumni house thing"}, 1), _text("none")]
+    assert lookback.sweep() == 1
+    assert _rows(db, u) == []
+    assert "not a promise" in model["calls"][1]["messages"][-1]["content"][0]["content"]
+
+
+def test_nothing_for_someone_who_asked_for_fewer_texts(db, model):
+    import lookback
+    u = _user(db, checkin_level="less")
+    _conversation(db, u)
+    assert lookback.sweep() == 0 and model["calls"] == []
