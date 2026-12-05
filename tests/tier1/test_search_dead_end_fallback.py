@@ -53,3 +53,17 @@ def test_flag_off_is_a_noop(db, monkeypatch):
     monkeypatch.setattr(config, "SEARCH_DEAD_END_BACKSTOP_ENABLED", False)
     user = make_user(db)
     assert agent_loop._dead_end_fallback(LIVE, user.id) == LIVE
+
+
+@pytest.mark.parametrize("text", [
+    # Simulated 2026-12-05, "i need somewhere to study till like 1am": the food line was glued to this.
+    "I checked, and no campus libraries are open today. The booking system isn't loading either, so I can't get you a room. "
+    "If you name a café you're thinking of, I'll check whether it's open that late",
+    "I couldn't find tonight's dinner menu. What I found online is old, and it's winter break.",
+    "couldn't find the syllabus on the course site",
+    "I can't confirm the hours, their site is down",
+])
+def test_a_dead_end_that_is_not_about_a_food_s_numbers_is_left_alone(db, text):
+    import agent_loop
+    user = make_user(db)
+    assert agent_loop._dead_end_fallback(text, user.id) == text

@@ -222,3 +222,13 @@ def test_not_on_the_night_they_finished_setup(db, out):
     assert _run(EVENING) == 0
     _meal(db, u, DAY + timedelta(days=1))
     assert _run(EVENING + timedelta(days=1)) == 1
+
+
+def test_the_first_note_is_its_own_sentence(db, out):
+    """Simulated 2026-12-05: "…that's the whole target this is your nightly recap btw"."""
+    import nightly_recap as nr
+    out["line"] = "Tomorrow just text me when the sandwich goes down, that's the whole target"
+    u = _user(db)
+    _meal(db, u)
+    _run(EVENING)
+    assert _texts(db, u)[0] == out["line"] + ". " + nr.FIRST_NOTE

@@ -285,7 +285,9 @@ def send(user_id: int, today_note: str, now: datetime) -> bool:
         logger.info("NIGHTLY_RECAP_SKIPPED user=%s reason=no_line", user_id)
         return False
     if first:
-        line = f"{line} {FIRST_NOTE}"
+        # The note is its own sentence: a line that ends without a full stop ran straight into it
+        # ("…that's the whole target this is your nightly recap btw", simulated 2026-12-05).
+        line = f"{line if line[-1:] in '.!?' else line + '.'} {FIRST_NOTE}"
     send_sms(user.phone, line, user_id=user_id, message_type=MESSAGE_TYPE)
     log = [at.isoformat() for at in _log(user)][-7:] + [now.replace(microsecond=0).isoformat()]
     _set_pref(user_id, nightly_recap_log=log, **({"nightly_recap_intro": True} if first else {}))
