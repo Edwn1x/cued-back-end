@@ -84,11 +84,19 @@ def validate_role(body: dict) -> list[str]:
 
 
 _schools_cache: list | None = None
+# Words that can sit around a school's name without making it a different school. "college" is not one of them:
+# Cornell College is in Iowa. A name that needs it has its own alias ("harvard college", "pomona college").
+_SCHOOL_FILLER = frozenset(
+    "student students at the of a an i im m go going to attend attending freshman sophomore junior senior grad "
+    "graduate undergrad undergraduate phd masters year first second third fourth 1st 2nd 3rd 4th class "
+    "university univ school main campus".split())
 
 
 def school_city(text) -> dict | None:
     """The table row ({name, city, lat, lng}) for a school as someone typed it, or None. An alias is matched as a
-    whole phrase inside the text ("student at ucla"); an `exact` one only when it is the whole text ("mit", "rice")."""
+    whole phrase inside the text ("student at ucla"), and only when nothing but filler is left around it: "Cornell
+    College", "Northeastern Illinois", "Texas A&M Corpus Christi" and "Penn State Harrisburg" are other places, and
+    no guess is better than another city's weather. An `exact` alias only when it is the whole text ("mit", "rice")."""
     import logging
     global _schools_cache
     t = " ".join(re.sub(r"[^a-z0-9&]+", " ", str(text or "").lower()).split())
@@ -104,8 +112,10 @@ def school_city(text) -> dict | None:
     for row in _schools_cache:
         if t in row.get("exact", ()) or t in row.get("aliases", ()):
             return row
-        if any(re.search(rf"(?<![a-z0-9]){re.escape(a)}(?![a-z0-9])", t) for a in row.get("aliases", ())):
-            return row
+        for a in sorted(row.get("aliases", ()), key=len, reverse=True):
+            m = re.search(rf"(?<![a-z0-9&]){re.escape(a)}(?![a-z0-9&])", t)
+            if m and all(w in _SCHOOL_FILLER or w.isdigit() for w in (t[:m.start()] + " " + t[m.end():]).split()):
+                return row
     return None
 
 
