@@ -80,7 +80,8 @@ def test_what_they_tried_before_is_kept_with_the_goal(db, monkeypatch):
     assert "- tried before: keto twice, quit when school got busy" in goals.context_block(db.get(User, u.id))
 
 
-def test_the_first_conversation_asks_what_they_have_tried(db, monkeypatch):
+def test_the_first_conversation_uses_what_they_have_tried_without_stacking_questions(db, monkeypatch):
     import goal_first
     opening, how = goal_first.setup_rules(None, goal_on_file=False, assume_rule="x", card="their stats")
-    assert "what they have tried before and why it stopped working" in how and "tried_before" in how
+    assert "What they have tried before and why it stopped working" in how and "tried_before" in how
+    assert "Never stack it on another question" in how
