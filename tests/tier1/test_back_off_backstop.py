@@ -131,7 +131,8 @@ def test_the_coach_is_shown_the_question_it_owes_until_it_asks(db):
     block = agent_loop._owed_ping_block(_row(db, u), db)
     assert block and "drink water every 3 hours" in block and "ONCE" in block
     assert "never cancel" in block.replace("\n", " ") and "Never send a text just to ask" in block   # the check-in reads this too
-    assert "A QUESTION YOU OWE THEM" in agent_loop.build_loop_context(_row(db, u), db)
+    # The check-in, the follow-up and background tasks build from this, and must never see it: reply turns only.
+    assert "A QUESTION YOU OWE THEM" not in agent_loop.build_loop_context(_row(db, u), db)
 
     agent_loop._settle_owed_ping(_row(db, u), "That sucks.")                       # not asked yet: still owed
     assert _row(db, u).features_introduced.get("pings_ask_owed") is True
@@ -168,4 +169,27 @@ def test_with_the_switch_off_nothing_is_shown(db, monkeypatch):
     _turn(u, "Fair, that was too many texts at once. I'll back off.")
     monkeypatch.setattr(config, "BACK_OFF_BACKSTOP_ENABLED", False)
     assert agent_loop._owed_ping_block(_row(db, u), db) is None
+
+
+def test_on_their_next_text_the_coach_sees_it_and_asking_settles_it(db, anthropic_stub):
+    """End to end on the reply path: owed → shown on the reply turn → the reply asks → no longer owed."""
+    import json
+    from agent_loop import run_agent_loop
+    u = make_user(db, onboarding_step=3)
+    _water(db, u)
+    _turn(u, "Fair, that was too many texts at once. I'll back off.")
+    seen = []
+
+    def reply(kw):
+        if kw.get("tools"):
+            seen.append(json.dumps(kw.get("system"), default=str) + json.dumps(kw.get("messages"), default=str))
+        return "Ok. Do you still want the water reminders, or should I stop those too?"
+    anthropic_stub.reply_with(reply)
+    out = run_agent_loop(_row(db, u), "ok", "freeform")
+    assert "water reminders" in out
+    assert seen and "A QUESTION YOU OWE THEM" in seen[0] and "drink water every 3 hours" in seen[0]
+    assert "pings_ask_owed" not in (_row(db, u).features_introduced or {})
+    seen.clear()
+    run_agent_loop(_row(db, u), "keep them", "freeform")
+    assert seen and "A QUESTION YOU OWE THEM" not in seen[0]                       # asked once
 

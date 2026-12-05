@@ -460,13 +460,6 @@ def build_loop_context(user, session) -> str:
         _cb = None
     if _cb:
         parts.append(_cb)
-    # A QUESTION YOU OWE THEM: code turned check-ins down after "I'll back off", and a standing ping is still on.
-    try:
-        _op = _owed_ping_block(user, session)
-    except Exception:  # noqa: BLE001
-        _op = None
-    if _op:
-        parts.append(_op)
 
     # WHEN THEY ARE UP (wake_varies.py): for someone whose wake time varies, what the coach needs to reason
     # about whether they are awake before it starts their day.
@@ -2333,6 +2326,16 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
     session = get_session()
     try:
         context = build_loop_context(user, session)
+        # A QUESTION YOU OWE THEM: code turned check-ins down after "I'll back off", and a standing ping is still
+        # on. Reply turns only: the check-in and the follow-up build their own context and never see it, so the
+        # question cannot become a text of its own.
+        if not continuation:
+            try:
+                _op = _owed_ping_block(user, session)
+                if _op:
+                    context += "\n\n" + _op
+            except Exception:  # noqa: BLE001
+                pass
         # The goal conversation for someone already signed up (goal_invite.py): on a reply turn
         # that opens a conversation, never on a background tick, never mid-setup.
         if not continuation and (getattr(user, "onboarding_step", 0) or 0) >= 3:

@@ -266,3 +266,16 @@ def test_water_reminders_they_turned_off_are_never_offered_back_by_the_sweep_eit
     assert _u(u.id).water_offer_status == "no"                      # remembered, so nothing asks again
     assert send_offer(u.id, source="kickoff") is False and sms_capture == []
 
+
+def test_someone_who_asked_for_fewer_texts_is_not_offered_a_recurring_ping(db, offer_on, sms_capture):
+    """Simulated 2026-12-05: "honestly too many texts, chill" → next day the setup menu listed water reminders."""
+    from models import User
+    from water_offer import eligible, send_offer
+    u = make_user(db, checkin_level="less")
+    assert eligible(_u(u.id)) is False
+    assert send_offer(u.id, source="sweep") is False and sms_capture == []
+    assert _u(u.id).water_offer_status is None                     # not a no: it can be offered once they turn texts back up
+    db.get(User, u.id).checkin_level = "normal"
+    db.commit()
+    assert eligible(_u(u.id)) is True
+
