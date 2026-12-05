@@ -138,7 +138,11 @@ def other_school(user) -> str | None:
     (the sign-up form's) or occupation row ("student at ucsb") names another campus is not on
     the RSF, bCourses, the dining halls or the libraries — every Berkeley-only surface gates on
     this. No school named (occupation "student") keeps the Berkeley default; non-students are
-    None here too (they have their own gate)."""
+    None here too (they have their own gate). A row with a declared kind (person.py) is read from
+    its stored fields: no school named means not known to be at Berkeley, not Berkeley by default."""
+    import person
+    if person.declared(user):
+        return person.other_school_name(user)
     if not is_student(user):
         return None
     school = (getattr(user, "school", None) or "").strip()
@@ -169,7 +173,11 @@ def is_student(user) -> bool:
     """A COLLEGE student — the campus integrations (bCourses, dining halls, RSF, library
     rooms) are Berkeley's. A class year on file (the sign-up form's) counts; an occupation
     that names a school below college does not, even with 'student' in it, and neither does
-    one that says they are NOT a student."""
+    one that says they are NOT a student. A row with a declared kind (person.py) is read from
+    the form's own choice and the age on file, not from wording."""
+    import person
+    if person.declared(user):
+        return person.is_college_student(user)
     occ = (getattr(user, "occupation", None) or "").lower()
     if _NOT_COLLEGE_RE.search(occ):
         return False
