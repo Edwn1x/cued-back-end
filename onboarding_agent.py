@@ -2537,6 +2537,14 @@ def absorb_turn(user, incoming_message: str, *, capture_reminder: bool = True):
     # ESTIMATE (sleep_estimated=True, the summary says "my guess"). Live 2026-10-11 19:08
     # (user 50): the extractor turned that sentence into wake 12:00 / sleep 02:00 as fact,
     # the reply said "ima guess", and the summary would have read "up at 12 down by 2".
+    # A wake time that varies ("7 or 3pm depending on how late I stayed up") is kept as a range, so the coach
+    # can reason about when to text instead of trusting one morning time (wake_varies.py).
+    try:
+        import wake_varies
+        if wake_varies.note(user_row.id, incoming_message):
+            extracted["wake_time"] = wake_varies.parse(incoming_message)["early"]
+    except Exception as e:  # noqa: BLE001 — never cost a setup turn
+        logger.warning("ONBOARDING_WAKE_VARIES_FAILED user=%s err=%s", user_row.id, e)
     sleep_kind = None
     if config.ONBOARDING_SLEEP_ESTIMATE_ENABLED and not (user_row.wake_time or user_row.sleep_time):
         sleep_text = incoming_message
