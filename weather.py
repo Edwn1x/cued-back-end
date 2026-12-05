@@ -53,6 +53,16 @@ def resolve_location(user) -> tuple[float, float, str]:
     return (config.WEATHER_DEFAULT_LAT, config.WEATHER_DEFAULT_LNG, config.WEATHER_DEFAULT_PLACE)
 
 
+def has_location(user) -> bool:
+    """False for someone with no city on file whose declared place is not Berkeley: there is no
+    honest default for them (2026-12-04: a morning line would read "54° in Berkeley" to a student
+    in New York). Everyone else resolves as before."""
+    if getattr(user, "weather_lat", None) is not None and getattr(user, "weather_lng", None) is not None:
+        return True
+    from place_profiles import uses_berkeley
+    return uses_berkeley(user)
+
+
 def geocode(city: str) -> tuple[float, float, str] | None:
     """City name → (lat, lng, label) via open-meteo geocoding (free, no key). None on
     any failure or no match — the caller keeps the existing/Berkeley location."""
@@ -221,7 +231,7 @@ def weather_line(user) -> str | None:
     """The concise ONE-clause line for the morning brief, e.g.
         "46° & rain in Berkeley — grab a jacket, good indoor-cardio day"
     None (fail-open) when the flag is off or the fetch fails — the brief still sends."""
-    if not config.WEATHER_ENABLED:
+    if not config.WEATHER_ENABLED or not has_location(user):
         return None
     lat, lng, place = resolve_location(user)
     f = get_forecast(lat, lng)
@@ -237,9 +247,12 @@ def weather_line(user) -> str | None:
 def weather_summary(user) -> str:
     """The reactive get_weather answer — a sane, fuller summary the coach turns into a
     friend's reply. Never raises; a fetch failure returns an honest can't-pull line."""
-    lat, lng, place = resolve_location(user)
     if not config.WEATHER_ENABLED:
         return "weather isn't available right now"
+    if not has_location(user):
+        return ("no city on file for them, so there is no weather to give. ask which city they're in, then save it "
+                "(set_weather_location) and answer")
+    lat, lng, place = resolve_location(user)
     f = get_forecast(lat, lng)
     where = place or "your area"
     if not f:

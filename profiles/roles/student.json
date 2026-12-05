@@ -1,0 +1,18 @@
+{
+  "id": "student",
+  "name": "student",
+  "capability_groups": [
+    "school",
+    "calendar"
+  ],
+  "inputs": [
+    "lms",
+    "calendar"
+  ],
+  "review_sections": [
+    "deadlines and exams this week"
+  ],
+  "vocabulary": {
+    "busy week": "midterms, finals, a deadline pile"
+  }
+}

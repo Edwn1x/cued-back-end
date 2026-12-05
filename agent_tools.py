@@ -6783,6 +6783,43 @@ def turn_wrote(user_id: int) -> bool:
     return bool(_TURN_STATE.get(user_id, {}).get("wrote"))
 
 
+# Tools that only have Berkeley's data behind them, and the next real option for anyone else. Nothing
+# is locked: the tool stays reachable, and for someone whose place is not Berkeley it answers with
+# what is missing and what to do instead (coach rework, handoff update 6, changes 5 and 6).
+BERKELEY_ONLY_TOOLS = {
+    "get_dining_menu": ("dining hall menus", "search the web for their dining hall's menu, or ask them to send a photo of it"),
+    "match_dining_item": ("dining hall menus", "estimate it from what they describe, or ask for a photo of the menu or the plate"),
+    "find_study_space": ("library and study-room hours", "search the web for their library's hours or booking page"),
+    "send_study_room_link": ("library room booking", "search the web for their library's booking page and send that link"),
+    "send_gym_line_link": ("the gym's virtual line", "search the web for their gym's hours or how busy it gets"),
+}
+
+
+def _not_available_here(name: str, tool_input: dict, user_id: int) -> str | None:
+    """The plain 'not here' answer for a Berkeley-only tool, or None when the tool should run."""
+    berkeley_card = name == "send_stat_card" and str((tool_input or {}).get("kind") or "").strip().lower() == "rsf"
+    if name not in BERKELEY_ONLY_TOOLS and not berkeley_card:
+        return None
+    try:
+        from models import get_session, User
+        import place_profiles
+        session = get_session()
+        try:
+            user = session.get(User, user_id)
+            if user is None or place_profiles.uses_berkeley(user):
+                return None
+            where = place_profiles.place_for(user).get("name") or "where they are"
+        finally:
+            session.close()
+    except Exception as e:  # noqa: BLE001 — never block a tool on this read
+        logger.warning("PLACE_CHECK_FAILED tool=%s user=%s err=%s", name, user_id, e)
+        return None
+    what, instead = BERKELEY_ONLY_TOOLS.get(name) or ("the gym's live crowd meter", "search the web for their gym's hours")
+    logger.info("TOOL_NOT_AVAILABLE_HERE tool=%s user=%s place=%s", name, user_id, where)
+    return (f"not available here: Cued only has {what} for UC Berkeley, and this person is at {where}, not Berkeley. "
+            f"Say so plainly in a few words, then instead: {instead}.")
+
+
 def dispatch_tool(name: str, tool_input: dict, user_id: int, *, message_id=None) -> "str | list":
     """Run one tool. Returns the tool_result content: a string for almost every tool, or a
     LIST of content blocks (text + image / document) when a tool hands the model something
@@ -6790,6 +6827,9 @@ def dispatch_tool(name: str, tool_input: dict, user_id: int, *, message_id=None)
     handler = _HANDLERS.get(name)
     if handler is None:
         return f"error: unknown tool {name!r}"
+    missing = _not_available_here(name, tool_input, user_id)
+    if missing:
+        return missing
     try:
         out = handler(user_id, tool_input, message_id=message_id)
     except Exception as e:  # a tool failure must be reported, never claimed as success
