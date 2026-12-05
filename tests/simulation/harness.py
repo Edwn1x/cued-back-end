@@ -470,6 +470,7 @@ class BuildSim:
         add("onboarding_reengage", lambda: __import__("onboarding_reengage").sweep)
         add("gym_beats", lambda: __import__("gym_beats").sweep)
         add("nightly_recap", lambda: __import__("nightly_recap").sweep)
+        add("sunday_review", lambda: __import__("sunday_review").sweep)
         if config.HEARTBEAT_ENABLED:
             add("heartbeat", lambda: __import__("heartbeat").heartbeat_all)
         add("said_sessions", lambda: __import__("workouts.said_sessions", fromlist=["x"]).settle_said_sessions)
