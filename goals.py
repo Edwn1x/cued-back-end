@@ -276,7 +276,7 @@ def _day(iso: str) -> str:
     return date.fromisoformat(iso).strftime("%a %b %-d")
 
 
-def context_block(user, *, today: date | None = None) -> str | None:
+def context_block(user, *, today: date | None = None, session=None, now: datetime | None = None) -> str | None:
     """The GOAL block: what they are going for, the one-month mark, this week. None when there
     is no goal on file or goals are off."""
     if not enabled():
@@ -307,6 +307,13 @@ def context_block(user, *, today: date | None = None) -> str | None:
             lines.append(f"- this week (by {_day(w['by'])}): {w['text']}")
         elif w.get("text"):
             lines.append(f"- last week's target (ended {_day(w['by'])}): {w['text']}. no target set for this week yet")
+        if session is not None:
+            # The week against its target, from what was actually logged (week_progress.py).
+            try:
+                import week_progress
+                lines.append("- so far this week: " + week_progress.line(week_progress.progress(user, session, now=now)))
+            except Exception as e:  # noqa: BLE001
+                logger.warning("GOAL_PROGRESS_FAILED user=%s err=%s", getattr(user, "id", None), e)
         if g.get("reviewed_at"):
             lines.append(f"- last reviewed: {date.fromisoformat(g['reviewed_at'][:10]).strftime('%b %-d')}")
         return "\n".join(lines)
