@@ -1,0 +1,238 @@
+"""Setup closes with "here's your week one": two bubbles, one question.
+
+Today's close (build simulations, 2026-12-04): a reaction bubble, a long summary with a link,
+three program bubbles (the week, every exercise, how progression works), and on their next
+text a connect offer, a water offer, the card pitch, the card and its tour. 7 to 10 texts in
+one go, three of them asking something. Someone who asked for a workout at the gym got the
+"got any number at all?" ask, the feature rundown and a connect offer before the card.
+
+The new close (step 3.2 of the build plan), for the people the one loop is on for:
+
+  bubble 1   their reaction (if any) and the numbers
+  bubble 2   week one: the days, when the first session is, ONE question
+
+The exercise list lives on the card (someone on SMS is told how to get it as text). "How it
+moves" waits for the first card. A session set before they are awake is asked about. When a
+workout is owed, bubble 1 goes and then the card, built on starting guesses, with nothing
+else in between.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+import pytest
+
+import config
+from tests.factories import make_user
+
+
+@pytest.fixture(autouse=True)
+def _flags(monkeypatch):
+    for name, value in (("WEEK_ONE_CLOSE_ENABLED", True), ("INTAKE_IN_LOOP_ENABLED", True),
+                        ("INTAKE_IN_LOOP_USER_IDS", frozenset()), ("INTAKE_IN_LOOP_SINCE", None),
+                        ("ONBOARDING_RUNDOWN_ENABLED", False), ("WATER_OFFER_ENABLED", False),
+                        ("PHOTON_PROVISIONING_ENABLED", False), ("CARD_SETUP_ENABLED", True),
+                        ("EPISODIC_ENABLED", False)):
+        monkeypatch.setattr(config, name, value)
+
+
+@pytest.fixture
+def card(monkeypatch):
+    """The first-card step, recorded instead of run."""
+    import workouts.card_setup as cs
+    calls = []
+    monkeypatch.setattr(cs, "run_onboarding_setup", lambda uid, **kw: calls.append((uid, kw)) or "sent")
+    return calls
+
+
+@pytest.fixture
+def sequence(monkeypatch):
+    import setup_sequence as ss
+    calls = []
+    monkeypatch.setattr(ss, "kickoff", lambda uid: calls.append(uid) or None)
+    return calls
+
+
+def _ready(db, **over):
+    kw = dict(onboarding_step=2, name="Jordan", age=20, gender="male", height_ft=6, height_in=2, weight_lbs=165,
+              goal="muscle_building", experience="intermediate", equipment="full_gym", occupation="physics major",
+              activity_level="sedentary", avg_steps=7000, workout_days="mon,tue,wed,thu,fri,sat", workout_time="18:00",
+              current_split="ppl", cooking_situation="frat meals", diet="omnivore", injuries="none",
+              wake_time="09:00", sleep_time="01:00", existing_tools="none", reported_intake=2000,
+              preferred_channel="sms", user_timezone="America/Los_Angeles")
+    kw.update(over)
+    return make_user(db, **kw)
+
+
+def _close(user, **kw):
+    import onboarding_agent as oa
+    return oa._complete_onboarding(user, "sounds good", **kw)
+
+
+def _bodies(sms_capture):
+    return [b for _p, b in sms_capture]
+
+
+def _out_types(db, user):
+    from models import Message
+    db.expire_all()
+    return [m.message_type for m in db.query(Message).filter(Message.user_id == user.id, Message.direction == "out").order_by(Message.id)]
+
+
+def test_two_bubbles_and_one_question(db, sms_capture, card, sequence):
+    from models import User
+    user = _ready(db)
+    assert _close(user) is True
+    b = _bodies(sms_capture)
+    assert len(b) == 2
+    assert "cal and" in b[0] and "g protein a day" in b[0] and "?" not in b[0]
+    # on SMS the dots between days are sent as dashes (GSM-7), as the old brief's were
+    assert b[1].replace(" - ", " · ").startswith("week one: mon push · tue pull · wed legs · thu push · fri pull · sat legs at 6pm. first one's ")
+    assert b[1].count("?") == 1 and "".join(b).count("?") == 1
+    for gone in ("bench press", "how it moves", "ok so far this is what i have", "http"):
+        assert gone not in "\n".join(b)
+    assert _out_types(db, user) == ["onboarding", "program_brief"]
+    db.expire_all()
+    row = db.get(User, user.id)
+    assert row.onboarding_step == 3 and row.calorie_target and (row.program or {}).get("days")
+
+
+def test_nothing_else_goes_until_they_answer(db, sms_capture, card, sequence):
+    user = _ready(db)
+    _close(user)
+    assert card == [] and sequence == [] and len(sms_capture) == 2
+
+
+def test_their_reaction_rides_in_the_first_bubble(db, sms_capture, card, sequence):
+    user = _ready(db)
+    _close(user, reaction="frat meals work fine, we just add on top.")
+    b = _bodies(sms_capture)
+    assert len(b) == 2 and b[0].startswith("frat meals work fine, we just add on top. ")
+    assert "cal and" in b[0]
+
+
+def test_the_numbers_are_the_same_ones_the_old_summary_gave(db, sms_capture, card, sequence):
+    """A ramp from what they eat now is still said, in the same words."""
+    user = _ready(db)
+    _close(user)
+    b0 = _bodies(sms_capture)[0]
+    assert b0.startswith("ur at about 2000 cal now, so ") and "we step up to it as the scale moves" in b0
+    assert b0.endswith("text me what u eat or send a pic and i log it from there")
+
+
+def test_a_session_before_they_are_awake_is_asked_about(db, sms_capture, card, sequence):
+    from models import User
+    from workouts.program import handle_days_reply
+    user = _ready(db, workout_time="08:00", wake_time="09:30")
+    _close(user)
+    b1 = _bodies(sms_capture)[1]
+    assert "at 8am" in b1 and "up at 9:30" in b1 and b1.count("?") == 1 and "later" in b1
+    db.expire_all()
+    assert (db.get(User, user.id).program or {}).get("ask") == "time"
+    # a bare yes or no to a question about the TIME is not "lock those days": the coach answers it
+    assert handle_days_reply(user.id, "yes") is None
+    assert handle_days_reply(user.id, "nah 8 is fine") is None
+
+
+def test_a_guessed_wake_time_is_said_as_a_guess(db, sms_capture, card, sequence):
+    user = _ready(db, workout_time="08:00", wake_time="11:00", sleep_estimated=True)
+    _close(user)
+    assert "up around 11" in _bodies(sms_capture)[1]
+
+
+def test_a_time_that_fits_gets_the_plain_question_and_a_yes_locks_it(db, sms_capture, card, sequence):
+    from workouts.program import handle_days_reply
+    user = _ready(db)                                  # up at 9, trains at 6pm
+    _close(user)
+    b1 = _bodies(sms_capture)[1]
+    assert b1.endswith("that work?") and "up at" not in b1
+    assert (handle_days_reply(user.id, "yes") or "").startswith("locked in.")
+
+
+@pytest.mark.parametrize("now,done_today,want", [
+    (datetime(2027, 1, 5, 11, 0), False, ("tue", "today")),          # tuesday morning, session at 6pm
+    (datetime(2027, 1, 5, 19, 30), False, ("wed", "tomorrow")),      # tuesday, past the session time
+    (datetime(2027, 1, 5, 11, 0), True, ("wed", "tomorrow")),        # they already trained today
+    (datetime(2027, 1, 9, 20, 0), False, ("mon", "monday")),         # saturday night → monday
+])
+def test_when_the_first_session_is(now, done_today, want):
+    import week_one
+    prog = {"days": {d: "push" for d in ("mon", "tue", "wed", "thu", "fri", "sat")},
+            "times": {d: "18:00" for d in ("mon", "tue", "wed", "thu", "fri", "sat")}}
+    assert week_one.first_session(prog, now, done_today=done_today)[:2] == want
+
+
+def test_someone_on_sms_is_told_how_to_get_the_exercises(db, sms_capture, card, sequence, monkeypatch):
+    import week_one
+    from workouts.program import handle_days_reply
+    user = _ready(db)
+    monkeypatch.setattr(week_one, "_channel", lambda uid: "sms")
+    _close(user)
+    b1 = _bodies(sms_capture)[1]
+    assert "say 'list'" in b1 and b1.count("?") == 1
+    line = handle_days_reply(user.id, "list")
+    assert line and "push = bench press" in line and "legs = squat" in line
+
+
+def test_someone_on_imessage_is_not(db, sms_capture, card, sequence, monkeypatch):
+    import week_one
+    user = _ready(db)
+    monkeypatch.setattr(week_one, "_channel", lambda uid: "imessage")
+    _close(user)
+    assert "say 'list'" not in _bodies(sms_capture)[1]
+
+
+def test_a_workout_that_is_owed_gets_the_numbers_then_the_card(db, sms_capture, card, sequence):
+    from models import User
+    user = _ready(db, cooking_situation=None, wake_time=None, sleep_time=None)     # the early exit
+    _close(user, early=True, reaction="ok, no overhead pressing for now.")
+    b = _bodies(sms_capture)
+    assert len(b) == 1 and b[0].startswith("ok, no overhead pressing for now. ") and "cal and" in b[0]
+    assert card == [(user.id, {"no_anchors": True})]       # built on starting guesses, no "got any number at all?"
+    assert sequence == []
+    db.expire_all()
+    assert (db.get(User, user.id).program or {}).get("days")     # the week exists; it is just not recited now
+
+
+def test_food_only_people_get_one_bubble_with_one_question(db, sms_capture, card, sequence, monkeypatch):
+    import onboarding_agent as oa
+    monkeypatch.setattr(oa, "_is_nutrition_only", lambda u: True)
+    monkeypatch.setattr(oa, "_determine_coaching_branch", lambda u: "nutrition_only")
+    user = _ready(db)
+    _close(user)
+    b = _bodies(sms_capture)
+    assert len(b) == 1 and b[0].count("?") == 1 and "cal and" in b[0]
+
+
+def test_switched_off_it_is_todays_close(db, sms_capture, card, sequence, monkeypatch):
+    monkeypatch.setattr(config, "WEEK_ONE_CLOSE_ENABLED", False)
+    user = _ready(db)
+    _close(user)
+    assert _bodies(sms_capture)[0].startswith("ok so far this is what i have")
+
+
+def test_only_for_the_people_the_one_loop_is_on_for(db, sms_capture, card, sequence, monkeypatch):
+    import week_one
+    since = datetime(2026, 12, 5, 2, 50, 1)
+    monkeypatch.setattr(config, "INTAKE_IN_LOOP_SINCE", since)
+    old = _ready(db, created_at=since - timedelta(days=2))
+    new = _ready(db, created_at=since + timedelta(minutes=3))
+    assert week_one.enabled_for(new) and not week_one.enabled_for(old)
+    new.onboarding_step = 3
+    assert week_one.enabled_for(new)                     # the close runs as setup ends; the step must not matter
+    monkeypatch.setattr(config, "INTAKE_IN_LOOP_ENABLED", False)
+    assert not week_one.enabled_for(new)
+
+
+def test_a_workout_owed_to_someone_on_sms_goes_as_texts(db, sms_capture, sequence, monkeypatch):
+    """Today's early exit sends an SMS user the summary and the rundown, and no workout."""
+    import workouts.card_setup as cs
+    import workouts.start as start
+    started = []
+    monkeypatch.setattr(cs, "run_onboarding_setup", lambda uid, **kw: "skipped:sms")
+    monkeypatch.setattr(start, "start_workout_session",
+                        lambda uid, *a, **kw: started.append((uid, kw)) or {"surface": "messages"})
+    user = _ready(db, cooking_situation=None)
+    _close(user, early=True)
+    assert started == [(user.id, {"no_anchors": True})]
+    assert len(_bodies(sms_capture)) == 1
