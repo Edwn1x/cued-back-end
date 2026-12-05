@@ -55,7 +55,7 @@ LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "")
 PROD_FLAGS_FILE = Path("~/.cache/cued/prod_flags.json").expanduser()
 FLAG_NAME = re.compile(r"^[A-Z0-9_]+_(ENABLED|MODE)$")
 NEVER_FROM_PROD = {"PHOTON_PROVISIONING_ENABLED", "IMESSAGE_CHANNEL_ENABLED"}     # the harness sets these itself
-DECISION_LINE = re.compile(r"^(ONBOARDING_|INTAKE_|REPLY_|AGENT_LOOP_TOOL|TOOL_CALL|SILENT|REACTION_ONLY|BUFFER_|CODE_REPLY)")
+DECISION_LINE = re.compile(r"^(ONBOARDING_|INTAKE_|SETUP_|WEEK_ONE_|PROGRAM_|CARD_SETUP_|REPLY_|AGENT_LOOP_TOOL|TOOL_CALL|SILENT|REACTION_ONLY|BUFFER_|CODE_REPLY)")
 OVERRIDE_NAME = re.compile(r"^[A-Z0-9_]+_(ENABLED|MODE|USER_IDS|SINCE)$")
 # "logged. back to setup", "ok back to it": the seam between two agents, said out loud.
 BACK_TO_SETUP = re.compile(r"\b(back to (the )?(setup|it|where we were|business)|anyway,? (back|where were we)|finish(ing)? (the )?setup|"
