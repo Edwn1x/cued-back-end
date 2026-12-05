@@ -258,3 +258,25 @@ def test_a_later_holds_for_the_rest_of_that_conversation(db, anthropic_stub, sms
         {"created_at": now - timedelta(hours=20)})
     db.commit()
     assert oa.deferred_recently(user.id) is False
+
+
+# ── independent review, 2026-12-05: "later" must not swallow an answer ────────────────────────────────
+
+@pytest.mark.parametrize("answer", [
+    "no injuries, not now anyway", "I'm at work 9-5 so I lift after, around 6", "im at work as a barista 20 hrs a week",
+    "im in class rn but 5'11 180", "kinda busy rn but i train 4 days", "not right now, used to run cross country",
+])
+def test_an_answer_that_happens_to_contain_the_words_is_still_an_answer(answer):
+    import onboarding_agent as oa
+    assert oa.said_later(answer) is False
+
+
+@pytest.mark.parametrize("reply,puts_off", [
+    ("No rush on the scale, a guess works.", False),
+    ("Text me when you eat next and I'll log it.", False),
+    ("No rush. Text me when you're off.", True),
+    ("Of course, no rush.", True),
+])
+def test_only_a_reply_that_really_waits_counts(reply, puts_off):
+    import onboarding_agent as oa
+    assert oa.reply_puts_it_off(reply) is puts_off
