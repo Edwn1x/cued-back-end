@@ -236,6 +236,10 @@ def start_scheduler():
     from nightly_recap import sweep as nightly_recap_sweep
     scheduler.add_job(nightly_recap_sweep, trigger=_IT3(minutes=config.NIGHTLY_RECAP_SWEEP_MINUTES),
                       id="nightly_recap_sweep", replace_existing=True, coalesce=True, max_instances=1)
+    # The Sunday sit-down (sunday_review.py). Registered always; inert while SUNDAY_REVIEW_ENABLED is off.
+    from sunday_review import sweep as sunday_review_sweep
+    scheduler.add_job(sunday_review_sweep, trigger=_IT3(minutes=config.NIGHTLY_RECAP_SWEEP_MINUTES),
+                      id="sunday_review_sweep", replace_existing=True, coalesce=True, max_instances=1)
     scheduler.add_job(poll_open_tickets, trigger=_IT3(seconds=60), id="queue_ticket_poll",
                       replace_existing=True, coalesce=True, max_instances=1)
 

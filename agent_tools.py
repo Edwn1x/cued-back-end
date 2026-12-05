@@ -4937,7 +4937,7 @@ def handle_send_study_room_link(user_id: int, tool_input: dict, *, message_id=No
 SEND_STAT_CARD_TOOL = {
     "name": "send_stat_card",
     "description": (
-        "Drop a small picture card into the thread, RIGHT AFTER your reply. Three kinds:\n"
+        "Drop a small picture card into the thread, RIGHT AFTER your reply. Four kinds:\n"
         "  rsf: the RSF weight room right now (% full, a bar, 'basically empty. go.'). Use it when "
         "they ask how packed the gym is, or they're deciding whether to go.\n"
         "  macros: today's calories and protein against their targets (with a 'low'/'hit' badge). "
@@ -4946,6 +4946,9 @@ SEND_STAT_CARD_TOOL = {
         "  week: their next 5 days, with deadlines/exams from the calendar and their planned lift "
         "days. Use it when they're stressed about the week ('so cooked this week') or ask what's "
         "coming.\n"
+        "  progress: their week against its target (one cell a day, sessions and days of food logged). "
+        "Use it when they ask how they're doing or how the week's going, and when the Sunday sit-down "
+        "block tells you to.\n"
         "The card shows the numbers, so your reply is ONE short line around it ('i know. saw the "
         "ochem midterm tues.'), never a re-list of what's on it. Only send one when seeing it beats "
         "reading it: not every turn, not the same card twice in a row. The result tells you what "
@@ -4954,7 +4957,7 @@ SEND_STAT_CARD_TOOL = {
     ),
     "input_schema": {
         "type": "object",
-        "properties": {"kind": {"type": "string", "enum": ["rsf", "macros", "week"]}},
+        "properties": {"kind": {"type": "string", "enum": ["rsf", "macros", "week", "progress"]}},
         "required": ["kind"],
     },
 }
@@ -6784,6 +6787,7 @@ _HANDLERS = {
     "log_event": handle_log_event,
     "set_reminder": handle_set_reminder,
     "goal_invite_answer": lambda user_id, tool_input, **kw: __import__("goal_invite").handle_goal_invite_answer(user_id, tool_input, **kw),
+    "sunday_review_answer": lambda user_id, tool_input, **kw: __import__("sunday_review").handle_sunday_review_answer(user_id, tool_input, **kw),
     "goal_dates": lambda user_id, tool_input, **kw: __import__("goals").handle_goal_dates(user_id, tool_input, **kw),
     "set_goal": lambda user_id, tool_input, **kw: __import__("goals").handle_set_goal(user_id, tool_input, **kw),
     "update_goal_milestones": lambda user_id, tool_input, **kw: __import__("goals").handle_update_goal_milestones(user_id, tool_input, **kw),
