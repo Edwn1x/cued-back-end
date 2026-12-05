@@ -1,0 +1,65 @@
+{
+  "id": "berkeley",
+  "name": "UC Berkeley",
+  "short_name": "berkeley",
+  "timezone": "America/Los_Angeles",
+  "weather": {
+    "lat": 37.8715,
+    "lng": -122.273,
+    "label": "Berkeley"
+  },
+  "search_location": {
+    "city": "Berkeley",
+    "region": "California",
+    "country": "US",
+    "timezone": "America/Los_Angeles"
+  },
+  "gyms": [
+    {
+      "id": "rsf",
+      "name": "RSF",
+      "hours_source": "integrations.rsf",
+      "crowd_source": "integrations.rsf",
+      "queue_source": "integrations.waitwell"
+    }
+  ],
+  "dining": {
+    "venues": [
+      "Crossroads",
+      "Cafe 3",
+      "Foothill",
+      "Clark Kerr"
+    ],
+    "menu_source": "dining_scraper"
+  },
+  "study": {
+    "spaces": [
+      "Moffitt",
+      "Main Stacks",
+      "Doe"
+    ],
+    "source": "integrations.campus_libraries",
+    "booking": "libcal"
+  },
+  "lms": {
+    "type": "canvas",
+    "name": "bCourses",
+    "base_url": "https://bcourses.berkeley.edu"
+  },
+  "health": {
+    "name": "Tang Center"
+  },
+  "academic_calendar": null,
+  "glossary": {
+    "RSF": "the main campus gym",
+    "Tang": "the student health center",
+    "bCourses": "Berkeley's name for Canvas",
+    "GBC": "Golden Bear Cafe",
+    "61A": "an intro CS course"
+  },
+  "capability_groups": [
+    "campus",
+    "school"
+  ],
+  "knowledge_doc": null
+}

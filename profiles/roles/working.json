@@ -1,0 +1,16 @@
+{
+  "id": "working",
+  "name": "working",
+  "capability_groups": [
+    "calendar"
+  ],
+  "inputs": [
+    "calendar"
+  ],
+  "review_sections": [
+    "work week ahead"
+  ],
+  "vocabulary": {
+    "busy week": "long shifts, travel, a deadline at work"
+  }
+}

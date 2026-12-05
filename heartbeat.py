@@ -2088,8 +2088,8 @@ def decide(user_id: int, *, allow_skip: bool = True) -> tuple[bool, str, dict]:
         from agent_tools import SEND_POLL_TOOL
         tools.append(SEND_POLL_TOOL)
     if search["available"]:
-        from agent_tools import WEB_SEARCH_TOOL
-        tools.append(WEB_SEARCH_TOOL)
+        from place_profiles import web_search_tool_for_id
+        tools.append(web_search_tool_for_id(user_id))
 
     messages = [{"role": "user", "content": "[heartbeat tick — decide: speak or stay silent]"}]
     for _ in range(config.AGENT_LOOP_MAX_TOOL_ITERS):

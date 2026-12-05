@@ -1041,8 +1041,8 @@ def _generate(system_prompt: str, instruction: str, user_id: int = None) -> str:
 
     tools = None
     if config.WEB_SEARCH_TOOL_ENABLED:
-        from agent_tools import WEB_SEARCH_TOOL
-        tools = [WEB_SEARCH_TOOL]
+        from place_profiles import web_search_tool_for_id
+        tools = [web_search_tool_for_id(user_id)]
 
     messages = [{"role": "user", "content": instruction}]
     last_text = ""

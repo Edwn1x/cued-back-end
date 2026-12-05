@@ -68,7 +68,9 @@ def roles(user) -> frozenset:
 def place(user) -> str | None:
     """berkeley | other | none, or None when it is not known."""
     p = getattr(user, "place_id", None)
-    return p if p in PLACES else None
+    if p in PLACES:
+        return p
+    return "other" if p else None          # a campus that has its own profile file is still not Berkeley
 
 
 def is_college_student(user) -> bool:
