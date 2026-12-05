@@ -2110,9 +2110,13 @@ def _same_ask_wording(reply: str, prev: str) -> bool:
     return bool(a and b) and _similarity(a, b) >= _SAME_WORDS_THRESHOLD
 
 
-def is_duplicate_question(reply: str, prev: str, threshold: float | None = None) -> bool:
+def is_duplicate_question(reply: str, prev: str, threshold: float | None = None, *, topics: bool = True) -> bool:
     """True when `reply` asks what `prev` already asked — the same TOPIC (intake field), or
-    near enough in wording. A reply that asks nothing is never a duplicate question. Pure."""
+    near enough in wording. A reply that asks nothing is never a duplicate question. Pure.
+    topics=False (the goal-first conversation): only the same words again count. Its questions
+    are not field asks: "walk me through a normal day … what u eat, when u move, when u crash"
+    touches sleep and food by design, and was stripped after a date question whose lead-in said
+    "usually sleep or food" (sim 2026-12-04), leaving "ok apr 30 it is." and nothing on the floor."""
     if not reply or not prev:
         return False
     from sms import _norm_body, _similarity
@@ -2120,7 +2124,7 @@ def is_duplicate_question(reply: str, prev: str, threshold: float | None = None)
     a, b = _norm_body(_question_part(reply)), _norm_body(_question_part(prev))
     if not a or not b:
         return False
-    shared = question_topics(reply) & question_topics(prev)
+    shared = (question_topics(reply) & question_topics(prev)) if topics else set()
     if shared:
         logger.debug("ONBOARDING_DUP_QUESTION_TOPIC topics=%s", sorted(shared))
         return True
@@ -2762,7 +2766,8 @@ def shape_reply(absorbed: "Absorbed", text: str, *, mode: str, privacy: bool = F
             # 0.46 against "how much do u walk around on a normal day" and was dropped).
             logger.info("ONBOARDING_ANSWERED_FOLLOWUP user=%s topics=%s stored=%s", user_row.id, sorted(shared), stored_now)
             reask = shared or {"answered_this_turn"}
-    if (mode != "big_ask" and prev_coach and text and not reask and is_duplicate_question(text, prev_coach)):
+    if (mode != "big_ask" and prev_coach and text and not reask
+            and is_duplicate_question(text, prev_coach, topics=not _goal_first(user_row))):
         age = _last_coach_message_age_s(user_row.id)
         if age is not None and age <= config.ONBOARDING_DUP_QUESTION_WINDOW_S:
             kept = strip_questions(text)
