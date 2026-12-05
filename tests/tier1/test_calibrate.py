@@ -205,7 +205,7 @@ def test_trained_users_first_card_asks_for_their_numbers_first(db, monkeypatch):
     # (the same sentence the start tool uses), so the coach says "those are defaults".
     assert out.startswith("ok: saved bench press 185×5") and "push session #" in out
     assert "STARTING DEFAULT exercises" in out and "[silent]" not in out.split("Don't")[0]
-    assert sent[0].startswith("push day. starting u at 185 on bench press — first card, weights are off what u told me")
+    assert sent[0].startswith("push day. starting u at 185 on bench press — first one, weights are off what u told me")
     assert "bench press · 185 × 5 × 4" in sent
     # a second start replaces the empty session rather than re-asking or dead-ending
     # (gym-deadlock fix, 2026-09-27): anchors are saved, so it just sends the card again.
@@ -263,14 +263,14 @@ def test_never_trained_users_get_a_beginner_ask_then_the_light_card(db, monkeypa
     assert out.startswith("error: first card") and "empty bar" in out and "no_anchors=true" in out and sent == []
     out = handle_start_workout_session(user.id, {"template_key": "push", "no_anchors": True})
     assert out.startswith("ok: push session #")
-    assert sent[0].startswith("push day. starting u at 45 on bench press — first card, so the weights are my best guess")
-    assert "tap a set and change the number" in sent[0]
+    assert sent[0].startswith("push day. starting u at 45 on bench press — first one, so the weights are my best guess")
+    assert "text me the right one" in sent[0] and "tap a set" not in sent[0]      # text bubbles: nothing to tap
     # …and a beginner who DOES have a number: "just the bar" → bench 45, card from it
     sent.clear()
     user2 = make_user(db, **dict(KRLA, phone="+15550009999"))
     assert handle_start_workout_session(user2.id, {"template_key": "push"}).startswith("error: first card")
     out = handle_set_lift_anchors(user2.id, {"lifts": [{"exercise": "bench", "weight": 45}]})
-    assert "push session #" in out and sent[0].startswith("push day. starting u at 45 on bench press — first card, weights are off what u told me")
+    assert "push session #" in out and sent[0].startswith("push day. starting u at 45 on bench press — first one, weights are off what u told me")
 
 
 def test_second_card_uses_the_usual_intro(db, monkeypatch):
@@ -315,7 +315,7 @@ def test_pending_card_reply_is_answered_in_code(db, monkeypatch):
     assert handle_pending_card_reply(u1.id, "lol idk what should i eat before") is False   # not an answer → pending stays
     assert peek_pending_card(u1.id) == "push"
     assert handle_pending_card_reply(u1.id, "no clue, never really lifted") is True
-    assert sent[0].startswith("push day. starting u at 45 on bench press — first card, so the weights are my best guess")
+    assert sent[0].startswith("push day. starting u at 45 on bench press — first one, so the weights are my best guess")
     assert peek_pending_card(u1.id) is None
     db.expire_all()
     assert anchors_of(db.get(User, u1.id)) == {}
@@ -327,7 +327,7 @@ def test_pending_card_reply_is_answered_in_code(db, monkeypatch):
     db.expire_all()
     a = anchors_of(db.get(User, u2.id))
     assert a["bench_press"]["weight"] == 185 and a["squat"]["weight"] == 225
-    assert sent[0].startswith("push day. starting u at 185 on bench press — first card, weights are off what u told me")
+    assert sent[0].startswith("push day. starting u at 185 on bench press — first one, weights are off what u told me")
     assert handle_pending_card_reply(u2.id, "no clue") is False                       # nothing pending anymore
 
 
@@ -398,7 +398,7 @@ def test_the_founders_answer_is_answered_in_code_with_the_working_numbers(db, mo
     a = anchors_of(db.get(User, u.id))
     assert (a["bench_press"]["weight"], a["bench_press"]["reps"]) == (135, 10)
     assert a["squat"]["weight"] == 145
-    assert sent[0].startswith("push day. starting u at 155 on bench press — first card, weights are off what u told me")
+    assert sent[0].startswith("push day. starting u at 155 on bench press — first one, weights are off what u told me")
     # ANGEL has no saved push routine → the generic day is labelled as such, in code
     from workouts.start import defaults_note
     assert sent[-1] == defaults_note("push")
