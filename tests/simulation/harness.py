@@ -55,6 +55,7 @@ LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "")
 PROD_FLAGS_FILE = Path("~/.cache/cued/prod_flags.json").expanduser()
 FLAG_NAME = re.compile(r"^[A-Z0-9_]+_(ENABLED|MODE)$")
 NEVER_FROM_PROD = {"PHOTON_PROVISIONING_ENABLED", "IMESSAGE_CHANNEL_ENABLED"}     # the harness sets these itself
+DECISION_LINE = re.compile(r"^(ONBOARDING_|INTAKE_|REPLY_|AGENT_LOOP_TOOL|TOOL_CALL|SILENT|REACTION_ONLY|BUFFER_|CODE_REPLY)")
 OVERRIDE_NAME = re.compile(r"^[A-Z0-9_]+_(ENABLED|MODE|USER_IDS|SINCE)$")
 # "logged. back to setup", "ok back to it": the seam between two agents, said out loud.
 BACK_TO_SETUP = re.compile(r"\b(back to (the )?(setup|it|where we were|business)|anyway,? (back|where were we)|finish(ing)? (the )?setup|"
@@ -244,6 +245,24 @@ class BuildSim:
         self.replies_n = 0
         self.setup_done_at: dict | None = None
         self.reads: list = []
+        # The app's own decision lines (which guard dropped a question, which path answered), with the
+        # simulated time, so a strange turn can be explained without rerunning it.
+        self.log: list = []
+        sim = self
+
+        class _Decisions(logging.Handler):
+            def emit(self, record):
+                try:
+                    msg = record.getMessage()
+                except Exception:  # noqa: BLE001
+                    return
+                if DECISION_LINE.search(msg) and len(sim.log) < 4000:
+                    sim.log.append(f"{ck.label(sim.now)} {msg[:300]}")
+        self._log_handler = _Decisions(level=logging.INFO)
+        logging.getLogger().addHandler(self._log_handler)
+        for name in ("cued", "app", "__main__"):
+            if logging.getLogger(name).getEffectiveLevel() > logging.INFO:
+                logging.getLogger(name).setLevel(logging.INFO)
         install_guards(monkeypatch, self.sent, self.reads)
         # The persona knows where it goes to school in this scenario; the card itself carries no school.
         self.card = {**self.card, "facts": {**self.card["facts"], **({"school": school} if school else {}), **({"job": job} if job else {})}}
@@ -361,6 +380,11 @@ class BuildSim:
 
     def _user_texts(self, messages: list[str], *, first: bool = False) -> None:
         from tests._sync import PENDING_TIMERS
+        # The buffer treats a text within 2 REAL seconds of the last reply as the tail of the previous
+        # thought (and may answer it with only a reaction). Simulated minutes pass between turns here
+        # while real time barely moves, so forget the last flush before each new turn.
+        import message_buffer
+        message_buffer._last_flush.pop(self.phone, None)
         for m in messages:
             self.items.append({"type": "them", "t": ck.fmt(self.now), "local": ck.label(self.now),
                                "day": ck.day_label(self.start, self.now), "text": m, "first": first})
@@ -591,7 +615,7 @@ class BuildSim:
                 "prod_flags_applied": len(self.flags), "flags": self.flags, "flag_overrides": self.flag_overrides,
                 "items": self.items, "turns": self.turns, "hidden": self.hidden, "errors": self.errors,
                 "cost": self.cost(), "checks": self.checks(), "captured_sends": len(self.sent),
-                "probe_answers": self.probe_answers, "pages_read": self.reads}
+                "probe_answers": self.probe_answers, "pages_read": self.reads, "log": self.log}
 
     def save(self, result: dict) -> Path:
         self.out_dir.mkdir(parents=True, exist_ok=True)
