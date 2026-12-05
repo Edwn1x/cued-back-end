@@ -182,7 +182,53 @@ def _chip(d, x, y, w, h, c):
     _text(d, (x + w / 2, y + h / 2), _fit(c["text"], "SemiBold", 10, w - 3), "SemiBold", 10, fg, anchor="mm")
 
 
-DRAW = {"rsf": _draw_rsf, "macros": _draw_macros, "week": _draw_week}
+# The goal's week at a glance (progress_card.py). One cell a day: a session (blue), food logged
+# (green), both (blue with a green foot), nothing logged (dim: unknown, not a miss), not yet
+# (outlined). Today's letter is bright. The target text is fitted to the card's width.
+PROGRESS_CELL = {"session": CHIP["lift"], "both": CHIP["lift"], "food": CHIP["done"], "unknown": (CELL, MUTED)}
+
+
+def _draw_progress(d, s):
+    _text(d, (LABEL_X, 24), s["label"], "Regular", 13, MUTED)
+    if s.get("foot"):
+        _text(d, (W_PT - PAD, 24), s["foot"], "Regular", 11, MUTED, anchor="rs")
+    head = s.get("headline") or ""
+    pt = next((x for x in (13, 12, 11) if _width(head, "SemiBold", x) <= W_PT - 2 * PAD), 11)   # shrink before cutting
+    _text(d, (PAD, 44), _fit(head, "SemiBold", pt, W_PT - 2 * PAD), "SemiBold", pt, FG)
+    cells = s.get("cells") or []
+    gap = 4
+    col_w = (W_PT - 2 * PAD - gap * 6) / 7
+    top, bottom = 52, 76
+    for i, c in enumerate(cells[:7]):
+        x = PAD + i * (col_w + gap)
+        box = (_p(x), _p(top), _p(x + col_w), _p(bottom))
+        if c["state"] == "future":
+            d.rounded_rectangle(box, radius=_p(6), outline=TRACK, width=max(1, _p(1)))
+            fg = MUTED
+        else:
+            bg, fg = PROGRESS_CELL.get(c["state"], (CELL, MUTED))
+            d.rounded_rectangle(box, radius=_p(6), fill=bg)
+            if c["state"] == "both":
+                d.rounded_rectangle((_p(x + 6), _p(bottom - 5), _p(x + col_w - 6), _p(bottom - 2.5)), radius=_p(1.2),
+                                    fill=CHIP["done"][1])
+        _text(d, (x + col_w / 2, (top + bottom) / 2 - (1.5 if c["state"] == "both" else 0)), c["dow"],
+              "Bold" if c.get("today") else "SemiBold", 11, FG if c.get("today") and c["state"] != "food" else fg, anchor="mm")
+    # the counts: numbers bright, words muted; shrink the words before they run off the card
+    x = PAD
+    stats = s.get("stats") or []
+    total = sum(_width(st["value"], "SemiBold", 11) + _width(" " + st["label"], "Regular", 11) for st in stats) \
+        + _width("  ·  ", "Regular", 11) * max(0, len(stats) - 1)
+    pt = 11 if total <= W_PT - 2 * PAD else 10
+    for i, st in enumerate(stats):
+        _text(d, (x, H_PT - 12), st["value"], "SemiBold", pt, FG)
+        x += _width(st["value"], "SemiBold", pt)
+        word = " " + st["label"] + ("  ·  " if i < len(stats) - 1 else "")
+        room = W_PT - PAD - x
+        _text(d, (x, H_PT - 12), _fit(word, "Regular", pt, room) if _width(word, "Regular", pt) > room else word, "Regular", pt, MUTED)
+        x += _width(word, "Regular", pt)
+
+
+DRAW = {"rsf": _draw_rsf, "macros": _draw_macros, "week": _draw_week, "progress": _draw_progress}
 
 
 def _draw(state: dict) -> Image.Image:
