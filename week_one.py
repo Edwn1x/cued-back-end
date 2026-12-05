@@ -128,9 +128,12 @@ def week_bubble(user, prog: dict, *, channel: str, local_now: datetime, done_tod
         text += f" {LIST_OFFER}."
     early = too_early(user, prog)
     if early:
-        guess = bool(getattr(user, "sleep_estimated", False))
-        text += (f" u said ur up {'around' if guess else 'at'} {_clock(early[1])} tho and these are at "
-                 f"{_when(early[0])}. want them later?")
+        # A wake time code guessed from a vague answer is said as a guess, never as their words
+        # (sim 2026-12-04: "u said ur up around 9" → "I said 7 or 3 not 9").
+        if getattr(user, "sleep_estimated", False):
+            text += f" i guessed ur up around {_clock(early[1])} tho, and these are at {_when(early[0])}. want them later?"
+        else:
+            text += f" u said ur up at {_clock(early[1])} tho, and these are at {_when(early[0])}. want them later?"
         return text, "time"
     text += " those days work, or wanna swap any?" if prog.get("days_source") == "default" else " that work?"
     return text, None

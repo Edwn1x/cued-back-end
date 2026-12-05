@@ -140,7 +140,8 @@ def test_a_session_before_they_are_awake_is_asked_about(db, sms_capture, card, s
 def test_a_guessed_wake_time_is_said_as_a_guess(db, sms_capture, card, sequence):
     user = _ready(db, workout_time="08:00", wake_time="11:00", sleep_estimated=True)
     _close(user)
-    assert "up around 11" in _bodies(sms_capture)[1]
+    b1 = _bodies(sms_capture)[1]
+    assert "i guessed ur up around 11" in b1 and "u said" not in b1 and b1.count("?") == 1
 
 
 def test_a_time_that_fits_gets_the_plain_question_and_a_yes_locks_it(db, sms_capture, card, sequence):
