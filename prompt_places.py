@@ -22,7 +22,6 @@ from __future__ import annotations
 
 # (the text as it is in voice.md, the text for the shared prompt)
 SWAPS: list[tuple[str, str]] = [
-    ("(Berkeley peer: lowercase/warm)", "(peer: lowercase/warm)"),
     ("Course deadlines from bCourses/\n  Canvas aren't theirs to change",
      "Course deadlines from Canvas\n  (their school's course site) aren't theirs to change"),
     ("a packed week, or bcourses /\n  canvas / what's due",
