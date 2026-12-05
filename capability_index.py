@@ -34,8 +34,8 @@ TIERS = ("free", "confirm", "enforced")
 STATUS_LABELS = {"needs_connection": "NEEDS CONNECTION", "not_ready": "NOT READY YET", "not_here": "NOT HERE"}
 
 
-def _r(id, group, label, tier="free", needs=None, tools=None):
-    return {"id": id, "group": group, "label": label, "tier": tier, "needs": needs, "tools": tools}
+def _r(id, group, label, tier="free", needs=None, tools=None, flag=None):
+    return {"id": id, "group": group, "label": label, "tier": tier, "needs": needs, "tools": tools, "flag": flag}
 
 
 # One row per capability, in the order the index shows them. `tools` is given only for rows that are
@@ -56,10 +56,13 @@ ROWS: list[dict] = [
     _r("training_pause", "training", "pause training"),
     _r("weigh_ins", "progress", "log a weigh-in"),
     _r("stat_cards", "progress", "progress, food and week cards"),
-    _r("goal", "progress", "their goal and its milestones", tools=("goal_dates", "set_goal", "update_goal_milestones")),
-    _r("term_dates", "week", "their school's term dates", tier="confirm", tools=("save_term_dates",)),
+    _r("goal", "progress", "their goal and its milestones", tools=("goal_dates", "set_goal", "update_goal_milestones"),
+       flag="GOAL_RECORD_ENABLED"),
+    _r("term_dates", "week", "their school's term dates", tier="confirm", tools=("save_term_dates",),
+       flag="SCHOOL_CALENDAR_ENABLED"),
     _r("goal_talk", "progress", "the goal talk and the Sunday sit-down", tools=("goal_invite_answer", "sunday_review_answer")),
-    _r("commitments", "progress", "what they and you said you'd do", tools=("open_commitment", "close_commitment")),
+    _r("commitments", "progress", "what they and you said you'd do", tools=("open_commitment", "close_commitment"),
+       flag="COMMITMENTS_ENABLED"),
     _r("calendar", "week", "their events and deadlines"),
     _r("schedule_rundown", "week", "run down their week"),
     _r("block_time", "week", "write to their Google calendar", tier="confirm", needs="gcal"),
@@ -79,7 +82,8 @@ ROWS: list[dict] = [
     _r("weather", "lookup", "weather"),
     _r("remembers", "memory", "remember things about them"),
     _r("connect_accounts", "account", "connect calendar or course site"),
-    _r("place_and_role", "account", "where they are and what they do", tier="confirm", tools=("set_current_place", "set_role")),
+    _r("place_and_role", "account", "where they are and what they do", tier="confirm",
+       tools=("set_current_place", "set_role"), flag="CURRENT_PLACE_ENABLED"),
     _r("wearable", "account", "sleep and steps from a watch", needs="wearable", tools=()),
     _r("referral_code", "account", "their referral code"),
     _r("profile_page", "account", "their profile page"),
@@ -164,6 +168,8 @@ def block(user, session) -> str | None:
             for row in ROWS:
                 if row["group"] != g:
                     continue
+                if row.get("flag") and not getattr(config, row["flag"], False):
+                    continue                           # a capability that is switched off for everyone is not listed
                 st, why = status(row, user, session)
                 note = f" [{STATUS_LABELS[st]}: {why}]" if st != "ready" else ""
                 items.append(row["label"] + (" (confirm first)" if row["tier"] == "confirm" else "") + note)
