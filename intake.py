@@ -60,8 +60,9 @@ _lock = threading.Lock()
 
 
 def enabled_for(user) -> bool:
-    """The flag, narrowed by the allowlist when one is set; never for a pending waitlister
-    (their texts are held upstream) and never once setup has closed."""
+    """The flag, narrowed when either door is set: the named ids, or everyone who signed up at or
+    after INTAKE_IN_LOOP_SINCE. Never for a pending waitlister (their texts are held upstream) and
+    never once setup has closed."""
     if not getattr(config, "INTAKE_IN_LOOP_ENABLED", False):
         return False
     if (getattr(user, "onboarding_step", 0) or 0) >= 3:
@@ -69,9 +70,13 @@ def enabled_for(user) -> bool:
     if getattr(user, "waitlist_status", None) == "pending":
         return False
     ids = getattr(config, "INTAKE_IN_LOOP_USER_IDS", None) or ()
-    if ids and getattr(user, "id", None) not in ids:
-        return False
-    return True
+    since = getattr(config, "INTAKE_IN_LOOP_SINCE", None)
+    if not ids and since is None:
+        return True                      # the flag alone: everyone still in setup
+    if ids and getattr(user, "id", None) in ids:
+        return True                      # named
+    created = getattr(user, "created_at", None)
+    return bool(since is not None and created is not None and created >= since)   # signed up since
 
 
 def begin_turn(user_id: int, state: dict) -> None:
@@ -123,7 +128,11 @@ def _profile_lines(user) -> str:
 
 
 def _assume_rule(user) -> str:
-    from onboarding_agent import _assume_student
+    from onboarding_agent import _assume_student, declared_student_rule
+    where = declared_student_rule(user)
+    if where:
+        return ("Assume what's safe to assume, and SAY the assumption. Who they are is not one of them: "
+                f"{where} If what they say differs from the form, take it in stride and go from there.")
     if _assume_student(user):
         return ("Assume what's safe to assume, and SAY the assumption. A number texting cued is a Berkeley "
                 "student: \"im assuming ur a berkeley student? what major, and any part time job\" (name "

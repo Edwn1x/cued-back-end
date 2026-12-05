@@ -1646,6 +1646,26 @@ INTAKE_ASK_ENABLED = os.getenv("INTAKE_ASK_ENABLED", "true").lower() == "true"  
 INTAKE_IN_LOOP_ENABLED = os.getenv("INTAKE_IN_LOOP_ENABLED", "false").lower() == "true"
 INTAKE_IN_LOOP_USER_IDS = frozenset(
     int(x) for x in os.getenv("INTAKE_IN_LOOP_USER_IDS", "").replace(" ", "").split(",") if x.isdigit())
+
+
+def parse_since(raw):
+    """An ISO time from the environment as a naive UTC datetime (how users.created_at is stored);
+    None when unset or unreadable, so a typo opens nothing."""
+    from datetime import datetime, timezone
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+    try:
+        t = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t.astimezone(timezone.utc).replace(tzinfo=None) if t.tzinfo else t
+
+
+# The second door (2026-12-04): a list of ids cannot name someone who signs up and finishes setup
+# minutes later. Everyone whose row was created at or after this UTC moment gets the one loop from
+# their first text; people already part-way through the old setup stay on it unless named above.
+INTAKE_IN_LOOP_SINCE = parse_since(os.getenv("INTAKE_IN_LOOP_SINCE", ""))
 # A question the coach asks mid-sentence after a comma, no "?" ("…berkeley student, what major and
 # any part time job") counts as the reply's question, so the always-ask backstop doesn't glue a
 # second copy on (live 2026-10-27, user 77: two doubled asks in one setup).

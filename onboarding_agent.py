@@ -364,6 +364,27 @@ def _conversation_so_far(user_id: int, limit: int = ONBOARDING_HISTORY_LIMIT) ->
     return "\n".join(lines)
 
 
+def declared_student_rule(user) -> str | None:
+    """What the sign-up form said about being a student, as one instruction; None when the row has
+    no declared kind or is not a college student. One wording for both setup surfaces (this
+    module's prompt and intake.py's SETUP block), so they cannot drift apart."""
+    import person as _person
+    if not (_person.declared(user) and _person.is_college_student(user)):
+        return None
+    # Declared on the form: a fact to use, not an assumption to float. Only a Berkeley student
+    # gets Berkeley's campus; a student whose school is not on file is asked, never placed.
+    _school = (getattr(user, "school", None) or "").strip()
+    if _person.place(user) == "berkeley":
+        return ("They told the sign-up form they are a student at Berkeley. Use it; do not ask whether "
+                "they are a student.")
+    if _school:
+        return (f"They told the sign-up form they are a student at {_school}. That is NOT at Berkeley: no "
+                "Berkeley campus detail (the RSF, Crossroads, bCourses, Moffitt) and no \"berkeley\". Their "
+                "campus is theirs; ask about it if it helps.")
+    return ("They told the sign-up form they are a student, and you do not know which school. Never assume "
+            "Berkeley and name no campus. When it is useful, ask where they go in one short question.")
+
+
 def _build_system_prompt(user) -> str:
     """Build the system prompt for onboarding exchanges: the shared identity,
     the safety rules, what we know, what's still unknown, and how this first
@@ -450,21 +471,8 @@ def _build_system_prompt(user) -> str:
     else:
         unknown_block = "- nothing — you have what you need"
 
-    import person as _person
-    if _person.declared(user) and _person.is_college_student(user):
-        # Declared on the form: a fact to use, not an assumption to float. Only a Berkeley student
-        # gets Berkeley's campus; a student whose school is not on file is asked, never placed.
-        _school = (getattr(user, "school", None) or "").strip()
-        if _person.place(user) == "berkeley":
-            where = ("They told the sign-up form they are a student at Berkeley. Use it; do not ask whether "
-                     "they are a student.")
-        elif _school:
-            where = (f"They told the sign-up form they are a student at {_school}. That is NOT at Berkeley: no "
-                     "Berkeley campus detail (the RSF, Crossroads, bCourses, Moffitt) and no \"berkeley\". Their "
-                     "campus is theirs; ask about it if it helps.")
-        else:
-            where = ("They told the sign-up form they are a student, and you do not know which school. Never assume "
-                     "Berkeley and name no campus. When it is useful, ask where they go in one short question.")
+    where = declared_student_rule(user)
+    if where:
         assume_rule = (
             "- Assume what's safe to assume, and SAY the assumption. Who they are is not one of them:\n"
             f"  {where}\n"
