@@ -1871,10 +1871,19 @@ def handle_set_checkin_level(user_id: int, tool_input: dict, *, message_id=None)
             return "error: user not found"
         was = _checkin_level(user)
         user.checkin_level = level
+        # Code can turn the level down on its own when the coach says it will back off without calling this tool
+        # (agent_loop._back_off_backstop). The standing-ping question was not asked on that path, so it is still
+        # owed the first time this tool is called afterwards. Asking it here clears it.
+        feats = dict(user.features_introduced) if isinstance(user.features_introduced, dict) else {}
+        owed = bool(feats.pop("pings_ask_owed", False))
+        if owed:
+            from sqlalchemy.orm.attributes import flag_modified
+            user.features_introduced = feats
+            flag_modified(user, "features_introduced")
         session.commit()
         cap = _max_per_day(user)
         standing = []
-        if level == "less" and was != "less":       # asked once, when it changes; not on every repeat call
+        if level == "less" and (was != "less" or owed):   # asked once, when it changes; not on every repeat call
             # Standing pings (water every N hours) run on their own clock and are not part of this cap.
             from models import Reminder
             standing = [(r.text or "a reminder", r.every_hours) for r in
@@ -1886,11 +1895,14 @@ def handle_set_checkin_level(user_id: int, tool_input: dict, *, message_id=None)
     effect = {"more": "morning/evening/meal check-ins on",
               "less": "no meal-gap/morning/evening check-ins, only what matters",
               "normal": "the default rhythm"}[level]
-    if was == level:
+    if was == level and not standing:
         return (f"ok: check-in level was already {level} (cap {cap}/day). Nothing changed, so there is nothing new to "
                 f"tell them and nothing to ask again.")
-    out = (f"ok: check-in level {level} (was {was}) — code now caps proactive texts at {cap}/day, "
-           f"{effect}. Say it plainly in one line; don't promise anything beyond that.")
+    if was == level:
+        out = f"ok: check-in level was already {level} (cap {cap}/day, {effect})."
+    else:
+        out = (f"ok: check-in level {level} (was {was}) — code now caps proactive texts at {cap}/day, "
+               f"{effect}. Say it plainly in one line; don't promise anything beyond that.")
     if standing:
         # Simulated 2026-12-05: "I'll stay quiet unless you text me", then fourteen water GIFs in two days.
         what = "; ".join(f"{t[:40]} every {int(h) if float(h).is_integer() else h} hours" for t, h in standing[:3])
