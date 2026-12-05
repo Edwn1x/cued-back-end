@@ -148,3 +148,28 @@ def test_flag_off_is_the_old_behaviour_everywhere(db, monkeypatch):
     u = _ucsb(db)
     assert pp.web_search_tool(u) == WEB_SEARCH_TOOL
     assert agent_tools.dispatch_tool("get_dining_menu", {"hall": "crossroads"}, u.id) == "ok: menu"
+
+
+def test_saving_a_guessed_city_tells_the_coach_to_check_it(db, monkeypatch):
+    import agent_tools
+    import weather
+    from models import Message
+    monkeypatch.setattr(config, "WEATHER_ENABLED", True)
+    monkeypatch.setattr(weather, "set_weather_location_for_user", lambda uid, city: city.title())
+    u = _ucsb(db)
+    db.add(Message(user_id=u.id, direction="in", body="do i need a jacket today", message_type="freeform", channel="imessage"))
+    db.commit()
+    out = agent_tools.dispatch_tool("set_weather_location", {"city": "santa barbara"}, u.id)
+    assert out.startswith("ok:") and "your guess from their school" in out and "ur at ucsb rn right?" in out
+    # they said the city themselves: nothing to check
+    db.add(Message(user_id=u.id, direction="in", body="im in santa barbara this week", message_type="freeform", channel="imessage"))
+    db.commit()
+    assert "guess" not in agent_tools.dispatch_tool("set_weather_location", {"city": "Santa Barbara"}, u.id)
+    # a Berkeley student or an old row: unchanged wording
+    assert "guess" not in agent_tools.dispatch_tool("set_weather_location", {"city": "oakland"}, _cal(db).id)
+
+
+def test_the_weather_tools_no_longer_tell_everyone_they_default_to_berkeley():
+    from agent_tools import GET_WEATHER_TOOL, SET_WEATHER_LOCATION_TOOL
+    assert "Everyone defaults to Berkeley" not in SET_WEATHER_LOCATION_TOOL["description"]
+    assert "else the Berkeley default" not in GET_WEATHER_TOOL["description"]
