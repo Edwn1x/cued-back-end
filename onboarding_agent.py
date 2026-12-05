@@ -2000,7 +2000,9 @@ def _setup_asks_so_far(user_id) -> list[tuple[str, str]]:
         session.close()
 
 
-_ASK_COUNT_RES = {"avg_steps": re.compile(r"\b(steps?|step count)\b", re.I)}   # not "health app": a tools ask says that too
+_ASK_COUNT_RES = {"avg_steps": re.compile(r"\b(steps?|step count)\b", re.I),   # not "health app": a tools ask says that too
+                  # the first text's own question counts as the first ask about their goal
+                  "goal_talk": re.compile(r"a few months from now|want out of this|what (?:are|r) (?:you|u) going for", re.I)}
 
 
 def asked_times(field, asks: list[tuple[str, str]], user=None) -> int:
@@ -2014,10 +2016,18 @@ def asked_times(field, asks: list[tuple[str, str]], user=None) -> int:
     plain = _plain(field, user).split(" (")[0].strip().lower()
     if plain == field_name:
         plain = ""                      # no wording of its own on file: the topic decides
+    # Every sent text is re-spelled by the standard voice ("what u actually want" goes out as "what you actually
+    # want"), so the wording is looked for both ways. Until 2026-12-05 only the slang form was, nothing was ever
+    # counted, and the two-ask limit never applied.
+    try:
+        from plain_voice import plainify
+        plain_std = plainify(plain).lower() if plain else ""
+    except Exception:  # noqa: BLE001
+        plain_std = ""
     n = 0
     for mtype, body in asks:
         low = body.lower()
-        if plain and plain in low:
+        if plain and (plain in low or (plain_std and plain_std in low)):
             n += 1
         elif rx is not None and (rx.search(body) if mtype == BIG_ASK_MESSAGE_TYPE else rx.search(_question_part(body))):
             n += 1
@@ -2032,6 +2042,72 @@ def _steps_asked_enough(user) -> bool:
         return False
     asks = _setup_asks_so_far(getattr(user, "id", None))
     return asked_times("avg_steps", asks, user) >= config.ONBOARDING_STEPS_OPTIONAL_AFTER_ASKS
+
+
+# "Later" is an answer. Full gate 2026-12-05: "im at work rn can we do this later" … "bro im at work" … "later" got
+# the goal question glued onto eight replies in a row.
+# Said anywhere in the text, these put setup off.
+_SAID_LATER_RE = re.compile(
+    r"\b(?:can we (?:do|finish|continue) (?:this|it) (?:later|tomorrow|tmrw|another time|after)"
+    r"|(?:do|finish) (?:this|it) (?:later|tomorrow|tmrw)"
+    r"|i'?ll (?:text|hit|message|get back to) (?:you|u)?\s*(?:up\s*)?(?:later|when|after|tomorrow|tmrw|back)"
+    r"|i'?ll text when|text (?:you|u) (?:later|when i)|talk later|maybe later|another time)\b", re.I)
+# These only count when they are about all there is to the text: "not rn", "bro im at work", "later tonight prob".
+# Inside a longer text they are part of an answer ("im at work as a barista", "no injuries, not now anyway").
+_SAID_LATER_SHORT_RE = re.compile(
+    r"^\W*(?:(?:bro|bruh|ok|okay|nah|no|sorry|ugh|yeah|ya|lol|omg|wait)\W+){0,2}"
+    r"(?:not (?:right )?now|not rn|i'?m at work|at work rn|in class rn|i'?m in class|busy (?:rn|right now|atm)|later)\b", re.I)
+_SAID_LATER_SHORT_WORDS = 5
+
+
+def said_later(text: str) -> bool:
+    """They put setup off: 'later', 'im at work', 'can we do this tomorrow'. Not 'i lift later in the day', not
+    'ill check steps later' (that puts off one answer, not setup), and not an answer that happens to contain the
+    words ('im at work as a barista 20 hrs a week', 'no injuries, not now anyway')."""
+    t = (text or "").replace("’", "'").strip()
+    if not t:
+        return False
+    if _SAID_LATER_RE.search(t):
+        return True
+    words = re.findall(r"[A-Za-z']+", t)
+    return (len(words) <= _SAID_LATER_SHORT_WORDS and not re.search(r"\d", t)
+            and bool(_SAID_LATER_SHORT_RE.search(t)))
+
+
+DEFERRED_HOLDS_MIN = 120
+
+
+def deferred_recently(user_id) -> bool:
+    """One of their texts in the last DEFERRED_HOLDS_MIN minutes put setup off. A "later" holds for the rest of
+    that conversation, not just the one reply. Fail-open (False)."""
+    if not user_id:
+        return False
+    from models import get_session, Message
+    session = get_session()
+    try:
+        since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=DEFERRED_HOLDS_MIN)
+        rows = (session.query(Message.body).filter(Message.user_id == user_id, Message.direction == "in",
+                                                   Message.created_at >= since)
+                .order_by(Message.id.desc()).limit(12).all())
+        return any(said_later(b or "") for (b,) in rows)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("ONBOARDING_DEFERRED_CHECK_FAILED user=%s err=%s", user_id, e)
+        return False
+    finally:
+        session.close()
+
+
+# The coach's own reply agreeing to wait. "No rush on the scale" and "text me when you eat" are not that.
+_REPLY_PUTS_OFF_RE = re.compile(
+    r"\b(?:i'?ll (?:text|message|hit) (?:you|u)(?: up)?\b(?! (?:the|your|ur) | a (?:link|card|pic|picture|video|clip|copy)\b)"
+    r"|text me when(?:ever)? (?:you'?re|ur|u'?re|you are) (?:off|free|ready|done|back|out|up)"
+    r"|talk (?:later|then|soon)|no rush\s*(?:[.!,]|$)"
+    r"|whenever (?:you'?re|ur|u'?re) (?:off|free|ready|done)|pick (?:it|this) (?:back )?up (?:later|then|when|after))", re.I | re.M)
+
+
+def reply_puts_it_off(reply: str) -> bool:
+    """The coach's own reply agrees to wait ("I'll text you after 11", "text me when you're off", "no rush.")."""
+    return bool(_REPLY_PUTS_OFF_RE.search((reply or "").replace("’", "'")))
 
 
 def next_ask_field(user_row, missing_after: list):
@@ -2799,7 +2875,9 @@ def shape_reply(absorbed: "Absorbed", text: str, *, mode: str, privacy: bool = F
     if assumption_note and text and getattr(config, "ONBOARDING_SLEEP_CLAUSE_IN_CODE_ENABLED", True):
         text = _reconcile_sleep_guess(user_row, text)
     if (getattr(config, "ONBOARDING_ALWAYS_ASK_ENABLED", True) and text and missing_after
-            and mode != "big_ask" and not privacy and not _question_part(text)):
+            and mode != "big_ask" and not privacy and not _question_part(text)
+            and not said_later(absorbed.incoming_message) and not reply_puts_it_off(text)
+            and not deferred_recently(user_row.id)):
         field = next_ask_field(user_row, missing_after)
         if field is not None:
             appended = f"also, {_plain(field, user_row)}?"
