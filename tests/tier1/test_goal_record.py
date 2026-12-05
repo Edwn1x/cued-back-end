@@ -247,10 +247,14 @@ def test_set_goal_tool_refuses_in_plain_words_and_stores_on_success(db, monkeypa
     user = _user(db)
     args = {k: v for k, v in GOAL.items()}
     out = dispatch_tool("set_goal", args, user.id)
+    assert out.startswith("error: goal_kind is missing")           # their numbers are computed from it
+    args["goal_kind"] = ["muscle_building", "strength"]
+    out = dispatch_tool("set_goal", args, user.id)
     assert out.startswith("error:") and "their own words" in out and goals.get(_row(db, user)) is None
     _said(db, user, GOAL["their_words"])
     out = dispatch_tool("set_goal", args, user.id)
     assert out.startswith("saved") and goals.get(_row(db, user))["destination"] == GOAL["destination"]
+    assert _row(db, user).goal == "muscle_building,strength"
     out = dispatch_tool("update_goal_milestones", {"week_target": "3 sessions", "week_sessions": 3, "note": "week one went well"}, user.id)
     assert out.startswith("saved") and goals.get(_row(db, user))["week"]["sessions"] == 3
 
