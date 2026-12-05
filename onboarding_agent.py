@@ -222,7 +222,7 @@ def _get_missing_fields(user) -> list:
     if not user.activity_level or user.activity_level == "lightly_active":
         missing.append(("activity_level", "how active they are outside the gym — sedentary desk life, walking around campus, on their feet all day"
                         if student else "how active they are outside the gym — at a desk most of the day, or on their feet"))
-    if user.avg_steps is None:
+    if user.avg_steps is None and not _steps_asked_enough(user):
         missing.append(("avg_steps", "average daily step count — if they don't know, tell them: iPhone Health app (Browse > Activity > Steps), or Google Fit / Samsung Health on Android. Most phones track this automatically."))
     if not nutrition_only:
         if not user.workout_days:
@@ -1914,6 +1914,77 @@ _TOPIC_MISSING_NAMES = {
 }
 
 
+# ── never the same ask forever ────────────────────────────────────────────────
+# Build simulation 2026-12-04: a student answered the step-count ask with "ill check steps
+# later"; the coach's next 29 replies each had "also, roughly how many steps u get in a day?"
+# glued on by the backstop, through "stop asking about steps", a pause and two STOPs. The
+# backstop had no memory of what it had asked, and a step count could only stop being unknown
+# by being a number.
+_FIELD_TOPIC = {name: topic for topic, names in _TOPIC_MISSING_NAMES.items() for name in names}
+_BARE_SENTINELS = ("[silent]", "[skip]")
+
+
+def _setup_asks_so_far(user_id) -> list[tuple[str, str]]:
+    """(message_type, body) of the coach's setup texts, oldest first. [] on any miss."""
+    if not user_id:
+        return []
+    from models import get_session, Message
+    session = get_session()
+    try:
+        rows = (session.query(Message.message_type, Message.body)
+                .filter(Message.user_id == user_id, Message.direction == "out",
+                        Message.message_type.in_(("onboarding", BIG_ASK_MESSAGE_TYPE)))
+                .order_by(Message.id.desc()).limit(60).all())
+        return [(t, b or "") for t, b in reversed(rows)]
+    except Exception as e:  # noqa: BLE001 — counting asks must never break a turn
+        logger.warning("ONBOARDING_ASK_COUNT_FAILED user=%s err=%s", user_id, e)
+        return []
+    finally:
+        session.close()
+
+
+def asked_times(field_name: str, asks: list[tuple[str, str]], user=None) -> int:
+    """How many of the coach's setup texts already asked for this field: by the topic of the
+    text's question (the big ask lists its asks without question marks, so there the topic is
+    looked for in the whole text), or by the backstop's own wording for it. Pure."""
+    rx = _QUESTION_TOPIC_RES.get(_FIELD_TOPIC.get(field_name, ""))
+    plain = _plain((field_name, field_name), user).split(" (")[0].strip().lower()
+    n = 0
+    for mtype, body in asks:
+        low = body.lower()
+        if plain and plain in low:
+            n += 1
+        elif rx is not None and (rx.search(body) if mtype == BIG_ASK_MESSAGE_TYPE else rx.search(_question_part(body))):
+            n += 1
+    return n
+
+
+def _steps_asked_enough(user) -> bool:
+    """A step count is worth two asks. After that setup goes on without it: the calorie math
+    reads how active they said they are, and a number they send later is still stored."""
+    if not getattr(config, "ONBOARDING_ASK_LIMIT_ENABLED", True):
+        return False
+    asks = _setup_asks_so_far(getattr(user, "id", None))
+    return asked_times("avg_steps", asks, user) >= config.ONBOARDING_STEPS_OPTIONAL_AFTER_ASKS
+
+
+def next_ask_field(user_row, missing_after: list):
+    """The field the backstop may ask for when a reply carries no question: the first one still
+    unknown (sleep last, as before) that the coach has not already asked for ONBOARDING_ASK_LIMIT
+    times. None when every unknown has had its asks: the reply goes as written."""
+    pool = list(missing_after or [])
+    if getattr(config, "ONBOARDING_ASK_LIMIT_ENABLED", True) and pool:
+        asks = _setup_asks_so_far(getattr(user_row, "id", None))
+        fresh = [f for f in pool if asked_times(f[0], asks, user_row) < config.ONBOARDING_ASK_LIMIT]
+        if len(fresh) != len(pool):
+            logger.info("ONBOARDING_ASK_LIMIT user=%s dropped=%s", getattr(user_row, "id", None),
+                        [f[0] for f in pool if f not in fresh])
+        pool = fresh
+    if not pool:
+        return None
+    return next((f for f in pool if f[0] not in _BIG_ASK_NEVER), pool[0])
+
+
 def unanswered_half_reask(reply: str, prev: str, stored: dict | None, missing_after) -> set[str]:
     """The topics `reply` asks that `prev` ALSO asked, which this turn left unanswered while
     it DID answer another of prev's topics — finishing the question, not repeating it.
@@ -2533,6 +2604,12 @@ def shape_reply(absorbed: "Absorbed", text: str, *, mode: str, privacy: bool = F
     missing_after = absorbed.missing_after
     assumption_note = absorbed.assumption_note
     stored = absorbed.stored_this_turn
+    # A bare sentinel is the model saying "no text": a reaction, never a bubble, and never a
+    # bubble with a question glued on ("[silent] also, roughly how many steps…", sim 2026-12-04).
+    if (getattr(config, "ONBOARDING_ASK_LIMIT_ENABLED", True)
+            and (text or "").strip().lower() in _BARE_SENTINELS):
+        logger.info("ONBOARDING_SENTINEL_REACTED user=%s", user_row.id)
+        return None, "thumbs"
     # Repeat-question guard for NORMAL turns too: a text that landed seconds after the coach's
     # question (not folded as a continuation) must not get that question again. Live
     # 2026-10-10 02:29 (user 49): the big ask asked food; 25s later a friend reply asked food
@@ -2578,10 +2655,11 @@ def shape_reply(absorbed: "Absorbed", text: str, *, mode: str, privacy: bool = F
         text = _reconcile_sleep_guess(user_row, text)
     if (getattr(config, "ONBOARDING_ALWAYS_ASK_ENABLED", True) and text and missing_after
             and mode != "big_ask" and not privacy and not _question_part(text)):
-        field = next((f for f in missing_after if f[0] not in _BIG_ASK_NEVER), missing_after[0])
-        appended = f"also, {_plain(field, user_row)}?"
-        logger.info("ONBOARDING_QUESTION_APPENDED user=%s field=%s reply=%r", user_row.id, field[0], text[:80])
-        text = f"{text.rstrip()} {appended}"
+        field = next_ask_field(user_row, missing_after)
+        if field is not None:
+            appended = f"also, {_plain(field, user_row)}?"
+            logger.info("ONBOARDING_QUESTION_APPENDED user=%s field=%s reply=%r", user_row.id, field[0], text[:80])
+            text = f"{text.rstrip()} {appended}"
     return text, "send"
 
 

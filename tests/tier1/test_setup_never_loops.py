@@ -1,0 +1,129 @@
+"""Setup never asks the same thing forever.
+
+Build simulation, 2026-12-04 (today's setup flow, a student who answered the step-count ask
+with "ill check steps later"): the coach said "mb, i heard u lol. ima guess around 4000 steps
+a day" and code glued "also, roughly how many steps u get in a day?" onto that reply, and onto
+each of the next 28, through "stop asking about steps", a pause, and two STOPs. One of them was
+sent as "[silent] also, roughly how many steps u get in a day?".
+
+Two causes. The always-ask backstop picks the first field still unknown with no memory of what
+it already asked. And a step count has no way to stop being unknown except a number, although
+the calorie math has never needed one (it falls back to how active they said they are).
+
+No real thread has hit this yet (prod, 2026-10-15 → 12-04: the glued ask appears 9 times across
+7 people, never twice for the same field). It is fixed because the cost when it does is the
+whole first conversation.
+"""
+from __future__ import annotations
+
+import pytest
+
+import config
+from tests.tier1.test_berkeley_friend_onboarding import _is_extract, _new_signup
+from tests.tier1.test_onboarding_restructure_1 import _bodies, _coach_said, reactions, _flags  # noqa: F401 (fixtures)
+
+GLUE = "also, roughly how many steps u get in a day?"
+ASK_1 = "physics is a lot of sitting. u know roughly how many steps u get a day, ur phone's health app probably has it"
+ASK_2 = "ur phone tracks steps without a watch, what's a normal day look like?"
+NO_QUESTION = "mb, i heard u lol. ima guess around 4000 steps a day since it's mostly desk stuff, fix it whenever u check."
+
+
+def _nearly_done(db, **over):
+    """Everything setup wants except a step count and what they eat."""
+    kw = dict(onboarding_step=2, name="Jordan", age=20, gender="male", height_ft=6, height_in=2, weight_lbs=185,
+              occupation="physics major", activity_level="sedentary", workout_days="6", workout_time="09:00",
+              current_split="ppl", cooking_situation="frat meals", diet="omnivore", injuries="thumb",
+              wake_time="11:00", sleep_time="02:00", existing_tools="none", experience="intermediate",
+              equipment="full_gym", reported_intake=None, avg_steps=None)
+    kw.update(over)
+    return _new_signup(db, **kw)
+
+
+def _names(user):
+    import onboarding_agent as oa
+    return [f[0] for f in oa._get_missing_fields(user)]
+
+
+def test_a_step_count_stops_being_asked_for_after_two_asks(db):
+    user = _nearly_done(db, reported_intake=2000)
+    assert _names(user) == ["avg_steps"]
+    _coach_said(user, ASK_1)
+    assert _names(user) == ["avg_steps"]             # asked once: a second, better ask is allowed
+    _coach_said(user, ASK_2)
+    assert _names(user) == []                        # asked twice: go without it
+
+
+def test_a_number_still_wins_whenever_it_arrives(db):
+    user = _nearly_done(db, reported_intake=2000, avg_steps=7000)
+    assert _names(user) == []
+
+
+def test_the_calorie_math_does_not_need_a_step_count(db):
+    from macro_calculator import calculate_targets
+    user = _nearly_done(db, reported_intake=2000, goal="muscle_building")
+    t = calculate_targets(user)
+    assert t and t["calories"] > 1500 and t["protein"] > 80
+
+
+def test_the_glued_question_is_never_one_already_asked_twice(db, anthropic_stub, sms_capture, reactions, monkeypatch):
+    import onboarding_agent as oa
+    monkeypatch.setattr(config, "ONBOARDING_STEPS_OPTIONAL_AFTER_ASKS", 99)      # isolate the backstop
+    user = _nearly_done(db)                          # steps and what-they-eat both unknown
+    _coach_said(user, ASK_1)
+    _coach_said(user, ASK_2)
+    sms_capture.clear()
+    anthropic_stub.reply_with(lambda kw: "{}" if _is_extract(kw) else NO_QUESTION)
+    oa.handle_onboarding_reply(user, "said ill check steps later")
+    sent = _bodies(sms_capture)
+    assert len(sent) == 1 and "steps u get in a day?" not in sent[0]
+    assert sent[0].startswith(NO_QUESTION) and "how many cals u eat" in sent[0]   # the next thing, asked once
+
+
+def test_with_nothing_new_to_ask_the_reply_goes_as_written(db, anthropic_stub, sms_capture, reactions, monkeypatch):
+    import onboarding_agent as oa
+    monkeypatch.setattr(config, "ONBOARDING_STEPS_OPTIONAL_AFTER_ASKS", 99)
+    user = _nearly_done(db, reported_intake=2000)    # only steps unknown, asked twice already
+    _coach_said(user, ASK_1)
+    _coach_said(user, ASK_2)
+    sms_capture.clear()
+    anthropic_stub.reply_with(lambda kw: "{}" if _is_extract(kw) else NO_QUESTION)
+    oa.handle_onboarding_reply(user, "bro i literally just said ill check later")
+    assert _bodies(sms_capture) == [NO_QUESTION]
+
+
+def test_a_glued_question_counts_as_an_ask(db, anthropic_stub, sms_capture, reactions, monkeypatch):
+    """The loop itself: the glue went out, they did not answer it, and the next reply has no question."""
+    import onboarding_agent as oa
+    monkeypatch.setattr(config, "ONBOARDING_STEPS_OPTIONAL_AFTER_ASKS", 99)
+    user = _nearly_done(db, reported_intake=2000)
+    _coach_said(user, "ok so physics, that's a lot of desk time. " + GLUE)
+    _coach_said(user, "ur right lol, ill go with 4000 for now and u can send the real number whenever. " + GLUE)
+    assert oa.asked_times("avg_steps", oa._setup_asks_so_far(user.id), user) == 2
+    sms_capture.clear()
+    anthropic_stub.reply_with(lambda kw: "{}" if _is_extract(kw) else "mb, that was annoying.")
+    oa.handle_onboarding_reply(user, "stop asking about steps")
+    assert _bodies(sms_capture) == ["mb, that was annoying."]
+
+
+@pytest.mark.parametrize("sentinel", ["[silent]", "[skip]", " [SILENT] "])
+def test_a_bare_sentinel_is_a_reaction_never_a_text(db, anthropic_stub, sms_capture, reactions, sentinel):
+    import onboarding_agent as oa
+    user = _nearly_done(db)
+    _coach_said(user, ASK_1)
+    sms_capture.clear()
+    anthropic_stub.reply_with(lambda kw: "{}" if _is_extract(kw) else sentinel)
+    oa.handle_onboarding_reply(user, "blocked")
+    assert _bodies(sms_capture) == [] and len(reactions) == 1 and reactions[0][0] == user.id
+
+
+def test_switched_off_the_old_backstop_is_back(db, anthropic_stub, sms_capture, reactions, monkeypatch):
+    import onboarding_agent as oa
+    monkeypatch.setattr(config, "ONBOARDING_ASK_LIMIT_ENABLED", False)
+    user = _nearly_done(db, reported_intake=2000)
+    _coach_said(user, ASK_1)
+    _coach_said(user, ASK_2)
+    assert _names(user) == ["avg_steps"]
+    sms_capture.clear()
+    anthropic_stub.reply_with(lambda kw: "{}" if _is_extract(kw) else NO_QUESTION)
+    oa.handle_onboarding_reply(user, "said ill check steps later")
+    assert _bodies(sms_capture) == [f"{NO_QUESTION} {GLUE}"]
