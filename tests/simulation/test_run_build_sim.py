@@ -23,10 +23,13 @@ def test_run(client, monkeypatch):
     sim = BuildSim(client, monkeypatch, persona=persona, mode=os.getenv("SIMB_MODE", "realistic"),
                    seed=int(os.getenv("SIMB_SEED", "1")), days=int(os.getenv("SIMB_DAYS", "14")),
                    kind=os.getenv("SIMB_KIND", "student"), school=os.getenv("SIMB_SCHOOL") or None,
-                   budget=float(os.getenv("SIMB_BUDGET", "5")))
+                   budget=float(os.getenv("SIMB_BUDGET", "5")),
+                   probes=[p.strip() for p in os.getenv("SIMB_PROBES", "").split("|") if p.strip()])
     r = sim.run()
     c = r["checks"]
     print(f"\n{persona} {r['mode']} seed {r['seed']}: {c['coach_texts']} coach texts, {c['their_texts']} from them, "
           f"most in a day {c['most_in_a_day']}, most in one go {c['largest_burst']}, setup finished {c['setup_finished']}, "
           f"errors {c['errors']}, cost {r['cost']}, stopped {r['stopped']}, prod flags {r['prod_flags_applied']}")
+    for p in r["probe_answers"]:
+        print("ASKED:", p["asked"], "\n   CUED:", " / ".join(p["cued"])[:600])
     print("transcript:", sim.out_dir)

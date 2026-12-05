@@ -181,7 +181,7 @@ class BuildSim:
     def __init__(self, client, monkeypatch, *, persona: str, mode: str = "realistic", seed: int = 1, days: int = 14,
                  kind: str = "student", school: str | None = None, job: str | None = None, budget: float = 5.0,
                  tick_minutes: int = TICK_MINUTES, writer=None, card: dict | None = None, data=None, out_dir=None,
-                 prod_flags: bool = True, flags_file=None):
+                 prod_flags: bool = True, flags_file=None, probes: list[str] | None = None):
         if mode not in pu.MODES:
             raise ValueError("mode is realistic or responsive")
         self.db_host = assert_throwaway_database()
@@ -197,6 +197,10 @@ class BuildSim:
         # The persona knows where it goes to school in this scenario; the card itself carries no school.
         self.card = {**self.card, "facts": {**self.card["facts"], **({"school": school} if school else {}), **({"job": job} if job else {})}}
         self.batches: list = []
+        # Scripted questions: once setup is finished, each of the user's next replies is the next probe
+        # (asked as written) instead of a persona-written text. For testing one behaviour on purpose.
+        self.probes = list(probes or [])
+        self.probe_answers: list = []
         self.rng_n = 0
         self.start = ck.start_time(self.card["numbers"]["first_text_local"])
         self.end = min(ck.end_time(self.start), datetime.combine(self.start.date() + timedelta(days=self.days), datetime.min.time()))
@@ -331,6 +335,17 @@ class BuildSim:
                 out.append({"type": "you", "t": i["t"], "messages": [i["text"]], "card": i["kind"] == "workout_card"})
         return out
 
+    def _next_probe(self) -> str | None:
+        if not self.probes:
+            return None
+        from models import User
+        s = self._session()
+        try:
+            done = (s.get(User, self.user_id).onboarding_step or 0) >= 3
+        finally:
+            s.close()
+        return self.probes.pop(0) if done else None
+
     def _write(self, topic: str) -> list[str] | None:
         msgs = self.writer(self.card, self.hidden, self.start, self.now, self._persona_items(), topic)
         if not msgs:
@@ -408,9 +423,14 @@ class BuildSim:
                     self._tick()
                 elif ev["kind"] == "reply":
                     self.pending_reply = False
-                    msgs = self._write("reply")
+                    probe = self._next_probe()
+                    msgs = [probe] if probe else self._write("reply")
                     if msgs:
+                        mark = len(self.items)
                         self._user_texts(msgs)
+                        if probe:
+                            self.probe_answers.append({"asked": probe, "cued": [i["text"] for i in self.items[mark:]
+                                                                               if i["type"] == "coach" and i["kind"] not in NOT_A_TEXT]})
                 elif ev["kind"] == "text_first":
                     d = self.hidden["days"][min(ck.DAYS - 1, ck.day_index(self.start, self.now))]
                     topic = pu.topic_for(self.card, d, self.now, self._rng())
@@ -466,7 +486,8 @@ class BuildSim:
                 "start": ck.fmt(self.start), "ended_at": ck.fmt(self.now), "stopped": self.stopped,
                 "prod_flags_applied": len(self.flags), "flags": self.flags,
                 "items": self.items, "turns": self.turns, "hidden": self.hidden, "errors": self.errors,
-                "cost": self.cost(), "checks": self.checks(), "captured_sends": len(self.sent)}
+                "cost": self.cost(), "checks": self.checks(), "captured_sends": len(self.sent),
+                "probe_answers": self.probe_answers}
 
     def save(self, result: dict) -> Path:
         self.out_dir.mkdir(parents=True, exist_ok=True)
@@ -516,6 +537,10 @@ def transcript_md(r: dict) -> str:
             f"- Cost: coach ${r['cost']['coach_usd']:.2f} over {r['cost']['coach_calls']} calls, simulated user ${r['cost']['user_usd']:.2f}."]
     if r["stopped"]:
         out.append(f"- Stopped early: {r['stopped']}.")
+    if r.get("probe_answers"):
+        out += ["", "## Scripted questions", ""]
+        for p in r["probe_answers"]:
+            out += [f"- **Asked:** {p['asked']}"] + [f"  - Cued: {t}" for t in p["cued"]] + ([] if p["cued"] else ["  - Cued: (no text)"])
     if r["errors"]:
         out += ["", "## Errors", ""] + [f"- {e}" for e in r["errors"][:40]]
     out += ["", "## What the coach could not see", ""]
