@@ -56,6 +56,9 @@ applies. You cannot close one of the coach's own ("YOU said you'd"): those close
 Rules:
 - Only what was actually said. A vague intention ("I should sleep more") is not a commitment.
 - A question the coach asked that got no answer is NOT a promise. Do not open a follow-up for it.
+- A single meal or snack they mention ("gonna grab In-N-Out", "I'll send a pic when I eat") is not a commitment: \
+that is what logging is for. Open one only for something they are working toward or might skip: a session, a week's \
+meal prep, a weigh-in, an appointment, a habit they are starting.
 - If they told the coach to stop or back off, or the coach said it would wait for them to text, open nothing for the coach.
 - Never a duplicate of one already open.
 - Nothing for a reminder they asked the coach to set, or for something the coach said it would look up: \
