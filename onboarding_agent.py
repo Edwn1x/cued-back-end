@@ -1172,6 +1172,16 @@ def _clock(hhmm: str | None) -> str:
     return f"{h}" if mm == "00" else f"{h}:{mm}"
 
 
+def _clock_ampm(hhmm: str | None) -> str:
+    """'09:30' → '9:30am', '00:00' → '12am', '14:00' → '2pm', '02:00' → '2am'. A description stays as-is.
+    Founder, 2026-12-05: a guessed wake or sleep time is said with am or pm, so "down by 2" cannot be misread."""
+    t = (hhmm or "").strip()
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", t)
+    if not m:
+        return t
+    return _clock(t) + ("am" if int(m.group(1)) % 24 < 12 else "pm")
+
+
 GOAL_VERBS = {
     "fat_loss": "lose fat",
     "muscle_building": "build muscle",
@@ -1271,9 +1281,9 @@ def _build_confirmation_summary(user, clamp_note: str | None = None) -> str:
         bits = []
         guess = bool(getattr(user, "sleep_estimated", False))
         if user.wake_time:
-            bits.append(f"up {'around' if guess else 'at'} {_clock(user.wake_time)}")
+            bits.append(f"up {'around' if guess else 'at'} {_clock_ampm(user.wake_time)}")
         if user.sleep_time:
-            bits.append(f"down {'around' if guess else 'by'} {_clock(user.sleep_time)}")
+            bits.append(f"down {'around' if guess else 'by'} {_clock_ampm(user.sleep_time)}")
         parts.append(" ".join(bits) + (" (my guess, fix it anytime)" if guess else ""))
     parts.append(_goal_clause(user.goal))
     if not nutrition_only:
@@ -1837,11 +1847,11 @@ def enforce_sleep_clause(text: str, wake: str, sleep: str) -> str:
     second guess in the thread, and the summary would contradict the bubble. A sentence
     that states a guess with hours not matching the pinned pair is replaced by the canonical
     clause; a reply with no such sentence gets the clause appended."""
-    canon = f"ima guess up around {_clock(wake)} and down by {_clock(sleep)}, fix it anytime"
+    canon = f"ima guess up around {_clock_ampm(wake)} and down by {_clock_ampm(sleep)}, fix it anytime"
     want = {_clock(wake).lower(), _clock(sleep).lower()}
 
-    def _hours(sentence: str) -> set:
-        return {m.lower() for m in re.findall(r"\b\d{1,2}(?::\d\d)?\s*(?:am|pm)?\b", sentence)}
+    def _hours(sentence: str) -> set:                       # bare hours: "11am" and "11" are the same guess
+        return {re.sub(r"\s*(?:am|pm)$", "", m.lower()) for m in re.findall(r"\b\d{1,2}(?::\d\d)?\s*(?:am|pm)?\b", sentence)}
     found = False
     out = text or ""
     for m in list(_SLEEP_CLAUSE_RE.finditer(out)):
@@ -1865,6 +1875,22 @@ def enforce_sleep_clause(text: str, wake: str, sleep: str) -> str:
     return out
 
 
+def _stated_pair_with_ampm(text: str, pair: tuple[str, str]) -> str:
+    """The coach stated its own pair without am/pm ("up around 11, down around 2"): add them, from the pair as it
+    was read. Hours that already carry am/pm are left alone."""
+    out = text
+    for rx, hhmm in ((_STATED_DOWN_RE, pair[1]), (_STATED_UP_RE, pair[0])):
+        m = rx.search(out)
+        if not m or m.group(3):
+            continue
+        end = m.end(2) if m.group(2) else m.end(1)
+        tail = out[end:]
+        if tail[:3].lower() == "ish":                        # "2ish" → "2am"
+            tail = tail[3:]
+        out = out[:end] + ("am" if int(hhmm[:2]) < 12 else "pm") + tail
+    return out
+
+
 def _reconcile_sleep_guess(user_row, text: str) -> str:
     """One guess in the thread, and it's the COACH's when it stated one (founder, 2026-10-13:
     "why are we using the code numbers if the coach has reasoned better numbers" — the model
@@ -1885,7 +1911,7 @@ def _reconcile_sleep_guess(user_row, text: str) -> str:
                     logger.info("ONBOARDING_SLEEP_GUESS_ADOPTED user=%s wake=%s sleep=%s", user_row.id, *pair)
             finally:
                 session.close()
-        return text
+        return _stated_pair_with_ampm(text, pair)
     fixed = enforce_sleep_clause(text, user_row.wake_time, user_row.sleep_time)
     if fixed != text:
         logger.info("ONBOARDING_SLEEP_CLAUSE_APPENDED user=%s", user_row.id)
@@ -1894,10 +1920,10 @@ def _reconcile_sleep_guess(user_row, text: str) -> str:
 
 def _assumption_note(wake: str, sleep: str) -> str:
     return (f"They just gave a vague sleep answer, so it's a GUESS now: code's default is up around "
-            f"{_clock(wake)}, down around {_clock(sleep)} — if what they said and who they are point to "
+            f"{_clock_ampm(wake)}, down around {_clock_ampm(sleep)} — if what they said and who they are point to "
             f"better numbers, use yours (code stores whatever pair you state). Say the guess in ONE clause, "
-            f"as a friend would ('ima guess up around {_clock(wake)} and down by {_clock(sleep)}, fix it "
-            f"anytime'), and do NOT ask about sleep again — not even as an echo ('cooked how,'): their "
+            f"with am or pm on both times, as a friend would ('ima guess up around {_clock_ampm(wake)} and down by "
+            f"{_clock_ampm(sleep)}, fix it anytime'), and do NOT ask about sleep again — not even as an echo ('cooked how,'): their "
             f"vague answer is the answer.")
 
 

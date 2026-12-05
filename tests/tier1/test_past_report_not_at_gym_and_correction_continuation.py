@@ -118,7 +118,7 @@ def test_a_plain_tail_gets_no_correction_hint(db):
     u = make_user(db, onboarding_step=3, name="Nau")
     _coach_said(u, LIVE_6224)
     blk = _block(db, u, "Like look at the time rn")
-    assert "CORRECTION" not in blk and "ur last reply went out AFTER it" in blk and "up around 11 down around 2" in blk
+    assert "CORRECTION" not in blk and "ur last reply went out AFTER it" in blk and "up around 11am down around 2am" in blk
 
 
 def test_hint_flag_off(db, monkeypatch):
