@@ -390,3 +390,53 @@ def test_the_follow_up_writer_is_told_to_stay_quiet_when_they_want_space():
     import commitments
     src = inspect.getsource(commitments.write_followup)
     assert "want space" in src and "[silent]" in src
+
+
+# ── simulated 2026-12-05: three "how did it go" texts in twenty hours, two about single meals ────────
+
+@pytest.fixture
+def varied(monkeypatch):
+    """Each follow-up reads differently (the send layer drops an identical text sent twice in a row)."""
+    import commitments
+    n = []
+    lines = ["How did the lift go?", "Did the meal prep get done last night?", "Checking in like you asked: what was dinner?",
+             "Weigh-in this morning?"]
+    monkeypatch.setattr(commitments, "write_followup", lambda user, items, *, light: (n.append(1) or lines[(len(n) - 1) % len(lines)]))
+    return n
+
+
+def test_at_most_one_how_did_it_go_a_day(db, quiet_gate, varied, sms_capture):
+    """"How'd the full body go?" at 4:10 pm, "Did the carne asada happen?" at 6:25 pm, "Did you end up getting
+    In-N-Out last night?" the next noon. Each was answered, so the back-off never applied. One a day is the cap."""
+    import commitments
+    u = _user(db)
+    now = _utcnow()
+    _msg(db, u, "in", "ill lift at 2 and meal prep tonight", at=now - timedelta(hours=8))
+    commitments.open_(u.id, "user", "full body lift at 2pm", due_at=now - timedelta(minutes=5))
+    commitments.open_(u.id, "user", "meal prep for the week tonight", due_at=now + timedelta(hours=2))
+    assert commitments.fire_due(now) == 1
+    _msg(db, u, "in", "went, squat felt good", at=now + timedelta(minutes=10))          # they answered: no silence
+    later = now + timedelta(hours=2, minutes=30)
+    assert commitments.fire_due(later) == 0 and len(_out(db, u)) == 1
+    prep = _rows(db, u)[1]
+    assert prep.status == "open" and prep.next_check_at >= now + timedelta(hours=commitments.USER_FOLLOW_UP_GAP_H - 1)
+    assert commitments.fire_due(now + timedelta(hours=commitments.USER_FOLLOW_UP_GAP_H + 1)) == 1
+
+
+def test_the_daily_cap_does_not_hold_the_coachs_own_promise(db, quiet_gate, varied, sms_capture):
+    import commitments
+    u = _user(db)
+    now = _utcnow()
+    _msg(db, u, "in", "can u check in tonight", at=now - timedelta(hours=8))
+    commitments.open_(u.id, "user", "full body lift at 2pm", due_at=now - timedelta(minutes=5))
+    assert commitments.fire_due(now) == 1
+    _msg(db, u, "in", "went", at=now + timedelta(minutes=10))
+    commitments.open_(u.id, "coach", "check in tonight about dinner", due_at=now + timedelta(hours=3))
+    assert commitments.fire_due(now + timedelta(hours=3, minutes=5)) == 1
+
+
+def test_a_single_meal_is_not_a_commitment_and_the_tools_say_so():
+    import commitments
+    import lookback
+    for text in (commitments.OPEN_COMMITMENT_TOOL["description"], lookback.SYSTEM):
+        assert "single meal" in text and "logging" in text
