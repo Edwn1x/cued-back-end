@@ -68,6 +68,11 @@ def eligible(user) -> bool:
         return False
     if config.STOP_OPTOUT_ENABLED and getattr(user, "opted_out", False):
         return False
+    # They asked for fewer texts: a ping every few hours is not offered, by the menu or on its own. They can still
+    # ask for one. Simulated 2026-12-05: "honestly too many texts, chill", and the next day "Want to connect any
+    # of these: Google calendar, canvas, water reminders?". The offer comes back if the level does.
+    if (getattr(user, "checkin_level", None) or "").strip().lower() == "less":
+        return False
     # Not on day one: the rundown already names water reminders (founder 2026-10-09);
     # the yes/no bubble waits WATER_OFFER_MIN_HOURS_ONBOARDED after completion.
     done_at = getattr(user, "onboarding_completed_at", None)
