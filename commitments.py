@@ -62,6 +62,21 @@ def _norm(what: str) -> str:
     return re.sub(r"[^a-z0-9 ]", "", (what or "").lower()).strip()
 
 
+_FILLER = {"a", "an", "the", "at", "on", "in", "to", "my", "their", "of", "and", "about", "for", "with", "it", "how", "after", "before"}
+
+
+def _same_thing(a: str, b: str) -> bool:
+    """The same commitment said again, perhaps with a time or a detail added ("…at 4pm")."""
+    na, nb = _norm(a), _norm(b)
+    if na == nb:
+        return True
+    ta, tb = set(na.split()) - _FILLER, set(nb.split()) - _FILLER
+    if not ta or not tb:
+        return False
+    small, big = (ta, tb) if len(ta) <= len(tb) else (tb, ta)
+    return len(small) >= 3 and len(small & big) / len(small) >= 0.8
+
+
 def _summary(r: Commitment) -> dict:
     return {"id": r.id, "who": r.who, "what": r.what, "due_at": r.due_at, "status": r.status,
             "follow_ups": r.follow_ups or 0, "light": bool(r.light)}
@@ -84,7 +99,7 @@ def open_(user_id: int, who: str, what: str, *, due_at: datetime | None = None, 
     try:
         rows = (session.query(Commitment).filter(Commitment.user_id == user_id, Commitment.status == "open")
                 .order_by(Commitment.id).all())
-        same = next((r for r in rows if r.who == who and _norm(r.what) == _norm(what)), None)
+        same = next((r for r in rows if r.who == who and _same_thing(r.what, what)), None)
         if same is not None:
             if due_at is not None:
                 same.due_at = same.next_check_at = due_at
@@ -168,7 +183,9 @@ def context_block(user, session, now: datetime | None = None) -> str | None:
             asked = ""
             if r.follow_ups:
                 asked = f"; you already followed up {'once' if r.follow_ups == 1 else f'{r.follow_ups} times'}, no answer yet"
-            lines.append(f"- [c{r.id}] {head}: {r.what} ({due}{asked})")
+            owed = (" — YOU OWE THIS: you said you would and the time has passed. Do it in this reply, before "
+                    "anything else you add.") if (r.who == "coach" and r.due_at is not None and r.due_at <= now) else ""
+            lines.append(f"- [c{r.id}] {head}: {r.what} ({due}{asked}){owed}")
         lines.append(
             "When they tell you how one went, or it is plainly moot, close it (close_commitment, with what happened). "
             "One that was due and they are here now: bring it up yourself, once, in passing, not as an audit. Code "
@@ -432,13 +449,19 @@ def run_due(user_id: int, now: datetime) -> bool:
             _put_off(session, ids, None)
             logger.info("COMMITMENT_PARKED user=%s ids=%s reason=follow_up_limit unanswered=%s", user_id, ids, quiet)
             return False
+        light = False
         if quiet >= 1:
-            fresh = [r.id for r in due if not r.light]
+            # Asking "how did it go" again into silence waits a day and goes lighter. The coach's OWN promise does
+            # not wait: they asked for that check-in (simulated 2026-12-05: "u were supposed to check in at 9").
+            fresh = [r.id for r in due if r.who == "user" and not r.light]
             if fresh:
                 _put_off(session, fresh, now + LIGHT_DELAY, light=True)
                 logger.info("COMMITMENT_DEFERRED user=%s ids=%s reason=unanswered_follow_up next=light", user_id, fresh)
-                return False
-        light = quiet >= 1
+                due = [r for r in due if r.id not in fresh]
+                ids = [r.id for r in due]
+                if not ids:
+                    return False
+            light = all(r.who == "user" for r in due)
         over = [r.id for r in due if (r.attempts or 0) >= MAX_ATTEMPTS]
         if over:
             _put_off(session, over, None)
@@ -455,11 +478,25 @@ def run_due(user_id: int, now: datetime) -> bool:
     finally:
         session.close()
 
-    text = None
+    text, covered = None, False
     try:
-        text = shape(write_followup(user, items, light=light))
+        raw = write_followup(user, items, light=light)
+        covered = bool(raw and _SILENT.match(raw))          # the coach read the context and found nothing left to say
+        text = shape(raw)
     except Exception as e:  # noqa: BLE001
         logger.warning("COMMITMENT_FOLLOWUP_WRITE_FAILED user=%s ids=%s err=%s", user_id, ids, e)
+    if covered:
+        session = get_session()
+        try:
+            for r in session.query(Commitment).filter(Commitment.id.in_(ids), Commitment.status == "open").all():
+                r.attempts = 0
+                if r.who == "coach":
+                    r.status, r.closed_at, r.outcome = "dropped", now, "already covered when it came due"
+            session.commit()                                  # theirs stay open and parked (next_check_at is None)
+        finally:
+            session.close()
+        logger.info("COMMITMENT_ALREADY_COVERED user=%s ids=%s", user_id, ids)
+        return False
     sid = None
     if text:
         import sms
