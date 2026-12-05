@@ -581,11 +581,19 @@ def handle_days_reply(user_id: int, text: str) -> str | None:
     body = (text or "").strip()
     low = body.lower()
     days = _days_in(low)
+    # The week-one close (week_one.py) tells someone on SMS to say 'list' for the exercises.
+    if prog.get("list_offered") and re.fullmatch(r"(?:(?:send|text)(?: me)?(?: the)? )?(?:list|exercises)[.!]*", low):
+        from week_one import exercise_list
+        return exercise_list(prog) or None
     # A bare yes/no only counts while the brief still has the floor AND it's one short clause
     # (see _BARE_CLAUSE_TAIL). A list of days or a swap is unambiguous on its own and keeps
     # the whole PENDING_HOURS window. Anything else is the model's turn: it has the PROGRAM
     # block (which says the days aren't locked) and adjust_program, which confirms them.
     yes_no_ok = (not bounded) or (floor and bool(_bare_yes_no().match(body)))
+    if prog.get("ask") == "time" and not prog.get("days_confirmed"):
+        # The week-one close asked about the session TIME ("want them later?"): a yes or no is
+        # not "lock those days". The coach answers it (PROGRAM block + adjust_program).
+        yes_no_ok = False
     if bounded and not yes_no_ok and not days and (YES_RE.match(body) or NO_RE.match(body)):
         logger.info("PROGRAM_DAYS_REPLY_NOT_TAKEN user=%s floor=%s body=%r", user_id, floor, body[:80])
     swap = re.search(r"\b(?:swap|switch|move)\s+(\w+)\s+(?:for|to|with)\s+(\w+)|(\w+)\s+instead of\s+(\w+)|(\w+)\s+not\s+(\w+)", low)
