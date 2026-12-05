@@ -51,6 +51,10 @@ REPLY_HOLD_USER_IDS = frozenset(
 # gates read them for any row that has them. A row from before this keeps the old text reading.
 # false = every row takes the old path (the stored fields are still written).
 ROLE_PLACE_FIELDS_ENABLED = os.getenv("ROLE_PLACE_FIELDS_ENABLED", "true").lower() == "true"
+# Where they are right now vs where they usually are (where.py, build plan step 1.5): a current place
+# with dates (home for break, travelling), and role changes (graduated, new job, transferred), both saved
+# by the coach only after a confirmation. Off = no WHERE THEY ARE block, no tools, nobody is "away".
+CURRENT_PLACE_ENABLED = os.getenv("CURRENT_PLACE_ENABLED", "false").lower() == "true"
 # A goal on file for every person (goals.py, build plan step 2.1): the destination in their words
 # with a reasoned date (goal_horizon.py), the coach's one-month milestone and week target, a GOAL
 # block at the top of every context, and the three tools that fill it in. Off = no block, no tools.

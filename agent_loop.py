@@ -396,6 +396,16 @@ def build_loop_context(user, session) -> str:
     if _gb:
         parts.append(_gb)
 
+    # WHERE THEY ARE (where.py): the usual place, and a current one when they are away.
+    try:
+        import where as _where
+        _where.settle(user.id)
+        _wb = _where.context_block(user)
+    except Exception:  # noqa: BLE001
+        _wb = None
+    if _wb:
+        parts.append(_wb)
+
     # Render every timestamp in the user's LOCAL zone (burn-in fix) — the model has no
     # local clock to reason "tomorrow/later" against otherwise, and bare UTC is 7h ahead.
     from timefmt import render_time, render_date, now_anchor, local_day_bounds, to_local
@@ -2455,6 +2465,8 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
     try:
         import goals as _goals_tools
         tools.extend(_goals_tools.tools())
+        import where as _where_tools
+        tools.extend(_where_tools.tools())
         import goal_invite as _goal_invite_tools
         tools.extend(_goal_invite_tools.tools())
         import sunday_review as _sunday_review_tools
