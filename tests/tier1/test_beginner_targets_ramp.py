@@ -92,9 +92,12 @@ def test_unknown_or_implausible_intake_is_not_a_ramp(eats):
     assert t["calories"] == 2750 and t["ramp"] is None
 
 
-def test_ramp_applies_on_a_cut_too_when_the_target_is_far_above_what_they_eat():
-    """Direction is about the TARGET vs their intake, not the goal: a cut target 50% above a
-    tiny reported intake is the same infeasible jump."""
+def test_ramp_on_a_cut_is_off_since_2026_12_05_and_was_this_before(monkeypatch):
+    """The original rule: direction is about the TARGET vs their intake, not the goal. Reversed by
+    the founder on 2026-12-05 (test_no_step_up_on_a_cut.py); the old behaviour is one switch away."""
+    import config
+    assert calculate_targets(_u(goal="fat_loss", weight_lbs=230, reported_intake=1200))["ramp"] is None
+    monkeypatch.setattr(config, "TARGET_RAMP_GAIN_ONLY_ENABLED", False)
     t = calculate_targets(_u(goal="fat_loss", weight_lbs=230, reported_intake=1200))
     assert t["ramp"] is not None and t["calories"] == 1450
     assert t["calories"] == max(ramp_cap(1200), 1400)

@@ -1,0 +1,328 @@
+"""
+The nightly recap: the week at a glance with one line (build plan step 4.2).
+
+Founder, 2026-12-04: "brief end of day recaps just so the user can see some progress or know
+what they are working towards" ... "it should be a stat card if possible" ... "this should be by
+default no opt in". And: never send a card dry.
+
+sweep() runs every few minutes. For each person with a goal on file it sends, at most once a
+local day, the coach's one line for that day and then the progress card (progress_card.py):
+
+  - in the two hours before they usually sleep, and never after 11:30pm whatever their bedtime
+    (9 to 10:30pm with no sleep time on file)
+  - only on a day something happened: a meal, a session, or a text from them; never on the
+    night they finished setup
+  - only with a line. The line is the model's; if it comes back empty nothing is sent (in code)
+  - the first one says what it is and how to turn it off
+  - "stop the recaps" turns it off (handle_text), "recaps back on" turns it on
+  - it fades when recaps go unanswered: two in a row, then every other day, then it stops
+    until they text
+  - inside the heartbeat's own guardrails (quiet hours, a live conversation, the daily budget)
+
+Per-user state lives in users.features_introduced: {"nightly_recap": "off"},
+{"nightly_recap_intro": true} and {"nightly_recap_log": [when the last few went, UTC]}.
+NIGHTLY_RECAP_ENABLED off = nothing here runs.
+"""
+from __future__ import annotations
+
+import logging
+import re
+from datetime import datetime, timedelta, timezone
+
+import config
+
+logger = logging.getLogger("cued.recap")
+
+MESSAGE_TYPE = "nightly_recap"
+FIRST_NOTE = "this is ur nightly recap btw: ur week at a glance. say 'stop the recaps' if u don't want it"
+OFF_REPLY = "ok, no more nightly recaps. say 'recaps back on' anytime"
+ON_REPLY = "ok, nightly recaps are back on"
+WINDOW_BEFORE_SLEEP_MIN = (120, 30)          # from two hours before their sleep time to half an hour before
+# It is an evening text whatever their bedtime: never starts after 10pm, never goes after 11:30pm
+# (sim 2026-12-04: someone who sleeps at 1:30am got theirs at 12:35am).
+LATEST_START_MIN, LATEST_END_MIN = 22 * 60, 23 * 60 + 30
+DEFAULT_WINDOW = ((21, 0), (22, 30))         # no sleep time on file
+LINE_MAX_CHARS = 220
+FADE_EVERY_OTHER_AFTER = 2                   # unanswered recaps in a row before it goes every other day
+FADE_STOP_AFTER = 4                          # … before it stops until they text
+
+_OFF_RE = re.compile(r"\b(stop|no more|turn off|pause|quit|cancel|dont send|don'?t send)\b[^.?!\n]{0,24}\b(nightly )?recaps?\b"
+                     r"|\brecaps? off\b", re.I)
+_ON_RE = re.compile(r"\brecaps?\b[^.?!\n]{0,12}\b(back on|on again)\b|\b(turn|bring|put)\b[^.?!\n]{0,12}\brecaps?\b[^.?!\n]{0,6}\b(back )?on\b"
+                    r"|\bstart\b[^.?!\n]{0,12}\brecaps?\b", re.I)
+
+
+def enabled() -> bool:
+    return bool(getattr(config, "NIGHTLY_RECAP_ENABLED", False))
+
+
+def _naive_utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _prefs(user) -> dict:
+    f = getattr(user, "features_introduced", None)
+    return dict(f) if isinstance(f, dict) else {}
+
+
+def is_off(user) -> bool:
+    return _prefs(user).get("nightly_recap") == "off"
+
+
+def _set_pref(user_id: int, **changes) -> None:
+    from models import get_session, User
+    from sqlalchemy.orm.attributes import flag_modified
+    session = get_session()
+    try:
+        u = session.get(User, user_id)
+        if not u:
+            return
+        f = _prefs(u)
+        f.update(changes)
+        u.features_introduced = f
+        flag_modified(u, "features_introduced")
+        session.commit()
+    finally:
+        session.close()
+
+
+def handle_text(user_id: int, text: str) -> str | None:
+    """'stop the recaps' / 'recaps back on' → the one line to answer with, else None."""
+    if not enabled():
+        return None
+    body = (text or "").strip()
+    if len(body) > 80:
+        return None
+    if _OFF_RE.search(body):
+        _set_pref(user_id, nightly_recap="off")
+        logger.info("NIGHTLY_RECAP_OFF user=%s", user_id)
+        return OFF_REPLY
+    if _ON_RE.search(body):
+        _set_pref(user_id, nightly_recap="on")
+        logger.info("NIGHTLY_RECAP_ON user=%s", user_id)
+        return ON_REPLY
+    return None
+
+
+# ── when, and whether ─────────────────────────────────────────────────────────
+
+def _hm(value) -> tuple[int, int] | None:
+    try:
+        h, m = str(value).strip().split(":")
+        return int(h), int(m)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def in_window(user, now: datetime) -> bool:
+    """Their local time is inside tonight's recap window."""
+    from timefmt import resolve_tz
+    local = now.replace(tzinfo=timezone.utc).astimezone(resolve_tz(user))
+    minute = local.hour * 60 + local.minute
+    sleep = _hm(getattr(user, "sleep_time", None))
+    if sleep is None:
+        (h0, m0), (h1, m1) = DEFAULT_WINDOW
+        return h0 * 60 + m0 <= minute < h1 * 60 + m1
+    s = sleep[0] * 60 + sleep[1]
+    if s < 12 * 60:                      # a bedtime after midnight belongs to the evening before
+        s += 24 * 60
+    if minute < 12 * 60:
+        minute += 24 * 60
+    start = min(s - WINDOW_BEFORE_SLEEP_MIN[0], LATEST_START_MIN)
+    end = min(s - WINDOW_BEFORE_SLEEP_MIN[1], LATEST_END_MIN)
+    return start <= minute < end
+
+
+def _evening_day_bounds(user, now: datetime) -> tuple[datetime, datetime]:
+    """The local day this evening belongs to (a 12:20am recap window is still last night's day)."""
+    from timefmt import resolve_tz, local_day_bounds
+    local = now.replace(tzinfo=timezone.utc).astimezone(resolve_tz(user))
+    if local.hour < 12:
+        local -= timedelta(days=1)
+    return local_day_bounds(user, now=local.replace(hour=12, minute=0, second=0, microsecond=0))
+
+
+def something_happened(session, user, d0: datetime, d1: datetime) -> str | None:
+    """What happened today, in a few words for the coach ('2 meals, a session'), or None."""
+    from models import Meal, Message, Workout, WorkoutSession
+    meals = (session.query(Meal).filter(Meal.user_id == user.id, Meal.deleted_at.is_(None),
+                                        Meal.eaten_at >= d0, Meal.eaten_at < d1).all())
+    card = (session.query(WorkoutSession.id).filter(WorkoutSession.user_id == user.id, WorkoutSession.status == "done",
+                                                    WorkoutSession.finished_at >= d0, WorkoutSession.finished_at < d1).first())
+    logged = (session.query(Workout.id).filter(Workout.user_id == user.id, Workout.deleted_at.is_(None),
+                                               Workout.completed.is_(True), Workout.date >= d0, Workout.date < d1).first())
+    texted = (session.query(Message.id).filter(Message.user_id == user.id, Message.direction == "in",
+                                               Message.created_at >= d0, Message.created_at < d1).first())
+    bits = []
+    if meals:
+        cal = sum(m.calories or 0 for m in meals)
+        pro = sum(m.protein_g or 0 for m in meals)
+        bits.append(f"{len(meals)} meal{'' if len(meals) == 1 else 's'} logged ({cal} cal, {pro}g protein)")
+    if card or logged:
+        bits.append("a session done")
+    if texted and not bits:
+        bits.append("they texted but logged nothing")
+    return "; ".join(bits) or None
+
+
+def _log(user) -> list[datetime]:
+    """When the last few recaps went (naive UTC), oldest first."""
+    out = []
+    for iso in _prefs(user).get("nightly_recap_log") or []:
+        try:
+            out.append(datetime.fromisoformat(iso))
+        except Exception:  # noqa: BLE001
+            continue
+    return sorted(out)
+
+
+def _unanswered_streak(session, user) -> tuple[int, datetime | None]:
+    """(recaps in a row with no text from them afterwards, when the last recap went)."""
+    from models import Message
+    recaps = list(reversed(_log(user)))                  # newest first
+    if not recaps:
+        return 0, None
+    streak, upper = 0, None
+    for at in recaps:
+        q = session.query(Message.id).filter(Message.user_id == user.id, Message.direction == "in", Message.created_at > at)
+        if upper is not None:
+            q = q.filter(Message.created_at < upper)
+        if q.first() is not None:
+            break
+        streak += 1
+        upper = at
+    return streak, recaps[0]
+
+
+def due(session, user, now: datetime) -> tuple[bool, str]:
+    """(send tonight, why / what happened today)."""
+    import goals
+    if not enabled():
+        return False, "off"
+    if (user.onboarding_step or 0) < 3 or not user.active or getattr(user, "opted_out", False):
+        return False, "not_active"
+    if goals.get(user) is None or not goals.enabled():
+        return False, "no_goal"
+    if is_off(user):
+        return False, "turned_off"
+    if not in_window(user, now):
+        return False, "outside_window"
+    d0, d1 = _evening_day_bounds(user, now)
+    if any(at >= d0 for at in _log(user)):
+        return False, "sent_today"
+    try:
+        import sunday_review
+        if sunday_review.blocks_recap(user, d0):
+            return False, "sunday_review_today"          # the Sunday ask or its card went today
+    except Exception:  # noqa: BLE001
+        pass
+    done = getattr(user, "onboarding_completed_at", None)
+    if done is not None and done >= d0:
+        return False, "setup_today"                      # the night they signed up there is no week to look at yet
+    note = something_happened(session, user, d0, d1)
+    if not note:
+        return False, "nothing_happened"
+    streak, last = _unanswered_streak(session, user)
+    if streak >= FADE_STOP_AFTER:
+        return False, f"faded_stop streak={streak}"
+    if streak >= FADE_EVERY_OTHER_AFTER and last is not None and now - last < timedelta(hours=36):
+        return False, f"faded_every_other streak={streak}"
+    return True, note
+
+
+# ── the line ──────────────────────────────────────────────────────────────────
+
+def write_line(user, progress: dict, today_note: str) -> str | None:
+    """The coach's one line for tonight's card. None when the model gives nothing usable."""
+    import goals
+    import week_progress
+    from workouts.review import _call, _system
+    g = goals.get(user) or {}
+    instruction = (
+        "Write the ONE line that goes with their nightly recap card. The card is a picture of their week against "
+        "its target and it follows your line, so do not re-list what's on it.\n\n"
+        f"Their goal: \"{g.get('destination')}\". This week's target: {((g.get('week') or {}).get('text')) or 'none set'}.\n"
+        f"So far this week: {week_progress.line(progress)}.\n"
+        f"Today: {today_note}.\n\n"
+        "One short line, at most two short sentences, about TODAY in the light of the week: what went right, or the "
+        "one thing that would make tomorrow easier. A day with nothing logged is unknown, not a miss: never tell "
+        "them off for it, never say they ate nothing. No question unless it is the only natural thing to say. No "
+        "greeting, no sign-off, no list, no '---'. If today went badly, say one true kind thing and stop.")
+    try:
+        return _call(user.id, "recap.line", _system(user.name or "them", getattr(user, "user_timezone", None)), instruction,
+                     max_tokens=500)
+    except Exception as e:  # noqa: BLE001 — no line means no card
+        logger.warning("NIGHTLY_RECAP_LINE_FAILED user=%s err=%s", user.id, e)
+        return None
+
+
+def _one_bubble(text: str | None) -> str:
+    t = (text or "").strip()
+    t = re.split(r"\s*---\s*|\n\s*\n", t)[0].strip()
+    t = " ".join(t.split())
+    if len(t) > LINE_MAX_CHARS:
+        cut = t[:LINE_MAX_CHARS]
+        t = cut[:max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? ")) + 1].strip() or cut.rsplit(" ", 1)[0]
+    return t
+
+
+def send(user_id: int, today_note: str, now: datetime) -> bool:
+    """The line, then the card. Nothing at all when there is no line."""
+    import stat_cards
+    import week_progress
+    from models import get_session, User
+    from sms import send_sms
+    session = get_session()
+    try:
+        user = session.get(User, user_id)
+        progress = week_progress.progress(user, session, now=now)
+        first = not _prefs(user).get("nightly_recap_intro")
+        session.expunge(user)
+    finally:
+        session.close()
+    line = _one_bubble(write_line(user, progress, today_note))
+    if not line:
+        logger.info("NIGHTLY_RECAP_SKIPPED user=%s reason=no_line", user_id)
+        return False
+    if first:
+        line = f"{line} {FIRST_NOTE}"
+    send_sms(user.phone, line, user_id=user_id, message_type=MESSAGE_TYPE)
+    log = [at.isoformat() for at in _log(user)][-7:] + [now.replace(microsecond=0).isoformat()]
+    _set_pref(user_id, nightly_recap_log=log, **({"nightly_recap_intro": True} if first else {}))
+    try:
+        stat_cards.send_stat_card(user_id, "progress", now_utc=now.replace(tzinfo=timezone.utc))
+    except Exception as e:  # noqa: BLE001 — the line went; a refused card is logged, not retried tonight
+        logger.warning("NIGHTLY_RECAP_CARD_FAILED user=%s err=%s", user_id, e)
+    logger.info("NIGHTLY_RECAP_SENT user=%s first=%s", user_id, first)
+    return True
+
+
+def sweep(now: datetime | None = None) -> int:
+    if not enabled():
+        return 0
+    now = now or _naive_utcnow()
+    from heartbeat import guardrail_reason
+    from models import get_session, User
+    session = get_session()
+    todo = []
+    try:
+        users = session.query(User).filter(User.active.is_(True), User.onboarding_step >= 3,
+                                           User.goal_record.isnot(None)).all()
+        for u in users:
+            ok, why = due(session, u, now)
+            if not ok:
+                continue
+            reason = guardrail_reason(u, session, now=now)
+            if reason:
+                logger.info("NIGHTLY_RECAP_HELD user=%s reason=%s", u.id, reason)
+                continue
+            todo.append((u.id, why))
+    finally:
+        session.close()
+    sent = 0
+    for uid, note in todo:
+        try:
+            sent += 1 if send(uid, note, now) else 0
+        except Exception as e:  # noqa: BLE001
+            logger.warning("NIGHTLY_RECAP_FAILED user=%s err=%s", uid, e)
+    return sent

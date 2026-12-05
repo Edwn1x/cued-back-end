@@ -163,7 +163,7 @@ def set_goal(user_id: int, *, destination: str, by_date: str, by_label: str | No
              month_milestone: str | None = None, month_by: str | None = None, week_target: str | None = None,
              week_sessions: int | None = None, week_food_days: int | None = None, their_words: str | None = None,
              change_reason: str | None = None, focus=None, approach: str | None = None, goal_kind=None,
-             today: date | None = None) -> dict:
+             tried_before: str | None = None, today: date | None = None) -> dict:
     """Set the goal, or replace it. → {"ok": True, "goal": …} or {"ok": False, "error": …}."""
     if not enabled():
         return {"ok": False, "error": "goals are not switched on"}
@@ -208,6 +208,7 @@ def set_goal(user_id: int, *, destination: str, by_date: str, by_label: str | No
             "week": week, "status": "active",
             "focus": foc if foc is not None else (old or {}).get("focus"),
             "approach": (approach or "").strip()[:240] or (old or {}).get("approach"),
+            "tried_before": (tried_before or "").strip()[:240] or (old or {}).get("tried_before"),
             "set_at": (old or {}).get("set_at") if old and not changing else _now_iso(),
             "reviewed_at": _now_iso(),
             "their_words": (their_words or "").strip()[:240] or None,
@@ -276,7 +277,7 @@ def _day(iso: str) -> str:
     return date.fromisoformat(iso).strftime("%a %b %-d")
 
 
-def context_block(user, *, today: date | None = None) -> str | None:
+def context_block(user, *, today: date | None = None, session=None, now: datetime | None = None) -> str | None:
     """The GOAL block: what they are going for, the one-month mark, this week. None when there
     is no goal on file or goals are off."""
     if not enabled():
@@ -293,6 +294,8 @@ def context_block(user, *, today: date | None = None) -> str | None:
                  + (f" ({g['by_label']})" if g.get("by_label") else "") + f", {weeks} weeks out"]
         if g.get("why"):
             lines.append(f"- why: {g['why']}")
+        if g.get("tried_before"):
+            lines.append(f"- tried before: {g['tried_before']}")
         if g.get("focus"):
             lines.append(f"- starting with: {' and '.join(g['focus'])}" + (f" ({g['approach']})" if g.get("approach") else "")
                          + (". the first change is NOT about training: don't push gym sessions or a program on them. If "
@@ -307,6 +310,13 @@ def context_block(user, *, today: date | None = None) -> str | None:
             lines.append(f"- this week (by {_day(w['by'])}): {w['text']}")
         elif w.get("text"):
             lines.append(f"- last week's target (ended {_day(w['by'])}): {w['text']}. no target set for this week yet")
+        if session is not None:
+            # The week against its target, from what was actually logged (week_progress.py).
+            try:
+                import week_progress
+                lines.append("- so far this week: " + week_progress.line(week_progress.progress(user, session, now=now)))
+            except Exception as e:  # noqa: BLE001
+                logger.warning("GOAL_PROGRESS_FAILED user=%s err=%s", getattr(user, "id", None), e)
         if g.get("reviewed_at"):
             lines.append(f"- last reviewed: {date.fromisoformat(g['reviewed_at'][:10]).strftime('%b %-d')}")
         return "\n".join(lines)
@@ -353,6 +363,7 @@ SET_GOAL_TOOL = {
         "focus": {"type": "array", "items": {"type": "string", "enum": list(FOCI)},
                   "description": "what week one starts with: ONE of these, two at most. Not training by default: pick what moves THIS goal most for THIS person"},
         "approach": {"type": "string", "description": "why this first, in one line ('the drinks are ~450 cal a day; swapping them is the cheapest change')"},
+        "tried_before": {"type": "string", "description": "what they tried before and why it stopped working, in their words, when they have said ('keto twice, quit when school got busy')"},
         "goal_kind": {"type": "array", "items": {"type": "string", "enum": list(GOAL_KINDS)},
                       "description": "what kind of goal it is, one or two. Their calorie and protein numbers are computed from this, so set it from what they SAID, especially when it differs from the form (form says building muscle, they say lose 15 lbs → fat_loss)"},
         "change_reason": {"type": "string", "description": "when replacing a goal: why, in a few words"}},
@@ -418,7 +429,8 @@ def _saved(goal: dict) -> str:
 
 def handle_set_goal(user_id: int, tool_input: dict, *, message_id=None) -> str:
     keys = ("destination", "by_date", "by_label", "why", "month_milestone", "month_by", "week_target",
-            "week_sessions", "week_food_days", "their_words", "change_reason", "focus", "approach", "goal_kind")
+            "week_sessions", "week_food_days", "their_words", "change_reason", "focus", "approach", "goal_kind",
+            "tried_before")
     user = _user_row(user_id)
     if not tool_input.get("goal_kind"):
         # Their numbers are computed from it, so it is stated from what they said, not left to the form.

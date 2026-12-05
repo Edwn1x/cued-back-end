@@ -3569,6 +3569,36 @@ def _head_note(text: str):
     return kept
 
 
+# A note to self in ONE paragraph (live check 2026-12-04): 'he only said "finals coming up," and putting
+# them on my radar with a made-up date would be worse … better to ask him for the date, in a bubble like:
+# when's ur first final'. Three things together: it opens about the user in the third person, it reports
+# what they did, and it says what the model means to do ABOUT them. Talking about the user's friend or
+# trainer ("he said he'd come? bring him") has the first two and never the third.
+_SELF_PLAN_RE = re.compile(
+    r"\b(better|best|safer|easier|should|need|going|have|want) to (ask|check with|confirm with) (him|her|them)\b|"
+    r"\bshould (ask|check with|confirm with) (him|her|them)\b|\bso (it['’]?s|i['’]?ll|i should)\b[^.?!]{0,20}\bask (him|her|them)\b|"
+    r"\bin a bubble\b|\bbubble like\b|\bon my radar\b", re.IGNORECASE)
+_PLANNED_LINE_RE = re.compile(r"\b(?:in a bubble like|bubble like|something like|say|send|reply)\s*:\s*[\"“']?(?P<line>[^\"”\n]{3,200}?)[\"”']?\s*$",
+                              re.IGNORECASE)
+
+
+def _single_note(text: str) -> bool:
+    t = (text or "").strip()
+    if not t or "\n\n" in t:
+        return False
+    first = re.split(r"(?<=[.!?])\s+", t, maxsplit=1)[0]
+    return bool(_THIRD_PERSON_OPEN.match(t) and _USER_REPORT_RE.search(first) and _SELF_PLAN_RE.search(t))
+
+
+def _planned_line(text: str):
+    """The line a single-paragraph note says it will send ('… in a bubble like: when's ur first final')."""
+    if not _single_note(text):
+        return None
+    m = _PLANNED_LINE_RE.search((text or "").strip())
+    line = (m.group("line").strip() if m else "")
+    return line if line and len(line) <= _SALVAGE_MAX_CHARS and not _THIRD_PERSON_OPEN.match(line) else None
+
+
 def _planning_marker_hits(text: str, *, allow_back_off: bool = False) -> int:
     """Count of DISTINCT planning markers present (a repeated phrase counts once)."""
     t = text or ""
@@ -3584,7 +3614,7 @@ def looks_like_narration(text: str) -> bool:
     t = text or ""
     if _NARRATION_RE.search(t):
         return True
-    if _quoted_lead(t) or _head_note(t):
+    if _quoted_lead(t) or _head_note(t) or _single_note(t):
         return True
     return _planning_marker_hits(t) >= 2
 
@@ -3622,6 +3652,9 @@ def salvage_direct_reply(text: str):
     hn = _head_note(text)
     if hn:
         return hn                         # the first paragraph was the note to self; the rest is the text
+    pl = _planned_line(text)
+    if pl:
+        return pl                         # one paragraph of plan that ends by quoting the line it meant to send
     paras = [p.strip() for p in re.split(r"\n[ \t]*\n", (text or "").strip()) if p.strip()]
     if len(paras) < 2:
         return None
@@ -4937,7 +4970,7 @@ def handle_send_study_room_link(user_id: int, tool_input: dict, *, message_id=No
 SEND_STAT_CARD_TOOL = {
     "name": "send_stat_card",
     "description": (
-        "Drop a small picture card into the thread, RIGHT AFTER your reply. Three kinds:\n"
+        "Drop a small picture card into the thread, RIGHT AFTER your reply. Four kinds:\n"
         "  rsf: the RSF weight room right now (% full, a bar, 'basically empty. go.'). Use it when "
         "they ask how packed the gym is, or they're deciding whether to go.\n"
         "  macros: today's calories and protein against their targets (with a 'low'/'hit' badge). "
@@ -4946,6 +4979,9 @@ SEND_STAT_CARD_TOOL = {
         "  week: their next 5 days, with deadlines/exams from the calendar and their planned lift "
         "days. Use it when they're stressed about the week ('so cooked this week') or ask what's "
         "coming.\n"
+        "  progress: their week against its target (one cell a day, sessions and days of food logged). "
+        "Use it when they ask how they're doing or how the week's going, and when the Sunday sit-down "
+        "block tells you to.\n"
         "The card shows the numbers, so your reply is ONE short line around it ('i know. saw the "
         "ochem midterm tues.'), never a re-list of what's on it. Only send one when seeing it beats "
         "reading it: not every turn, not the same card twice in a row. The result tells you what "
@@ -4954,7 +4990,7 @@ SEND_STAT_CARD_TOOL = {
     ),
     "input_schema": {
         "type": "object",
-        "properties": {"kind": {"type": "string", "enum": ["rsf", "macros", "week"]}},
+        "properties": {"kind": {"type": "string", "enum": ["rsf", "macros", "week", "progress"]}},
         "required": ["kind"],
     },
 }
@@ -6783,6 +6819,8 @@ _HANDLERS = {
     "swap_card_exercise": handle_swap_card_exercise,
     "log_event": handle_log_event,
     "set_reminder": handle_set_reminder,
+    "goal_invite_answer": lambda user_id, tool_input, **kw: __import__("goal_invite").handle_goal_invite_answer(user_id, tool_input, **kw),
+    "sunday_review_answer": lambda user_id, tool_input, **kw: __import__("sunday_review").handle_sunday_review_answer(user_id, tool_input, **kw),
     "goal_dates": lambda user_id, tool_input, **kw: __import__("goals").handle_goal_dates(user_id, tool_input, **kw),
     "set_goal": lambda user_id, tool_input, **kw: __import__("goals").handle_set_goal(user_id, tool_input, **kw),
     "update_goal_milestones": lambda user_id, tool_input, **kw: __import__("goals").handle_update_goal_milestones(user_id, tool_input, **kw),

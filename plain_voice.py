@@ -36,9 +36,25 @@ def plain_voice(user) -> bool:
     override = getattr(user, "plain_voice", None)
     if override is not None:
         return bool(override)
+    if getattr(config, "STANDARD_VOICE_ENABLED", False):
+        return True                      # the slang register is retired: standard English for everyone
+    return _older_adult(user)
+
+
+def _older_adult(user) -> bool:
     cap = int(getattr(config, "PLAIN_VOICE_MIN_AGE", 40) or 0)
     age = getattr(user, "age", None)
     return bool(cap) and isinstance(age, int) and age >= cap
+
+
+def register(user) -> str | None:
+    """'adult' (fully spelled out, for the over-forties and anyone set by hand), 'standard' (everyone
+    else once the slang register is retired: the same, with a few everyday abbreviations kept), or None."""
+    if not plain_voice(user):
+        return None
+    if getattr(user, "plain_voice", None) is True or _older_adult(user):
+        return "adult"
+    return "standard" if getattr(config, "STANDARD_VOICE_ENABLED", False) else "adult"
 
 
 def plain_voice_for(user_id) -> bool:
@@ -63,12 +79,36 @@ def plain_voice_for(user_id) -> bool:
     return plain_voice(_U)
 
 
+def register_for(user_id) -> str | None:
+    """register() from a user id. Never raises."""
+    if not user_id or not getattr(config, "PLAIN_VOICE_ENABLED", True):
+        return None
+    try:
+        from models import get_session, User
+        session = get_session()
+        try:
+            row = session.query(User.age, User.plain_voice).filter(User.id == user_id).first()
+        finally:
+            session.close()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("PLAIN_VOICE_LOOKUP_FAILED user=%s err=%s", user_id, e)
+        return None
+    if not row:
+        return None
+
+    class _U:
+        age, plain_voice = row[0], row[1]
+    return register(_U)
+
+
 # ─── what the model is told ──────────────────────────────────────────────────
 
 def prompt_block(user) -> str | None:
     """The per-user system block that switches the register. None when the gate is off."""
     if not plain_voice(user):
         return None
+    if register(user) == "standard":
+        return STANDARD_BLOCK
     age = getattr(user, "age", None)
     who = f"They are {age}" if isinstance(age, int) and age else "They are a grown adult"
     return (
@@ -85,6 +125,22 @@ def prompt_block(user) -> str | None:
         "\"Hi Robert!\" with the exclamation point are all wrong too. Think: a friend in their forties "
         "who knows training cold, texting back between things."
     )
+
+
+# The voice for everyone once the slang register is retired (founder, 2026-12-04).
+KEPT_ABBREVIATIONS = ("idk", "wbu", "hbu", "hyb", "btw", "lol", "ok", "tbh")
+STANDARD_BLOCK = (
+    "## VOICE — STANDARD ENGLISH (this replaces the lowercase slang register described in identity.md)\n"
+    "Write the way a good coach texts a client they like: full words, standard spelling, a capital letter at "
+    "the start of each sentence, normal punctuation. \"You\", \"your\", \"right now\", \"tomorrow\", "
+    "\"honestly\", \"let me know\", \"going to\". Never \"u\", \"ur\", \"rn\", \"tmrw\", \"ngl\", \"lowkey\", "
+    "\"hella\", \"ima\", \"tryna\", \"bet\", \"alr\", \"bruh\", and never lines like \"hit u later\". The examples in "
+    "identity.md and elsewhere are written in the old register: keep what they SAY, not how they are spelled.\n"
+    "A few everyday abbreviations are fine when they come naturally: idk, wbu, hbu, btw, tbh, ok, and a rare lol. "
+    "Contractions are good (it's, you're, don't). An emoji now and then is fine; never a string of them.\n"
+    "Everything else about how you talk holds: warm, short, plain words, one question at a time, no rating what "
+    "they said, and never corporate (\"Great question!\", \"I apologize for the confusion\", \"I hope this helps\")."
+)
 
 
 # ─── what the code re-spells ─────────────────────────────────────────────────
@@ -111,7 +167,19 @@ _WORDS = {
     "hows": "how's", "wheres": "where's", "whos": "who's", "lets": "let's", "youre": "you're",
     "theyre": "they're", "youll": "you'll", "youve": "you've", "youd": "you'd", "hes": "he's",
     "shes": "she's", "i": "I",
+    "tryna": "trying to", "fs": "for sure", "rq": "real quick", "prob": "probably", "def": "definitely",
+    "gimme": "give me", "lemme": "let me", "kinda": "kind of", "sorta": "sort of", "wdym": "what do you mean",
+    "bruh": "", "bruhh": "", "nb": "no big deal", "w": "with", "ty": "thank you", "tysm": "thank you so much",
+    "cya": "see you", "gn": "good night", "gm": "good morning", "hw": "homework",
 }
+# Whole phrases the code-written lines use that read as slang even spelled out. Applied before the
+# word pass, case-insensitively; a Capitalized match keeps its capital.
+_PHRASES = (
+    (re.compile(r"\bhit (u|you) (later|up later)\b", re.I), "check back later"),
+    (re.compile(r"\bhit (u|you) up\b", re.I), "text you"),
+    (re.compile(r"(^|[.!?]\s+|\n\s*)bet([,.!]|\s|$)", re.I), lambda m: m.group(1) + "Got it" + m.group(2)),
+    (re.compile(r"\bgot (u|you)\b(?!\s+(at|on|down|in|set|logged|covered))", re.I), "got it"),
+)
 # Lowercase proper nouns the voice writes flat. Small on purpose — a wrong capital reads worse
 # than a missing one.
 _PROPER = {
@@ -171,28 +239,45 @@ def _word(m) -> str:
     return rep
 
 
-def plainify(text: str) -> str:
+def plainify(text: str, *, keep: tuple = ()) -> str:
     """The slang spelling → standard English. Idempotent; '' → ''. URLs, emails, ALLCAPS,
-    numbers, emoji and the `---` bubble separators are untouched."""
+    numbers, emoji and the `---` bubble separators are untouched. `keep`: abbreviations left as
+    written (the everyday ones the standard voice allows)."""
     if not text:
         return text
     held: list[str] = []
+    kept = {k.lower() for k in keep}
 
     def _hold(m):
         held.append(m.group(0))
         return f"\x00{len(held) - 1}\x00"
     t = _URL_RE.sub(_hold, text)
+    for rx, to in _PHRASES:
+        t = rx.sub(to, t)
+    if kept:
+        t = re.sub(r"(?<![\w'’])(" + "|".join(sorted(kept, key=len, reverse=True)) + r")(?![\w'’])", _hold, t, flags=re.I)
     t = _U_CONTRACTION_RE.sub(lambda m: "you" + m.group(1), t)
     t = _W_SLASH_RE.sub(lambda m: "without" if m.group(1) else "with", t)
     t = _UR_RE.sub(_ur, t)
     t = _PRONOUN_I_RE.sub("I", t)
     t = _WORD_RE.sub(_word, t)
-    t = _SENTENCE_START_RE.sub(lambda m: m.group(1) + m.group(2).upper(), t)
+    t = re.sub(r"[ \t]{2,}", " ", t)                 # a dropped word ("bruh") leaves no double space
     for i, u in enumerate(held):
         t = t.replace(f"\x00{i}\x00", u)
+    t = _SENTENCE_START_RE.sub(lambda m: m.group(1) + m.group(2).upper(), t)
     return t
 
 
 def for_user(user, text: str) -> str:
     """plainify when the gate says so, else the text as written."""
-    return plainify(text) if plain_voice(user) else text
+    reg = register(user)
+    if reg is None:
+        return text
+    return plainify(text, keep=KEPT_ABBREVIATIONS if reg == "standard" else ())
+
+
+def for_user_id(user_id, text: str) -> str:
+    reg = register_for(user_id)
+    if reg is None:
+        return text
+    return plainify(text, keep=KEPT_ABBREVIATIONS if reg == "standard" else ())
