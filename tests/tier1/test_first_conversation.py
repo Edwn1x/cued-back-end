@@ -9,12 +9,17 @@ gave anything.
 For the people the one loop is on for, with GOAL_FIRST_ENABLED:
 
   - the first text asks what they are going for (one question, using what the form said)
-  - the coach works out the date (goal_dates), says the reasoning, and puts the goal on file
-    with a one-month milestone and a small week one (set_goal)
-  - then it asks only what week one needs: height and weight, days and time, what they train
-    with, anything that hurts. Steps, sleep, cooking, what they eat now, diet, apps: later.
-  - setup is done when the goal is on file and week one's needs are in. The numbers start from
-    what is known and the week-one close goes out, in the same turn when nothing else is open.
+  - the coach works out the date (goal_dates) and says the reasoning
+  - it asks them to walk through a normal day, then reasons about what to start with: food,
+    movement, sleep or training. Not training by default (founder, 2026-12-04: "not everything
+    should be about getting them into the gym right away ... perhaps even just going through a
+    regular day/s or week with them")
+  - the goal goes on file with that start, a one-month milestone and a small week one (set_goal)
+  - then it asks only what that start needs. A training start needs days, time, what they train
+    with and anything that hurts; a food start needs roughly what they eat now; sleep or movement
+    needs nothing more.
+  - setup is done when the goal is on file and those are in. The close fits the start: a week of
+    sessions only when training is part of it.
 """
 from __future__ import annotations
 
@@ -66,11 +71,12 @@ def _said(db, user, text):
     db.commit()
 
 
-def _set_goal(db, user, words="bench 225 and actually look like i lift"):
+def _set_goal(db, user, words="bench 225 and actually look like i lift", focus=("training",), week="2 sessions", sessions=2):
     import goals
     _said(db, user, f"honestly i wanna {words}")
     r = goals.set_goal(user.id, destination=words, by_date=(date.today() + timedelta(days=150)).isoformat(),
-                       by_label="end of spring semester", week_target="2 sessions", week_sessions=2, their_words=words)
+                       by_label="end of spring semester", week_target=week, week_sessions=sessions, their_words=words,
+                       focus=list(focus) if focus else None, approach="because")
     assert r["ok"], r
     db.expire_all()
     from models import User
@@ -79,13 +85,24 @@ def _set_goal(db, user, words="bench 225 and actually look like i lift"):
 
 # ── who, and what setup still needs ───────────────────────────────────────────
 
-def test_only_what_week_one_needs_is_asked_for_and_the_goal_comes_first(db):
+def test_before_the_goal_only_the_goal_and_their_stats_are_open(db):
+    """What else setup needs is not known until what they start with is chosen."""
     user = _new(db)
-    names = _names(user)
-    assert names[0] == "goal_talk"
-    assert set(names) == {"goal_talk", "equipment", "height_weight", "workout_days", "workout_time", "injuries",
-                          "current_intake"}
-    assert not set(names) & set(LATER)
+    assert _names(user) == ["goal_talk", "height_weight"]
+
+
+@pytest.mark.parametrize("focus,want", [
+    (("food",), {"height_weight", "current_intake"}),
+    (("sleep",), {"height_weight"}),
+    (("movement",), {"height_weight"}),
+    (("training",), {"height_weight", "equipment", "workout_days", "workout_time", "injuries", "current_intake"}),
+    (("food", "movement"), {"height_weight", "current_intake"}),
+    (("sleep", "training"), {"height_weight", "equipment", "workout_days", "workout_time", "injuries", "current_intake"}),
+])
+def test_what_setup_still_needs_follows_what_they_start_with(db, focus, want):
+    user = _new(db)
+    user = _set_goal(db, user, focus=focus)
+    assert set(_names(user)) == want and not set(_names(user)) & set(LATER)
 
 
 def test_everything_else_is_still_read_when_they_mention_it(db):
@@ -173,9 +190,9 @@ def test_the_setup_block_is_about_the_goal_and_week_one(db):
     assert "goal_dates" in block and "set_goal" in block
     assert "say the reasoning" in block.lower() or "reasoning out loud" in block.lower()
     assert "week one" in block.lower()
+    assert "walk me through a normal day" in block and "NOT training by default" in block and "focus" in block
     for gone in ("u cooking most nights", "Sleep: ONE ask", "a few texts to get to know them"):
         assert gone not in block
-    # steps, sleep and cooking are named as things NOT to ask for now
     assert "learned later" in block.lower()
 
 
@@ -183,7 +200,7 @@ def test_once_the_goal_is_on_file_the_block_says_so(db):
     user = _new(db, onboarding_step=2)
     user = _set_goal(db, user)
     block = _block(db, user)
-    assert "goal is on file" in block.lower() and "what they want out of this" not in block
+    assert "goal is on file" in block.lower() and "THE GOAL COMES FIRST" not in block
 
 
 def test_the_goal_tools_are_on_a_setup_turn(db):
@@ -308,8 +325,103 @@ def test_what_they_eat_now_is_asked_so_the_first_number_lands_near_it(db):
     """Sim 2026-12-04: without it the close said "3950 cal a day to start" to someone eating 2000."""
     from macro_calculator import calculate_targets
     user = _new(db, **{**WEEK_ONE_KNOWN, "reported_intake": None, "workout_days": "mon,tue,wed,thu,fri,sat"})
+    user = _set_goal(db, user)
     assert "current_intake" in _names(user)
     full = calculate_targets(user)["calories"]
     user.reported_intake = 2000
     ramped = calculate_targets(user)
     assert ramped["calories"] < full and ramped.get("ramp")
+
+
+def test_the_week_says_how_many_of_its_days_are_this_weeks_target(db, sms_capture, anthropic_stub):
+    """Sim 2026-12-04: a 6-day week right after "this week all u need is 3 sessions" → "Thought u said 3 this week?"."""
+    import onboarding_agent as oa
+    user = _new(db, **{**WEEK_ONE_KNOWN, "workout_days": "mon,tue,wed,thu,fri,sat"})
+    user = _set_goal(db, user)                                   # week target: 2 sessions
+    sms_capture.clear()
+    assert oa._complete_onboarding(user, "ok") is True
+    week = _bodies(sms_capture)[1]
+    assert "this week the target is 2 of those." in week and week.count("?") == 1
+
+
+# ── not the gym by default ────────────────────────────────────────────────────
+
+def test_what_they_start_with_is_one_or_two_of_four_things(db):
+    import goals
+    user = _new(db)
+    _said(db, user, "i wanna lose like 15 lbs")
+    base = dict(destination="lose 15 lbs", by_date=(date.today() + timedelta(days=150)).isoformat(),
+                week_target="swap one drink a day", their_words="lose like 15 lbs")
+    assert "focus must be" in goals.set_goal(user.id, **base, focus=["gym"])["error"]
+    assert "two at most" in goals.set_goal(user.id, **base, focus=["food", "sleep", "movement"])["error"]
+    r = goals.set_goal(user.id, **base, focus=["food"], approach="the drinks are ~450 cal a day")
+    assert r["ok"] and r["goal"]["focus"] == ["food"] and r["goal"]["approach"].startswith("the drinks")
+
+
+def test_the_coach_is_told_training_is_not_part_of_the_plan_yet(db):
+    import goals
+    user = _new(db)
+    user = _set_goal(db, user, words="lose like 15 lbs", focus=("food",), week="swap one drink a day", sessions=None)
+    block = goals.context_block(user)
+    assert "starting with: food" in block and "training is NOT part of the plan yet" in block
+    lifter = _set_goal(db, _new(db), focus=("training",))
+    assert "NOT part of the plan" not in goals.context_block(lifter)
+
+
+def test_a_food_start_closes_on_the_numbers_and_no_week_of_sessions(db, sms_capture):
+    import onboarding_agent as oa
+    from models import User
+    user = _new(db, **WEEK_ONE_KNOWN)
+    user = _set_goal(db, user, words="lose like 15 lbs", focus=("food",), week="swap one drink a day", sessions=None)
+    sms_capture.clear()
+    assert oa._complete_onboarding(user, "ok") is True
+    b = _bodies(sms_capture)
+    assert len(b) == 1 and "cal and" in b[0] and "week one:" not in b[0]
+    db.expire_all()
+    row = db.get(User, user.id)
+    assert row.onboarding_step == 3 and row.calorie_target and not (row.program or {}).get("days")
+
+
+def test_a_sleep_start_closes_without_reciting_anything(db, sms_capture):
+    import onboarding_agent as oa
+    from models import User
+    user = _new(db, **WEEK_ONE_KNOWN)
+    user = _set_goal(db, user, words="stop feeling dead all day", focus=("sleep",), week="phone down by 12:30", sessions=None)
+    sms_capture.clear()
+    assert oa._complete_onboarding(user, "ok") is True
+    assert _bodies(sms_capture) == []
+    db.expire_all()
+    row = db.get(User, user.id)
+    assert row.onboarding_step == 3 and row.calorie_target          # the numbers exist for when food comes up
+
+
+def test_someone_not_training_yet_gets_no_gym_text(db):
+    import gym_beats
+    user = _set_goal(db, _new(db, **WEEK_ONE_KNOWN), words="lose like 15 lbs", focus=("food",), week="swap one drink", sessions=None)
+    assert (gym_beats.audience_skip_reason(user, db) or "").startswith("goal_focus=food")
+    lifter = _set_goal(db, _new(db, **WEEK_ONE_KNOWN), focus=("training",))
+    assert not (gym_beats.audience_skip_reason(lifter, db) or "").startswith("goal_focus")
+    nobody = _new(db, **WEEK_ONE_KNOWN)                               # no goal on file: as before
+    assert not (gym_beats.audience_skip_reason(nobody, db) or "").startswith("goal_focus")
+
+
+def test_a_food_start_set_this_turn_closes_with_the_coachs_line_and_the_numbers(db, loop, sms_capture, anthropic_stub):
+    from models import User
+    user = _new(db, **{**WEEK_ONE_KNOWN, "workout_days": None, "equipment": None, "injuries": None})
+    words = "lose like 15 lbs"
+
+    def _coach(u, body):
+        import goals
+        r = goals.set_goal(u.id, destination=words, by_date=(date.today() + timedelta(days=150)).isoformat(),
+                           week_target="swap one drink a day for the zero version", their_words=words,
+                           focus=["food"], approach="the drinks are ~450 cal a day")
+        assert r["ok"], r
+        return "ok so we start with the drinks, not the gym. this week just swap one a day for the zero version."
+    loop["fn"] = _coach
+    sms_capture.clear()
+    assert _turn(db, user, f"i wanna {words}", anthropic_stub) is True
+    b = _bodies(sms_capture)
+    assert b[0].startswith("ok so we start with the drinks") and len(b) == 2 and "cal and" in b[1]
+    assert all("week one:" not in x and "what days" not in x for x in b)      # no days, no gym, nothing glued on
+    db.expire_all()
+    assert db.get(User, user.id).onboarding_step == 3
