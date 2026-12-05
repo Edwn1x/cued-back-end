@@ -1726,22 +1726,22 @@ ONBOARDING_INJURIES_FROM_MEMORY_ENABLED = os.getenv("ONBOARDING_INJURIES_FROM_ME
 # none gets the next field's plain ask appended (founder, 2026-10-13: "no question with
 # that message puts the whole thing on the user").
 ONBOARDING_ALWAYS_ASK_ENABLED = os.getenv("ONBOARDING_ALWAYS_ASK_ENABLED", "true").lower() == "true"
+# "mon thru sat" is six days (build simulation 2026-12-04: stored as "mon,sat" → a 2-day program),
+# and a day named as the rest day is not a training day. Off = list the day names seen.
+DAY_RANGE_PARSE_ENABLED = os.getenv("DAY_RANGE_PARSE_ENABLED", "true").lower() == "true"
 # Setup never asks the same thing forever (build simulation 2026-12-04: "also, roughly how many
 # steps u get in a day?" glued onto 29 replies in a row after "ill check steps later"). The
 # backstop never appends an ask the coach has already made ONBOARDING_ASK_LIMIT times, and a
 # step count stops being required after ONBOARDING_STEPS_OPTIONAL_AFTER_ASKS asks (the calorie
 # math falls back to how active they said they are).
+ONBOARDING_ASK_LIMIT_ENABLED = os.getenv("ONBOARDING_ASK_LIMIT_ENABLED", "true").lower() == "true"
+ONBOARDING_ASK_LIMIT = int(os.getenv("ONBOARDING_ASK_LIMIT", "2"))
+ONBOARDING_STEPS_OPTIONAL_AFTER_ASKS = int(os.getenv("ONBOARDING_STEPS_OPTIONAL_AFTER_ASKS", "2"))
 # A workout asked for during setup is owed until it is sent (build simulation 2026-12-04: "im at
 # the gym rn can i get a workout" → one card question → four more setup questions before the
 # card). A clear request in the last WINDOW minutes still counts on the turns after it.
 ONBOARDING_WORKOUT_ASK_STICKS_ENABLED = os.getenv("ONBOARDING_WORKOUT_ASK_STICKS_ENABLED", "true").lower() == "true"
 ONBOARDING_WORKOUT_ASK_WINDOW_MIN = int(os.getenv("ONBOARDING_WORKOUT_ASK_WINDOW_MIN", "30"))
-ONBOARDING_ASK_LIMIT_ENABLED = os.getenv("ONBOARDING_ASK_LIMIT_ENABLED", "true").lower() == "true"
-ONBOARDING_ASK_LIMIT = int(os.getenv("ONBOARDING_ASK_LIMIT", "2"))
-ONBOARDING_STEPS_OPTIONAL_AFTER_ASKS = int(os.getenv("ONBOARDING_STEPS_OPTIONAL_AFTER_ASKS", "2"))
-# "mon thru sat" is six days (build simulation 2026-12-04: stored as "mon,sat" → a 2-day program),
-# and a day named as the rest day is not a training day. Off = list the day names seen.
-DAY_RANGE_PARSE_ENABLED = os.getenv("DAY_RANGE_PARSE_ENABLED", "true").lower() == "true"
 # The stated sleep guess is code's numbers (live 2026-10-13: code pinned 9/1, the reply said 11/2).
 ONBOARDING_SLEEP_CLAUSE_IN_CODE_ENABLED = os.getenv("ONBOARDING_SLEEP_CLAUSE_IN_CODE_ENABLED", "true").lower() == "true"
 # iMessage typing bubble from the moment an inbound is buffered until the reply lands
