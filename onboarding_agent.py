@@ -2132,6 +2132,41 @@ def _wants_workout(message: str) -> bool:
     return bool(_WANTS_WORKOUT.search(message or ""))
 
 
+# A clear request for a workout NOW, stricter than _WANTS_WORKOUT (which fires on "i lift 4 days"
+# and is only safe on the text being answered). This one is remembered across turns.
+_WORKOUT_REQUEST = re.compile(
+    r"\b(?:send|give|need|want|show)\b[^.?!\n]{0,24}\b(?:work ?out|card|routine)\b"
+    r"|\b(?:can|could) (?:i|u|you) (?:get|have|send|give)\b[^.?!\n]{0,24}\b(?:work ?out|card|routine)\b"
+    r"|\b(?:im|i'?m|i am) (?:at|in) (?:the )?(?:gym|rsf|rec ?cen)\b"
+    r"|\b(?:at|in) (?:the )?(?:gym|rsf|rec ?cen)\b[^.?!\n]{0,16}\b(?:rn|now|right now)\b"
+    r"|\bwhat (?:should|do) i do (?:today|rn|now|here|at the gym)\b", re.IGNORECASE)
+
+
+def is_workout_request(message: str) -> bool:
+    return bool(_WORKOUT_REQUEST.search(message or ""))
+
+
+def workout_owed(user_id) -> bool:
+    """They clearly asked for a workout in the last ONBOARDING_WORKOUT_ASK_WINDOW_MIN minutes
+    and setup has not closed since (it cannot have: this is only read during setup). The ask
+    is not forgotten because the next text answered the coach's question instead of repeating it."""
+    if not user_id or not getattr(config, "ONBOARDING_WORKOUT_ASK_STICKS_ENABLED", True):
+        return False
+    from models import get_session, Message
+    since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=config.ONBOARDING_WORKOUT_ASK_WINDOW_MIN)
+    session = get_session()
+    try:
+        rows = (session.query(Message.body)
+                .filter(Message.user_id == user_id, Message.direction == "in", Message.created_at >= since)
+                .order_by(Message.id.desc()).limit(20).all())
+        return any(is_workout_request(b or "") for (b,) in rows)
+    except Exception as e:  # noqa: BLE001 — never cost a turn
+        logger.warning("ONBOARDING_WORKOUT_OWED_CHECK_FAILED user=%s err=%s", user_id, e)
+        return False
+    finally:
+        session.close()
+
+
 def _is_bare_answer(message: str, code_found: dict) -> bool:
     """A short stats-only reply ("168cm and 50kg", "no injuries") at the moment onboarding
     closes needs no reaction bubble — the summary is the reply. Only CODE-parsed stats
@@ -2554,11 +2589,15 @@ def absorb_turn(user, incoming_message: str, *, capture_reminder: bool = True):
                     incoming_message=incoming_message)
 
 
-def close_state(missing_after: list, incoming_message: str) -> tuple[bool, list, bool]:
-    """(wants_workout, card_missing, early): they asked for the workout; which card-critical
-    basics are still unknown; and whether setup can close NOW because they want the card
-    and the card-critical basics are in (the rest is learned later)."""
+def close_state(missing_after: list, incoming_message: str, user_id=None) -> tuple[bool, list, bool]:
+    """(wants_workout, card_missing, early): they asked for the workout (in this text, or
+    clearly in the last half hour: workout_owed); which card-critical basics are still
+    unknown; and whether setup can close NOW because they want the card and the
+    card-critical basics are in (the rest is learned later)."""
     wants_workout = _wants_workout(incoming_message)
+    if not wants_workout and missing_after and workout_owed(user_id):
+        wants_workout = True
+        logger.info("ONBOARDING_WORKOUT_STILL_OWED user=%s", user_id)
     card_missing = [f for f in missing_after if f[0] in CARD_CRITICAL]
     early = bool(missing_after) and wants_workout and not card_missing
     return wants_workout, card_missing, early
@@ -2572,7 +2611,7 @@ def maybe_complete(absorbed: "Absorbed", incoming_message: str, *, system_prompt
     turn, False when setup continues (the caller writes the reply)."""
     user_row = absorbed.user_row
     missing_after = absorbed.missing_after
-    wants_workout, _card_missing, early = close_state(missing_after, incoming_message)
+    wants_workout, _card_missing, early = close_state(missing_after, incoming_message, user_row.id)
     if missing_after and not early:
         return False
     if system_prompt is None:
@@ -2711,7 +2750,7 @@ def handle_onboarding_reply(user, incoming_message: str, *, continuation: bool =
         return True
 
     # ── They want the workout but the card can't be built yet → ask for exactly that ──
-    wants_workout, card_missing, _early = close_state(missing_after, incoming_message)
+    wants_workout, card_missing, _early = close_state(missing_after, incoming_message, user_row.id)
     if wants_workout and card_missing:
         text = _build_card_ask(user_row, incoming_message, system_prompt, card_missing)
         send_sms(user_row.phone, text, user_id=user_row.id, message_type="onboarding")
