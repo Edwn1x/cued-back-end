@@ -56,7 +56,7 @@ LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "")
 PROD_FLAGS_FILE = Path("~/.cache/cued/prod_flags.json").expanduser()
 FLAG_NAME = re.compile(r"^[A-Z0-9_]+_(ENABLED|MODE)$")
 NEVER_FROM_PROD = {"PHOTON_PROVISIONING_ENABLED", "IMESSAGE_CHANNEL_ENABLED"}     # the harness sets these itself
-DECISION_LINE = re.compile(r"^(ONBOARDING_|INTAKE_|COMMITMENT|CURRENT_PLACE_|ROLE_SET|CONFIRM_|SETUP_|WEEK_ONE_|GOAL_|NIGHTLY_|SUNDAY_|STAT_CARD_|PROGRAM_|CARD_SETUP_|REPLY_|AGENT_LOOP_TOOL|TOOL_CALL|SILENT|REACTION_ONLY|BUFFER_|CODE_REPLY)")
+DECISION_LINE = re.compile(r"^(ONBOARDING_|INTAKE_|COMMITMENT|LOOKBACK_|CONFIRM_REFUSED|REMEMBER_TOOL|CURRENT_PLACE_|ROLE_SET|CONFIRM_|SETUP_|WEEK_ONE_|GOAL_|NIGHTLY_|SUNDAY_|STAT_CARD_|PROGRAM_|CARD_SETUP_|REPLY_|AGENT_LOOP_TOOL|TOOL_CALL|SILENT|REACTION_ONLY|BUFFER_|CODE_REPLY)")
 OVERRIDE_NAME = re.compile(r"^[A-Z0-9_]+_(ENABLED|MODE|USER_IDS|SINCE)$")
 # "logged. back to setup", "ok back to it": the seam between two agents, said out loud.
 BACK_TO_SETUP = re.compile(r"\b(back to (the )?(setup|it|where we were|business)|anyway,? (back|where were we)|finish(ing)? (the )?setup|"
@@ -455,6 +455,7 @@ class BuildSim:
         add("reminders", lambda: __import__("reminders").fire_due)
         add("tasks", lambda: __import__("agent_tasks").fire_due)
         add("commitments", lambda: __import__("commitments").fire_due)
+        add("lookback", lambda: __import__("lookback").sweep)
         add("held_outbound", lambda: __import__("held_outbound").drain)
         add("setup_sequence", lambda: __import__("setup_sequence").sweep)
         add("connect_offers", lambda: __import__("connect_offers").sweep)
