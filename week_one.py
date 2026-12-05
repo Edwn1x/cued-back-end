@@ -68,19 +68,25 @@ def _local_now(user) -> datetime:
     return datetime.now(timezone.utc).astimezone(tz).replace(tzinfo=None)
 
 
+LATE_TODAY_MIN = 20 * 60        # with no clock time on the session, "today" stops being offered at 8pm
+
+
 def first_session(prog: dict, local_now: datetime, *, done_today: bool = False) -> tuple[str, str, str] | None:
-    """(weekday key, 'today' | 'tomorrow' | the weekday's name, day key) of the first session of
-    the week they are about to start. The card builder's rule (workouts.start.program_next_key),
-    so the week bubble and the first card name the same day: today counts when it is a training
-    day they have not trained on yet, whatever the clock says; otherwise the next training day.
-    Pure."""
+    """(weekday key, 'today' | 'tomorrow' | the weekday's name, the program's day for it) of the
+    first session of the week they are about to start. Today counts only when it is a training
+    day, they have not trained yet and its time has not passed ("first one's today" at 11am for
+    an 8am session was wrong to the person reading it, sim 2026-12-04). Pure."""
     days = prog.get("days") or {}
     if not days:
         return None
     for ahead in range(0, 8):
         d = WEEKDAYS[(local_now.weekday() + ahead) % 7]
-        if d not in days or (ahead == 0 and done_today):
+        if d not in days:
             continue
+        if ahead == 0:
+            at = _minutes((prog.get("times") or {}).get(d))
+            if done_today or local_now.hour * 60 + local_now.minute >= (at if at is not None else LATE_TODAY_MIN):
+                continue
         when = "today" if ahead == 0 else "tomorrow" if ahead == 1 else DAY_WORDS[d]
         return d, when, days[d]
     return None
@@ -124,9 +130,13 @@ def week_bubble(user, prog: dict, *, channel: str, local_now: datetime, done_tod
     text = f"week one: {describe_week(prog)}."
     first = first_session(prog, local_now, done_today=done_today)
     if first:
-        # first_label: the day the card builder would pick right now (it follows what they last
-        # trained, not only the calendar), so this line and the first card agree.
-        text += f" first one's {first[1]}, {day_label(first_label or first[2])}."
+        # The day is named only when the card builder would pick the same one right now
+        # (first_label: it follows what they last trained, not only the calendar). When the two
+        # differ the line says when and nothing else, so it cannot contradict the card or the
+        # week it sits next to (sim 2026-12-04: "first one's tomorrow, legs" → a pull card).
+        from workouts.templates import normalize_template_key
+        same = first_label is None or normalize_template_key(first_label) == normalize_template_key(first[2])
+        text += f" first one's {first[1]}, {day_label(first[2])}." if same else f" first one's {first[1]}."
     if channel != "imessage":
         text += f" {LIST_OFFER}."
     early = too_early(user, prog)
