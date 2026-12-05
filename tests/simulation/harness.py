@@ -24,6 +24,7 @@ Lives on the planning branch only. Nothing here is imported by the app.
 from __future__ import annotations
 
 import json
+import os
 import logging
 import random
 import re
@@ -556,8 +557,9 @@ class BuildSim:
                 s.commit()
             finally:
                 s.close()
+            gap = int(os.getenv("SIMB_PROBE_GAP_MIN", "6"))      # minutes between scripted questions
             for probe in probes:
-                self._goto(self.now + timedelta(minutes=6))
+                self._goto(self.now + timedelta(minutes=gap))
                 mark = len(self.items)
                 self._user_texts([probe])
                 self.probe_answers.append({"asked": probe, "cued": [i["text"] for i in self.items[mark:]
