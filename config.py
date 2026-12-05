@@ -23,6 +23,10 @@ TWILIO_SIGNATURE_MODE = (os.getenv("TWILIO_SIGNATURE_MODE", "shadow") or "shadow
 ONBOARDING_REENGAGE_ENABLED = os.getenv("ONBOARDING_REENGAGE_ENABLED", "true").lower() == "true"
 ONBOARDING_REENGAGE_FIRST_HOURS = int(os.getenv("ONBOARDING_REENGAGE_FIRST_HOURS", "20"))
 ONBOARDING_REENGAGE_SECOND_HOURS = int(os.getenv("ONBOARDING_REENGAGE_SECOND_HOURS", "72"))
+# The setup follow-up waits for the person, not just its own 10-to-9 window: not inside the night they told us
+# about, and not within a night's sleep of a text they sent in the small hours (simulated 2026-12-05: it landed
+# at 10:10 am on someone who wakes at noon and had texted at 3:27 am).
+SETUP_FOLLOWUP_RESPECTS_SLEEP_ENABLED = os.getenv("SETUP_FOLLOWUP_RESPECTS_SLEEP_ENABLED", "false").lower() == "true"
 # Founder 2026-10-25: nudge #1 is model-written per person (goal + their own words → the food ask);
 # a nudged mid-setup user's replies go to the agent loop for ONBOARDING_REENGAGE_FOOD_FIRST_HOURS
 # (log_meal + the numbers) until a meal is logged, then code asks the next intake field.

@@ -167,3 +167,34 @@ def test_start_at_holds_the_sweep_until_the_instant_and_then_sends(db, sms_captu
     assert r.sweep(now=datetime(2026, 10, 26, 17, 0)) == 1
     monkeypatch.setattr(config, "ONBOARDING_REENGAGE_START_AT", "garbage")
     assert r.start_at() is None                                                              # unreadable → no gate
+
+
+# ── simulated 2026-12-05: the follow-up landed at 10:10 am on someone who wakes at noon ───────────────
+
+def test_it_waits_for_someone_who_said_they_wake_later(db, sms_capture, monkeypatch):
+    """"Wake up like 12 sometimes 1 … bed like 3 or 4." The sweep only knew its own 10-to-9 window."""
+    import onboarding_reengage as r
+    monkeypatch.setattr(config, "SETUP_FOLLOWUP_RESPECTS_SLEEP_ENABLED", True)
+    monkeypatch.setattr(config, "HEARTBEAT_STANDING_QUIET_ENABLED", True)       # as in production
+    monkeypatch.setattr(config, "QUIET_HOURS_FROM_PROFILE_ENABLED", True)
+    _stalled(db, ago_h=24, wake_time="13:00", sleep_time="03:30")
+    assert r.sweep(now=PT_NOON_UTC) == 0 and sms_capture == []                 # noon: still inside their night
+    assert r.sweep(now=PT_NOON_UTC + timedelta(hours=2)) == 1                   # 2 pm: they are up
+
+
+def test_it_waits_after_a_text_in_the_small_hours(db, sms_capture, monkeypatch):
+    """No wake time on file yet, but they were texting at 3:30 am: not before they have had a night's sleep."""
+    import onboarding_reengage as r
+    monkeypatch.setattr(config, "SETUP_FOLLOWUP_RESPECTS_SLEEP_ENABLED", True)
+    monkeypatch.setattr(config, "ONBOARDING_REENGAGE_FIRST_HOURS", 6)
+    u = _stalled(db, ago_h=30)
+    _msg(u.id, "in", "cant sleep lol", 8.5)                                    # 3:30 am PT today
+    assert r.sweep(now=PT_NOON_UTC - timedelta(hours=1.5)) == 0 and sms_capture == []    # 10:30 am: 7 hours on
+    assert r.sweep(now=PT_NOON_UTC + timedelta(hours=1)) == 1                  # 1 pm
+
+
+def test_switched_off_it_sends_in_its_own_window_as_before(db, sms_capture, monkeypatch):
+    import onboarding_reengage as r
+    monkeypatch.setattr(config, "SETUP_FOLLOWUP_RESPECTS_SLEEP_ENABLED", False)
+    _stalled(db, ago_h=24, wake_time="13:00", sleep_time="03:30")
+    assert r.sweep(now=PT_NOON_UTC) == 1
