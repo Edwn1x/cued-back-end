@@ -237,10 +237,17 @@ def test_adaptive_cycle_seeds_from_reported_maintenance(db, monkeypatch):
         # Seed relative to now, never on the clock: fixed 12:00/15:00/18:00 UTC stamps put
         # today's 18:00 meal in the FUTURE whenever the suite ran 15:00–18:00 UTC (CI and local
         # 2026-12-04 17:4x UTC: 41 of 42 meals counted, est 1658, maint 1821 vs 1850).
-        for d in range(14):
+        # ...and on whole LOCAL days: intake is averaged per local day, so "now minus 1, 4 and 7 hours" split a
+        # day's three meals across two local dates whenever the suite ran in the small hours Pacific (red on
+        # main every night, 2026-12-05 01:38 PT: est 1658, maint 1821 vs 1850). Noon, 1 pm and 2 pm of each of
+        # the 13 full days before today are always inside the 14-day window and never in the future.
+        tz = at._tz(u)
+        today_local = now.replace(tzinfo=timezone.utc).astimezone(tz).replace(hour=12, minute=0, second=0, microsecond=0)
+        for d in range(1, 14):
             for i in range(3):
+                at_local = today_local - timedelta(days=d) + timedelta(hours=i)
                 s.add(Meal(user_id=user.id, description=f"meal {i}", calories=1700 // 3,
-                           eaten_at=now - timedelta(days=d, hours=1 + i * 3)))
+                           eaten_at=at_local.astimezone(timezone.utc).replace(tzinfo=None)))
         for days_ago, lbs in [(13, 172.6), (10, 172.6), (7, 172.6), (3, 172.6), (0, 172.6)]:
             s.add(WeightLog(user_id=user.id, weighed_at=now - timedelta(days=days_ago, hours=2), weight_lbs=lbs))
         s.commit()

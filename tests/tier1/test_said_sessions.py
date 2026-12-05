@@ -145,15 +145,19 @@ def test_a_card_session_or_a_logged_row_that_day_wins(db):
     from workouts.said_sessions import settle_said_sessions
     from workouts.start import start_workout_session
     from agent_tools import handle_log_workout
+    # Said NOW and settled 100 minutes on, not "said 100 minutes ago": the card and the row are stamped
+    # now, so a said-time 100 minutes back sat on the previous local day whenever the suite ran in the
+    # first 100 minutes after midnight Pacific (red on main every night, 2026-12-04/05).
+    later = _now() + timedelta(minutes=100)
     carded = make_user(db, **PPL)
-    _said(carded.id, LIVE)
+    _said(carded.id, LIVE, minutes_ago=0)
     start_workout_session(carded.id, "push", no_anchors=True)
-    assert settle_said_sessions(_now()) == 0 and _rows(db, carded.id) == []
+    assert settle_said_sessions(later) == 0 and _rows(db, carded.id) == []
     assert _state(db, carded.id)["settled"] == "card"
     logged = make_user(db, **PPL, phone="+15550004002")
-    _said(logged.id, LIVE)
+    _said(logged.id, LIVE, minutes_ago=0)
     handle_log_workout(logged.id, {"split_day": "push", "exercises": [{"name": "bench", "sets": 3, "reps": 8, "weight": 135}]})
-    assert settle_said_sessions(_now()) == 0 and len(_rows(db, logged.id)) == 1
+    assert settle_said_sessions(later) == 0 and len(_rows(db, logged.id)) == 1
     assert _state(db, logged.id)["settled"] == "already_logged"
 
 
