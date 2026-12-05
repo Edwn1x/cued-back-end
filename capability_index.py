@@ -57,6 +57,7 @@ ROWS: list[dict] = [
     _r("weigh_ins", "progress", "log a weigh-in"),
     _r("stat_cards", "progress", "progress, food and week cards"),
     _r("goal", "progress", "their goal and its milestones", tools=("goal_dates", "set_goal", "update_goal_milestones")),
+    _r("term_dates", "week", "their school's term dates", tier="confirm", tools=("save_term_dates",)),
     _r("goal_talk", "progress", "the goal talk and the Sunday sit-down", tools=("goal_invite_answer", "sunday_review_answer")),
     _r("commitments", "progress", "what they and you said you'd do", tools=("open_commitment", "close_commitment")),
     _r("calendar", "week", "their events and deadlines"),
