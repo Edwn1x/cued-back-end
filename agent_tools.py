@@ -1783,6 +1783,11 @@ SET_REMINDER_TOOL = {
             "days": {"type": "array", "items": {"type": "string"},
                      "description": "recurring weekdays, e.g. ['tue','thu']; omit for a one-off"},
             "date": {"type": "string", "description": "one-off: 'today' (default), 'tomorrow', or 'YYYY-MM-DD'"},
+            "their_words": {"type": "boolean",
+                            "description": "true when they gave you the line they want to read (a note to themselves: "
+                                           "'remind me that I know what to do and to stop acting like it's okay'). Put "
+                                           "that line in `text` as they said it; it is then sent exactly as written, "
+                                           "never rephrased. Only then may you tell them it is in their words."},
         },
         "required": ["text", "time"],
     },
@@ -2062,7 +2067,8 @@ def handle_set_reminder(user_id: int, tool_input: dict, *, message_id=None) -> s
     from reminders import create_reminder, describe, _tz
     r = create_reminder(user_id, tool_input.get("text"), tool_input.get("time"),
                         days=tool_input.get("days"), date_str=tool_input.get("date"), source="model",
-                        every_hours=tool_input.get("every_hours"))
+                        every_hours=tool_input.get("every_hours"),
+                        verbatim=bool(tool_input.get("their_words")))
     if "error" in r:
         return f"error: {r['error']}"
     session = get_session()

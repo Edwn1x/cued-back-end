@@ -1266,6 +1266,7 @@ class Reminder(Base):
     window_start = Column(String(5), default=None)
     window_end = Column(String(5), default=None)
     deferred_since = Column(DateTime, default=None)   # first gate of the CURRENT slide; cleared on send (reminders._interval_gate max-defer)
+    verbatim = Column(Boolean, default=None)          # they dictated the line: it is sent exactly as written, never rephrased
 
 
 class HeldOutbound(Base):
