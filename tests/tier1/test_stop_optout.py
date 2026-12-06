@@ -194,3 +194,45 @@ def test_switched_off_only_the_whole_message_counts(db, sms_capture, monkeypatch
     assert _run(db, user, "I want to opt out of this service") is False
     assert _run(db, user, "STOP") is True
 
+
+# ── production 2026-12-06 3:12 pm, user 104: "I can't stop my texts completely" ───────────────────────────────
+
+def test_the_coach_can_start_the_opt_out_itself(db, sms_capture):
+    """"delete all" … "everything" … "clear my account essentially" … "Just two and three" (stop the water reminders
+    and my texts) → "I can't stop my texts completely, but I've turned them down as far as they go: at most 2 a
+    day". The coach had no way to stop its own texts, so it said so. Now it has one."""
+    from agent_tools import dispatch_tool, STOP_ALL_TEXTS_TOOL
+    from tests.factories import make_user
+    user = make_user(db, onboarding_step=3)
+    out = dispatch_tool("stop_all_texts", {"reason": "stop the water reminders and your texts"}, user.id)
+    assert out.startswith("ok:") and "write nothing else" in out
+    u = _reget(db, user.id)
+    assert u.pending_optout_confirm is True and u.opted_out is False
+    assert sum("reply STOP again" in m for _p, m in sms_capture) == 1
+    again = dispatch_tool("stop_all_texts", {}, user.id)                 # asked once, not on every call
+    assert again.startswith("ok:") and sum("reply STOP again" in m for _p, m in sms_capture) == 1
+    assert _run(db, user, "STOP") is True and _reget(db, user.id).opted_out is True
+    d = STOP_ALL_TEXTS_TOOL["description"]
+    assert "NEVER tell anyone you can't stop your texts" in d and "set_checkin_level" in d
+
+
+def test_clear_my_account_reads_as_asking_to_leave(db, sms_capture):
+    from tests.factories import make_user
+    user = make_user(db)
+    assert _run(db, user, "clear my account essentially") is True
+    assert _reget(db, user.id).pending_optout_confirm is True
+
+
+def test_the_tool_is_offered_only_when_the_opt_out_flow_is_on(db, monkeypatch):
+    from capabilities import CAPABILITIES
+    from types import SimpleNamespace as NS
+    cap = {c.id: c for c in CAPABILITIES}["stop_texts"]
+    assert cap.tools == ("stop_all_texts",) and cap.enabled(NS()) is True
+    monkeypatch.setattr(config, "STOP_OPTOUT_ENABLED", False)
+    assert cap.enabled(NS()) is False
+    from agent_tools import dispatch_tool
+    from tests.factories import make_user
+    user = make_user(db, onboarding_step=3)
+    out = dispatch_tool("stop_all_texts", {}, user.id)
+    assert out.startswith("error:") and "reply STOP" in out and _reget(db, user.id).pending_optout_confirm is not True
+

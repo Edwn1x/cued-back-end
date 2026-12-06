@@ -42,7 +42,7 @@ _TRIGGER_RE = re.compile(r"^\s*(stop|unsubscribe)\s*[.!]*\s*$", re.I)
 # here (founder 2026-09-23), only the words that name leaving the service.
 _PLAIN_RE = re.compile(
     r"\bopt(?:ing)?[ -]?(?:me )?out\b|\bunsubscribe\b|"
-    r"\b(?:cancel|close|delete|deactivate|remove)\s+(?:my|this|the)\s+(?:account|subscription|membership|service|profile)\b|"
+    r"\b(?:cancel|close|delete|deactivate|remove|clear|wipe)\s+(?:my|this|the)\s+(?:account|subscription|membership|service|profile)\b|"
     r"\b(?:remove|take)\s+me\s+(?:off|from)\s+(?:this|the|your|ur)\s+(?:service|list|texts?|messages?|program)\b|"
     r"\b(?:don'?t|do not)\s+want\s+(?:this|the|your)\s+service\b", re.I)
 _PLAIN_NOT_RE = re.compile(r"\b(?:how|can|could|what if|if i|would|is there)\b[^.?!]*\?|\bopt(?:ed|ing)? out of (?:the |my |a )?(?:class|meal|dining|plan|gym|workout|leg|lab|trip|party)", re.I)
@@ -134,6 +134,35 @@ def handle_optout_flow(session, user, body: str, *, message_id=None, channel: st
         return True
 
     return False
+
+
+def start_confirmation(user_id: int, *, reason: str = "") -> str:
+    """The coach starts the opt-out (stop_all_texts): the same confirmation STOP sends, once. Returns "sent",
+    "already" (a confirmation is already open, or they are already out) or "off" (the opt-out flow is switched off).
+    Production 2026-12-06 (user 104): "delete all" … "clear my account essentially" … "Just two and three" (stop the
+    water reminders and my texts) → "I can't stop my texts completely, but I've turned them down as far as they go"."""
+    if not config.STOP_OPTOUT_ENABLED:
+        return "off"
+    from models import get_session, User
+    from sms import send_sms
+    session = get_session()
+    try:
+        user = session.get(User, user_id)
+        if user is None:
+            return "off"
+        if getattr(user, "opted_out", False) or getattr(user, "pending_optout_confirm", False):
+            return "already"
+        user.pending_optout_confirm = True
+        phone = user.phone
+        session.commit()
+    finally:
+        session.close()
+    try:
+        send_sms(phone, CONFIRM_MSG, user_id=user_id, message_type="optout_confirm")
+    except Exception:
+        logger.exception("OPTOUT_CONFIRM_SEND_FAILED user=%s", user_id)
+    logger.info("OPTOUT_CONFIRM_SENT user=%s trigger=coach reason=%r", user_id, (reason or "")[:80])
+    return "sent"
 
 
 def is_opted_out(user_id: int) -> bool:
