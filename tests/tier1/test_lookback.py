@@ -168,7 +168,9 @@ def test_a_pass_stops_after_a_few_rounds(db, model):
 def test_a_few_passes_a_day_at_most(db, model):
     import lookback
     u = _user(db)
-    now = _utcnow()
+    # Mid-morning Pacific, so the six hours below stay inside one local day. With the real clock this test failed
+    # every evening after about 6pm PT: the loop crossed their midnight and the daily count started again.
+    now = _utcnow().replace(hour=18, minute=0, second=0, microsecond=0)
     ran = 0
     for i in range(lookback.MAX_PER_DAY + 3):
         _msg(db, u, "in", f"another thing i wanted to tell you number {i}", 0)
