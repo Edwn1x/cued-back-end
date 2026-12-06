@@ -445,3 +445,57 @@ def test_interval_ping_is_typed_water_reminder_and_one_offs_stay_reminder(db, mo
     anthropic_stub.reply_with(lambda kw: "creatine time")
     assert fire_due(now=now) == 1
     assert _messages(db, u.id)[-1] == ("reminder", "creatine time")
+
+
+# ── production 2026-12-05 7:00 pm, user 107: "in your words" → "You know what to do, and content isn't the goal." ──
+
+THEIR_LINE = "Time to study. You know what to do. Stop acting like it's okay to be content."
+
+
+def test_a_line_they_dictated_is_sent_exactly_as_written(db, sms_capture, anthropic_stub):
+    """He asked: "Reminder me every day to study and that I know what to do and stop acting like it's okay to be
+    content." The coach said it was set "in your words". Every reminder is rewritten in the coach's voice when it
+    fires, and what arrived was a paraphrase that said something else."""
+    from agent_tools import dispatch_tool
+    from models import Reminder
+    from reminders import fire_due
+    called = []
+    anthropic_stub.reply_with(lambda kw: called.append(1) or "Time to study. You know what to do, and content isn't the goal.")
+    u = make_user(db, name="Jeremiah", onboarding_step=3)
+    out = dispatch_tool("set_reminder", {"text": THEIR_LINE, "time": "19:00",
+                                         "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], "their_words": True}, u.id)
+    assert out.startswith("ok:")
+    row = db.query(Reminder).filter(Reminder.user_id == u.id).one()
+    assert row.verbatim is True
+    assert fire_due(now=row.fire_at + timedelta(seconds=5)) == 1
+    assert sms_capture[-1][1] == THEIR_LINE and called == []            # their words, and no rewrite was even asked for
+
+
+def test_an_ordinary_reminder_is_still_written_in_the_coachs_voice_but_told_to_keep_what_it_says(db, sms_capture, anthropic_stub):
+    from agent_tools import dispatch_tool
+    from models import Reminder
+    from reminders import fire_due
+    seen = {}
+    anthropic_stub.reply_with(lambda kw: seen.update(i=kw["messages"][0]["content"]) or "Creatine time.")
+    u = make_user(db, onboarding_step=3)
+    dispatch_tool("set_reminder", {"text": "take creatine", "time": "07:00"}, u.id)
+    row = db.query(Reminder).filter(Reminder.user_id == u.id).one()
+    assert not row.verbatim
+    assert fire_due(now=row.fire_at + timedelta(seconds=5)) == 1 and sms_capture[-1][1] == "Creatine time."
+    assert "Keep what it SAYS" in seen["i"] and "send it as written" in seen["i"]
+
+
+def test_a_standing_ping_is_never_verbatim(db):
+    """Water every few hours is told to vary its wording; "their words" does not apply to it."""
+    from models import Reminder
+    from reminders import create_reminder
+    u = make_user(db, onboarding_step=3, wake_time="08:00", sleep_time="23:00")
+    r = create_reminder(u.id, "drink water", every_hours=3, verbatim=True)
+    db.expire_all()
+    assert not db.get(Reminder, r["id"]).verbatim
+
+
+def test_the_column_is_added_on_deploy():
+    import migrate
+    assert any("reminders ADD COLUMN IF NOT EXISTS verbatim" in s for s in migrate.MIGRATIONS)
+

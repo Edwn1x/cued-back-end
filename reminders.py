@@ -282,7 +282,8 @@ def _next_for_row(user, row: Reminder, tz: ZoneInfo, *, after: datetime | None =
 
 def create_reminder(user_id: int, text: str, local_time: str | None = None, *, days=None,
                     date_str: str | None = None, source: str = "model", replace_id: int | None = None,
-                    every_hours=None, window_start: str | None = None, window_end: str | None = None) -> dict:
+                    every_hours=None, window_start: str | None = None, window_end: str | None = None,
+                    verbatim: bool = False) -> dict:
     """Create (or, with replace_id, rewrite) a reminder. Returns {"id", "fire_at", "local_time",
     "recur_days", "every_hours"} or {"error": ...}. Never raises on bad input. With
     every_hours the row is an interval reminder: local_time is optional (it records the
@@ -337,6 +338,7 @@ def create_reminder(user_id: int, text: str, local_time: str | None = None, *, d
         note = gym_hours_note(fire, local_norm, tz) if (not interval and adjust is not None) else None
         row.text, row.local_time, row.recur_days, row.fire_at, row.active = text[:300], local_norm, recur, fire, True
         row.cancelled_at = None
+        row.verbatim = True if (verbatim and not interval) else None
         session.commit()
         logger.info("REMINDER_SET user=%s id=%s text=%r at=%s days=%s every_hours=%s fire_at=%s source=%s%s",
                     user_id, row.id, text[:60], local_norm, recur, interval, fire, source,
@@ -491,6 +493,11 @@ def _compose(user, row: Reminder) -> str:
     failure → the plain line; the promise is kept either way. When the reminder may go out
     as a poll (_poll_ok) the line can come back as 'question\nPOLL: a / b / c' — _fire_one
     splits it; otherwise any POLL line is dropped here."""
+    # A line they dictated ("remind me every day ... and stop acting like it's okay to be content") goes out as they
+    # wrote it. Production 2026-12-05 (user 107): the coach said "in your words", and the 7pm text was a paraphrase
+    # that changed what it said ("You know what to do, and content isn't the goal").
+    if getattr(row, "verbatim", None):
+        return (row.text or "").strip()
     fallback = f"reminder: {row.text}"
     in_block = _program_block_note(user, row)
     if in_block:
@@ -515,7 +522,9 @@ def _compose(user, row: Reminder) -> str:
             f"Earlier they asked you to remind them: \"{row.text}\". It's time. Send that reminder "
             f"now — ONE short line in your voice that does exactly that. No preamble, no "
             f"explanation of why you're texting, no greeting, no question unless it's the natural "
-            f"way to say it. Under 20 words."
+            f"way to say it. Under 20 words. Keep what it SAYS: every point in it, and any pointed or personal "
+            f"wording, stays. If it reads like a line they wrote to themselves, send it as written rather than "
+            f"paraphrasing it."
         )
         if in_block:
             instruction += (
