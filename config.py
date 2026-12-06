@@ -1405,6 +1405,9 @@ GOOGLE_HEALTH_OFFER_ENABLED = os.getenv("GOOGLE_HEALTH_OFFER_ENABLED", "false").
 # resumes an opted-out or paused user. Ships flag-gated OFF. See optout.py.
 STOP_OPTOUT_ENABLED = os.getenv("STOP_OPTOUT_ENABLED", "false").lower() == "true"
 STOP_PAUSE_DAYS = int(os.getenv("STOP_PAUSE_DAYS", "4"))
+# "I want to opt out of this service" gets the same confirmation as STOP (optout.is_plain_request). Off = only the
+# whole-message STOP / UNSUBSCRIBE, as before.
+STOP_PLAIN_WORDS_ENABLED = os.getenv("STOP_PLAIN_WORDS_ENABLED", "true").lower() == "true"
 # Decide-call output ceiling — SEPARATE from MAX_RESPONSE_TOKENS (the SMS reply
 # governor). One decide turn spends adaptive-thinking tokens + the send_text/
 # stay_silent tool JSON (message included) + any inline-search reasoning against a
