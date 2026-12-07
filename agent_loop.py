@@ -2552,6 +2552,8 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         tools.extend(_goals_tools.tools())
         import where as _where_tools
         tools.extend(_where_tools.tools())
+        import history_search as _history_search_tools
+        tools.extend(_history_search_tools.tools())
         import commitments as _commitments_tools
         tools.extend(_commitments_tools.tools())
         import school_calendar as _school_calendar_tools
@@ -2560,8 +2562,6 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         tools.extend(_goal_invite_tools.tools())
         import sunday_review as _sunday_review_tools
         tools.extend(_sunday_review_tools.tools())
-        import history_search as _history_search_tools
-        tools.extend(_history_search_tools.tools())
     except Exception as e:  # noqa: BLE001 — never cost a turn
         logger.warning("GOAL_TOOLS_FAILED user=%s err=%s", user.id, e)
 
