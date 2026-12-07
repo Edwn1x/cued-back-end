@@ -1026,6 +1026,11 @@ GCAL_OFFER_NONSTUDENT_COPY_ENABLED = os.getenv("GCAL_OFFER_NONSTUDENT_COPY_ENABL
 # falls back to static if Photon refuses the picture); static = captions only. Tap always
 # opens the page. STAT_CARDS_LIVE=false (legacy) = static.
 STAT_CARD_BASE_URL = os.getenv("STAT_CARD_BASE_URL", "") or INTEGRATIONS_BASE_URL
+# Things the coach hands them outside the thread (handoffs.py): a long answer as a page, an email draft that
+# opens in their own mail app, an add-to-calendar link for someone with no calendar connected. One link in the
+# thread each. Off = no tools, and /h/<token> answers 404.
+HANDOFFS_ENABLED = os.getenv("HANDOFFS_ENABLED", "false").lower() == "true"
+HANDOFFS_BASE_URL = os.getenv("HANDOFFS_BASE_URL", "")
 STAT_CARDS_LIVE = os.getenv("STAT_CARDS_LIVE", "true").lower() == "true"
 # Default image: the founder's pick after testing all three on the phone (2026-10-05).
 STAT_CARDS_MODE = (os.getenv("STAT_CARDS_MODE", "") or ("image" if STAT_CARDS_LIVE else "static")).strip().lower()
