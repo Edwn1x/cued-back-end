@@ -65,6 +65,7 @@ target. Lean users are untouched (the founder's 139 lb / 139 g stays).
 """
 
 import logging
+from datetime import datetime, timezone
 import re
 
 import config
@@ -84,6 +85,9 @@ REPORTED_PROTEIN_MIN = 20
 REPORTED_PROTEIN_MAX = 400
 TEEN_MAX_AGE = 17            # < 18 → IOM EER (ages 9–18)
 PROTEIN_MAX_SHARE = 0.35     # protein kcal ≤ 35% of the calorie target
+CUT_INTAKE_FLOOR_X_BMR = 1.1  # on a cut, a stated intake below resting need × this is not a starting point
+PROTEIN_PICK_G_PER_LB_CUT = 0.7   # the least protein someone may pick, per lb of reference weight, while cutting
+PROTEIN_PICK_G_PER_LB = 0.55      # … and otherwise
 REFERENCE_BMI = 25.0         # protein per-lb rule runs on min(actual, weight at BMI 25)
 CALORIE_FLOOR = 1400
 PROTEIN_FLOOR = 80
@@ -220,6 +224,26 @@ EA_FLOOR_KCAL_PER_KG_FFM = 30
 TRAINING_KCAL_PER_SESSION = 250       # conservative per-session expenditure for the EA floor
 
 
+def fit_person() -> bool:
+    return bool(getattr(config, "TARGETS_FIT_PERSON_ENABLED", False))
+
+
+def sex_known(user) -> bool:
+    return (getattr(user, "gender", None) or "").strip().lower() in ("male", "female")
+
+
+def male_share(gender) -> float:
+    """1.0 male, 0.0 female. Not given: halfway between the two formulas (TARGETS_FIT_PERSON_ENABLED); before
+    that, and with the switch off, the male formula. Production 2026-12-05 (user 108): "prefer not to say" was
+    computed as male, about 330 calories a day more than the female number for a 5'0" person who wanted to lose."""
+    g = (gender or "").strip().lower()
+    if g == "male":
+        return 1.0
+    if g == "female":
+        return 0.0
+    return 0.5 if fit_person() else 1.0
+
+
 def body_fat_fraction(user, bmi: float | None, age: int, is_male: bool) -> float:
     """body_fat_pct when they gave one; else Deurenberg 1991 (BF% = 1.2·BMI + 0.23·age −
     10.8·male − 5.4), clamped to 5–60%. Only used for the deficit ceiling and the EA
@@ -229,7 +253,7 @@ def body_fat_fraction(user, bmi: float | None, age: int, is_male: bool) -> float
         return float(given) / 100.0
     if not bmi:
         return 0.25
-    bf = (1.2 * bmi + 0.23 * age - (10.8 if is_male else 0.0) - 5.4) / 100.0
+    bf = (1.2 * bmi + 0.23 * age - 10.8 * float(is_male) - 5.4) / 100.0      # is_male may be a share (0.5: not given)
     return max(0.05, min(0.60, bf))
 
 
@@ -241,11 +265,9 @@ def goal_profile(user) -> dict:
     height_in = getattr(user, "height_in", None)
     height_cm = ((getattr(user, "height_ft", None) or 5) * 12 + (height_in if height_in is not None else 7)) * 2.54
     age = getattr(user, "age", None) or 25
-    gender = getattr(user, "gender", None) or "male"
-    is_male = gender in ("male", "prefer_not_to_say")
     weight_kg = weight_lbs * 0.453592
     bmi = weight_kg / (height_cm / 100.0) ** 2 if height_cm else None
-    bf = body_fat_fraction(user, bmi, age, is_male)
+    bf = body_fat_fraction(user, bmi, age, male_share(getattr(user, "gender", None)))
     days = training_days_per_week(getattr(user, "workout_days", None))
     return {
         "age": age,
@@ -376,10 +398,15 @@ def calculate_targets(user, session=None) -> dict:
     height_in = user.height_in if getattr(user, "height_in", None) is not None else 7
     height_cm = ((user.height_ft or 5) * 12 + height_in) * 2.54
     age = user.age or 25
-    gender = user.gender or "male"
-
     days_count = training_days_per_week(user.workout_days)
-    is_male = gender in ("male", "prefer_not_to_say")
+    w_male = male_share(user.gender)                 # 1 male, 0 female, 0.5 not given (see male_share)
+    is_male = w_male >= 1.0
+
+    def _teen(lvl, **kw):
+        if w_male in (0.0, 1.0):
+            return teen_eer(weight_kg, height_cm, age, is_male, lvl, **kw)
+        return (w_male * teen_eer(weight_kg, height_cm, age, True, lvl, **kw)
+                + (1 - w_male) * teen_eer(weight_kg, height_cm, age, False, lvl, **kw))
     eff_steps = _effective_avg_steps(user, session)
     level = activity_level_index(eff_steps, days_count)
     adult_bmi = weight_kg / (height_cm / 100.0) ** 2
@@ -394,14 +421,11 @@ def calculate_targets(user, session=None) -> dict:
         bmi = weight_kg / (height_cm / 100.0) ** 2
         overweight = bool(getattr(config, "TEEN_EER_OVERWEIGHT_ENABLED", True) and bmi >= TEEN_OVERWEIGHT_BMI)
         bmr_formula = "iom_eer_overweight" if overweight else "iom_eer"
-        bmr = teen_eer(weight_kg, height_cm, age, is_male, 0, overweight=overweight)
+        bmr = _teen(0, overweight=overweight)
         if getattr(config, "TEEN_EER_OVERWEIGHT_ENABLED", True):
             level = teen_activity_level(eff_steps, days_count)
-        tdee_iom = round(teen_eer(weight_kg, height_cm, age, is_male, level, overweight=overweight))
-        if is_male:
-            adult_bmr = 10 * weight_kg + 6.25 * height_cm - 5 * age + 5
-        else:
-            adult_bmr = 10 * weight_kg + 6.25 * height_cm - 5 * age - 161
+        tdee_iom = round(_teen(level, overweight=overweight))
+        adult_bmr = 10 * weight_kg + 6.25 * height_cm - 5 * age - 161 + 166 * w_male
         adult_tdee = round(adult_bmr * (1.2, 1.375, 1.55, 1.725)[activity_level_index(eff_steps, days_count)])
         ceiling = round(adult_tdee * TEEN_ADULT_CEILING)
         if getattr(config, "TEEN_EER_OVERWEIGHT_ENABLED", True) and tdee_iom > ceiling:
@@ -417,13 +441,10 @@ def calculate_targets(user, session=None) -> dict:
         # user 86 (5'10"/220, intermediate, 5 days): +283 at rest, +490 at maintenance.
         bmr_formula = "ten_haaf"
         bmr = (11.936 * weight_kg + 587.728 * (height_cm / 100.0) - 8.129 * age
-               + 191.027 * (1 if is_male else 0) + 29.279)
+               + 191.027 * w_male + 29.279)
     else:
         bmr_formula = "mifflin"
-        if is_male:
-            bmr = 10 * weight_kg + 6.25 * height_cm - 5 * age + 5
-        else:
-            bmr = 10 * weight_kg + 6.25 * height_cm - 5 * age - 161
+        bmr = 10 * weight_kg + 6.25 * height_cm - 5 * age - 161 + 166 * w_male      # +5 male, −161 female
 
     if age > TEEN_MAX_AGE:
         # Adult activity multiplier — steps when known (objective), else training days.
@@ -473,7 +494,19 @@ def calculate_targets(user, session=None) -> dict:
     # Not on a cut (founder, 2026-12-05, after three sims): the computed number is already a deficit,
     # a reported intake below it is usually a low guess, and "you're at 1750 now, so 2100, we step up
     # to it" is the wrong thing to tell someone who wants to lose weight (and 0.8 g/lb the wrong protein).
+    cut_from = None
     if eats and g["pct"] < 0 and getattr(config, "TARGET_RAMP_GAIN_ONLY_ENABLED", True):
+        # On a cut the number never steps UP toward the formula. But someone who says they eat 2150 and wants to
+        # lose is not helped by 2500 (production 2026-12-05, user 108): when what they eat sits between a safe floor
+        # and the formula's number, that is where they start, and the scale moves it from there. Below the floor
+        # (1000 a day) the formula's number stands.
+        if fit_person():
+            floor = max(CALORIE_FLOOR, int(round(bmr * CUT_INTAKE_FLOOR_X_BMR / 50.0) * 50))
+            start = int(round(eats / 50.0) * 50)
+            if floor <= start < calories:
+                cut_from = {"from_intake": eats, "full_calories": calories, "full_protein": protein}
+                calories = start
+                protein = _protein_for(calories, g_per_lb)
         eats = None
     if eats and calories > ramp_cap(eats):
         full_cal, full_pro = calories, protein
@@ -485,6 +518,8 @@ def calculate_targets(user, session=None) -> dict:
         "calories": calories,
         "protein": protein,
         "ramp": ramp,
+        "cut_from_intake": cut_from,
+        "sex_assumed": ("midpoint" if 0.0 < w_male < 1.0 else None),
         "tdee": tdee,
         "bmr": round(bmr),
         "bmr_formula": bmr_formula,
@@ -543,6 +578,61 @@ def recompute_targets(user_id: int) -> dict:
         session.close()
 
 
+def apply_profile_fact(user_id: int, *, sex=None, training_days=None) -> str:
+    """They told the coach their sex, or how many days a week they really train. Store it, recompute, and when the
+    targets are code-owned write the new numbers. Returns the tool-result sentence."""
+    from models import get_session, User
+    from sqlalchemy.orm.attributes import flag_modified
+    session = get_session()
+    try:
+        user = session.get(User, user_id)
+        if not user:
+            return "error: user not found"
+        said = []
+        if sex is not None:
+            g = str(sex).strip().lower()
+            if g not in ("male", "female"):
+                return "error: sex must be 'male' or 'female'"
+            user.gender = g
+            said.append(f"sex {g}")
+        if training_days is not None:
+            try:
+                n = int(training_days)
+            except (TypeError, ValueError):
+                return "error: training_days must be a number from 1 to 7"
+            if not 1 <= n <= 7:
+                return "error: training_days must be a number from 1 to 7"
+            f = dict(user.features_introduced) if isinstance(user.features_introduced, dict) else {}
+            named = "," in (user.workout_days or "") and not f.get("training_days_estimated")
+            if named and len([d for d in (user.workout_days or "").split(",") if d.strip()]) == n:
+                said.append(f"{n} training days (already on file)")
+            else:
+                user.workout_days = str(n)
+                user.confirmed_training_days = None
+                if f.pop("training_days_estimated", None) is not None:
+                    user.features_introduced = f
+                    flag_modified(user, "features_introduced")
+                said.append(f"{n} training days a week")
+        old = (user.calorie_target, user.protein_target)
+        t = calculate_targets(user, session)
+        user.calorie_target_computed, user.protein_target_computed = t["calories"], t["protein"]
+        own = getattr(user, "targets_source", None) == "user"
+        if not own:
+            user.calorie_target, user.protein_target, user.targets_source = t["calories"], t["protein"], "computed"
+        session.commit()
+        logger.info("TARGETS_PROFILE_FACT user=%s %s old=%s new=%s/%s own_pick=%s", user_id, said, old,
+                    t["calories"], t["protein"], own)
+        if own:
+            return (f"ok: recorded {', '.join(said)}. Their targets are their own pick ({old[0]} cal / {old[1]}g) and "
+                    f"stay; with this you would set {t['calories']} cal / {t['protein']}g. Say that in one line")
+        if (t["calories"], t["protein"]) == old:
+            return f"ok: recorded {', '.join(said)}. Their numbers do not change: {old[0]} cal / {old[1]}g"
+        return (f"ok: recorded {', '.join(said)}. Their numbers moved from {old[0]} cal / {old[1]}g to "
+                f"{t['calories']} cal / {t['protein']}g. Tell them the new numbers in one line")
+    finally:
+        session.close()
+
+
 # ─── Bounded user override (founder, 2026-09-14) ─────────────────────────────
 # "I just don't think I could eat that much" is a real constraint, and the
 # no-invented-numbers rule left no path for it. Middle ground: the user can set
@@ -551,6 +641,37 @@ def recompute_targets(user_id: int) -> dict:
 # Outside the band the caller offers the nearest allowed value and explains.
 TARGET_OVERRIDE_PCT = 0.15
 _NEAREST_STEP = 10
+
+
+def protein_pick_bounds(user, computed: dict) -> tuple[int, int]:
+    """The protein range someone may pick, from THEIR size and goal (founder, 2026-12-07). Production 2026-12-06
+    (user 108): asked for 100 g, the coach itself called that reasonable, and 15% of the computed 128 g made 110 g
+    "the lowest I can set it". Floor: 0.7 g per lb of reference weight on a cut (what holds muscle in a deficit),
+    0.55 otherwise, never under PROTEIN_FLOOR. Ceiling: 35% of their calorie target."""
+    ref = float(computed.get("reference_weight_lbs") or reference_weight_lbs(getattr(user, "weight_lbs", None) or 150, 170))
+    cutting = (computed.get("goal_pct") or 0) < 0
+    lo = int(round(ref * (PROTEIN_PICK_G_PER_LB_CUT if cutting else PROTEIN_PICK_G_PER_LB) / 5.0) * 5)
+    lo = max(PROTEIN_FLOOR, lo)
+    cal = int(getattr(user, "calorie_target", None) or computed.get("calories") or 0)
+    hi = max(lo, int(cal * PROTEIN_MAX_SHARE / 4 / 5) * 5)
+    return lo, hi
+
+
+def sex_gap_calories(user) -> int:
+    """How far apart the male and female calorie numbers are for this person, to the nearest 50: what the coach
+    can honestly say their sex changes."""
+    class _As:
+        def __init__(self, base, gender):
+            self._b, self.gender = base, gender
+
+        def __getattr__(self, k):
+            return getattr(self._b, k)
+    try:
+        a = calculate_targets(_As(user, "male"))["calories"]
+        b = calculate_targets(_As(user, "female"))["calories"]
+        return int(round(abs(a - b) / 50.0) * 50)
+    except Exception:  # noqa: BLE001
+        return 0
 
 
 def override_bounds(computed: int) -> tuple[int, int]:
@@ -664,10 +785,15 @@ def apply_target_override(user_id: int, *, calories=None, protein=None, note: st
                 continue
             centre = basis_cal if field == "calories" else computed[field]
             lo, hi = override_bounds(centre)
+            by_person = field == "protein" and fit_person()
+            if by_person:
+                lo, hi = protein_pick_bounds(user, computed)
             if lo <= asked <= hi:
                 accepted[field] = asked
             else:
                 rejected[field] = {"asked": asked, "min": lo, "max": hi, "computed": computed[field]}
+                if by_person:
+                    rejected[field].update(by="person", cutting=(computed.get("goal_pct") or 0) < 0)
                 if field == "calories" and centre != computed[field]:
                     rejected[field]["basis"] = centre
         if accepted:
@@ -675,6 +801,13 @@ def apply_target_override(user_id: int, *, calories=None, protein=None, note: st
                 user.calorie_target = accepted["calories"]
             if "protein" in accepted:
                 user.protein_target = accepted["protein"]
+                if fit_person():
+                    # when they picked it: the two-week look at what they actually eat starts from here
+                    from sqlalchemy.orm.attributes import flag_modified
+                    f = dict(user.features_introduced) if isinstance(user.features_introduced, dict) else {}
+                    f["protein_pick_at"] = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0).isoformat()
+                    user.features_introduced = f
+                    flag_modified(user, "features_introduced")
             user.calorie_target_computed = computed["calories"]
             user.protein_target_computed = computed["protein"]
             user.targets_source = "user"

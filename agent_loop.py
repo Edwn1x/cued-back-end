@@ -2205,6 +2205,15 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
     session = get_session()
     try:
         context = build_loop_context(user, session)
+        # Their own protein pick, two weeks on (adaptive_targets.protein_pick_note): reply turns only.
+        if not continuation and (getattr(user, "onboarding_step", 0) or 0) >= 3:
+            try:
+                from adaptive_targets import protein_pick_note as _protein_pick_note
+                _pp = _protein_pick_note(user, session)
+                if _pp:
+                    context += "\n\n" + _pp
+            except Exception:  # noqa: BLE001
+                pass
         # The goal conversation for someone already signed up (goal_invite.py): on a reply turn
         # that opens a conversation, never on a background tick, never mid-setup.
         if not continuation and (getattr(user, "onboarding_step", 0) or 0) >= 3:
@@ -2387,8 +2396,8 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         from agent_tools import SET_FOOD_LOGGER_TOOL
         tools.append(SET_FOOD_LOGGER_TOOL)
     if config.SET_TARGETS_TOOL_ENABLED:
-        from agent_tools import SET_TARGETS_TOOL
-        tools.append(SET_TARGETS_TOOL)
+        from agent_tools import SET_TARGETS_TOOL, set_targets_tool
+        tools.append(set_targets_tool())                 # = SET_TARGETS_TOOL unless TARGETS_FIT_PERSON_ENABLED
     if config.LOG_WEIGHT_TOOL_ENABLED:
         from agent_tools import LOG_WEIGHT_TOOL
         tools.append(LOG_WEIGHT_TOOL)

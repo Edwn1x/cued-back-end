@@ -1226,9 +1226,24 @@ def numbers_sentence(user, targets: dict, clamp_note: str | None = None) -> str:
         numbers = (f"ur at about {r['from_intake']} cal now, so {targets['calories']} cal and "
                    f"{targets['protein']}g protein a day to start — ur stats say more like {r['full_calories']} "
                    f"and {r['full_protein']}g eventually, we step up to it as the scale moves")
+    elif targets.get("cut_from_intake"):
+        c = targets["cut_from_intake"]
+        numbers = (f"u said u eat about {c['from_intake']} cal now, so we start right there: {targets['calories']} cal "
+                   f"and {targets['protein']}g protein a day, and the scale tells us where to go from there")
     else:
         numbers = f"so {targets['calories']} cal and {targets['protein']}g protein a day to start"
-    tail = "" if targets.get("ramp") and not clamp_note else ", we adjust in a few weeks"
+    stepped = (targets.get("ramp") or targets.get("cut_from_intake")) and not clamp_note
+    tail = "" if stepped else ", we adjust in a few weeks"
+    # Sex not given: say what that does to the number and which choice was made, once, where the number is given.
+    if targets.get("sex_assumed") == "midpoint" and getattr(user, "targets_source", None) != "user":
+        try:
+            import macro_calculator as _mc
+            gap = _mc.sex_gap_calories(user)
+        except Exception:  # noqa: BLE001
+            gap = 0
+        if gap >= 50:
+            tail += (f". one thing: ur sex changes that number by about {gap} cal a day and u didn't give it, so i set it "
+                     f"halfway between the two. tell me if u want it exact, totally fine if not")
     return numbers + tail
 
 
@@ -1274,7 +1289,8 @@ def _build_confirmation_summary(user, clamp_note: str | None = None) -> str:
                     "morning": " in the mornings", "afternoon": " in the afternoons",
                     "evening": " in the evenings"}.get(wt, f" at {_clock(wt)}")
         if days.replace("-", "").replace("+", "").isdigit():
-            parts.append(f"training {days} days a week{when}")
+            guess = " (my guess, tell me which days it usually is)" if training_days_estimated(user) else ""
+            parts.append(f"training {days} days a week{when}{guess}")
         else:
             parts.append(f"training {days.replace(',', '/')}{when}")
     if user.wake_time or user.sleep_time:
@@ -1599,6 +1615,65 @@ _DAY_KEYS = [k for k, _ in _DAY_NAMES]
 _DAY_WORD = r"(?:mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)s?"
 _DAY_RANGE_RE = re.compile(rf"\b({_DAY_WORD})\s*(?:-|–|—|to|thru|through|till|til|until)\s*({_DAY_WORD})\b", re.I)
 _REST_WORD = r"(?:rest|off)"
+
+
+TRAINING_DAYS_ASSUMED = 4
+_TRAINS_RE = re.compile(r"\b(?:gym|lift(?:ing|s)?|train(?:ing|s)?|work(?:ing)?\s?out|workouts?|sessions?)\b", re.I)
+_VAGUE_DAYS_RE = re.compile(
+    r"\bmost days\b|\bdepend(?:s|ing)\b(?: on (?:the|my) (?:day|week|schedule|classes|work))?|\bwhenever i (?:can|have time)\b|"
+    r"\bwhen i (?:can|have time)\b|\b(?:it )?varies\b|\bchanges (?:every|week to) week\b|\bno set (?:days|schedule)\b|"
+    r"\brandom days\b|\bnot consistent\b|\bon and off\b", re.I)
+_EVERY_DAY_RE = re.compile(r"\b(?:every ?day|daily|7 days|seven days|all week)\b", re.I)
+
+
+def vague_training_days(message: str) -> bool:
+    """They said they train, and how often only vaguely: "go to gym 6-9pm depending on the day", "lifting most
+    days". Not when they named days, gave a count, or said every day. Production 2026-12-05/06 (users 108, 110):
+    both were stored as all seven days, which switches the calorie formula to the one built for athletes."""
+    m = message or ""
+    if not _TRAINS_RE.search(m) or not _VAGUE_DAYS_RE.search(m):
+        return False
+    if _EVERY_DAY_RE.search(m) or _DAYS_N_RE.search(m) or len(days_named(m)) >= 2:
+        return False
+    return True
+
+
+def invented_every_day(extracted_days, message: str) -> bool:
+    """The extractor answered with (nearly) every day of the week for a text that named no days, gave no count and
+    did not say every day: "then workout in the afternoon/evening" became mon through sun (user 110)."""
+    days = [d for d in str(extracted_days or "").lower().split(",") if d.strip()]
+    if len(days) < 6:
+        return False
+    m = message or ""
+    return not (_EVERY_DAY_RE.search(m) or _DAYS_N_RE.search(m) or len(days_named(m)) >= 2)
+
+
+def _note_training_days(user_id: int, *, assumed: bool, words: str = "") -> None:
+    """features_introduced["training_days_estimated"]: set while the count on file is the code's guess."""
+    from sqlalchemy.orm.attributes import flag_modified
+    from models import get_session, User as UserModel
+    session = get_session()
+    try:
+        u = session.get(UserModel, user_id)
+        if u is None:
+            return
+        f = dict(u.features_introduced) if isinstance(u.features_introduced, dict) else {}
+        if assumed:
+            f["training_days_estimated"] = {"words": " ".join((words or "").split())[:160]}
+        elif "training_days_estimated" in f:
+            f.pop("training_days_estimated", None)
+        else:
+            return
+        u.features_introduced = f
+        flag_modified(u, "features_introduced")
+        session.commit()
+    finally:
+        session.close()
+
+
+def training_days_estimated(user) -> bool:
+    f = getattr(user, "features_introduced", None)
+    return isinstance(f, dict) and bool(f.get("training_days_estimated"))
 
 
 def days_named(text: str) -> list[str]:
@@ -2703,6 +2778,22 @@ def absorb_turn(user, incoming_message: str, *, capture_reminder: bool = True):
         if bare and len(bare.split()) <= 3 and not re.search(r"\d|\?", bare) and not _ALREADY_TOLD_RE.search(bare):
             extracted["occupation"] = f"{bare.lower()} student"
             logger.info("ONBOARDING_MAJOR_AS_OCCUPATION user=%s value=%r", user_row.id, extracted["occupation"])
+    # "Most days" / "depending on the day" is not seven days (TARGETS_FIT_PERSON_ENABLED): four are assumed, the
+    # summary says so and asks which days. Named days or a count later replace the guess.
+    try:
+        import macro_calculator as _mc
+        if _mc.fit_person():
+            on_file = (user_row.workout_days or "").strip()
+            open_to_a_guess = not on_file or training_days_estimated(user_row)
+            if open_to_a_guess and (vague_training_days(incoming_message)
+                                    or invented_every_day(extracted.get("workout_days"), incoming_message)):
+                extracted["workout_days"] = str(TRAINING_DAYS_ASSUMED)
+                _note_training_days(user_row.id, assumed=True, words=incoming_message)
+                logger.info("ONBOARDING_TRAINING_DAYS_ASSUMED user=%s days=%s", user_row.id, TRAINING_DAYS_ASSUMED)
+            elif (extracted.get("workout_days") or (code_found or {}).get("workout_days")) and training_days_estimated(user_row):
+                _note_training_days(user_row.id, assumed=False)      # they named days or gave a count: no longer a guess
+    except Exception as e:  # noqa: BLE001 — never cost a setup turn
+        logger.warning("ONBOARDING_TRAINING_DAYS_FAILED user=%s err=%s", user_row.id, e)
     non_null = {k: v for k, v in extracted.items() if v is not None}
     if non_null:
         _store_extracted_data(user_row.id, extracted)
