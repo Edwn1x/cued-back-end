@@ -149,3 +149,90 @@ def test_flag_off_is_noop(db, monkeypatch, sms_capture):
     terminal = _run(db, user, "STOP.")
     assert terminal is False                        # no opt-out machinery when disabled
     assert _reget(db, user.id).pending_optout_confirm is False
+
+
+# ── production 2026-12-06 12:11 pm, user 106: "I want to opt out of this service" ─────────────────────────────
+
+@pytest.mark.parametrize("body", [
+    "I want to opt out of this service",                    # the production text
+    "opt me out", "i'd like to opt-out please", "please unsubscribe me", "Unsubscribe me from this",
+    "cancel my account", "can you delete my account.", "I want to cancel this service", "remove me from this service",
+    "take me off your list", "I don't want this service anymore",
+])
+def test_asking_to_leave_in_a_sentence_gets_the_same_confirmation_as_stop(db, sms_capture, body):
+    """She was told "I can't close your account from here" and "you might still get a rare text from me, at most 2
+    a day". Someone who asks to leave gets the one confirmation, and a second STOP ends it."""
+    from tests.factories import make_user
+    user = make_user(db)
+    assert _run(db, user, body) is True
+    u = _reget(db, user.id)
+    assert u.pending_optout_confirm is True and u.opted_out is False
+    assert any("reply STOP again" in m for _p, m in sms_capture)
+    assert _run(db, user, "STOP") is True and _reget(db, user.id).opted_out is True
+
+
+@pytest.mark.parametrize("body", [
+    "stop asking me questions", "STOP MESSAGING ME",        # founder 2026-09-23: a stop inside a sentence does nothing here
+    "how do i opt out?", "can I cancel my account if I don't like it?",          # a question: the coach answers it
+    "i opted out of the dining plan this semester", "opting out of leg day lol",
+    "cancel my 3pm reminder", "delete that meal", "remove the squats from my card",
+    "i unsubscribed from like 5 newsletters today and still got spam, anyway i had eggs and toast for breakfast and then "
+    "a big bowl of pasta for lunch, can you log those and tell me where i'm at for protein",
+])
+def test_other_sentences_are_left_to_the_coach(db, sms_capture, body):
+    from tests.factories import make_user
+    user = make_user(db)
+    assert _run(db, user, body) is False
+    u = _reget(db, user.id)
+    assert u.pending_optout_confirm is False and u.opted_out is False and not sms_capture
+
+
+def test_switched_off_only_the_whole_message_counts(db, sms_capture, monkeypatch):
+    from tests.factories import make_user
+    monkeypatch.setattr(config, "STOP_PLAIN_WORDS_ENABLED", False)
+    user = make_user(db)
+    assert _run(db, user, "I want to opt out of this service") is False
+    assert _run(db, user, "STOP") is True
+
+
+# ── production 2026-12-06 3:12 pm, user 104: "I can't stop my texts completely" ───────────────────────────────
+
+def test_the_coach_can_start_the_opt_out_itself(db, sms_capture):
+    """"delete all" … "everything" … "clear my account essentially" … "Just two and three" (stop the water reminders
+    and my texts) → "I can't stop my texts completely, but I've turned them down as far as they go: at most 2 a
+    day". The coach had no way to stop its own texts, so it said so. Now it has one."""
+    from agent_tools import dispatch_tool, STOP_ALL_TEXTS_TOOL
+    from tests.factories import make_user
+    user = make_user(db, onboarding_step=3)
+    out = dispatch_tool("stop_all_texts", {"reason": "stop the water reminders and your texts"}, user.id)
+    assert out.startswith("ok:") and "write nothing else" in out
+    u = _reget(db, user.id)
+    assert u.pending_optout_confirm is True and u.opted_out is False
+    assert sum("reply STOP again" in m for _p, m in sms_capture) == 1
+    again = dispatch_tool("stop_all_texts", {}, user.id)                 # asked once, not on every call
+    assert again.startswith("ok:") and sum("reply STOP again" in m for _p, m in sms_capture) == 1
+    assert _run(db, user, "STOP") is True and _reget(db, user.id).opted_out is True
+    d = STOP_ALL_TEXTS_TOOL["description"]
+    assert "NEVER tell anyone you can't stop your texts" in d and "set_checkin_level" in d
+
+
+def test_clear_my_account_reads_as_asking_to_leave(db, sms_capture):
+    from tests.factories import make_user
+    user = make_user(db)
+    assert _run(db, user, "clear my account essentially") is True
+    assert _reget(db, user.id).pending_optout_confirm is True
+
+
+def test_the_tool_is_offered_only_when_the_opt_out_flow_is_on(db, monkeypatch):
+    from capabilities import CAPABILITIES
+    from types import SimpleNamespace as NS
+    cap = {c.id: c for c in CAPABILITIES}["stop_texts"]
+    assert cap.tools == ("stop_all_texts",) and cap.enabled(NS()) is True
+    monkeypatch.setattr(config, "STOP_OPTOUT_ENABLED", False)
+    assert cap.enabled(NS()) is False
+    from agent_tools import dispatch_tool
+    from tests.factories import make_user
+    user = make_user(db, onboarding_step=3)
+    out = dispatch_tool("stop_all_texts", {}, user.id)
+    assert out.startswith("error:") and "reply STOP" in out and _reget(db, user.id).pending_optout_confirm is not True
+

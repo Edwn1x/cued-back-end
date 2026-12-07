@@ -69,6 +69,7 @@ ROWS: list[dict] = [
     _r("reminders", "reminders", "set a reminder"),
     _r("water_reminders", "reminders", "water reminders"),
     _r("checkin_level", "reminders", "how often to check in"),
+    _r("stop_texts", "account", "stop every text (they confirm)"),
     _r("check_ins", "reminders", "check-ins through the day"),
     _r("dining_halls", "campus", "dining hall menus", needs="berkeley"),
     _r("rsf_line", "campus", "the gym's virtual line", needs="berkeley"),
