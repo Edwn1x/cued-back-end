@@ -974,6 +974,8 @@ GYM_ON_FILE_FROM_TEXT_ENABLED = os.getenv("GYM_ON_FILE_FROM_TEXT_ENABLED", "true
 # user silent 36 days both got "gym's quiet right now. quick push?"): home_gym / bodyweight equipment,
 # a known non-student, a user quiet longer than MAX_QUIET_DAYS, or a training pause → no beat.
 RSF_BEAT_AUDIENCE_GATE_ENABLED = os.getenv("RSF_BEAT_AUDIENCE_GATE_ENABLED", "true").lower() == "true"
+# The "gym's quiet" beat waits while the morning briefing is still owed (gym_beats.propose). Off = it can go first.
+GYM_BEAT_YIELDS_TO_BRIEFING = os.getenv("GYM_BEAT_YIELDS_TO_BRIEFING", "true").lower() == "true"
 RSF_BEAT_MAX_QUIET_DAYS = float(os.getenv("RSF_BEAT_MAX_QUIET_DAYS", "7"))
 
 # ─── Integrations (OAuth: Google Calendar, Strava, bCourses) ──────────────────
