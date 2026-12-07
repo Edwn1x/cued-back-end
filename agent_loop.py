@@ -2561,6 +2561,8 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         tools.extend(_goals_tools.tools())
         import where as _where_tools
         tools.extend(_where_tools.tools())
+        import history_search as _history_search_tools
+        tools.extend(_history_search_tools.tools())
         import commitments as _commitments_tools
         tools.extend(_commitments_tools.tools())
         import school_calendar as _school_calendar_tools

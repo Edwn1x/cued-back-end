@@ -63,6 +63,8 @@ ROWS: list[dict] = [
     _r("goal_talk", "progress", "the goal talk and the Sunday sit-down", tools=("goal_invite_answer", "sunday_review_answer")),
     _r("commitments", "progress", "what they and you said you'd do", tools=("open_commitment", "close_commitment"),
        flag="COMMITMENTS_ENABLED"),
+    _r("history_search", "memory", "look back through past texts", tools=("search_history",),
+       flag="SEARCH_HISTORY_TOOL_ENABLED"),
     _r("calendar", "week", "their events and deadlines"),
     _r("schedule_rundown", "week", "run down their week"),
     _r("block_time", "week", "write to their Google calendar", tier="confirm", needs="gcal"),
