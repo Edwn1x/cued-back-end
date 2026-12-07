@@ -111,10 +111,51 @@ def menu_text(items: list[str]) -> str:
     return f"{MENU_LEAD} {', '.join(items)}? {MENU_TAIL}"
 
 
+MENU_POLL_TITLE = "want to connect any of these?"
+MENU_POLL_TOPIC = "setup menu"
+MENU_POLL_SKIP = "skip for now"
+
+
+def menu_poll_options(items: list[str]) -> list[str]:
+    """The menu's items as poll options: the name without its reason, and a way to say no. iMessage polls take
+    four options at most, so three items and the skip."""
+    short = [i.split(" (")[0].strip() for i in items][:max(1, int(getattr(config, "POLL_MAX_OPTIONS", 4)) - 1)]
+    return short + [MENU_POLL_SKIP]
+
+
+def _send_menu_as_poll(user_id: int, items: list[str]) -> bool:
+    """One tap for "calendar / course site / water reminders" (POLLS_WHERE_THEY_FIT_ENABLED). Only for someone on
+    iMessage whose polls are on and not in the untapped cool-down; False means send the text as before."""
+    if not getattr(config, "POLLS_WHERE_THEY_FIT_ENABLED", False):
+        return False
+    try:
+        import polls
+        import sms
+        from models import get_session
+        if not polls.send_poll_enabled_for(user_id) or sms._resolve_channel(user_id) != "imessage":
+            return False
+        session = get_session()
+        try:
+            if polls.untapped_streak(session, user_id):
+                return False
+        finally:
+            session.close()
+        out = polls.send_poll_to_user(user_id, MENU_POLL_TITLE, menu_poll_options(items), topic=MENU_POLL_TOPIC,
+                                      source="setup")
+        logger.info("SETUP_MENU_POLL user=%s result=%s", user_id, out[:80])
+        return out.startswith("ok")
+    except Exception as e:  # noqa: BLE001 — the text menu still goes
+        logger.warning("SETUP_MENU_POLL_FAILED user=%s err=%s", user_id, e)
+        return False
+
+
 def _menu_sent(session, user) -> bool:
     from models import Message
+    from sqlalchemy import and_, or_
     return (session.query(Message.id)
-            .filter(Message.user_id == user.id, Message.direction == "out", Message.message_type == MENU_TYPE)
+            .filter(Message.user_id == user.id, Message.direction == "out",
+                    or_(Message.message_type == MENU_TYPE,
+                        and_(Message.message_type == "poll", Message.body.like(f"%({MENU_POLL_TOPIC})%"))))
             .first()) is not None
 
 
@@ -263,9 +304,10 @@ def run_step(user_id: int, step: str, now: datetime | None = None, *, trigger: s
             phone = u.phone if u else None
         finally:
             session.close()
-        if items and phone:
+        as_poll = bool(items and phone) and _send_menu_as_poll(user_id, items)
+        if items and phone and not as_poll:
             send_sms(phone, menu_text(items), user_id=user_id, message_type=MENU_TYPE)
-        result = f"menu:{len(items)}"
+        result = f"menu:{len(items)}" + (":poll" if as_poll else "")
     else:
         result = "noop"
     logger.info("SETUP_STEP user=%s step=%s trigger=%s result=%s", user_id, step, trigger, result)
