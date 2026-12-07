@@ -111,10 +111,51 @@ def menu_text(items: list[str]) -> str:
     return f"{MENU_LEAD} {', '.join(items)}? {MENU_TAIL}"
 
 
+MENU_POLL_TITLE = "want to connect any of these?"
+MENU_POLL_TOPIC = "setup menu"
+MENU_POLL_SKIP = "skip for now"
+
+
+def menu_poll_options(items: list[str]) -> list[str]:
+    """The menu's items as poll options: the name without its reason, and a way to say no. iMessage polls take
+    four options at most, so three items and the skip."""
+    short = [i.split(" (")[0].strip() for i in items][:max(1, int(getattr(config, "POLL_MAX_OPTIONS", 4)) - 1)]
+    return short + [MENU_POLL_SKIP]
+
+
+def _send_menu_as_poll(user_id: int, items: list[str]) -> bool:
+    """One tap for "calendar / course site / water reminders" (POLLS_WHERE_THEY_FIT_ENABLED). Only for someone on
+    iMessage whose polls are on and not in the untapped cool-down; False means send the text as before."""
+    if not getattr(config, "POLLS_WHERE_THEY_FIT_ENABLED", False):
+        return False
+    try:
+        import polls
+        import sms
+        from models import get_session
+        if not polls.send_poll_enabled_for(user_id) or sms._resolve_channel(user_id) != "imessage":
+            return False
+        session = get_session()
+        try:
+            if polls.untapped_streak(session, user_id):
+                return False
+        finally:
+            session.close()
+        out = polls.send_poll_to_user(user_id, MENU_POLL_TITLE, menu_poll_options(items), topic=MENU_POLL_TOPIC,
+                                      source="setup")
+        logger.info("SETUP_MENU_POLL user=%s result=%s", user_id, out[:80])
+        return out.startswith("ok")
+    except Exception as e:  # noqa: BLE001 — the text menu still goes
+        logger.warning("SETUP_MENU_POLL_FAILED user=%s err=%s", user_id, e)
+        return False
+
+
 def _menu_sent(session, user) -> bool:
     from models import Message
+    from sqlalchemy import and_, or_
     return (session.query(Message.id)
-            .filter(Message.user_id == user.id, Message.direction == "out", Message.message_type == MENU_TYPE)
+            .filter(Message.user_id == user.id, Message.direction == "out",
+                    or_(Message.message_type == MENU_TYPE,
+                        and_(Message.message_type == "poll", Message.body.like(f"%({MENU_POLL_TOPIC})%"))))
             .first()) is not None
 
 
@@ -263,9 +304,10 @@ def run_step(user_id: int, step: str, now: datetime | None = None, *, trigger: s
             phone = u.phone if u else None
         finally:
             session.close()
-        if items and phone:
+        as_poll = bool(items and phone) and _send_menu_as_poll(user_id, items)
+        if items and phone and not as_poll:
             send_sms(phone, menu_text(items), user_id=user_id, message_type=MENU_TYPE)
-        result = f"menu:{len(items)}"
+        result = f"menu:{len(items)}" + (":poll" if as_poll else "")
     else:
         result = "noop"
     logger.info("SETUP_STEP user=%s step=%s trigger=%s result=%s", user_id, step, trigger, result)
@@ -309,6 +351,29 @@ def _last_inbound_is_a_problem_report(session, user_id: int) -> bool:
     return bool(row and row[0] and _PROBLEM_RE.search(row[0]))
 
 
+_REPLY_TYPES = (None, "freeform", "onboarding", "food_photo", "workout_log", "image")
+
+
+def _reply_just_asked_something(session, user_id: int) -> bool:
+    """The coach's reply to their last text ends on a question. A setup step sent a second later buries it.
+    Production 2026-12-06, twice in one day: "Is your weight actually going up week to week at 2150?" and "What split
+    do you usually run?" were each followed within two seconds by "Want to connect any of these: …"; the first was
+    never answered. The step waits for a reply that does not ask, or for the sweep once they have gone quiet."""
+    if not getattr(config, "SETUP_STEP_WAITS_FOR_ANSWER", True):
+        return False
+    from models import Message
+    from sqlalchemy import or_
+    last_in = (session.query(Message.id).filter(Message.user_id == user_id, Message.direction == "in")
+               .order_by(Message.id.desc()).first())
+    if not last_in:
+        return False
+    row = (session.query(Message.body)
+           .filter(Message.user_id == user_id, Message.direction == "out", Message.id > last_in[0],
+                   or_(Message.message_type.is_(None), Message.message_type.in_([t for t in _REPLY_TYPES if t])))
+           .order_by(Message.id.desc()).first())
+    return bool(row and row[0] and row[0].rstrip().endswith("?"))
+
+
 def on_reaction(user_id: int) -> str | None:
     """A tapback on the coach's message is engagement too (live 2026-10-13 05:31, user 51:
     👍 on "connected. i'll pull ur calendar in…" — then nothing, because a reaction is not a
@@ -342,6 +407,9 @@ def on_inbound(user_id: int) -> str | None:
             u = session.get(User, user_id)
             if u and _last_inbound_is_a_problem_report(session, user_id):
                 logger.info("SETUP_STEP_DEFERRED user=%s reason=problem_report", user_id)
+                return None
+            if u and _reply_just_asked_something(session, user_id):
+                logger.info("SETUP_STEP_DEFERRED user=%s reason=reply_asked_a_question", user_id)
                 return None
             step = next_step(session, u) if u else None
         finally:

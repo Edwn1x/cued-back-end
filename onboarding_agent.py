@@ -1172,6 +1172,16 @@ def _clock(hhmm: str | None) -> str:
     return f"{h}" if mm == "00" else f"{h}:{mm}"
 
 
+def _clock_ampm(hhmm: str | None) -> str:
+    """'09:30' → '9:30am', '00:00' → '12am', '14:00' → '2pm', '02:00' → '2am'. A description stays as-is.
+    Founder, 2026-12-05: a guessed wake or sleep time is said with am or pm, so "down by 2" cannot be misread."""
+    t = (hhmm or "").strip()
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", t)
+    if not m:
+        return t
+    return _clock(t) + ("am" if int(m.group(1)) % 24 < 12 else "pm")
+
+
 GOAL_VERBS = {
     "fat_loss": "lose fat",
     "muscle_building": "build muscle",
@@ -1216,9 +1226,24 @@ def numbers_sentence(user, targets: dict, clamp_note: str | None = None) -> str:
         numbers = (f"ur at about {r['from_intake']} cal now, so {targets['calories']} cal and "
                    f"{targets['protein']}g protein a day to start — ur stats say more like {r['full_calories']} "
                    f"and {r['full_protein']}g eventually, we step up to it as the scale moves")
+    elif targets.get("cut_from_intake"):
+        c = targets["cut_from_intake"]
+        numbers = (f"u said u eat about {c['from_intake']} cal now, so we start right there: {targets['calories']} cal "
+                   f"and {targets['protein']}g protein a day, and the scale tells us where to go from there")
     else:
         numbers = f"so {targets['calories']} cal and {targets['protein']}g protein a day to start"
-    tail = "" if targets.get("ramp") and not clamp_note else ", we adjust in a few weeks"
+    stepped = (targets.get("ramp") or targets.get("cut_from_intake")) and not clamp_note
+    tail = "" if stepped else ", we adjust in a few weeks"
+    # Sex not given: say what that does to the number and which choice was made, once, where the number is given.
+    if targets.get("sex_assumed") == "midpoint" and getattr(user, "targets_source", None) != "user":
+        try:
+            import macro_calculator as _mc
+            gap = _mc.sex_gap_calories(user)
+        except Exception:  # noqa: BLE001
+            gap = 0
+        if gap >= 50:
+            tail += (f". one thing: ur sex changes that number by about {gap} cal a day and u didn't give it, so i set it "
+                     f"halfway between the two. tell me if u want it exact, totally fine if not")
     return numbers + tail
 
 
@@ -1264,16 +1289,17 @@ def _build_confirmation_summary(user, clamp_note: str | None = None) -> str:
                     "morning": " in the mornings", "afternoon": " in the afternoons",
                     "evening": " in the evenings"}.get(wt, f" at {_clock(wt)}")
         if days.replace("-", "").replace("+", "").isdigit():
-            parts.append(f"training {days} days a week{when}")
+            guess = " (my guess, tell me which days it usually is)" if training_days_estimated(user) else ""
+            parts.append(f"training {days} days a week{when}{guess}")
         else:
             parts.append(f"training {days.replace(',', '/')}{when}")
     if user.wake_time or user.sleep_time:
         bits = []
         guess = bool(getattr(user, "sleep_estimated", False))
         if user.wake_time:
-            bits.append(f"up {'around' if guess else 'at'} {_clock(user.wake_time)}")
+            bits.append(f"up {'around' if guess else 'at'} {_clock_ampm(user.wake_time)}")
         if user.sleep_time:
-            bits.append(f"down {'around' if guess else 'by'} {_clock(user.sleep_time)}")
+            bits.append(f"down {'around' if guess else 'by'} {_clock_ampm(user.sleep_time)}")
         parts.append(" ".join(bits) + (" (my guess, fix it anytime)" if guess else ""))
     parts.append(_goal_clause(user.goal))
     if not nutrition_only:
@@ -1591,6 +1617,65 @@ _DAY_RANGE_RE = re.compile(rf"\b({_DAY_WORD})\s*(?:-|–|—|to|thru|through|til
 _REST_WORD = r"(?:rest|off)"
 
 
+TRAINING_DAYS_ASSUMED = 4
+_TRAINS_RE = re.compile(r"\b(?:gym|lift(?:ing|s)?|train(?:ing|s)?|work(?:ing)?\s?out|workouts?|sessions?)\b", re.I)
+_VAGUE_DAYS_RE = re.compile(
+    r"\bmost days\b|\bdepend(?:s|ing)\b(?: on (?:the|my) (?:day|week|schedule|classes|work))?|\bwhenever i (?:can|have time)\b|"
+    r"\bwhen i (?:can|have time)\b|\b(?:it )?varies\b|\bchanges (?:every|week to) week\b|\bno set (?:days|schedule)\b|"
+    r"\brandom days\b|\bnot consistent\b|\bon and off\b", re.I)
+_EVERY_DAY_RE = re.compile(r"\b(?:every ?day|daily|7 days|seven days|all week)\b", re.I)
+
+
+def vague_training_days(message: str) -> bool:
+    """They said they train, and how often only vaguely: "go to gym 6-9pm depending on the day", "lifting most
+    days". Not when they named days, gave a count, or said every day. Production 2026-12-05/06 (users 108, 110):
+    both were stored as all seven days, which switches the calorie formula to the one built for athletes."""
+    m = message or ""
+    if not _TRAINS_RE.search(m) or not _VAGUE_DAYS_RE.search(m):
+        return False
+    if _EVERY_DAY_RE.search(m) or _DAYS_N_RE.search(m) or len(days_named(m)) >= 2:
+        return False
+    return True
+
+
+def invented_every_day(extracted_days, message: str) -> bool:
+    """The extractor answered with (nearly) every day of the week for a text that named no days, gave no count and
+    did not say every day: "then workout in the afternoon/evening" became mon through sun (user 110)."""
+    days = [d for d in str(extracted_days or "").lower().split(",") if d.strip()]
+    if len(days) < 6:
+        return False
+    m = message or ""
+    return not (_EVERY_DAY_RE.search(m) or _DAYS_N_RE.search(m) or len(days_named(m)) >= 2)
+
+
+def _note_training_days(user_id: int, *, assumed: bool, words: str = "") -> None:
+    """features_introduced["training_days_estimated"]: set while the count on file is the code's guess."""
+    from sqlalchemy.orm.attributes import flag_modified
+    from models import get_session, User as UserModel
+    session = get_session()
+    try:
+        u = session.get(UserModel, user_id)
+        if u is None:
+            return
+        f = dict(u.features_introduced) if isinstance(u.features_introduced, dict) else {}
+        if assumed:
+            f["training_days_estimated"] = {"words": " ".join((words or "").split())[:160]}
+        elif "training_days_estimated" in f:
+            f.pop("training_days_estimated", None)
+        else:
+            return
+        u.features_introduced = f
+        flag_modified(u, "features_introduced")
+        session.commit()
+    finally:
+        session.close()
+
+
+def training_days_estimated(user) -> bool:
+    f = getattr(user, "features_introduced", None)
+    return isinstance(f, dict) and bool(f.get("training_days_estimated"))
+
+
 def days_named(text: str) -> list[str]:
     """The training days a text names, in week order. A range ("mon thru sat", "mon-fri", "fri
     to mon") is every day in it; "weekdays" is mon-fri; a day named as the rest day ("Sunday
@@ -1739,6 +1824,12 @@ _SLEEP_EARLY_RE = re.compile(r"\b(early|early bird|before (?:7|8)|up at (?:6|7))
 _SLEEP_VAGUE_RE = re.compile(
     r"\b(cooked|all over|random|inconsistent|varies|depends|no schedule|whenever|messed up|"
     r"fucked|trash|bad|terrible|nonexistent|late|early|night owl|nocturnal|sleep in|stay(?:ing)? up)\b", re.I)
+# "I get sleepy in late evening" is someone who is done by the evening, not someone on a late schedule. Production
+# 2026-12-05 (user 107): the word "late" put them in the late bucket (up 11, down 2), so check-ins were allowed
+# until 2am and held until 11am for a person with morning class.
+_SLEEPY_EVENING_RE = re.compile(
+    r"\b(?:sleepy|tired|drowsy|exhausted|wiped|dead)\s+(?:in|by|around|at|come|during)\s+(?:the\s+)?"
+    r"(?:late\s+|early\s+|mid\s+)?(?:evenings?|nights?|night ?time)\b", re.I)
 SLEEP_ESTIMATES = {"late": ("11:00", "02:00"), "early": ("07:00", "23:00"), "random": ("09:00", "01:00")}
 _SLEEP_HOUR_RE = re.compile(
     r"\b(?:wake|woke|waking|up|bed|sleep|asleep|crash|down)\b[^.?!\n\d]{0,24}?"
@@ -1758,6 +1849,8 @@ def classify_sleep_answer(message: str, prev_coach: str | None) -> str | None:
         return None
     asked = bool(prev_coach and _SLEEP_ASK_RE.search(prev_coach))
     on_topic = bool(_SLEEP_TOPIC_RE.search(m))
+    if (asked or on_topic) and _SLEEPY_EVENING_RE.search(m):
+        return "early"                                # done by the evening: the guess that keeps texts out of their night
     if not (asked or on_topic) or not _SLEEP_VAGUE_RE.search(m):
         return None
     if _SLEEP_LATE_RE.search(m):
@@ -1788,14 +1881,20 @@ def pin_sleep_estimate(user_id: int, kind: str) -> tuple[str, str] | None:
 _SLEEP_CLAUSE_RE = re.compile(r"[^.!?\n]*\b(peg|guess|up around|down around|up at|down by|wake|crash)\b[^.!?\n]*\d[^.!?\n]*[.!?]?", re.I)
 
 
-_STATED_UP_RE = re.compile(r"\bup\s+(?:around|at|by|like)?\s*(\d{1,2})(?::(\d\d))?\s*(am|pm)?(?:ish)?\b", re.I)
-_STATED_DOWN_RE = re.compile(r"\b(?:down|crash|asleep|bed)\s+(?:around|at|by|like)?\s*(\d{1,2})(?::(\d\d))?\s*(am|pm)?(?:ish)?\b", re.I)
+_STATED_UP_RE = re.compile(r"\b(?:up|(?:wake|awake|waking)(?:\s+up)?)\s+(?:around|at|by|like)?\s*(\d{1,2})(?::(\d\d))?\s*(am|pm)?(?:ish)?\b", re.I)
+# "sleep around 1" / "out by 2" need the preposition: "sleep 7 hours" is not a bedtime.
+_STATED_DOWN_RE = re.compile(r"\b(?:(?:down|crash|asleep|bed)\s+(?:around|at|by|like)?|(?:sleep|sleeping|out)\s+(?:around|at|by|like))"
+                             r"\s*(\d{1,2})(?::(\d\d))?\s*(am|pm)?(?:ish)?\b", re.I)
+# A sentence of the coach's own that only says the guess can be changed. The code's clause already ends that way.
+_FIX_IT_SENTENCE_RE = re.compile(
+    r"(?:(?<=[.!?])\s+|^\s*)(?:and\s+)?(?:(?:you|u) can |feel free to |just )?(?:fix|change|correct|adjust) "
+    r"(?:it|that|this|them|those)\s+(?:anytime|any time|whenever(?: (?:you|u) want)?|later)\s*(?:[.!]+|$)", re.I)
 
 
 def parse_stated_sleep_guess(text: str) -> tuple[str, str] | None:
     """The wake/sleep pair the coach STATED as its guess ("peg u at up around 11, down around
     2ish") → ("11:00", "02:00"); None when the reply states no pair. am/pm by convention when
-    missing: a wake hour 1–11 is am, 12 is noon; a bed hour 0–5 is am, 6–11 is pm."""
+    missing: a wake hour 1–11 is am, 12 is noon; a bed hour 0–5 is am, 6–11 is pm, 12 is midnight."""
     up, down = _STATED_UP_RE.search(text or ""), _STATED_DOWN_RE.search(text or "")
     if not (up and down):
         return None
@@ -1808,7 +1907,9 @@ def parse_stated_sleep_guess(text: str) -> tuple[str, str] | None:
             h += 12
         elif ap == "am" and h == 12:
             h = 0
-        elif not ap and not wake and h >= 6 and h != 12:
+        elif not ap and not wake and h == 12:
+            h = 0                # "down by 12" is midnight, not noon
+        elif not ap and not wake and h >= 6:
             h += 12              # "down by 11" is 23:00; "down around 2" is 02:00
         return f"{h:02d}:{mm:02d}"
     w, sl = _hhmm(up, wake=True), _hhmm(down, wake=False)
@@ -1821,20 +1922,47 @@ def enforce_sleep_clause(text: str, wake: str, sleep: str) -> str:
     second guess in the thread, and the summary would contradict the bubble. A sentence
     that states a guess with hours not matching the pinned pair is replaced by the canonical
     clause; a reply with no such sentence gets the clause appended."""
-    canon = f"ima guess up around {_clock(wake)} and down by {_clock(sleep)}, fix it anytime"
+    canon = f"ima guess up around {_clock_ampm(wake)} and down by {_clock_ampm(sleep)}, fix it anytime"
     want = {_clock(wake).lower(), _clock(sleep).lower()}
 
-    def _hours(sentence: str) -> set:
-        return {m.lower() for m in re.findall(r"\b\d{1,2}(?::\d\d)?\s*(?:am|pm)?\b", sentence)}
+    def _hours(sentence: str) -> set:                       # bare hours: "11am" and "11" are the same guess
+        return {re.sub(r"\s*(?:am|pm)$", "", m.lower()) for m in re.findall(r"\b\d{1,2}(?::\d\d)?\s*(?:am|pm)?\b", sentence)}
     found = False
     out = text or ""
     for m in list(_SLEEP_CLAUSE_RE.finditer(out)):
         hrs = {h.replace(" ", "") for h in _hours(m.group(0))}
         found = True
         if hrs and not hrs <= {w.replace(" ", "") for w in want}:
-            out = out.replace(m.group(0), canon + ("." if m.group(0).rstrip().endswith((".", "!", "?")) else ""), 1)
+            lead = m.group(0)[:len(m.group(0)) - len(m.group(0).lstrip())]     # keep the space before the sentence
+            out = out.replace(m.group(0), lead + canon + ("." if m.group(0).rstrip().endswith((".", "!", "?")) else ""), 1)
     if not found:
         out = f"{out.rstrip()} {canon}".strip()
+    # Production 2026-12-05 (user 107): the coach wrote its guess as two sentences ("… Fix it anytime."), the first
+    # was replaced by the clause, and the text went out as "…, fix it anytime. Fix it anytime." Said once.
+    if canon in out:
+        i = out.index(canon)
+        head, tail, punct = out[:i], out[i + len(canon):], ""
+        if tail[:1] in (".", "!", "?"):
+            punct, tail = tail[0], tail[1:]
+            tail = _FIX_IT_SENTENCE_RE.sub(" ", "." + tail)[1:]     # the "." gives the pattern its sentence start
+        head = _FIX_IT_SENTENCE_RE.sub(" ", head)
+        out = re.sub(r"[ \t]{2,}", " ", head + canon + punct + tail).strip()
+    return out
+
+
+def _stated_pair_with_ampm(text: str, pair: tuple[str, str]) -> str:
+    """The coach stated its own pair without am/pm ("up around 11, down around 2"): add them, from the pair as it
+    was read. Hours that already carry am/pm are left alone."""
+    out = text
+    for rx, hhmm in ((_STATED_DOWN_RE, pair[1]), (_STATED_UP_RE, pair[0])):
+        m = rx.search(out)
+        if not m or m.group(3):
+            continue
+        end = m.end(2) if m.group(2) else m.end(1)
+        tail = out[end:]
+        if tail[:3].lower() == "ish":                        # "2ish" → "2am"
+            tail = tail[3:]
+        out = out[:end] + ("am" if int(hhmm[:2]) < 12 else "pm") + tail
     return out
 
 
@@ -1858,7 +1986,7 @@ def _reconcile_sleep_guess(user_row, text: str) -> str:
                     logger.info("ONBOARDING_SLEEP_GUESS_ADOPTED user=%s wake=%s sleep=%s", user_row.id, *pair)
             finally:
                 session.close()
-        return text
+        return _stated_pair_with_ampm(text, pair)
     fixed = enforce_sleep_clause(text, user_row.wake_time, user_row.sleep_time)
     if fixed != text:
         logger.info("ONBOARDING_SLEEP_CLAUSE_APPENDED user=%s", user_row.id)
@@ -1867,10 +1995,10 @@ def _reconcile_sleep_guess(user_row, text: str) -> str:
 
 def _assumption_note(wake: str, sleep: str) -> str:
     return (f"They just gave a vague sleep answer, so it's a GUESS now: code's default is up around "
-            f"{_clock(wake)}, down around {_clock(sleep)} — if what they said and who they are point to "
+            f"{_clock_ampm(wake)}, down around {_clock_ampm(sleep)} — if what they said and who they are point to "
             f"better numbers, use yours (code stores whatever pair you state). Say the guess in ONE clause, "
-            f"as a friend would ('ima guess up around {_clock(wake)} and down by {_clock(sleep)}, fix it "
-            f"anytime'), and do NOT ask about sleep again — not even as an echo ('cooked how,'): their "
+            f"with am or pm on both times, as a friend would ('ima guess up around {_clock_ampm(wake)} and down by "
+            f"{_clock_ampm(sleep)}, fix it anytime'), and do NOT ask about sleep again — not even as an echo ('cooked how,'): their "
             f"vague answer is the answer.")
 
 
@@ -2650,6 +2778,22 @@ def absorb_turn(user, incoming_message: str, *, capture_reminder: bool = True):
         if bare and len(bare.split()) <= 3 and not re.search(r"\d|\?", bare) and not _ALREADY_TOLD_RE.search(bare):
             extracted["occupation"] = f"{bare.lower()} student"
             logger.info("ONBOARDING_MAJOR_AS_OCCUPATION user=%s value=%r", user_row.id, extracted["occupation"])
+    # "Most days" / "depending on the day" is not seven days (TARGETS_FIT_PERSON_ENABLED): four are assumed, the
+    # summary says so and asks which days. Named days or a count later replace the guess.
+    try:
+        import macro_calculator as _mc
+        if _mc.fit_person():
+            on_file = (user_row.workout_days or "").strip()
+            open_to_a_guess = not on_file or training_days_estimated(user_row)
+            if open_to_a_guess and (vague_training_days(incoming_message)
+                                    or invented_every_day(extracted.get("workout_days"), incoming_message)):
+                extracted["workout_days"] = str(TRAINING_DAYS_ASSUMED)
+                _note_training_days(user_row.id, assumed=True, words=incoming_message)
+                logger.info("ONBOARDING_TRAINING_DAYS_ASSUMED user=%s days=%s", user_row.id, TRAINING_DAYS_ASSUMED)
+            elif (extracted.get("workout_days") or (code_found or {}).get("workout_days")) and training_days_estimated(user_row):
+                _note_training_days(user_row.id, assumed=False)      # they named days or gave a count: no longer a guess
+    except Exception as e:  # noqa: BLE001 — never cost a setup turn
+        logger.warning("ONBOARDING_TRAINING_DAYS_FAILED user=%s err=%s", user_row.id, e)
     non_null = {k: v for k, v in extracted.items() if v is not None}
     if non_null:
         _store_extracted_data(user_row.id, extracted)

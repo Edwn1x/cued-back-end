@@ -36,6 +36,7 @@ REST_DAYS = 14
 SHOWS_PER_ROUND = 2
 MAX_NOS = 2
 NEW_CONVERSATION_GAP = timedelta(minutes=60)     # their previous text is at least this old
+PENDING_MAX_AGE = timedelta(minutes=5)           # a showing is settled by the reply to that same turn, or not at all
 SKIPS_PER_ROUND = 6                              # turns it was shown and the coach kept quiet, before it rests
 CARRY_DAYS = 7                                   # a yes from setup is carried this long
 CARRY_SHOWS = 3                                  # … and shown on this many reply turns at most
@@ -259,8 +260,8 @@ def settle(user_id: int, reply: str | None) -> None:
     quiet. SKIPS_PER_ROUND skips in a row rest it like a round does. Never raises."""
     try:
         at = _PENDING.pop(user_id, None)
-        if at is None:
-            return
+        if at is None or _utcnow() - at > PENDING_MAX_AGE:
+            return                               # not this turn's: a turn that sent no text left it behind
         from models import get_session, User
         session = get_session()
         try:

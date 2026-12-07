@@ -714,6 +714,41 @@ SET_TARGETS_TOOL = {
 }
 
 
+_SET_TARGETS_FIT = (
+    "Set the user's daily calorie and/or protein target to a number THEY asked for, or record something about them "
+    "that the numbers are built from. Use it when they say 'can we do 2200' or 'bump protein to 150'; never to move a "
+    "target on your own initiative. The stored target becomes their pick; say so plainly and note what you'd have set.\n"
+    "- Calories: allowed within reach of the number computed for them; if a number is refused the result gives the "
+    "nearest you can set.\n"
+    "- Protein: allowed down to what protects muscle at THEIR size and goal, and up to about a third of their "
+    "calories. If a number is refused the result gives the range. Explain it as a coach would, from their body and "
+    "goal ('while you're cutting I'd go no lower than about 90'). NEVER mention a band, a percentage, 'the app', "
+    "'the system' or a limit you were given.\n"
+    "- `sex` ('male' / 'female'): when they tell you, pass it. Their numbers are recomputed and the result says the "
+    "new ones.\n"
+    "- `training_days`: when they tell you how many days a week they really train, pass the count. Same.\n"
+    "- `maintenance`: a maintenance number from their own tracking. `current_intake` / `current_protein_intake`: "
+    "what they say they EAT NOW; code records it and, when it changes where they should start, the result says so.\n"
+    "Returns 'ok: …' or 'error: …' — only claim a change after 'ok'."
+)
+
+
+def set_targets_tool() -> dict:
+    """SET_TARGETS_TOOL as offered this turn. With TARGETS_FIT_PERSON_ENABLED it takes `sex` and `training_days`
+    and stops describing a 15% band: production 2026-12-06 (user 108), "The app only let's me move your target
+    about 15% from the number it works out for you"."""
+    import macro_calculator as mc
+    if not mc.fit_person():
+        return SET_TARGETS_TOOL
+    tool = copy.deepcopy(SET_TARGETS_TOOL)
+    tool["description"] = _SET_TARGETS_FIT
+    tool["input_schema"]["properties"]["sex"] = {"type": "string", "enum": ["male", "female"],
+                                                 "description": "their sex, when they tell you (for the calorie math)"}
+    tool["input_schema"]["properties"]["training_days"] = {
+        "type": "integer", "description": "days a week they really train, when they tell you (1-7)"}
+    return tool
+
+
 def handle_set_targets(user_id: int, tool_input: dict, *, message_id=None) -> str:
     from macro_calculator import apply_target_override
     cal = tool_input.get("calories")
@@ -721,6 +756,13 @@ def handle_set_targets(user_id: int, tool_input: dict, *, message_id=None) -> st
     maint = tool_input.get("maintenance")
     eats = tool_input.get("current_intake")
     eats_pro = tool_input.get("current_protein_intake")
+    facts = ""
+    if tool_input.get("sex") is not None or tool_input.get("training_days") is not None:
+        import macro_calculator as mc
+        if mc.fit_person():
+            facts = mc.apply_profile_fact(user_id, sex=tool_input.get("sex"), training_days=tool_input.get("training_days"))
+            if cal is None and pro is None and maint is None and eats is None and eats_pro is None:
+                return facts
     if cal is None and pro is None and maint is None and eats is None and eats_pro is None:
         return "error: give calories, protein_g, maintenance, and/or current_intake"
     r = apply_target_override(user_id, calories=cal, protein=pro, note=tool_input.get("reason"),
@@ -762,8 +804,20 @@ def handle_set_targets(user_id: int, tool_input: dict, *, message_id=None) -> st
         got = ", ".join(f"{k} {v}" for k, v in r["accepted"].items())
         parts.append(f"ok: set {got} (their pick; computed was {r['computed']['calories']} cal / "
                      f"{r['computed']['protein']}g)")
+    if facts:
+        parts.append(facts)
     for field, rj in r["rejected"].items():
-        if "min" in rj:
+        if rj.get("by") == "person":
+            low = rj["asked"] < rj["min"]
+            parts.append(
+                f"error: protein {rj['asked']}g was not set. " +
+                (f"The least that protects muscle at their size{' while they are cutting' if rj.get('cutting') else ''} "
+                 f"is about {rj['min']}g. Offer {rj['min']}g" if low else
+                 f"More than about {rj['max']}g is over a third of their calories and crowds out everything else. "
+                 f"Offer {rj['max']}g") +
+                f" (you would set {rj['computed']}g). Say why in your own words, from their body and their goal. "
+                "Never mention a band, a percentage, the app or a limit you were given")
+        elif "min" in rj:
             parts.append(f"error: {field} {rj['asked']} is outside the 15% band — nearest allowed "
                          f"{rj['min']}–{rj['max']} (computed {rj['computed']}); offer one of those")
         else:
@@ -1859,6 +1913,38 @@ SET_CHECKIN_LEVEL_TOOL = {
 }
 
 
+STOP_ALL_TEXTS_TOOL = {
+    "name": "stop_all_texts",
+    "description": (
+        "They asked you to stop texting them altogether, to leave, or to delete / clear / close their account "
+        "('opt me out', 'stop all your texts', 'delete everything', 'clear my account', 'I'm done with this'). "
+        "You CAN stop every text: call this. Code asks them once to confirm (reply STOP); when they do, nothing "
+        "more is sent until they text you again. NEVER tell anyone you can't stop your texts, and never say they "
+        "'might still get' some. Not for 'fewer texts' (that is set_checkin_level) and not for stopping one "
+        "reminder (cancel_reminder). The confirmation is the reply: after calling this, write nothing else this "
+        "turn. Deleting the data on the account is not something you can do: if they asked for that, say so in "
+        "one plain line only after they have confirmed."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {"reason": {"type": "string", "description": "their words, a few of them"}},
+    },
+}
+
+
+def handle_stop_all_texts(user_id: int, tool_input: dict, *, message_id=None) -> str:
+    import optout
+    result = optout.start_confirmation(user_id, reason=str((tool_input or {}).get("reason") or ""))
+    if result == "off":
+        return ("error: the opt-out is not available right now. Tell them plainly: reply STOP and every text from "
+                "you stops. Do not say you can't stop your texts.")
+    if result == "already":
+        return ("ok: they were already asked to confirm (or are already out). Nothing more to send: reply with "
+                "[silent] and write nothing else.")
+    return ("ok: they have been asked to confirm (reply STOP to stop every text, or 'pause' for a few days off). That "
+            "message IS your reply: write nothing else this turn ([silent]).")
+
+
 def handle_set_checkin_level(user_id: int, tool_input: dict, *, message_id=None) -> str:
     from heartbeat import CHECKIN_LEVELS, _max_per_day, _checkin_level
     level = str((tool_input or {}).get("level") or "").strip().lower()
@@ -1991,7 +2077,18 @@ def handle_adjust_program(user_id: int, tool_input: dict, *, message_id=None) ->
         return "error: program builder is off"
     _confirm(user_id, prog)
     logger.info("ADJUST_PROGRAM user=%s days=%s split=%s time=%s times=%s → %s", user_id, days, split, t, by_day, list(prog["days"]))
-    return f"ok: program is now {describe_week(prog)} ({prog['split'].replace('_', '/')}); tell them the new week in one line"
+    moved = ""
+    if days:
+        # The days they really train are an input to their numbers too (TARGETS_FIT_PERSON_ENABLED).
+        try:
+            import macro_calculator as mc
+            if mc.fit_person():
+                r = mc.apply_profile_fact(user_id, training_days=len(days))
+                if "moved from" in r:
+                    moved = " Also: " + r.split("recorded ", 1)[-1].split(". ", 1)[-1]
+        except Exception as e:  # noqa: BLE001 — the program change stands either way
+            logger.warning("ADJUST_PROGRAM_TARGETS_FAILED user=%s err=%s", user_id, e)
+    return f"ok: program is now {describe_week(prog)} ({prog['split'].replace('_', '/')}); tell them the new week in one line.{moved}"
 
 
 SAVE_ROUTINE_TOOL = {
@@ -7030,12 +7127,17 @@ _HANDLERS = {
     "set_current_place": lambda user_id, tool_input, **kw: __import__("where").handle_set_current_place(user_id, tool_input, **kw),
     "set_role": lambda user_id, tool_input, **kw: __import__("where").handle_set_role(user_id, tool_input, **kw),
     "open_commitment": lambda user_id, tool_input, **kw: __import__("commitments").handle_open_commitment(user_id, tool_input, **kw),
+    "make_page": lambda user_id, tool_input, **kw: __import__("handoffs").handle_make_page(user_id, tool_input, **kw),
+    "draft_email": lambda user_id, tool_input, **kw: __import__("handoffs").handle_draft_email(user_id, tool_input, **kw),
+    "calendar_link": lambda user_id, tool_input, **kw: __import__("handoffs").handle_calendar_link(user_id, tool_input, **kw),
     "close_commitment": lambda user_id, tool_input, **kw: __import__("commitments").handle_close_commitment(user_id, tool_input, **kw),
+    "search_history": lambda user_id, tool_input, **kw: __import__("history_search").handle_search_history(user_id, tool_input, **kw),
     "save_term_dates": lambda user_id, tool_input, **kw: __import__("school_calendar").handle_save_term_dates(user_id, tool_input, **kw),
     "goal_dates": lambda user_id, tool_input, **kw: __import__("goals").handle_goal_dates(user_id, tool_input, **kw),
     "set_goal": lambda user_id, tool_input, **kw: __import__("goals").handle_set_goal(user_id, tool_input, **kw),
     "update_goal_milestones": lambda user_id, tool_input, **kw: __import__("goals").handle_update_goal_milestones(user_id, tool_input, **kw),
     "set_checkin_level": handle_set_checkin_level,
+    "stop_all_texts": handle_stop_all_texts,
     "pause_training": handle_pause_training,
     "save_routine": handle_save_routine,
     "adjust_program": handle_adjust_program,

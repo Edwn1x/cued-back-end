@@ -260,6 +260,18 @@ def propose(user, session, now_utc: datetime | None = None) -> Beat | None:
             return None
     if not planned_today(user, session, now_local) or is_workout_confirmed_today(user.id):
         return None
+    # The morning briefing goes first. Production 2026-12-06 8:28 am (user 56): "Gym's quiet right now. Quick full
+    # body?" was the first text of her day, fifteen minutes before the pass that would have sent her briefing, and
+    # an unanswered text from us then holds the briefing back. The water ping and the program's gym ping already
+    # wait for it; this beat comes back on a later sweep.
+    if getattr(config, "GYM_BEAT_YIELDS_TO_BRIEFING", True):
+        try:
+            from heartbeat import _morning_open_signal
+            if _morning_open_signal(user, session, now=now_utc) is not None:
+                logger.info("GYM_BEAT_SKIPPED user=%s reason=briefing_owed", user.id)
+                return None
+        except Exception as e:  # noqa: BLE001 — a failed check never blocks the beat
+            logger.warning("GYM_BEAT_BRIEFING_CHECK_FAILED user=%s err=%s", user.id, e)
     walk = walk_min_for(user, session)
 
     if reading["line_on"] and session_within(user, 2.0, now_local):

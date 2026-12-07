@@ -119,6 +119,27 @@ _POLL_GUIDANCE = """ASK WITH A POLL when the check-in IS a pick that's theirs (s
 - A poll is still ONE proactive text: everything above about WHEN to speak applies first. Decide to speak, THEN pick the form."""
 
 
+# POLLS_WHERE_THEY_FIT_ENABLED: added to the guidance above. Production 2026-12-05/06: "How's the thumb doing?",
+# "How'd the Aon deliverable go?", "How'd the final critique go?" all went out in words (the guidance called "how
+# was it" open-ended) and none was answered; polls in the three weeks before were tapped more than half the time.
+_POLL_GUIDANCE_FIT = """- A FOLLOW-UP ON SOMETHING CONCRETE THEY HAD ON is a pick too, and it is the one they are least likely to type an answer to: the deliverable, the exam, the critique, the session, the injury. Ask it as a poll with the outcomes as options, in their terms: "Aon deliverable" → done / still on it / went badly; "thumb today" → better / same / worse; "the midterm" → went fine / rough / not yet. One tap tells you where they are, and you follow up from the pick.
+- Keep words for when you want THEIR words: what they ate, what happened, what they want. And for someone who has been quiet for weeks, the low-pressure note is words, not a poll."""
+
+_POLL_NUDGE_FIT = (
+    "not sent yet: that is one short question and send_poll is in your tools. If the answer is a "
+    "pick that's theirs — a did-you check (done / not yet / skipping it), a when, a which, a yes "
+    "or no on something concrete, or HOW SOMETHING CONCRETE WENT (the deliverable, the exam, the "
+    "session, the injury: went fine / rough / still going) — call send_poll now with that question "
+    "as the title and 2-4 short options. If you want their own words (what did u have, what "
+    "happened) or it is a low-pressure note to someone who has been quiet for weeks, call send_text "
+    "again with the same message and it goes out as written."
+)
+
+
+def _polls_fit() -> bool:
+    return bool(getattr(config, "POLLS_WHERE_THEY_FIT_ENABLED", False))
+
+
 # The tool result for a lone short question sent in words while send_poll is in hand. NOT
 # sent — the model answers it with its final decision.
 _POLL_NUDGE = (
@@ -510,40 +531,7 @@ def _max_per_day(user) -> int:
     return config.HEARTBEAT_MAX_PER_DAY
 
 
-# The coach's own replies (not texts it started) are where it can hand the next move to them. What counts as that
-# is decided in texting_promises.promise, strictly: an independent review on 2026-12-05 found the first pattern
-# here matching "Text me if you want to swap anything", "I'll wait for your weigh-in" and "Text me if you need
-# anything before then", which would have silenced the check-in for three days after an ordinary reply.
-_HAND_OFF_TYPES = ("freeform", "workout_log", "image")
-
-
-def _waiting_for_them(user, session, *, now=None) -> bool:
-    """True when the coach's reply to their LAST text handed the next move to them and they have not texted
-    since, within config.WAIT_FOR_THEM_HOURS. Fail-open (False): a read error never silences anyone."""
-    try:
-        last_in = (session.query(Message.created_at)
-                   .filter(Message.user_id == user.id, Message.direction == "in")
-                   .order_by(Message.created_at.desc()).first())
-        if not last_in or not last_in[0]:
-            return False
-        ref = _naive(_ref(now)) if now else _naive_utcnow()
-        if ref - last_in[0] > timedelta(hours=int(getattr(config, "WAIT_FOR_THEM_HOURS", 72))):
-            return False
-        replies = (session.query(Message.body)
-                   .filter(Message.user_id == user.id, Message.direction == "out",
-                           Message.message_type.in_(_HAND_OFF_TYPES),
-                           Message.created_at >= last_in[0], Message.created_at <= last_in[0] + timedelta(minutes=10))
-                   .order_by(Message.created_at, Message.id).all())
-        import texting_promises
-        # one reply is often several bubbles ("my bad, way too many texts today" / "cutting it way down. text me
-        # whenever"): read them as the one reply they were
-        return texting_promises.promise(" --- ".join((b or "") for (b,) in replies)) is not None
-    except Exception as e:  # noqa: BLE001
-        logger.warning("WAIT_FOR_THEM_CHECK_FAILED user=%s err=%s", getattr(user, "id", None), e)
-        return False
-
-
-def guardrail_reason(user, session, *, now=None, promised: bool = False) -> str | None:
+def guardrail_reason(user, session, *, now=None) -> str | None:
     """Return the first guardrail that blocks this tick, or None. Runs in code
     before any model call — the model can't talk past these."""
     # allowlist (burn-in: founder number only)
@@ -564,20 +552,6 @@ def guardrail_reason(user, session, *, now=None, promised: bool = False) -> str 
     # Opted out — no proactive contact until they resume with any inbound.
     if config.STOP_OPTOUT_ENABLED and getattr(user, "opted_out", False):
         return "opted_out"
-    # The coach said it would leave them alone for now ("I'll leave you alone tonight"): until then, nothing.
-    # Kept in its own field because users.quiet_until is cleared by their next text (agent_loop._back_off_backstop).
-    try:
-        _bo = (user.features_introduced or {}).get("backed_off_until") if isinstance(user.features_introduced, dict) else None
-        if _bo and (_naive(_ref(now)) if now else _naive_utcnow()) < datetime.fromisoformat(_bo):
-            return "backed_off"
-    except Exception:  # noqa: BLE001 — a bad stamp never silences anyone
-        pass
-    # The coach told them it would wait for them ("text me whenever", "I'll back off"): it waits.
-    # promised=True: the caller is sending a check-in the coach said it would send. Waiting for them does not hold
-    # that one; every other rule below still does.
-    if (not promised and getattr(config, "WAIT_FOR_THEM_ENABLED", False)
-            and _waiting_for_them(user, session, now=now)):
-        return "waiting_for_them"
     # Standing overnight quiet hours — no proactive send while they'd be asleep. This
     # is the always-on floor; quiet_until (a transient goodnight) is checked below too.
     if _in_standing_quiet_hours(user, now=now, session=session):
@@ -1169,12 +1143,40 @@ def _morning_open_signal(user, session, *, now=None, state: dict | None = None,
         if state is not None:
             state["briefing"] = parts
         brief = _render_briefing_extras(parts)
-        return (base + brief + (_REACTIVE_BRIEFING_INSTRUCTION if reactive else _BRIEFING_INSTRUCTION))
+        owed = "" if reactive else _briefing_owed_line(user, session, now=now)
+        return (base + brief + (_REACTIVE_BRIEFING_INSTRUCTION if reactive else _BRIEFING_INSTRUCTION) + owed)
 
     return (base +
             "One short line — a friend's morning text, not a briefing: no plan dump, no totals, no "
             "question stack. Once — if TICK HISTORY / RECENT PROACTIVE MESSAGES show a morning text "
             "already today, this is not a reason to speak.")
+
+
+_BRIEFING_OWED = (
+    "\nTHIS ONE IS OWED. The morning text is the one text of the day they signed up for, and they have texted you "
+    "within the last {days} days, so it goes out this morning. Them being quiet for a day or two, or not having "
+    "answered your recent texts, is NOT a reason to skip it or to send something else in its place. Hold it only if "
+    "they have asked you not to text in the morning, or it already went out today. If something of theirs is due "
+    "within the hour, keep it to the weather, the water line and that one thing.")
+
+
+def _briefing_owed_line(user, session, *, now=None) -> str:
+    """'' unless BRIEFING_OWED_ENABLED and they have texted in the last BRIEFING_OWED_DAYS days."""
+    if not getattr(config, "BRIEFING_OWED_ENABLED", False):
+        return ""
+    try:
+        days = int(getattr(config, "BRIEFING_OWED_DAYS", 7))
+        last_in = (session.query(Message.created_at)
+                   .filter(Message.user_id == user.id, Message.direction == "in")
+                   .order_by(Message.created_at.desc()).first())
+        if not last_in or not last_in[0]:
+            return ""
+        if _naive(_ref(now)) - last_in[0] > timedelta(days=days):
+            return ""
+        return _BRIEFING_OWED.format(days=days)
+    except Exception as e:  # noqa: BLE001 — the briefing material still goes without the line
+        logger.warning("BRIEFING_OWED_LINE_FAILED user=%s err=%s", getattr(user, "id", None), e)
+        return ""
 
 
 _BRIEFING_REQUIRED = (
@@ -2206,7 +2208,7 @@ def decide(user_id: int, *, allow_skip: bool = True) -> tuple[bool, str, dict]:
     polls_on = _poll_ok(user_id)
     poll_nudged = False
     if polls_on:
-        prompt = prompt + "\n\n" + _POLL_GUIDANCE
+        prompt = prompt + "\n\n" + _POLL_GUIDANCE + ("\n" + _POLL_GUIDANCE_FIT if _polls_fit() else "")
     system = [
         {"type": "text", "text": _voice_prompt(), "cache_control": stable_cache_control()},
         {"type": "text", "text": prompt + "\n\n" + context},
@@ -2299,7 +2301,7 @@ def decide(user_id: int, *, allow_skip: bool = True) -> tuple[bool, str, dict]:
                     messages.append({"role": "assistant", "content": resp.content})
                     messages.append({"role": "user", "content": [
                         {"type": "tool_result", "tool_use_id": b.id,
-                         "content": _POLL_NUDGE if b.id == spoke_tool.id else "n/a"}
+                         "content": (_POLL_NUDGE_FIT if _polls_fit() else _POLL_NUDGE) if b.id == spoke_tool.id else "n/a"}
                         for b in resp.content if getattr(b, "type", None) == "tool_use"
                     ]})
                     continue

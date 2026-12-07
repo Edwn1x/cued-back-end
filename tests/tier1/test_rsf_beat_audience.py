@@ -276,3 +276,41 @@ def test_an_unknown_occupation_is_not_treated_as_a_non_student(db, rsf_on):
         assert gym_beats.propose(u, s, _now_local(15)) is not None
     finally:
         s.close()
+
+
+# ── production 2026-12-06 8:28 am, user 56: the gym beat was the first text of her day, ahead of the briefing ──
+
+def test_the_gym_beat_waits_while_the_morning_briefing_is_owed(db, rsf_on, monkeypatch, caplog):
+    import logging
+    import gym_beats
+    import heartbeat
+    caplog.set_level(logging.INFO)
+    user = make_user(db, **STUDENT)
+    _texted(db, user, 0.5)
+    _reading(db, 18)
+    s, u = _fresh(db, user)
+    try:
+        monkeypatch.setattr(heartbeat, "_morning_open_signal", lambda *a, **k: "## MORNING OPEN ...")
+        assert gym_beats.propose(u, s, _now_local(15)) is None
+        assert "GYM_BEAT_SKIPPED" in caplog.text and "briefing_owed" in caplog.text
+        monkeypatch.setattr(heartbeat, "_morning_open_signal", lambda *a, **k: None)      # it went, or the morning is over
+        b = gym_beats.propose(u, s, _now_local(15))
+        assert b and b.kind == "dead"
+    finally:
+        s.close()
+
+
+def test_switched_off_the_beat_can_go_first_as_before(db, rsf_on, monkeypatch):
+    import gym_beats
+    import heartbeat
+    monkeypatch.setattr(config, "GYM_BEAT_YIELDS_TO_BRIEFING", False)
+    monkeypatch.setattr(heartbeat, "_morning_open_signal", lambda *a, **k: "## MORNING OPEN ...")
+    user = make_user(db, **STUDENT)
+    _texted(db, user, 0.5)
+    _reading(db, 18)
+    s, u = _fresh(db, user)
+    try:
+        assert gym_beats.propose(u, s, _now_local(15)) is not None
+    finally:
+        s.close()
+

@@ -176,3 +176,59 @@ def test_water_reminders_they_turned_off_are_not_offered_back(db, monkeypatch, s
     db.commit()
     assert ss._water_due(db, db.get(User, user.id)) is False
     assert not any("water" in item for item in ss.menu_items(db, db.get(User, user.id)))
+
+
+# ── production 2026-12-06: the menu a second after the coach's question, twice in one day ───────────────────
+
+def _thread(db, user, *rows):
+    from models import Message
+    base = _utcnow() - timedelta(minutes=2)
+    for i, (direction, body, kind) in enumerate(rows):
+        db.add(Message(user_id=user.id, direction=direction, body=body, message_type=kind,
+                       created_at=base + timedelta(seconds=i * 5)))
+    db.commit()
+
+
+def test_a_setup_step_does_not_follow_a_reply_that_ends_on_a_question(db, owed, sms_capture, caplog):
+    """User 103, 6:34 pm: "Is your weight actually going up week to week at 2150?" then, two seconds later, "Want to
+    connect any of these: …". He answered the menu; the question was never answered. User 110, 4:11 pm: "What split
+    do you usually run?" and the menu one second later."""
+    import logging
+    import setup_sequence as ss
+    caplog.set_level(logging.INFO)
+    user = _done(db)
+    _thread(db, user, ("in", "Im already bulking with my current calorie load, it used to be 1.7k", "freeform"),
+            ("out", "If the scale is going up at about 2150, then 2150 is your bulk and we keep it there.", "freeform"),
+            ("out", "Is your weight actually going up week to week at 2150?", "freeform"))
+    assert ss.on_inbound(user.id) is None
+    assert "reason=reply_asked_a_question" in caplog.text
+    assert not any(k == "setup_menu" for k, _b in _out(db, user))
+
+
+def test_it_goes_after_a_reply_that_does_not_ask(db, owed, sms_capture):
+    import setup_sequence as ss
+    user = _done(db)
+    _thread(db, user, ("in", "yeah it is", "freeform"),
+            ("out", "Then 2150 is your bulk. We keep it there.", "freeform"))
+    ss.on_inbound(user.id)
+    assert any(k == "setup_menu" for k, _b in _out(db, user))
+
+
+def test_a_question_from_before_their_last_text_does_not_hold_it(db, owed, sms_capture):
+    import setup_sequence as ss
+    user = _done(db)
+    _thread(db, user, ("out", "What split do you usually run?", "freeform"),
+            ("in", "ppl", "freeform"),
+            ("out", "[reacted 👍 to their message]", "reaction"))
+    ss.on_inbound(user.id)
+    assert any(k == "setup_menu" for k, _b in _out(db, user))
+
+
+def test_switched_off_the_step_follows_any_reply_as_before(db, owed, sms_capture, monkeypatch):
+    import setup_sequence as ss
+    monkeypatch.setattr(config, "SETUP_STEP_WAITS_FOR_ANSWER", False)
+    user = _done(db)
+    _thread(db, user, ("in", "ok", "freeform"), ("out", "What split do you usually run?", "freeform"))
+    ss.on_inbound(user.id)
+    assert any(k == "setup_menu" for k, _b in _out(db, user))
+

@@ -240,7 +240,7 @@ def test_vague_sleep_answer_pins_an_estimate_the_reply_states_and_stops_asking(d
         if _is_extract(kw):
             return "{}"
         seen["instruction"] = kw["messages"][0]["content"]
-        return "ima guess up around 11 and down by 2, fix it anytime"
+        return "ima guess up around 11am and down by 2am, fix it anytime"
     anthropic_stub.reply_with(_handler)
 
     # the vague answer closes the conversation (nothing else unknown) — the summary reads as a guess
@@ -249,9 +249,9 @@ def test_vague_sleep_answer_pins_an_estimate_the_reply_states_and_stops_asking(d
     assert (row.wake_time, row.sleep_time, row.sleep_estimated) == ("11:00", "02:00", True)
     assert done is True
     summary = [b for b in _bodies(sms_capture) if b.startswith("ok so")][0]
-    assert "up around 11 down around 2 (my guess, fix it anytime)" in summary, summary
+    assert "up around 11am down around 2am (my guess, fix it anytime)" in summary, summary
     bodies = _bodies(sms_capture)
-    assert bodies[0] == "ima guess up around 11 and down by 2, fix it anytime" and bodies[1] is summary, \
+    assert bodies[0] == "ima guess up around 11am and down by 2am, fix it anytime" and bodies[1] is summary, \
         "the stated-guess bubble, then the summary — nothing in between"
 
 
@@ -267,13 +267,13 @@ def test_vague_sleep_answer_mid_conversation_states_the_guess_in_the_friend_repl
             return "{}"
         seen["instruction"] = kw["messages"][0]["content"]
         seen["system"] = kw["system"]
-        return "ima guess up around 11 and down by 2, fix it anytime. u lifting already"
+        return "ima guess up around 11am and down by 2am, fix it anytime. u lifting already"
     anthropic_stub.reply_with(_handler)
 
     assert oa.handle_onboarding_reply(user, "Yeah like staying up hella late and waking up late too") is False
     row = _row(db, user.id)
     assert row.sleep_estimated is True and row.wake_time == "11:00"
-    assert "code's default is up around 11, down around 2" in seen["instruction"]
+    assert "code's default is up around 11am, down around 2am" in seen["instruction"]
     assert "do NOT ask about sleep again" in seen["instruction"]
     assert "wake_sleep" not in [f[0] for f in oa._get_missing_fields(row)], "it no longer blocks"
     sys_text = str(seen["system"])

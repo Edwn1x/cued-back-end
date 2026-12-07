@@ -37,6 +37,15 @@ def _on(monkeypatch):
     ("wake up at 9 or 10", None),                          # an hour apart is not "it varies"
     ("my sleep is cooked", None),
     ("gym at 7 or 3pm works", None),                       # not about waking
+    # Production 2026-12-05 (user 108): read as waking between 6 and 9, wake stored as 6:00 am.
+    ("I do omad I ate all my cals at night I go to bed very late 3-4 wake up at 9 go to gym 6-9pm depending on the day "
+     "and I get at least 20k steps", None),
+    ("wake up at 9 and gym at 6", None),                   # the second time is the gym's
+    ("up at 8 then class to 3", None),
+    ("up at 8 and class to 3", None),
+    ("wake up at 7 and eat at 1", None),
+    ("up at 7 on weekdays and like 11 on weekends", ("07:00", "11:00")),
+    ("i wake up at 6 some days, other days noon", None),   # no connector the pattern knows: left alone, not guessed
 ])
 def test_reading_a_wake_time_that_varies(text, want):
     import wake_varies

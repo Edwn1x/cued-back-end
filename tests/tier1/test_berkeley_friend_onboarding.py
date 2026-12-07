@@ -280,7 +280,7 @@ def test_last_field_landing_completes_with_the_summary_in_the_same_message(db, a
     assert done is True
     bodies = [b for _p, b in sms_capture]
     assert len(bodies) >= 1, bodies
-    assert bodies[0] == "ok so far this is what i have: ur 5'10 170, training 4 days a week at 5, up at 8 down by 12, tryna build muscle", bodies[0]
+    assert bodies[0] == "ok so far this is what i have: ur 5'10 170, training 4 days a week at 5, up at 8am down by 12am, tryna build muscle", bodies[0]
     assert onboarding_agent.SUMMARY_CLOSER in bodies[1] and "sound right" not in bodies[1].lower()
     db.expire_all()
     u = db.get(User, user.id)
@@ -515,7 +515,7 @@ def test_summary_shows_wake_and_sleep_so_a_swap_can_be_caught(db):
                        workout_days="4", workout_time="afternoon", wake_time="12:00", sleep_time="03:00",
                        goal="fat_loss,muscle_building")
     summary = onboarding_agent._build_confirmation_summary(user)
-    assert "up at 12 down by 3" in summary
+    assert "up at 12pm down by 3am" in summary
     assert onboarding_agent.SUMMARY_CLOSER in summary and "tryna lose fat while building muscle" in summary
 
 
@@ -568,7 +568,7 @@ def test_everything_known_completes_with_code_numbers_and_answers_their_question
     bodies = [b for _p, b in sms_capture]
     assert bodies[0] == "because recomp math, u hold weight and swap it"
     assert bodies[1] == ("ok so far this is what i have: ur 5'6 139, training 4 days a week in the afternoons, "
-                         "up at 12 down by 3, tryna lose fat while building muscle"), bodies[1]
+                         "up at 12pm down by 3am, tryna lose fat while building muscle"), bodies[1]
     assert bodies[2].startswith("im thinking 2450 cal and 139g protein a day. we run this for the first few weeks"), bodies[2]
     assert "answer their question, fully" in seen["instruction"] and "no numbers" in seen["instruction"]
     db.expire_all()

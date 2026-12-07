@@ -43,6 +43,8 @@ from card_page import card_bp
 app.register_blueprint(card_bp)
 from stat_cards import stat_bp
 app.register_blueprint(stat_bp)
+from handoffs import handoff_bp  # noqa: E402
+app.register_blueprint(handoff_bp)
 # Third-party OAuth connect flow (/c/<provider>, /oauth/<provider>/callback).
 # Provider modules register themselves on import; import them here so the registry
 # is populated before the first request (each is a no-op behind its own flag).

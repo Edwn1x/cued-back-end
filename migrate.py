@@ -447,6 +447,18 @@ MIGRATIONS = [
     )""",
     "CREATE INDEX IF NOT EXISTS idx_agent_tasks_due ON agent_tasks (status, run_at)",
     # The commitments ledger (commitments.py, 2026-12-05): what they said they'd do / what the coach said it'd come back to
+    """CREATE TABLE IF NOT EXISTS handoffs (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        token VARCHAR(40) NOT NULL UNIQUE,
+        kind VARCHAR(8) NOT NULL,
+        title VARCHAR(160) NOT NULL,
+        payload JSON,
+        created_at TIMESTAMP DEFAULT NOW(),
+        opened_at TIMESTAMP,
+        opens INTEGER DEFAULT 0
+    )""",
+    "CREATE INDEX IF NOT EXISTS ix_handoffs_user_id ON handoffs (user_id)",
     """CREATE TABLE IF NOT EXISTS commitments (
         id SERIAL PRIMARY KEY,
         user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

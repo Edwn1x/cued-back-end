@@ -656,3 +656,55 @@ def test_degree_sign_never_lands_in_a_course_code():
     assert _insert_degree_sign("cs70 lecture at 3:30, 70 and clear out", "70") == "cs70 lecture at 3:30, 70° and clear out"
     assert _insert_degree_sign("cs70 hw due at 4", "70") is None, "a number glued to letters is never the temperature"
     assert _insert_degree_sign("88 and clear out", "88") == "88° and clear out"
+
+
+# ── production 2026-12-05, user 56: quiet for 44 hours, so the coach skipped the briefing; a water GIF came first ──
+
+def _said_days_ago(db, user, days):
+    from models import Message
+    db.add(Message(user_id=user.id, direction="in", body="ok", message_type="freeform",
+                   created_at=_naive(_utc(12, 0)) - timedelta(days=days)))
+    db.commit()
+
+
+def _signal(db, user):
+    import heartbeat
+    s, u = _fresh(db, user)
+    try:
+        return heartbeat._morning_open_signal(u, s, now=_utc(12, 0))
+    finally:
+        s.close()
+
+
+def test_the_briefing_is_owed_to_someone_who_texted_this_week(db, brief_on, monkeypatch):
+    """8:21 am: "No reply from her in 44h across about 15 texts ... A morning briefing now would just get in the
+    way." The briefing never went; the first text of her day was the 11:00 water GIF."""
+    import config
+    monkeypatch.setattr(config, "BRIEFING_OWED_ENABLED", True)
+    _patch_weather(monkeypatch)
+    user = make_user(db, wake_time="11:30", sleep_time="02:00")
+    _said_days_ago(db, user, 2)
+    sig = _signal(db, user)
+    assert "THIS ONE IS OWED" in sig and "is NOT a reason to skip it" in sig and "lead with the weather" in sig
+    assert "asked you not to text in the morning" in sig                 # the one thing that still holds it
+
+
+def test_someone_quiet_for_longer_keeps_the_weekly_rule(db, brief_on, monkeypatch):
+    import config
+    monkeypatch.setattr(config, "BRIEFING_OWED_ENABLED", True)
+    _patch_weather(monkeypatch)
+    user = make_user(db, wake_time="11:30", sleep_time="02:00")
+    _said_days_ago(db, user, 9)
+    sig = _signal(db, user)
+    assert sig and "THIS ONE IS OWED" not in sig
+
+
+def test_switched_off_the_coach_decides_as_before(db, brief_on, monkeypatch):
+    import config
+    monkeypatch.setattr(config, "BRIEFING_OWED_ENABLED", False)
+    _patch_weather(monkeypatch)
+    user = make_user(db, wake_time="11:30", sleep_time="02:00")
+    _said_days_ago(db, user, 2)
+    sig = _signal(db, user)
+    assert sig and "THIS ONE IS OWED" not in sig
+

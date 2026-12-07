@@ -37,6 +37,27 @@ _TWO_RE = re.compile(
     r"(?P<mid>[^.?!\n\d]{0,40}?\b(?:or|but|and|sometimes|to)\b[^.?!\n\d]{0,25}?)" + _TIME, re.I)
 
 
+# What may sit between the two wake times. Anything else means the second time is about something else: production
+# 2026-12-05 (user 108), "wake up at 9 go to gym 6-9pm depending on the day" was read as waking between 6 and 9,
+# and their wake time was stored as 6:00 am.
+_BETWEEN_OK = frozenset(
+    "or but and to sometimes like around at maybe even on my the work school class classes week weekday weekdays "
+    "weekend weekends day days off some other others when i i'm im have got as late early more usually mostly "
+    "normally its it's up until till if not no".split())
+_CONNECTORS = frozenset("or but and to sometimes".split())
+
+
+def _between_is_about_waking(mid: str) -> bool:
+    words = re.findall(r"[a-z']+", (mid or "").lower())
+    if not words or not all(w in _BETWEEN_OK for w in words) or not any(w in _CONNECTORS for w in words):
+        return False
+    # "on work days", "on class days": a kind of day. "class to 3" is a class, and the time after it is the class's.
+    for i, w in enumerate(words):
+        if w in ("work", "school", "class", "classes", "week") and (i + 1 >= len(words) or words[i + 1] not in ("day", "days")):
+            return False
+    return True
+
+
 def enabled() -> bool:
     return bool(getattr(config, "WAKE_VARIES_ENABLED", False))
 
@@ -61,6 +82,11 @@ def parse(text: str) -> dict | None:
     """{"early": "HH:MM", "late": "HH:MM"} when the text gives two wake times at least two hours apart."""
     m = _TWO_RE.search((text or "").replace("’", "'"))
     if not m:
+        return None
+    if not _between_is_about_waking(m.group("mid")):
+        return None
+    # "6-9pm" after the match is a span of its own (a gym slot, a shift), not a second wake time.
+    if re.match(r"\s*[-–]\s*\d", (text or "")[m.end():] if m.end() <= len(text or "") else ""):
         return None
     g = m.groups()
     a = _minutes(g[0], g[1], g[2])

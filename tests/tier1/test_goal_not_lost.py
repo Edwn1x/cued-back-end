@@ -214,3 +214,15 @@ def test_switched_off_a_showing_counts_when_shown_as_before(db, monkeypatch):
     assert len(gi.state(_row(db, u)).get("shown")) == 1
     gi.settle(u.id, "That sucks.")                                         # nothing pending: no effect
     assert not gi.state(_row(db, u)).get("skipped")
+
+
+def test_a_showing_left_behind_by_a_turn_with_no_text_is_not_settled_by_a_later_reply(db):
+    import goal_invite as gi
+    u = _user(db, created_at=_now() - timedelta(days=40))
+    _said(db, u, "hey")
+    assert gi.for_reply_turn(_row(db, u), db)
+    gi._PENDING[u.id] = _now() - timedelta(minutes=20)                     # that turn ended in a tapback, no text
+    gi.settle(u.id, "Got a couple of minutes now to get specific about the goal, or should I check back later?")
+    st = gi.state(_row(db, u))
+    assert not st.get("shown") and not st.get("skipped") and u.id not in gi._PENDING
+

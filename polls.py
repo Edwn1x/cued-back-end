@@ -233,6 +233,16 @@ def _picked(session, user_id: int, row) -> bool:
                         Message.body.contains(f'{PICK_MARKER}"{title}"' if title else PICK_MARKER)).first())
 
 
+def untapped_retry_days() -> float:
+    """How long a run of untapped polls keeps polls off for someone. Fourteen days cost more than it saved: on
+    2026-12-05 it had two of the six people who ever got polls on plain questions, which get answered about half
+    as often (production, three weeks). With POLLS_WHERE_THEY_FIT_ENABLED it is five."""
+    days = float(getattr(config, "POLL_UNTAPPED_RETRY_DAYS", 14))
+    if getattr(config, "POLLS_WHERE_THEY_FIT_ENABLED", False):
+        days = min(days, float(getattr(config, "POLL_UNTAPPED_RETRY_DAYS_FIT", 5)))
+    return days
+
+
 def untapped_streak(session, user_id: int) -> bool:
     """True when their newest real polls (iMessage, sent as polls — an SMS list is answered in
     words and never counts) ran POLL_UNTAPPED_STREAK different QUESTIONS deep without a tap —
@@ -254,7 +264,7 @@ def untapped_streak(session, user_id: int) -> bool:
             .order_by(Message.id.desc()).limit(n * 2).all())
     if len(rows) < n:
         return False
-    retry = timedelta(days=float(getattr(config, "POLL_UNTAPPED_RETRY_DAYS", 14)))
+    retry = timedelta(days=untapped_retry_days())
     newest = rows[0].created_at
     if newest is not None and datetime.now(timezone.utc).replace(tzinfo=None) - newest.replace(tzinfo=None) >= retry:
         return False

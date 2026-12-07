@@ -63,12 +63,15 @@ ROWS: list[dict] = [
     _r("goal_talk", "progress", "the goal talk and the Sunday sit-down", tools=("goal_invite_answer", "sunday_review_answer")),
     _r("commitments", "progress", "what they and you said you'd do", tools=("open_commitment", "close_commitment"),
        flag="COMMITMENTS_ENABLED"),
+    _r("history_search", "memory", "look back through past texts", tools=("search_history",),
+       flag="SEARCH_HISTORY_TOOL_ENABLED"),
     _r("calendar", "week", "their events and deadlines"),
     _r("schedule_rundown", "week", "run down their week"),
     _r("block_time", "week", "write to their Google calendar", tier="confirm", needs="gcal"),
     _r("reminders", "reminders", "set a reminder"),
     _r("water_reminders", "reminders", "water reminders"),
     _r("checkin_level", "reminders", "how often to check in"),
+    _r("stop_texts", "account", "stop every text (they confirm)"),
     _r("check_ins", "reminders", "check-ins through the day"),
     _r("dining_halls", "campus", "dining hall menus", needs="berkeley"),
     _r("rsf_line", "campus", "the gym's virtual line", needs="berkeley"),
@@ -80,6 +83,9 @@ ROWS: list[dict] = [
     _r("sources", "lookup", "keep where things are posted"),
     _r("send_image", "lookup", "send a picture"),
     _r("weather", "lookup", "weather"),
+    _r("pages", "talk", "a long answer as a page", tools=("make_page",), flag="HANDOFFS_ENABLED"),
+    _r("email_drafts", "talk", "an email draft they send", tools=("draft_email",), flag="HANDOFFS_ENABLED"),
+    _r("calendar_links", "week", "add-to-calendar link", tools=("calendar_link",), flag="HANDOFFS_ENABLED"),
     _r("remembers", "memory", "remember things about them"),
     _r("connect_accounts", "account", "connect calendar or course site"),
     _r("place_and_role", "account", "where they are and what they do", tier="confirm",
@@ -124,13 +130,6 @@ def tool_info(name: str) -> dict | None:
     return None
 
 
-def _connected(user, session, providers: tuple) -> bool:
-    from models import Integration
-    return (session.query(Integration.id)
-            .filter(Integration.user_id == user.id, Integration.provider.in_(providers), Integration.status == "connected")
-            .first()) is not None
-
-
 def _gcal_connected(user, session) -> bool:
     from models import Integration
     return (session.query(Integration.id)
@@ -157,9 +156,6 @@ def status(row: dict, user, session) -> tuple[str, str]:
             if not _gcal_connected(user, session):
                 return _REASONS["gcal"]
         elif need == "wearable":
-            # Someone who already has a watch connected and syncing has it, whatever the offer switch says.
-            if _connected(user, session, ("google_health", "fitbit")):
-                return "ready", ""
             if not (getattr(config, "GOOGLE_HEALTH_ENABLED", False) and getattr(config, "GOOGLE_HEALTH_OFFER_ENABLED", False)):
                 return _REASONS["wearable"]
     except Exception as e:  # noqa: BLE001

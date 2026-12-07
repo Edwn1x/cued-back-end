@@ -90,7 +90,7 @@ def test_completion_sends_the_two_bubble_summary_and_defers_the_card(db, seq_on,
     oa._complete_onboarding(_u(u.id), "yes")
     b = sidecar_ok
     assert b[0] == ("ok so far this is what i have: ur 5'10 170, training 4 days a week in the evenings, "
-                    "up at 12 down by 11:59, tryna lose fat while building muscle and getting stronger"), b[0]
+                    "up at 12am down by 11:59pm, tryna lose fat while building muscle and getting stronger"), b[0]
     assert b[1].startswith("im thinking ") and " cal and " in b[1] and oa.SUMMARY_CLOSER in b[1], b[1]
     assert b[1].endswith("\n" + profile_url(_u(u.id))), b[1]
     assert len(b) == 2 and card_ok["sent"] == []
