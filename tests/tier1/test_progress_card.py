@@ -79,3 +79,17 @@ def test_the_card_for_a_real_user_reads_their_rows(db, monkeypatch):
     u = make_user(db, onboarding_step=3, user_timezone="America/Los_Angeles")
     s = pc.state_for(u.id)
     assert s["kind"] == "progress" and len(s["cells"]) == 7 and s["headline"] == "no target set for this week"
+
+
+def test_a_target_already_set_for_next_week_is_named_not_called_missing():
+    """Production 2026-12-06 (user 103): signed up on Saturday, agreed "Starting Thu Dec 10: 3 gym sessions …" (the
+    goal's week ends the NEXT Sunday), and Sunday night's first recap card said "no target set for this week"."""
+    import progress_card as pc
+    prog = _prog([], ["sat"], [], 6, sessions_t=None, food_t=None)
+    ahead = {"week": {"text": "3 gym sessions including one legs day", "by": "2026-12-20"}}
+    assert prog["to"] < "2026-12-20"
+    card = pc.state(prog, ahead, today=MON + timedelta(days=6))
+    assert card["headline"] == "next week: 3 gym sessions including one legs day"
+    assert "no target set" not in card["subcaption"]
+    assert [x["value"] for x in card["stats"]][0] == "0"                  # this week's counts stay plain: nothing is measured against it yet
+

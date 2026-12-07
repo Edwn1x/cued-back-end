@@ -55,6 +55,15 @@ def state(progress: dict, goal: dict | None, *, today: date) -> dict:
     left = progress["days_left"]
     foot = "last day" if left == 0 else f"{left} day{'' if left == 1 else 's'} left"
     headline = (week.get("text") if measured else None) or "no target set for this week"
+    # A target already set for the week that starts next (someone who signed up on a weekend: the goal's week ends
+    # NEXT Sunday). Production 2026-12-06 (user 103): the night after agreeing "3 gym sessions … starting Thursday",
+    # his first recap card read "no target set for this week". Say the target, and that it is next week's.
+    if not measured and week.get("text") and week.get("by"):
+        try:
+            if date.fromisoformat(week["by"]) > date.fromisoformat(progress["to"]):
+                headline = f"next week: {week['text']}"
+        except (TypeError, ValueError):
+            pass
     sub = " · ".join(f"{x['value']} {x['label']}" for x in stats)
     return {"kind": "progress", "label": "this week", "foot": foot, "headline": headline, "cells": cells, "stats": stats,
             "available": True, "caption": "this week", "subcaption": f"{headline} · {sub}"}
