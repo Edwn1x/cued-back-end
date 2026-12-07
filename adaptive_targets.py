@@ -291,3 +291,54 @@ def weigh_in_condition(user, session, now: datetime | None = None) -> str:
             f"Last weigh-in: {ago}. Worth ONE line, in the morning, once this week: ask them to hop "
             "on the scale — same time, before food — and you'll do the math. If they say they don't "
             "own a scale, log_weight with no_scale=true and never ask again.")
+
+
+# ─── their own protein pick, two weeks on (TARGETS_FIT_PERSON_ENABLED) ───────────────
+PROTEIN_PICK_REVIEW_DAYS = (14, 18)      # the days after the pick on which the coach is shown the comparison
+PROTEIN_PICK_MIN_DAYS = 5                # well-logged days needed to say anything
+PROTEIN_PICK_OVER_G = 15                 # eating this much over the pick, on average, is worth one offer
+
+
+def protein_pick_note(user, session, now: datetime | None = None) -> str:
+    """Two weeks after someone picked a protein target below the computed one: if the days they logged average
+    well above their pick, the coach is told, so it can offer ONCE to move the target up to what they already
+    eat. Production 2026-12-06 (user 108): asked for a lower target and logged 127 g that same night. '' when
+    there is nothing to say. Read-only."""
+    try:
+        import macro_calculator as mc
+        if not mc.fit_person() or getattr(user, "targets_source", None) != "user":
+            return ""
+        f = user.features_introduced if isinstance(getattr(user, "features_introduced", None), dict) else {}
+        at = f.get("protein_pick_at")
+        pick, computed = user.protein_target, getattr(user, "protein_target_computed", None)
+        if not at or not pick or not computed or pick >= computed:
+            return ""
+        now = now or _utcnow()
+        picked = datetime.fromisoformat(at)
+        age = (now - picked).days
+        if not PROTEIN_PICK_REVIEW_DAYS[0] <= age <= PROTEIN_PICK_REVIEW_DAYS[1]:
+            return ""
+        tz = _tz(user)
+        days: dict = {}
+        for m in (active(session, Meal, user_id=user.id).filter(Meal.eaten_at >= picked, Meal.eaten_at < now).all()):
+            if not m.eaten_at:
+                continue
+            d = m.eaten_at.replace(tzinfo=timezone.utc).astimezone(tz).date()
+            rec = days.setdefault(d, {"meals": 0, "protein": 0.0})
+            rec["meals"] += 1
+            rec["protein"] += float(m.protein_g or 0)
+        counted = [r["protein"] for r in days.values() if r["meals"] >= MEALS_PER_COUNTED_DAY]
+        if len(counted) < PROTEIN_PICK_MIN_DAYS:
+            return ""
+        avg = int(round(sum(counted) / len(counted)))
+        if avg < pick + PROTEIN_PICK_OVER_G:
+            return ""
+        suggest = int(round(min(avg, computed) / 5.0) * 5)
+        return ("## THEIR PROTEIN PICK, TWO WEEKS ON\n"
+                f"They chose {pick}g a day (you would have set {computed}g). On the {len(counted)} days they logged since, "
+                f"they averaged {avg}g. They are already eating more than their target. If you have not offered this in "
+                f"the last few days, offer ONCE, in one line, to move the target up to about {suggest}g since that is "
+                "what they eat anyway. It is their call: set_targets only on their yes, and drop it if they say no.")
+    except Exception as e:  # noqa: BLE001 — never cost a turn
+        logger.warning("PROTEIN_PICK_NOTE_FAILED user=%s err=%s", getattr(user, "id", None), e)
+        return ""

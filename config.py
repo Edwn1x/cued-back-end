@@ -737,6 +737,16 @@ SAID_SESSION_SWEEP_MINUTES = int(os.getenv("SAID_SESSION_SWEEP_MINUTES", "15"))
 # was double-logged beside its photo estimate. Off until flipped for the founder.
 FOOD_LOGGER_BRIDGE_ENABLED = os.getenv("FOOD_LOGGER_BRIDGE_ENABLED", "false").lower() == "true"
 SET_FOOD_LOGGER_TOOL_ENABLED = os.getenv("SET_FOOD_LOGGER_TOOL_ENABLED", "false").lower() == "true"
+# Targets that fit the person (founder, 2026-12-07, from two new sign-ups whose first number ran high):
+#  - sex not given: the formulas are averaged instead of using the male one; the coach says once why it matters
+#    for the number and, if they still would rather not say, tells them the number sits between the two
+#  - "most days" / "depends on the day" is not seven training days: four are assumed, said out loud, and asked about
+#  - on a cut, the first calorie number starts at what they say they eat now when that sits between a safe floor
+#    and the formula's number
+#  - a protein target they ask for is bounded by their size and goal, not by 15% of the computed number, and the
+#    two-week review offers once to raise their pick when they are already eating more
+# Off = everything as before.
+TARGETS_FIT_PERSON_ENABLED = os.getenv("TARGETS_FIT_PERSON_ENABLED", "false").lower() == "true"
 # Bounded target override on the coach loop (set_targets: ±15% of computed). Defaults ON —
 # the same rule runs deterministically in onboarding; this just extends it past day one.
 SET_TARGETS_TOOL_ENABLED = os.getenv("SET_TARGETS_TOOL_ENABLED", "true").lower() == "true"
