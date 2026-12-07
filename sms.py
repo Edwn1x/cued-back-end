@@ -57,7 +57,7 @@ def _similarity(a: str, b: str) -> float:
     return max(jac, ratio, tsort)
 
 
-def _is_duplicate_send(user_id, body) -> bool:
+def _is_duplicate_send(user_id, body, *, near: bool = True) -> bool:
     """True when this body duplicates the one just sent to this user inside the
     dedup window — either NORMALIZED-IDENTICAL, or (when OUTBOUND_NEAR_DEDUP_ENABLED)
     a HIGH-SIMILARITY paraphrase at/above OUTBOUND_NEAR_DEDUP_THRESHOLD. Records the
@@ -73,7 +73,7 @@ def _is_duplicate_send(user_id, body) -> bool:
             prev_norm = prev[0]
             if prev_norm == norm:
                 return True
-            if config.OUTBOUND_NEAR_DEDUP_ENABLED and prev_norm and norm:
+            if near and config.OUTBOUND_NEAR_DEDUP_ENABLED and prev_norm and norm:
                 try:
                     if _similarity(prev_norm, norm) >= config.OUTBOUND_NEAR_DEDUP_THRESHOLD:
                         logger.info("OUTBOUND_NEAR_DEDUP user=%s suppressed near-duplicate", user_id)
@@ -90,6 +90,7 @@ def reset_outbound_dedup():
     with _recent_out_lock:
         _recent_out.clear()
 
+_LIST_LINE_TYPES = ("workout_exercise",)   # sent as a run of similar lines on purpose
 SMS_SPLIT_DELAY = 2.5  # seconds between split messages
 SMS_SEGMENT_WARN_THRESHOLD = 6  # ~900+ GSM-7 chars; log when bodies get this large
 
@@ -544,7 +545,10 @@ def send_sms(phone: str, body: str, user_id: int = None, message_type: str = "fr
     # Buffer-race backstop: if this is byte-for-byte the reply we just sent this
     # user, the second (duplicate) turn from a raced flush is producing it — drop
     # it before it hits either channel. Runs above the router so it covers both.
-    if _is_duplicate_send(user_id, body):
+    # One text per exercise is a list, and neighbours in a list look alike: production 2026-12-07 (user 110), "hip
+    # adduction machine · 12 × 3" was dropped as a near-duplicate of "hip abduction machine · 12 × 3" and she never
+    # got the fourth exercise. Those lines are only checked for being IDENTICAL.
+    if _is_duplicate_send(user_id, body, near=(message_type not in _LIST_LINE_TYPES)):
         logger.info("SEND_SUPPRESSED_DUPLICATE user=%s type=%s", user_id, message_type)
         return None
 

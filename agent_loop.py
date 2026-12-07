@@ -757,6 +757,17 @@ def build_loop_context(user, session) -> str:
                      "'go to sleep' / 'it's late' / bedtime talk and no food plan — they got here late, it happens; "
                      "the session is the plan. The summary and review come when they close the card; sleep talk, "
                      "if any, comes after that.")
+        # Plain texts: the workout went out as one text per exercise. Production 2026-12-07 (user 110, on SMS):
+        # "use 20 even though the card says 15. Change the number on the card when you tap the set."
+        try:
+            from sms import _resolve_channel as _chan
+            if _chan(user.id) != "imessage":
+                parts.append("They are on plain texts, so this workout is in the thread as one text per exercise. There "
+                             "is NO card and nothing to tap: never say 'the card', 'tap', or 'change it on the card'. "
+                             "When they tell you a different weight, a swap or what they did, log it and name the next "
+                             "exercise with its numbers.")
+        except Exception:  # noqa: BLE001
+            pass
 
     # A parked card (workouts/park.py): the coach must not re-call the start tool off a
     # mention or claim the card is 'ready'.
@@ -1765,7 +1776,14 @@ _STAT_CARD_ASK_RES = (
         r"|\bwhere\s+(?:am\s+i|i'?m)\s+(?:at\s+)?(?:today|on\s+(?:protein|cals?|calories))\b"
         r"|\bwhat'?s\s+left\s+(?:today|to\s+eat|on\s+(?:protein|cals?|calories))\b"
         r"|\b(?:protein|cals?|calories)\s+(?:so\s+far|today|left)\b"
-        r"|\bhow\s+(?:much|many)\s+(?:protein|cals?|calories|grams)\s+(?:have\s+i|did\s+i|do\s+i\s+have|so\s+far|left)\b)", re.I)),
+        r"|\bhow\s+(?:much|many)\s+(?:protein|cals?|calories|grams)\s+(?:have\s+i|did\s+i|do\s+i\s+have|so\s+far|left)\b"
+        # Asking whether today's numbers are any good is asking to SEE them. Production 2026-12-07 (user 56): "are
+        # these good metrics" and "is this a good proportion ihave no clue" each got three bubbles of numbers
+        # ("18g of 92g, so about 20% of your protein but almost 40% of your calories") and no card.
+        r"|\b(?:are|is)\s+(?:these|those|this|that|my)\s+(?:a\s+)?(?:good|ok|okay|bad|decent)\s+"
+        r"(?:metrics?|macros?|numbers?|stats?|proportions?|ratio|balance)\b"
+        r"|\bhow\s+(?:do|are)\s+(?:my|the|these)\s+(?:numbers|macros|metrics|stats)\s+look(?:ing)?\b"
+        r"|\bam\s+i\s+on\s+track\s+(?:today|for\s+today|so\s+far)\b)", re.I)),
     ("week", re.compile(
         r"\b(?:send\s+(?:me\s+)?(?:my\s+)?week(?:\s+card)?\b"
         r"|(?:what(?:'?s|\s+does|\s+is)\s+)?(?:my|this|the|ur|your)\s+week\s+(?:look|looking)\b"

@@ -344,6 +344,8 @@ START_WORKOUT_SESSION_TOOL = {
         "know or say start light, call this again with no_anchors=true. "
         "After 'ok', reply with exactly [silent] — the text and the card already went out; "
         "never add a per-set prompt or a second intro. On 'error' tell them plainly. "
+        "When they tell you the sets, reps or weights they plan ('hip thrust 20lbs x 12 x 3'), pass those "
+        "numbers in `exercises`: what they said is the plan. "
         "ONE-OFF PLAN: when today's exercises are a one-time thing — limited equipment at "
         "someone else's gym, a deload, a time-boxed session, 'just do these today' — pass them "
         "as `exercises` and the card is built from THAT list for this session only; it is NOT "
@@ -367,7 +369,7 @@ START_WORKOUT_SESSION_TOOL = {
                         "name": {"type": "string"},
                         "sets": {"type": "integer"},
                         "reps": {"type": "integer"},
-                        "weight": {"type": "number", "description": "starting load in lb; omit for bodyweight or to let code calibrate a known lift"},
+                        "weight": {"type": "number", "description": "starting load in lb. When THEY gave a weight for this exercise ('hip thrust 20lbs'), pass exactly that: their number beats any estimate. Omit only for bodyweight, or when they gave none and code should calibrate"},
                     },
                     "required": ["name"],
                 },
