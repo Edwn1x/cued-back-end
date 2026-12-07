@@ -81,15 +81,15 @@ def test_the_card_for_a_real_user_reads_their_rows(db, monkeypatch):
     assert s["kind"] == "progress" and len(s["cells"]) == 7 and s["headline"] == "no target set for this week"
 
 
-def test_a_target_already_set_for_next_week_is_named_not_called_missing():
-    """Production 2026-12-06 (user 103): signed up on Saturday, agreed "Starting Thu Dec 10: 3 gym sessions …" (the
-    goal's week ends the NEXT Sunday), and Sunday night's first recap card said "no target set for this week"."""
+def test_a_target_that_runs_past_this_week_is_shown_as_theirs():
+    """Production 2026-12-06 (users 103 and 108): signed up on Saturday with a first week that ends the NEXT Sunday.
+    Sunday night's card said "no target set for this week" and "last day". User 108 had logged toward that target
+    both nights: it is the one they are working on, not next week's."""
     import progress_card as pc
-    prog = _prog([], ["sat"], [], 6, sessions_t=None, food_t=None)
-    ahead = {"week": {"text": "3 gym sessions including one legs day", "by": "2026-12-20"}}
-    assert prog["to"] < "2026-12-20"
+    prog = _prog(["sun"], ["sat", "sun"], [], 6, sessions_t=None, food_t=None)
+    ahead = {"week": {"text": "Log the night meal every day this week", "by": "2026-12-20"}}
     card = pc.state(prog, ahead, today=MON + timedelta(days=6))
-    assert card["headline"] == "next week: 3 gym sessions including one legs day"
-    assert "no target set" not in card["subcaption"]
-    assert [x["value"] for x in card["stats"]][0] == "0"                  # this week's counts stay plain: nothing is measured against it yet
-
+    assert card["headline"] == "Log the night meal every day this week"
+    assert card["foot"] == "7 days left"                                    # to the target's own end, not "last day"
+    assert "no target set" not in card["subcaption"] and "next week" not in card["subcaption"]
+    assert [x["value"] for x in card["stats"]] == ["1", "2"]                # plain counts until the week lines up
