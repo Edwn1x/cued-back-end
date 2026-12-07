@@ -1384,6 +1384,9 @@ SETUP_SEQUENCE_ENABLED = os.getenv("SETUP_SEQUENCE_ENABLED", "true").lower() == 
 # The setup sweep yields while the morning briefing is still owed (live 2026-10-12, user 50
 # day two: water offer at wake+23 → proactive_stack on every tick → no briefing).
 SETUP_SEQUENCE_YIELDS_TO_BRIEFING = os.getenv("SETUP_SEQUENCE_YIELDS_TO_BRIEFING", "true").lower() == "true"
+# A setup step (the connect menu, the water offer) is not sent right after a reply that ends on a question
+# (setup_sequence.on_inbound). Off = it can follow any reply.
+SETUP_STEP_WAITS_FOR_ANSWER = os.getenv("SETUP_STEP_WAITS_FOR_ANSWER", "true").lower() == "true"
 # A tapback on the coach's message advances the setup sequence like a text would (live
 # 2026-10-13: 👍 on "connected…" → nothing until quiet hours ended).
 SETUP_ADVANCES_ON_REACTION = os.getenv("SETUP_ADVANCES_ON_REACTION", "true").lower() == "true"
