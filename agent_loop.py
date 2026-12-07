@@ -2458,6 +2458,9 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
     if config.SET_CHECKIN_LEVEL_TOOL_ENABLED:
         from agent_tools import SET_CHECKIN_LEVEL_TOOL
         tools.append(SET_CHECKIN_LEVEL_TOOL)
+    if config.STOP_OPTOUT_ENABLED and getattr(config, "STOP_PLAIN_WORDS_ENABLED", True):
+        from agent_tools import STOP_ALL_TEXTS_TOOL
+        tools.append(STOP_ALL_TEXTS_TOOL)
     if getattr(config, "PAUSE_TRAINING_TOOL_ENABLED", True):
         from agent_tools import PAUSE_TRAINING_TOOL
         tools.append(PAUSE_TRAINING_TOOL)

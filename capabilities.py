@@ -336,6 +336,16 @@ CAPABILITIES: list[Capability] = [
         reveal_when="they say the check-ins feel too far apart, or too frequent",
     ),
     Capability(
+        id="stop_texts",
+        what="say you want out and every text from me stops",
+        how="say 'stop all the texts' or reply STOP; i ask once to confirm, then i'm quiet until you text me",
+        tools=("stop_all_texts",),
+        enabled=lambda u: config.STOP_OPTOUT_ENABLED and getattr(config, "STOP_PLAIN_WORDS_ENABLED", True),
+        relevance=lambda u: 1,
+        used=lambda session, u: bool(getattr(u, "opted_out", False)),
+        reveal_when="they ask to stop the texts, leave, or delete their account",
+    ),
+    Capability(
         id="training_pause",
         what="tell me ur sick, hurt or away and i hold the gym stuff till ur back",
         how="say 'i'm sick this week' and the gym pings and nudges pause; say 'i'm back' to resume",

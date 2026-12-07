@@ -974,6 +974,8 @@ GYM_ON_FILE_FROM_TEXT_ENABLED = os.getenv("GYM_ON_FILE_FROM_TEXT_ENABLED", "true
 # user silent 36 days both got "gym's quiet right now. quick push?"): home_gym / bodyweight equipment,
 # a known non-student, a user quiet longer than MAX_QUIET_DAYS, or a training pause → no beat.
 RSF_BEAT_AUDIENCE_GATE_ENABLED = os.getenv("RSF_BEAT_AUDIENCE_GATE_ENABLED", "true").lower() == "true"
+# The "gym's quiet" beat waits while the morning briefing is still owed (gym_beats.propose). Off = it can go first.
+GYM_BEAT_YIELDS_TO_BRIEFING = os.getenv("GYM_BEAT_YIELDS_TO_BRIEFING", "true").lower() == "true"
 RSF_BEAT_MAX_QUIET_DAYS = float(os.getenv("RSF_BEAT_MAX_QUIET_DAYS", "7"))
 
 # ─── Integrations (OAuth: Google Calendar, Strava, bCourses) ──────────────────
@@ -1405,6 +1407,9 @@ GOOGLE_HEALTH_OFFER_ENABLED = os.getenv("GOOGLE_HEALTH_OFFER_ENABLED", "false").
 # resumes an opted-out or paused user. Ships flag-gated OFF. See optout.py.
 STOP_OPTOUT_ENABLED = os.getenv("STOP_OPTOUT_ENABLED", "false").lower() == "true"
 STOP_PAUSE_DAYS = int(os.getenv("STOP_PAUSE_DAYS", "4"))
+# "I want to opt out of this service" gets the same confirmation as STOP (optout.is_plain_request). Off = only the
+# whole-message STOP / UNSUBSCRIBE, as before.
+STOP_PLAIN_WORDS_ENABLED = os.getenv("STOP_PLAIN_WORDS_ENABLED", "true").lower() == "true"
 # Decide-call output ceiling — SEPARATE from MAX_RESPONSE_TOKENS (the SMS reply
 # governor). One decide turn spends adaptive-thinking tokens + the send_text/
 # stay_silent tool JSON (message included) + any inline-search reasoning against a

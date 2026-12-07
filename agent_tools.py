@@ -1859,6 +1859,38 @@ SET_CHECKIN_LEVEL_TOOL = {
 }
 
 
+STOP_ALL_TEXTS_TOOL = {
+    "name": "stop_all_texts",
+    "description": (
+        "They asked you to stop texting them altogether, to leave, or to delete / clear / close their account "
+        "('opt me out', 'stop all your texts', 'delete everything', 'clear my account', 'I'm done with this'). "
+        "You CAN stop every text: call this. Code asks them once to confirm (reply STOP); when they do, nothing "
+        "more is sent until they text you again. NEVER tell anyone you can't stop your texts, and never say they "
+        "'might still get' some. Not for 'fewer texts' (that is set_checkin_level) and not for stopping one "
+        "reminder (cancel_reminder). The confirmation is the reply: after calling this, write nothing else this "
+        "turn. Deleting the data on the account is not something you can do: if they asked for that, say so in "
+        "one plain line only after they have confirmed."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {"reason": {"type": "string", "description": "their words, a few of them"}},
+    },
+}
+
+
+def handle_stop_all_texts(user_id: int, tool_input: dict, *, message_id=None) -> str:
+    import optout
+    result = optout.start_confirmation(user_id, reason=str((tool_input or {}).get("reason") or ""))
+    if result == "off":
+        return ("error: the opt-out is not available right now. Tell them plainly: reply STOP and every text from "
+                "you stops. Do not say you can't stop your texts.")
+    if result == "already":
+        return ("ok: they were already asked to confirm (or are already out). Nothing more to send: reply with "
+                "[silent] and write nothing else.")
+    return ("ok: they have been asked to confirm (reply STOP to stop every text, or 'pause' for a few days off). That "
+            "message IS your reply: write nothing else this turn ([silent]).")
+
+
 def handle_set_checkin_level(user_id: int, tool_input: dict, *, message_id=None) -> str:
     from heartbeat import CHECKIN_LEVELS, _max_per_day, _checkin_level
     level = str((tool_input or {}).get("level") or "").strip().lower()
@@ -7036,6 +7068,7 @@ _HANDLERS = {
     "set_goal": lambda user_id, tool_input, **kw: __import__("goals").handle_set_goal(user_id, tool_input, **kw),
     "update_goal_milestones": lambda user_id, tool_input, **kw: __import__("goals").handle_update_goal_milestones(user_id, tool_input, **kw),
     "set_checkin_level": handle_set_checkin_level,
+    "stop_all_texts": handle_stop_all_texts,
     "pause_training": handle_pause_training,
     "save_routine": handle_save_routine,
     "adjust_program": handle_adjust_program,
