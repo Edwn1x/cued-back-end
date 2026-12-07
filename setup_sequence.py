@@ -309,6 +309,29 @@ def _last_inbound_is_a_problem_report(session, user_id: int) -> bool:
     return bool(row and row[0] and _PROBLEM_RE.search(row[0]))
 
 
+_REPLY_TYPES = (None, "freeform", "onboarding", "food_photo", "workout_log", "image")
+
+
+def _reply_just_asked_something(session, user_id: int) -> bool:
+    """The coach's reply to their last text ends on a question. A setup step sent a second later buries it.
+    Production 2026-12-06, twice in one day: "Is your weight actually going up week to week at 2150?" and "What split
+    do you usually run?" were each followed within two seconds by "Want to connect any of these: …"; the first was
+    never answered. The step waits for a reply that does not ask, or for the sweep once they have gone quiet."""
+    if not getattr(config, "SETUP_STEP_WAITS_FOR_ANSWER", True):
+        return False
+    from models import Message
+    from sqlalchemy import or_
+    last_in = (session.query(Message.id).filter(Message.user_id == user_id, Message.direction == "in")
+               .order_by(Message.id.desc()).first())
+    if not last_in:
+        return False
+    row = (session.query(Message.body)
+           .filter(Message.user_id == user_id, Message.direction == "out", Message.id > last_in[0],
+                   or_(Message.message_type.is_(None), Message.message_type.in_([t for t in _REPLY_TYPES if t])))
+           .order_by(Message.id.desc()).first())
+    return bool(row and row[0] and row[0].rstrip().endswith("?"))
+
+
 def on_reaction(user_id: int) -> str | None:
     """A tapback on the coach's message is engagement too (live 2026-10-13 05:31, user 51:
     👍 on "connected. i'll pull ur calendar in…" — then nothing, because a reaction is not a
@@ -342,6 +365,9 @@ def on_inbound(user_id: int) -> str | None:
             u = session.get(User, user_id)
             if u and _last_inbound_is_a_problem_report(session, user_id):
                 logger.info("SETUP_STEP_DEFERRED user=%s reason=problem_report", user_id)
+                return None
+            if u and _reply_just_asked_something(session, user_id):
+                logger.info("SETUP_STEP_DEFERRED user=%s reason=reply_asked_a_question", user_id)
                 return None
             step = next_step(session, u) if u else None
         finally:
