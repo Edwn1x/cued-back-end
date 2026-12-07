@@ -1320,6 +1320,21 @@ class AgentTask(Base):
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
 
 
+class Handoff(Base):
+    """Something the coach handed them outside the thread (handoffs.py): a page, an email draft, a calendar event.
+    Reached by `token` (random, unguessable), never by user id. payload is what the coach wrote."""
+    __tablename__ = "handoffs"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    token = Column(String(40), nullable=False, unique=True, index=True)
+    kind = Column(String(8), nullable=False)             # page | email | event
+    title = Column(String(160), nullable=False)
+    payload = Column(JSON, default=None)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    opened_at = Column(DateTime, default=None)           # first time the link was opened
+    opens = Column(Integer, default=0)
+
+
 class Commitment(Base):
     """Something they said they'd do, or something the coach said it would come back to (commitments.py).
     who: user | coach. next_check_at is when the sweep next acts on it (None = parked: waiting on their
