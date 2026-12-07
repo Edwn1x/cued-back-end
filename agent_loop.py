@@ -2560,6 +2560,8 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         tools.extend(_goal_invite_tools.tools())
         import sunday_review as _sunday_review_tools
         tools.extend(_sunday_review_tools.tools())
+        import history_search as _history_search_tools
+        tools.extend(_history_search_tools.tools())
     except Exception as e:  # noqa: BLE001 — never cost a turn
         logger.warning("GOAL_TOOLS_FAILED user=%s err=%s", user.id, e)
 

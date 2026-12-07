@@ -81,6 +81,8 @@ ROWS: list[dict] = [
     _r("sources", "lookup", "keep where things are posted"),
     _r("send_image", "lookup", "send a picture"),
     _r("weather", "lookup", "weather"),
+    _r("history_search", "memory", "look back through past texts", tools=("search_history",),
+       flag="SEARCH_HISTORY_TOOL_ENABLED"),
     _r("remembers", "memory", "remember things about them"),
     _r("connect_accounts", "account", "connect calendar or course site"),
     _r("place_and_role", "account", "where they are and what they do", tier="confirm",

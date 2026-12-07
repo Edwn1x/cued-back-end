@@ -174,6 +174,9 @@ COACH_MODEL = os.getenv("COACH_MODEL", "claude-opus-5-5")
 # one. Env-overridable like the other ceilings.
 MAX_RESPONSE_TOKENS = int(os.getenv("MAX_RESPONSE_TOKENS", "1000"))
 CONVERSATION_HISTORY_LIMIT = 50  # last N messages to include in prompt context
+# search_history (history_search.py): the coach can look back through this person's whole thread, beyond the
+# window above, when they point at something said before. Off = the tool is not offered.
+SEARCH_HISTORY_TOOL_ENABLED = os.getenv("SEARCH_HISTORY_TOOL_ENABLED", "false").lower() == "true"
 
 # Phase A memory architecture — see plans/cued-memory-architecture-joyful-ullman.md
 USER_PROFILE_MEMORY_CHAR_LIMIT = 2000  # global hard cap; eviction trigger
