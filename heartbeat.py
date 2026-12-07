@@ -119,6 +119,27 @@ _POLL_GUIDANCE = """ASK WITH A POLL when the check-in IS a pick that's theirs (s
 - A poll is still ONE proactive text: everything above about WHEN to speak applies first. Decide to speak, THEN pick the form."""
 
 
+# POLLS_WHERE_THEY_FIT_ENABLED: added to the guidance above. Production 2026-12-05/06: "How's the thumb doing?",
+# "How'd the Aon deliverable go?", "How'd the final critique go?" all went out in words (the guidance called "how
+# was it" open-ended) and none was answered; polls in the three weeks before were tapped more than half the time.
+_POLL_GUIDANCE_FIT = """- A FOLLOW-UP ON SOMETHING CONCRETE THEY HAD ON is a pick too, and it is the one they are least likely to type an answer to: the deliverable, the exam, the critique, the session, the injury. Ask it as a poll with the outcomes as options, in their terms: "Aon deliverable" → done / still on it / went badly; "thumb today" → better / same / worse; "the midterm" → went fine / rough / not yet. One tap tells you where they are, and you follow up from the pick.
+- Keep words for when you want THEIR words: what they ate, what happened, what they want. And for someone who has been quiet for weeks, the low-pressure note is words, not a poll."""
+
+_POLL_NUDGE_FIT = (
+    "not sent yet: that is one short question and send_poll is in your tools. If the answer is a "
+    "pick that's theirs — a did-you check (done / not yet / skipping it), a when, a which, a yes "
+    "or no on something concrete, or HOW SOMETHING CONCRETE WENT (the deliverable, the exam, the "
+    "session, the injury: went fine / rough / still going) — call send_poll now with that question "
+    "as the title and 2-4 short options. If you want their own words (what did u have, what "
+    "happened) or it is a low-pressure note to someone who has been quiet for weeks, call send_text "
+    "again with the same message and it goes out as written."
+)
+
+
+def _polls_fit() -> bool:
+    return bool(getattr(config, "POLLS_WHERE_THEY_FIT_ENABLED", False))
+
+
 # The tool result for a lone short question sent in words while send_poll is in hand. NOT
 # sent — the model answers it with its final decision.
 _POLL_NUDGE = (
@@ -2187,7 +2208,7 @@ def decide(user_id: int, *, allow_skip: bool = True) -> tuple[bool, str, dict]:
     polls_on = _poll_ok(user_id)
     poll_nudged = False
     if polls_on:
-        prompt = prompt + "\n\n" + _POLL_GUIDANCE
+        prompt = prompt + "\n\n" + _POLL_GUIDANCE + ("\n" + _POLL_GUIDANCE_FIT if _polls_fit() else "")
     system = [
         {"type": "text", "text": _voice_prompt(), "cache_control": stable_cache_control()},
         {"type": "text", "text": prompt + "\n\n" + context},
@@ -2280,7 +2301,7 @@ def decide(user_id: int, *, allow_skip: bool = True) -> tuple[bool, str, dict]:
                     messages.append({"role": "assistant", "content": resp.content})
                     messages.append({"role": "user", "content": [
                         {"type": "tool_result", "tool_use_id": b.id,
-                         "content": _POLL_NUDGE if b.id == spoke_tool.id else "n/a"}
+                         "content": (_POLL_NUDGE_FIT if _polls_fit() else _POLL_NUDGE) if b.id == spoke_tool.id else "n/a"}
                         for b in resp.content if getattr(b, "type", None) == "tool_use"
                     ]})
                     continue

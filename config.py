@@ -597,6 +597,14 @@ POLL_MAX_OPTIONS = int(os.getenv("POLL_MAX_OPTIONS", "4"))
 # - REMINDER_POLL_ENABLED: a reminder whose line IS a yes/no or pick question goes out as a poll
 #   (user 42: "got time for internship or research apps rn?" x3, the reminder path had no poll).
 # All three only bite for users send_poll already covers (SEND_POLL_TOOL_ENABLED / _USER_IDS).
+# Polls where they fit (founder, 2026-12-07). Three weeks of production: 30 polls, 17 tapped, usually within
+# minutes; 19 coach-started questions in words, 6 answered. After the 12-05 ship no poll went out at all.
+#  - a follow-up on something concrete they had on ("How'd the deliverable go?") is a pick, not an open question
+#  - the setup menu (calendar / course site / water reminders) goes out as a poll on iMessage
+#  - a run of untapped polls silences polls for POLL_UNTAPPED_RETRY_DAYS_FIT days, not 14
+# Off = as before.
+POLLS_WHERE_THEY_FIT_ENABLED = os.getenv("POLLS_WHERE_THEY_FIT_ENABLED", "false").lower() == "true"
+POLL_UNTAPPED_RETRY_DAYS_FIT = float(os.getenv("POLL_UNTAPPED_RETRY_DAYS_FIT", "5"))
 POLL_UNTAPPED_STREAK = int(os.getenv("POLL_UNTAPPED_STREAK", "3"))
 POLL_UNTAPPED_RETRY_DAYS = float(os.getenv("POLL_UNTAPPED_RETRY_DAYS", "14"))
 POLL_NUDGE_MAX_WORDS = int(os.getenv("POLL_NUDGE_MAX_WORDS", "12"))
