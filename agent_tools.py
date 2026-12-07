@@ -2370,6 +2370,13 @@ def handle_log_event(user_id: int, tool_input: dict, *, message_id=None) -> str:
     if getattr(config, "LOG_EVENT_WHERE_NOTE_ENABLED", True) and _gcal_rows(user_id):
         where = (" — on your side only, NOT on their google calendar: say 'noted' / 'got it', never 'on ur "
                  "calendar'. if they want it on google, offer it (create_calendar_event, after their yes)")
+    elif logged and getattr(config, "HANDOFFS_ENABLED", False) and re.search(r"\bcalendar\b", _inbound_body(message_id) or "", re.I):
+        # Simulated 2026-12-07: "put my math 1b final on my calendar, thursday 4 to 6pm in wheeler 150" was saved on
+        # our side and answered with a thumbs-up. Hours later: "did the math final go on my calendar". With no
+        # calendar connected, the way onto THEIR calendar is the add-to-calendar link, in this same reply.
+        where = (" — on your side only: they asked for it on THEIR calendar and none is connected. Call calendar_link "
+                 "now with the same title, time and place, and send that link in this reply. A reaction alone is not "
+                 "an answer here")
     wk = ""
     if weekly:
         wk = "; ".join(f"'{d}' {r['days']} {r['starts_at']}–{r['ends_at'] or '?'} for {r['weeks']} weeks "

@@ -1776,14 +1776,7 @@ _STAT_CARD_ASK_RES = (
         r"|\bwhere\s+(?:am\s+i|i'?m)\s+(?:at\s+)?(?:today|on\s+(?:protein|cals?|calories))\b"
         r"|\bwhat'?s\s+left\s+(?:today|to\s+eat|on\s+(?:protein|cals?|calories))\b"
         r"|\b(?:protein|cals?|calories)\s+(?:so\s+far|today|left)\b"
-        r"|\bhow\s+(?:much|many)\s+(?:protein|cals?|calories|grams)\s+(?:have\s+i|did\s+i|do\s+i\s+have|so\s+far|left)\b"
-        # Asking whether today's numbers are any good is asking to SEE them. Production 2026-12-07 (user 56): "are
-        # these good metrics" and "is this a good proportion ihave no clue" each got three bubbles of numbers
-        # ("18g of 92g, so about 20% of your protein but almost 40% of your calories") and no card.
-        r"|\b(?:are|is)\s+(?:these|those|this|that|my)\s+(?:a\s+)?(?:good|ok|okay|bad|decent)\s+"
-        r"(?:metrics?|macros?|numbers?|stats?|proportions?|ratio|balance)\b"
-        r"|\bhow\s+(?:do|are)\s+(?:my|the|these)\s+(?:numbers|macros|metrics|stats)\s+look(?:ing)?\b"
-        r"|\bam\s+i\s+on\s+track\s+(?:today|for\s+today|so\s+far)\b)", re.I)),
+        r"|\bhow\s+(?:much|many)\s+(?:protein|cals?|calories|grams)\s+(?:have\s+i|did\s+i|do\s+i\s+have|so\s+far|left)\b)", re.I)),
     ("week", re.compile(
         r"\b(?:send\s+(?:me\s+)?(?:my\s+)?week(?:\s+card)?\b"
         r"|(?:what(?:'?s|\s+does|\s+is)\s+)?(?:my|this|the|ur|your)\s+week\s+(?:look|looking)\b"
@@ -1795,13 +1788,40 @@ _STAT_CARD_ASK_RES = (
 )
 
 
-def _stat_card_asked(text: str) -> str | None:
-    """The card kind an inbound asks for outright, or None."""
+# Asking whether today's numbers are any good is asking to SEE them. Production 2026-12-07 (user 56): "are these
+# good metrics" and "is this a good proportion ihave no clue" each got three bubbles of numbers ("18g of 92g, so
+# about 20% of your protein but almost 40% of your calories") and no card. Only when something is logged today:
+# the same words about their TARGETS, with nothing eaten yet, are a question for the coach, not a card of zeros.
+_STAT_CARD_JUDGE_RE = re.compile(
+    r"\b(?:are|is)\s+(?:these|those|this|that|my)\s+(?:a\s+)?(?:good|ok|okay|bad|decent)\s+"
+    r"(?:metrics?|macros?|numbers?|stats?|proportions?|ratio|balance)\b"
+    r"|\bhow\s+(?:do|are)\s+(?:my|the|these)\s+(?:numbers|macros|metrics|stats)\s+look(?:ing)?\b"
+    r"|\bam\s+i\s+on\s+track\s+(?:today|for\s+today|so\s+far)\b", re.I)
+
+
+def _logged_food_today(user) -> bool:
+    try:
+        import stat_cards
+        from models import get_session
+        session = get_session()
+        try:
+            return (stat_cards._today_totals(session, user)[0] or 0) > 0
+        finally:
+            session.close()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _stat_card_asked(text: str, user=None) -> str | None:
+    """The card kind an inbound asks for outright, or None. `user` lets "are these good metrics" count as an ask
+    for today's card when they have food logged today."""
     if not text:
         return None
     for kind, rx in _STAT_CARD_ASK_RES:
         if rx.search(text):
             return kind
+    if user is not None and _STAT_CARD_JUDGE_RE.search(text) and _logged_food_today(user):
+        return "macros"
     return None
 
 
@@ -1813,7 +1833,7 @@ def _stat_card_ask(user, combined_body: str) -> tuple[str | None, str]:
     so the model answers in text and never promises a card."""
     if not (config.STAT_CARD_ASK_IN_CODE_ENABLED and config.STAT_CARD_TOOL_ENABLED):
         return None, ""
-    kind = _stat_card_asked(combined_body)
+    kind = _stat_card_asked(combined_body, user)
     if not kind:
         return None, ""
     try:

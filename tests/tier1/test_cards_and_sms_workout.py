@@ -20,22 +20,43 @@ from tests.factories import make_user
 
 # ── the macros card on "is this any good" ────────────────────────────────────
 
+def _ate(db, u):
+    from datetime import datetime, timezone
+    from models import Meal
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    db.add(Meal(user_id=u.id, eaten_at=now, logged_at=now, description="2 scallion pancakes", calories=480, protein_g=10))
+    db.commit()
+
+
 @pytest.mark.parametrize("text", [
     "are these good metrics", "is this a good proportion ihave no clue", "is that a good ratio",
     "how do my numbers look", "how are my macros looking", "am i on track today", "are my macros ok",
 ])
-def test_asking_if_todays_numbers_are_good_is_asking_to_see_them(text):
+def test_asking_if_todays_numbers_are_good_is_asking_to_see_them(db, text):
     import agent_loop
-    assert agent_loop._stat_card_asked(text) == "macros"
+    u = make_user(db, onboarding_step=3)
+    _ate(db, u)
+    assert agent_loop._stat_card_asked(text, u) == "macros"
+
+
+def test_with_nothing_logged_today_the_same_words_are_a_question_for_the_coach(db):
+    """Simulated 2026-12-07: "are these good metrics" right after being given targets, with nothing eaten yet. A card
+    of zeros is not the answer to that."""
+    import agent_loop
+    u = make_user(db, onboarding_step=3)
+    assert agent_loop._stat_card_asked("are these good metrics", u) is None
+    assert agent_loop._stat_card_asked("send me my macros", u) == "macros"          # an outright ask still is one
 
 
 @pytest.mark.parametrize("text", [
     "is this a good protein bar", "are these good shoes for lifting", "is that a good split for 4 days",
     "walked", "having a salted caramel latte 16oz iced from sodoi now", "am i on track for my goal",
 ])
-def test_other_questions_are_left_to_the_coach(text):
+def test_other_questions_are_left_to_the_coach(db, text):
     import agent_loop
-    assert agent_loop._stat_card_asked(text) is None
+    u = make_user(db, onboarding_step=3)
+    _ate(db, u)
+    assert agent_loop._stat_card_asked(text, u) is None
 
 
 # ── the workout as texts ─────────────────────────────────────────────────────
@@ -99,3 +120,33 @@ def test_someone_on_imessage_gets_the_block_as_before(db, monkeypatch):
     monkeypatch.setattr(sms, "_resolve_channel", lambda uid: "imessage")
     ctx = _in_session(db, monkeypatch, "imessage")
     assert "## SESSION IN PROGRESS" in ctx and "NO card and nothing to tap" not in ctx
+
+
+# ── "put it on my calendar" with no calendar connected ───────────────────────
+
+def _said(db, u, body):
+    from models import Message
+    m = Message(user_id=u.id, direction="in", body=body, message_type="freeform")
+    db.add(m)
+    db.commit()
+    return m.id
+
+
+def test_asked_for_their_calendar_with_none_connected_the_coach_is_sent_to_the_link(db, monkeypatch):
+    """Simulated 2026-12-07: "put my math 1b final on my calendar, thursday 4 to 6pm in wheeler 150" was saved on our
+    side and answered with a thumbs-up. That evening: "did the math final go on my calendar"."""
+    from agent_tools import dispatch_tool
+    monkeypatch.setattr(config, "HANDOFFS_ENABLED", True)
+    u = make_user(db, onboarding_step=3)
+    mid = _said(db, u, "put my math 1b final on my calendar, thursday 4 to 6pm in wheeler 150")
+    out = dispatch_tool("log_event", {"description": "Math 1B final, Wheeler 150", "date": "thursday", "starts_at": "16:00",
+                                      "ends_at": "18:00"}, u.id, message_id=mid)
+    assert "Call calendar_link now" in out and "A reaction alone is not an answer" in out
+    other = _said(db, u, "i have my math 1b final thursday at 4")
+    plain = dispatch_tool("log_event", {"description": "Math 1B final", "date": "thursday", "starts_at": "16:00"}, u.id,
+                          message_id=other)
+    assert "calendar_link" not in plain                                       # they did not ask for their calendar
+    monkeypatch.setattr(config, "HANDOFFS_ENABLED", False)
+    assert "calendar_link" not in dispatch_tool("log_event", {"description": "Math 1B final again", "date": "friday",
+                                                              "starts_at": "09:00"}, u.id, message_id=mid)
+
