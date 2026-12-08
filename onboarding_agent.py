@@ -1660,6 +1660,9 @@ def _note_training_days(user_id: int, *, assumed: bool, words: str = "") -> None
         f = dict(u.features_introduced) if isinstance(u.features_introduced, dict) else {}
         if assumed:
             f["training_days_estimated"] = {"words": " ".join((words or "").split())[:160]}
+            # The named days the program side reads must not outlive the guess (production 2026-12-07, users 108 and
+            # 110: workout_days said 4, confirmed_training_days still said all seven).
+            u.confirmed_training_days = None
         elif "training_days_estimated" in f:
             f.pop("training_days_estimated", None)
         else:

@@ -88,6 +88,8 @@ ROWS: list[dict] = [
     _r("calendar_links", "week", "add-to-calendar link", tools=("calendar_link",), flag="HANDOFFS_ENABLED"),
     _r("remembers", "memory", "remember things about them"),
     _r("connect_accounts", "account", "connect calendar or course site"),
+    _r("move_to_imessage", "account", "move this thread to iMessage", tools=("move_to_imessage",),
+       flag="MOVE_TO_IMESSAGE_TOOL_ENABLED"),
     _r("place_and_role", "account", "where they are and what they do", tier="confirm",
        tools=("set_current_place", "set_role"), flag="CURRENT_PLACE_ENABLED"),
     _r("wearable", "account", "sleep and steps from a watch", needs="wearable", tools=()),

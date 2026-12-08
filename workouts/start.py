@@ -119,7 +119,8 @@ def _when(workout_time) -> str:
 
 
 def intro_line(ws_state_exercises: list, key: str, *, first: bool = False, estimated: bool = False,
-               setup: bool = False, workout_time=None, replan_from: str | None = None, bubbles: bool = False) -> str:
+               setup: bool = False, workout_time=None, replan_from: str | None = None, bubbles: bool = False,
+               one_off: bool = False) -> str:
     """The one text before the card. `first` = their first card ever: there is no
     "usual" yet, so say where the numbers came from and point at the edit affordance.
     `estimated` = nothing known about their lifts, the loads are from their stats.
@@ -143,6 +144,9 @@ def intro_line(ws_state_exercises: list, key: str, *, first: bool = False, estim
             return (f"here's ur first card, {day_label(key)} day. starting u at {_fmt(w)} on {lead['label']} — {src}. "
                     f"tap it now{later} (just open it — the sets r for when u lift). fix any number that's off, i'll remember.")
         return f"here's ur first card, {day_label(key)} day. tap it now{later} (just open it — the sets r for when u lift)."
+    # A one-off plan (their own list for today) is not a day of their split. Production 2026-12-07 (user 110): she
+    # listed hip thrusts, lunges and hip machines and the text opened "Upper day."
+    day = "today's session" if one_off else f"{day_label(key)} day"
     if first and loaded:
         w = float(lead["sets"][0]["planned_weight"])
         if bubbles:
@@ -150,11 +154,11 @@ def intro_line(ws_state_exercises: list, key: str, *, first: bool = False, estim
             # plain SMS 2026-12-05: "first card … Tap a set and change the number if it's off".
             src = ("first one, so the weights are my best guess from ur stats" if estimated
                    else "first one, weights are off what u told me")
-            return (f"{day_label(key)} day. starting u at {_fmt(w)} on {lead['label']} — {src}. "
+            return (f"{day}. starting u at {_fmt(w)} on {lead['label']} — {src}. "
                     f"if a number's off, text me the right one and i'll remember.")
         src = ("first card, so the weights are my best guess from ur stats" if estimated
                else "first card, weights are off what u told me")
-        return (f"{day_label(key)} day. starting u at {_fmt(w)} on {lead['label']} — {src}. "
+        return (f"{day}. starting u at {_fmt(w)} on {lead['label']} — {src}. "
                 f"tap a set and change the number if it's off, i'll remember.")
     # Founder 2026-10-09: "3 sets bench press, then the usual" meant nothing to the reader,
     # and a description of the card isn't needed either — the card is right below.
@@ -455,7 +459,8 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
             from workouts.review import pre_session_plan
             intro = pre_session_plan(ws.id, first=first, estimated=estimated)
         send_sms(phone, intro or intro_line(state["exercises"], key, first=first, estimated=estimated,
-                                            setup=setup, workout_time=workout_time, replan_from=replan_from),
+                                            setup=setup, workout_time=workout_time, replan_from=replan_from,
+                                            one_off=bool(adhoc)),
                  user_id=user_id, message_type="workout_intro")
         try:
             send_workout_card(ws.id, reuse_from=reuse_from)
@@ -472,7 +477,7 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
             surface = "refused"
         else:
             _send_exercise_messages(user_id, phone, ws.id, state, intro=(_resolve_channel(user_id) != "imessage"),
-                                    first=first, estimated=estimated)
+                                    first=first, estimated=estimated, one_off=bool(adhoc))
     logger.info("WORKOUT_SESSION_STARTED user=%s session=%s template=%s surface=%s sets=%s first=%s estimated=%s setup=%s reuse_from=%s plan_text=%s",
                 user_id, ws.id, key, surface, state["set_count"], first, estimated, setup, reuse_from, bool(intro))
     return {"session_id": ws.id, "template_key": key, "surface": surface, "sets": state["set_count"],
@@ -543,11 +548,11 @@ def card_numbers(state: dict) -> list[str]:
 
 
 def _send_exercise_messages(user_id: int, phone: str, session_id: int, state: dict, *, intro: bool,
-                            first: bool = False, estimated: bool = False) -> None:
+                            first: bool = False, estimated: bool = False, one_off: bool = False) -> None:
     """Phase 5: one message per exercise; its provider id lands on that exercise's sets."""
     if intro:
         send_sms(phone, intro_line(state["exercises"], state["session"]["template_key"], first=first, estimated=estimated,
-                                   bubbles=True)
+                                   bubbles=True, one_off=one_off)
                  + " 👍 an exercise when it's done as planned.",
                  user_id=user_id, message_type="workout_intro")
     for ex in state["exercises"]:

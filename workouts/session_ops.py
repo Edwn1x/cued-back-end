@@ -340,6 +340,30 @@ def apply_text_update(user_id: int, text: str) -> str | None:
     ws_id = active_session_id(user_id)
     if not ws_id:
         return None
+    # Texts sent seconds apart arrive as one message, a line each. Code answers alone only when it understands
+    # every line. One line it cannot read (production 2026-12-07, user 110: "i ended up doing goblet squat 25lbs
+    # 3 sets 12 reps each" / "and now im done!!": the first line was logged, the second was dropped, and the
+    # session sat open for four hours) and the whole burst goes to the coach, who sees the open session and has
+    # the tools to log what they did and to finish it.
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    if len(lines) > 1:
+        session = get_session()
+        try:
+            known = _session_exercises(session, ws_id)
+        finally:
+            session.close()
+        if any(parse_set_text(ln, known) is None for ln in lines):
+            logger.info("WORKOUT_TEXT_BURST_TO_COACH user=%s session=%s lines=%s", user_id, ws_id, len(lines))
+            return None
+        reply = None
+        for ln in lines:
+            r = apply_text_update(user_id, ln)
+            if r is None:
+                break
+            reply = r
+            if r == "":          # closed: the summary is on its way
+                break
+        return reply
     session = get_session()
     try:
         upd = parse_set_text(text, _session_exercises(session, ws_id))

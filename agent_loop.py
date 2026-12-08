@@ -417,6 +417,54 @@ def _reengagement_cue(user, session) -> str | None:
     return "\n".join(lines)
 
 
+def sms_thread_block(user) -> str | None:
+    """What the coach is told when this thread is on SMS and a move to iMessage is possible. Production 2026-12-07
+    (user 110): "im iphone" got "Got it. What time do you usually go to sleep?", and she had been on SMS for two
+    days because the sign-up link went untapped, not because she has no iPhone. Nobody should have to say it first:
+    the coach sees how they came to be on SMS, what device the sign-up came from, whether the link already went,
+    and what moving gets them. When to bring it up, and reading what they say about their phone, is the coach's."""
+    if not (getattr(config, "MOVE_TO_IMESSAGE_TOOL_ENABLED", True) and config.IMESSAGE_CHANNEL_ENABLED and config.SIDECAR_URL):
+        return None
+    from sms import _resolve_channel as _chan
+    if _chan(user.id) == "imessage":
+        return None
+    feats = user.features_introduced if isinstance(getattr(user, "features_introduced", None), dict) else {}
+    device = feats.get("signup_device")
+    offered = feats.get("imessage_move_offered_at")
+    pref = (getattr(user, "preferred_channel", None) or "sms")
+    if getattr(user, "imessage_opted_in_at", None):
+        how = "They have texted on iMessage before, so they have an iPhone; a send failed and the thread dropped back to SMS."
+    elif pref == "imessage" and getattr(user, "channel_failed_over", False):
+        how = ("At sign-up they were sent a link to start on iMessage and never tapped it, so the thread fell back to "
+               "SMS. They did not say they have no iPhone.")
+    elif getattr(user, "photon_user_id", None):
+        how = "At sign-up they tapped 'I don't have an iPhone'. People mis-tap that, so take their word if they say otherwise."
+    else:
+        how = "They started on SMS. Whether they have an iPhone is not known."
+    lines = ["## THIS THREAD IS ON SMS", how]
+    if device == "iphone":
+        lines.append("The sign-up form was filled in on an iPhone, so they almost certainly have one.")
+    elif device == "android":
+        lines.append("The sign-up form was filled in on an Android phone, so SMS is probably right for them: leave it.")
+    lines.append("On iMessage a workout is a card they tap through, questions come as polls and photos come through "
+                 "sharp. On SMS a workout is one text per exercise and none of that exists.")
+    if offered:
+        lines.append(f"You already sent them the link to move on {str(offered)[:10]}. Do not bring it up again unless they do.")
+    else:
+        said_no = pref != "imessage" and bool(getattr(user, "photon_user_id", None)) and not getattr(user, "imessage_opted_in_at", None)
+        if device == "android" or (said_no and device != "iphone"):
+            lines.append("Do not offer the move yourself. If they ever say they do have an iPhone, call move_to_imessage then.")
+        else:
+            lines.append("You have never offered the move, and it is on you to, once: nobody should have to tell you "
+                         "what phone they have. The moment is the next time they are about to train or you start a "
+                         "workout for them: say in one line what they get there and call move_to_imessage in that "
+                         "same turn (it texts them the one-tap link). Set knows_iphone=false when all you have is "
+                         "that they never said no; the link text then says 'if you're on an iPhone' for you.")
+    lines.append("Whatever they say about their phone, in any words, is yours to read: if it means they have an "
+                 "iPhone, call move_to_imessage in that same turn.")
+    return "\n".join(lines)
+
+
 def build_loop_context(user, session) -> str:
     """The VOLATILE per-user block, injected AFTER the cached voice prefix.
 
@@ -757,6 +805,21 @@ def build_loop_context(user, session) -> str:
                      "'go to sleep' / 'it's late' / bedtime talk and no food plan — they got here late, it happens; "
                      "the session is the plan. The summary and review come when they close the card; sleep talk, "
                      "if any, comes after that.")
+        parts.append("When they tell you in their own words that they are finished ('ok that's me done for today', a list "
+                     "of what they did ending in 'done'), log anything they reported first, then call "
+                     "reset_workout_session: it finalizes the session, keeps every logged set and sends the summary. "
+                     "A session left open holds up everything after it.")
+        # Plain texts: the workout went out as one text per exercise. Production 2026-12-07 (user 110, on SMS):
+        # "use 20 even though the card says 15. Change the number on the card when you tap the set."
+        try:
+            from sms import _resolve_channel as _chan
+            if _chan(user.id) != "imessage":
+                parts.append("They are on plain texts, so this workout is in the thread as one text per exercise. There "
+                             "is NO card and nothing to tap: never say 'the card', 'tap', or 'change it on the card'. "
+                             "When they tell you a different weight, a swap or what they did, log it and name the next "
+                             "exercise with its numbers.")
+        except Exception:  # noqa: BLE001
+            pass
 
     # A parked card (workouts/park.py): the coach must not re-call the start tool off a
     # mention or claim the card is 'ready'.
@@ -767,6 +830,14 @@ def build_loop_context(user, session) -> str:
         _parked = None
     if _parked:
         parts.append(_parked)
+
+    # Someone on SMS who may have an iPhone (sms_thread_block): the coach is given what is known and decides.
+    try:
+        _sms_block = sms_thread_block(user)
+    except Exception:  # noqa: BLE001
+        _sms_block = None
+    if _sms_block:
+        parts.append(_sms_block)
 
     # 4a-ii. A one-time form-demo link for a movement on their card they haven't been
     # shown yet (exercise_demos.py). Resolver is PURE (no DB write); we mark seen in a
@@ -2525,6 +2596,16 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         # WHERE their stuff is posted, on file (sources.py) — and the routine that re-checks it.
         from agent_tools import SAVE_SOURCE_TOOL
         tools.append(SAVE_SOURCE_TOOL)
+    if getattr(config, "MOVE_TO_IMESSAGE_TOOL_ENABLED", True) and config.IMESSAGE_CHANNEL_ENABLED and config.SIDECAR_URL:
+        # An SMS user asking for blue bubbles: code texts the Photon invite; their first
+        # blue text flips the channel. Offered only while they're NOT on iMessage.
+        try:
+            from sms import _resolve_channel as _chan
+            if _chan(user.id) != "imessage":
+                from agent_tools import MOVE_TO_IMESSAGE_TOOL
+                tools.append(MOVE_TO_IMESSAGE_TOOL)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("MOVE_TO_IMESSAGE_TOOL_GATE_FAILED user=%s err=%s", user.id, e)
     if config.SEND_CONNECT_LINK_TOOL_ENABLED:
         # Texts a one-tap OAuth connect link (gcal/strava). Reveal rule lives in
         # identity/voice.md; the link bubble is an allowed URL exception.
