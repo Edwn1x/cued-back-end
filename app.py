@@ -2531,6 +2531,18 @@ def activate_sms():
 
 
 # ─── Site sign-up endpoint (historically the waitlist) ─────────────────────
+def signup_device(user_agent: str | None) -> str | None:
+    """'iphone' / 'android' / 'other' from the browser's own description of itself, None when it sent nothing."""
+    ua = (user_agent or "").lower()
+    if not ua:
+        return None
+    if "iphone" in ua:
+        return "iphone"
+    if "android" in ua:
+        return "android"
+    return "other"
+
+
 @app.route("/waitlist", methods=["POST"])
 @limiter.limit("3/minute;20/hour")
 @signup_phone_limit
@@ -2713,6 +2725,11 @@ def waitlist_signup():
             full_name=full_name,
             **profile,
         )
+        # The phone the form was filled in on, when the browser says (agent_loop.sms_thread_block): someone who
+        # signs up on an iPhone and lands on SMS has an iPhone, and the coach should not need them to say so.
+        _device = signup_device(request.headers.get("User-Agent"))
+        if _device:
+            user.features_introduced = {**(user.features_introduced or {}), "signup_device": _device}
         session.add(user)
         session.commit()
         uid = user.id

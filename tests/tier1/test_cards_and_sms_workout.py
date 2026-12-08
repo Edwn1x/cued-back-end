@@ -19,44 +19,28 @@ from tests.factories import make_user
 
 
 # ── the macros card on "is this any good" ────────────────────────────────────
+# The card is the coach's call. What changed is what the tool tells it: the card is the answer whenever the answer
+# is the day's numbers, in whatever words they ask. No list of phrases in code.
 
-def _ate(db, u):
-    from datetime import datetime, timezone
-    from models import Meal
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
-    db.add(Meal(user_id=u.id, eaten_at=now, logged_at=now, description="2 scallion pancakes", calories=480, protein_g=10))
-    db.commit()
+def test_the_coach_is_told_the_card_is_the_answer_when_the_answer_is_the_days_numbers():
+    from agent_tools import SEND_STAT_CARD_TOOL
+    d = SEND_STAT_CARD_TOOL["description"]
+    assert "whenever the answer is the day's numbers" in d and "in whatever words they ask it" in d
+    assert "two or more of today's totals or percentages, send this instead" in d
+    assert "With nothing logged yet today it shows zeros" in d and "can be a nudge" in d
 
 
-@pytest.mark.parametrize("text", [
-    "are these good metrics", "is this a good proportion ihave no clue", "is that a good ratio",
-    "how do my numbers look", "how are my macros looking", "am i on track today", "are my macros ok",
-])
-def test_asking_if_todays_numbers_are_good_is_asking_to_see_them(db, text):
+@pytest.mark.parametrize("text", ["are these good metrics", "is this a good proportion ihave no clue",
+                                  "how do my numbers look", "am i on track today"])
+def test_code_does_not_decide_it_from_their_wording(text):
     import agent_loop
-    u = make_user(db, onboarding_step=3)
-    _ate(db, u)
-    assert agent_loop._stat_card_asked(text, u) == "macros"
+    assert agent_loop._stat_card_asked(text) is None
+    assert not hasattr(agent_loop, "_STAT_CARD_JUDGE_RE")
 
 
-def test_with_nothing_logged_today_the_same_words_are_a_question_for_the_coach(db):
-    """Simulated 2026-12-07: "are these good metrics" right after being given targets, with nothing eaten yet. A card
-    of zeros is not the answer to that."""
+def test_an_outright_ask_is_still_answered_in_code():
     import agent_loop
-    u = make_user(db, onboarding_step=3)
-    assert agent_loop._stat_card_asked("are these good metrics", u) is None
-    assert agent_loop._stat_card_asked("send me my macros", u) == "macros"          # an outright ask still is one
-
-
-@pytest.mark.parametrize("text", [
-    "is this a good protein bar", "are these good shoes for lifting", "is that a good split for 4 days",
-    "walked", "having a salted caramel latte 16oz iced from sodoi now", "am i on track for my goal",
-])
-def test_other_questions_are_left_to_the_coach(db, text):
-    import agent_loop
-    u = make_user(db, onboarding_step=3)
-    _ate(db, u)
-    assert agent_loop._stat_card_asked(text, u) is None
+    assert agent_loop._stat_card_asked("send me my macros") == "macros"
 
 
 # ── the workout as texts ─────────────────────────────────────────────────────
@@ -132,21 +116,20 @@ def _said(db, u, body):
     return m.id
 
 
-def test_asked_for_their_calendar_with_none_connected_the_coach_is_sent_to_the_link(db, monkeypatch):
+def test_with_no_calendar_connected_the_coach_is_told_where_the_row_lives_and_what_it_can_do(db, monkeypatch):
     """Simulated 2026-12-07: "put my math 1b final on my calendar, thursday 4 to 6pm in wheeler 150" was saved on our
-    side and answered with a thumbs-up. That evening: "did the math final go on my calendar"."""
+    side and answered with a thumbs-up. That evening: "did the math final go on my calendar". The coach is given the
+    fact every time; whether they wanted it on their own calendar is its read of what they said."""
     from agent_tools import dispatch_tool
     monkeypatch.setattr(config, "HANDOFFS_ENABLED", True)
     u = make_user(db, onboarding_step=3)
-    mid = _said(db, u, "put my math 1b final on my calendar, thursday 4 to 6pm in wheeler 150")
-    out = dispatch_tool("log_event", {"description": "Math 1B final, Wheeler 150", "date": "thursday", "starts_at": "16:00",
-                                      "ends_at": "18:00"}, u.id, message_id=mid)
-    assert "Call calendar_link now" in out and "A reaction alone is not an answer" in out
-    other = _said(db, u, "i have my math 1b final thursday at 4")
-    plain = dispatch_tool("log_event", {"description": "Math 1B final", "date": "thursday", "starts_at": "16:00"}, u.id,
-                          message_id=other)
-    assert "calendar_link" not in plain                                       # they did not ask for their calendar
+    for said in ("put my math 1b final on my calendar, thursday 4 to 6pm in wheeler 150",
+                 "can u add my math final to my phone thursday 4-6"):                      # no word list decides it
+        mid = _said(db, u, said)
+        out = dispatch_tool("log_event", {"description": "Math 1B final " + said[:6], "date": "thursday",
+                                          "starts_at": "16:00", "ends_at": "18:00"}, u.id, message_id=mid)
+        assert "NOT on the calendar on their phone" in out and "call calendar_link now" in out
+        assert "If they were only telling you about it" in out
     monkeypatch.setattr(config, "HANDOFFS_ENABLED", False)
     assert "calendar_link" not in dispatch_tool("log_event", {"description": "Math 1B final again", "date": "friday",
                                                               "starts_at": "09:00"}, u.id, message_id=mid)
-

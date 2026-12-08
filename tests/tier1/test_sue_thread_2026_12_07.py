@@ -18,60 +18,62 @@ from tests.factories import make_user
 
 
 # ── "and now im done!!" ──────────────────────────────────────────────────────
+# Code answers a workout text alone only when it understands all of it. The rest is the coach's to read.
 
-@pytest.mark.parametrize("text", [
-    "and now im done!!", "done", "ok im done", "alright that's it", "i'm done for today", "and now i'm finished",
-    "ok done now", "all done lol", "im done w it", "yeah done", "that's a wrap",
-])
-def test_the_ways_people_say_they_are_finished(text):
-    from workouts.parse import parse_set_text
-    upd = parse_set_text(text)
-    assert upd is not None and upd.kind == "close", text
-
-
-@pytest.mark.parametrize("text", [
-    "im done with squats, what's next", "are we done", "not done yet", "almost done", "i'm done arguing about this",
-    "done 3 sets of 12 at 25", "bench 135x5", "i think im done with bulking",
-])
-def test_other_texts_with_done_in_them_are_not_a_close(text):
-    from workouts.parse import parse_set_text
-    upd = parse_set_text(text)
-    assert upd is None or upd.kind != "close", text
-
-
-def test_a_done_on_the_last_line_of_a_burst_is_found():
-    from workouts.parse import split_trailing_close
-    burst = "i ended up doing goblet squat 25lbs 3 sets 12 reps each\nand now im done!!"
-    assert split_trailing_close(burst) == ("i ended up doing goblet squat 25lbs 3 sets 12 reps each", True)
-    assert split_trailing_close("and now im done!!") == ("and now im done!!", False)      # a lone line is the plain close
-    assert split_trailing_close("squat 135x5\nbench next")[1] is False
-
-
-def test_the_burst_logs_the_sets_and_then_closes_the_session(db, monkeypatch):
+def _open_session(db, monkeypatch, exercises=(("hip_abduction_machine", "Hip abduction machine"),)):
+    from models import SetLog, WorkoutSession
     from workouts import session_ops
-    calls = []
-    monkeypatch.setattr(session_ops, "active_session_id", lambda uid: 61)
-    monkeypatch.setattr(session_ops, "close_session", lambda sid, via="card", **kw: calls.append((sid, via)))
-    real = session_ops.apply_text_update
-
-    def fake_rest(uid, text):
-        if "\n" in text:
-            return real(uid, text)
-        calls.append(("rest", text))
-        return "logged 3 sets."
-    monkeypatch.setattr(session_ops, "apply_text_update", fake_rest)
-    out = real(1, "i ended up doing goblet squat 25lbs 3 sets 12 reps each\nand now im done!!")
-    assert out == "" and calls == [("rest", "i ended up doing goblet squat 25lbs 3 sets 12 reps each"), (61, "text")]
-
-
-def test_when_the_rest_needs_the_coach_the_session_is_left_for_that_turn(db, monkeypatch):
-    from workouts import session_ops
+    u = make_user(db, onboarding_step=3)
+    ws = WorkoutSession(user_id=u.id, status="active")
+    db.add(ws)
+    db.commit()
+    for slug, label in exercises:
+        for i in range(3):
+            db.add(SetLog(session_id=ws.id, exercise=slug, exercise_label=label, set_index=i, planned_weight=20,
+                          planned_reps=12))
+    db.commit()
+    monkeypatch.setattr(session_ops, "active_session_id", lambda uid: ws.id)
     closed = []
-    monkeypatch.setattr(session_ops, "active_session_id", lambda uid: 61)
-    monkeypatch.setattr(session_ops, "close_session", lambda *a, **k: closed.append(1))
-    real = session_ops.apply_text_update
-    monkeypatch.setattr(session_ops, "apply_text_update", lambda uid, text: real(uid, text) if "\n" in text else None)
-    assert real(1, "swapped the lunges for something else today, felt better\nand now im done!!") is None and closed == []
+    monkeypatch.setattr(session_ops, "close_session", lambda sid, via="card", **kw: closed.append((sid, via)))
+    return u, ws, closed
+
+
+def test_a_burst_with_a_line_code_cannot_read_goes_to_the_coach_whole(db, monkeypatch):
+    """Her two texts arrived as one message. Nothing is logged or closed by code: the coach gets both lines."""
+    from models import SetLog
+    from workouts import session_ops
+    u, ws, closed = _open_session(db, monkeypatch)
+    out = session_ops.apply_text_update(u.id, "i ended up doing goblet squat 25lbs 3 sets 12 reps each\nand now im done!!")
+    assert out is None and closed == []
+    db.expire_all()
+    assert db.query(SetLog).filter(SetLog.session_id == ws.id, SetLog.done.is_(True)).count() == 0
+
+
+@pytest.mark.parametrize("text", ["and now im done!!", "ok that's me for today", "im cooked, calling it", "finito"])
+def test_their_own_words_for_finished_are_the_coachs_to_read(db, monkeypatch, text):
+    """No list of phrases: anything that is not the bare word goes to the coach, who is told how to finish it."""
+    from workouts import session_ops
+    u, ws, closed = _open_session(db, monkeypatch)
+    assert session_ops.apply_text_update(u.id, text) is None and closed == []
+
+
+def test_the_bare_word_still_closes_without_a_model_turn(db, monkeypatch):
+    from workouts import session_ops
+    u, ws, closed = _open_session(db, monkeypatch)
+    assert session_ops.apply_text_update(u.id, "done") == "" and closed == [(ws.id, "text")]
+
+
+def test_a_burst_code_reads_in_full_is_applied_line_by_line(db, monkeypatch):
+    """Two set reports sent seconds apart: before, the first was logged and the second dropped."""
+    from models import SetLog
+    from workouts import card, session_ops
+    monkeypatch.setattr(card, "refresh_card_async", lambda sid: None)
+    u, ws, closed = _open_session(db, monkeypatch)
+    out = session_ops.apply_text_update(u.id, "25x12\n25x10\ndone")
+    assert out == "" and closed == [(ws.id, "text")]
+    db.expire_all()
+    done = db.query(SetLog).filter(SetLog.session_id == ws.id, SetLog.done.is_(True)).order_by(SetLog.set_index).all()
+    assert [(r.actual_weight, r.actual_reps) for r in done] == [(25, 12), (25, 10)]
 
 
 def test_the_coach_is_told_how_to_finish_a_session_they_say_is_over(db, monkeypatch):
@@ -87,22 +89,34 @@ def test_the_coach_is_told_how_to_finish_a_session_they_say_is_over(db, monkeypa
 
 # ── "six meals" ──────────────────────────────────────────────────────────────
 
-def test_a_meal_is_a_time_they_ate_not_a_row(db):
+def test_the_recap_hands_the_coach_the_food_with_times_and_no_meal_count(db):
     import nightly_recap as nr
     from models import Meal
-    u = make_user(db, onboarding_step=3)
-    day = datetime(2026, 12, 7, 20, 29)
+    u = make_user(db, onboarding_step=3, user_timezone="America/New_York")
+    day = datetime(2026, 12, 7, 17, 29)                      # 12:29 pm in New York
     rows = [("beef taco meat", 0), ("vegan taco meat", 0), ("Barebells bar", 1), ("chili", 205), ("kidney beans", 205),
             ("fry bread", 206)]
     for name, mins in rows:
         db.add(Meal(user_id=u.id, eaten_at=day + timedelta(minutes=mins), logged_at=day + timedelta(minutes=mins),
                     description=name, calories=300, protein_g=20))
     db.commit()
-    meals = db.query(Meal).filter(Meal.user_id == u.id).all()
-    assert len(meals) == 6 and nr.meal_occasions(meals) == 2
     note = nr.something_happened(db, u, day - timedelta(hours=12), day + timedelta(hours=12))
-    assert note.startswith("2 meals logged (1800 cal")
-    assert nr.meal_occasions(meals[:1]) == 1
+    assert "meals" not in note and "6 " not in note           # no count of rows for the coach to repeat
+    assert "food logged (1800 cal, 120g protein in all)" in note
+    assert "12:29 pm beef taco meat, 12:29 pm vegan taco meat, 12:30 pm Barebells bar, 3:54 pm chili" in note
+
+
+def test_the_recap_line_is_told_an_item_is_not_a_meal(db, monkeypatch):
+    import nightly_recap as nr
+    import workouts.review as review
+    seen = {}
+    monkeypatch.setattr(review, "_call", lambda uid, tag, system, instruction, **kw: seen.setdefault("i", instruction) or "ok")
+    monkeypatch.setattr(review, "_system", lambda *a, **k: "sys")
+    import week_progress
+    monkeypatch.setattr(week_progress, "line", lambda p: "1 of 3 sessions")
+    u = make_user(db, onboarding_step=3)
+    nr.write_line(u, {}, "food logged (900 cal, 60g protein in all), each item with when they ate it: 12:29 pm beef taco meat")
+    assert "items eaten at about the same time are one meal" in seen["i"] and "12:29 pm beef taco meat" in seen["i"]
 
 
 # ── "im iphone" ──────────────────────────────────────────────────────────────
@@ -114,33 +128,101 @@ def imessage_on(monkeypatch):
     monkeypatch.setattr(config, "MOVE_TO_IMESSAGE_TOOL_ENABLED", True)
 
 
-@pytest.mark.parametrize("text", ["im iphone", "I have an iPhone", "iphone", "i'm on iphone btw", "i got an iphone 15"])
-def test_saying_they_have_an_iphone_on_an_sms_thread_sends_the_coach_to_the_move(db, imessage_on, text):
+def test_someone_on_sms_has_the_move_tool_and_the_fact_every_turn(db, imessage_on, monkeypatch):
+    """No phrase list decides it. The coach sees that the thread is on SMS and what the move gets them, and has
+    the tool; "im iphone", "i just got the 15", "why are you green" are all its to read."""
     import agent_loop
+    from models import User
     u = make_user(db, onboarding_step=3, preferred_channel="sms")
-    block = agent_loop._iphone_on_sms_block(u, text)
-    assert block and "Call move_to_imessage in this turn" in block and "Do not just note it" in block
-
-
-@pytest.mark.parametrize("text", ["i don't have an iphone", "android", "no iphone, samsung", "11pm", "my friend has an iphone lol not me, android"])
-def test_not_when_they_do_not(db, imessage_on, text):
-    import agent_loop
-    u = make_user(db, onboarding_step=3, preferred_channel="sms")
-    assert agent_loop._iphone_on_sms_block(u, text) is None
+    ctx = agent_loop.build_loop_context(db.get(User, u.id), db)
+    assert "## THIS THREAD IS ON SMS" in ctx and "move_to_imessage" in ctx
+    assert not hasattr(agent_loop, "_HAS_IPHONE_RE")
 
 
 def test_not_when_they_are_already_on_imessage(db, imessage_on, monkeypatch):
     import agent_loop
     import sms
+    from models import User
     monkeypatch.setattr(sms, "_resolve_channel", lambda uid: "imessage")
     u = make_user(db, onboarding_step=3, preferred_channel="imessage")
-    assert agent_loop._iphone_on_sms_block(u, "im iphone") is None
+    assert "## THIS THREAD IS ON SMS" not in agent_loop.build_loop_context(db.get(User, u.id), db)
 
 
-def test_the_tool_counts_im_iphone_as_enough_and_has_a_place_in_the_index():
+def test_not_when_imessage_is_off_on_our_side(db, monkeypatch):
+    import agent_loop
+    from models import User
+    monkeypatch.setattr(config, "IMESSAGE_CHANNEL_ENABLED", False)
+    u = make_user(db, onboarding_step=3, preferred_channel="sms")
+    assert "## THIS THREAD IS ON SMS" not in agent_loop.build_loop_context(db.get(User, u.id), db)
+
+
+def test_the_note_says_how_they_came_to_be_on_sms(db, imessage_on):
+    """Nobody should have to say it first: the coach sees the difference between someone who never tapped the link
+    and someone who said they have no iPhone, and offers the move itself, once."""
+    import agent_loop
+    never_tapped = make_user(db, onboarding_step=3, preferred_channel="imessage", channel_failed_over=True,
+                             photon_user_id="p1")
+    b = agent_loop.sms_thread_block(never_tapped)
+    assert "never tapped it" in b and "They did not say they have no iPhone" in b
+    assert "it is on you to, once" in b and "knows_iphone=false" in b
+    said_no = make_user(db, onboarding_step=3, preferred_channel="sms", photon_user_id="p2")
+    b2 = agent_loop.sms_thread_block(said_no)
+    assert "tapped 'I don't have an iPhone'" in b2 and "Do not offer the move yourself" in b2
+    was_blue = make_user(db, onboarding_step=3, preferred_channel="imessage", channel_failed_over=True,
+                         photon_user_id="p3", imessage_opted_in_at=datetime(2026, 12, 1))
+    assert "so they have an iPhone" in agent_loop.sms_thread_block(was_blue)
+
+
+def test_the_phone_they_signed_up_on_is_a_fact_the_coach_gets(db, imessage_on):
+    import agent_loop
+    import app as app_mod
+    assert app_mod.signup_device("Mozilla/5.0 (iPhone; CPU iPhone OS 19_1 like Mac OS X) AppleWebKit/605.1.15") == "iphone"
+    assert app_mod.signup_device("Mozilla/5.0 (Linux; Android 16; Pixel 10) AppleWebKit/537.36") == "android"
+    assert app_mod.signup_device("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)") == "other"
+    assert app_mod.signup_device("") is None and app_mod.signup_device(None) is None
+    u = make_user(db, onboarding_step=3, preferred_channel="imessage", channel_failed_over=True, photon_user_id="p1",
+                  features_introduced={"signup_device": "iphone"})
+    assert "filled in on an iPhone, so they almost certainly have one" in agent_loop.sms_thread_block(u)
+    a = make_user(db, onboarding_step=3, preferred_channel="sms", features_introduced={"signup_device": "android"})
+    b = agent_loop.sms_thread_block(a)
+    assert "Android phone, so SMS is probably right for them: leave it" in b and "Do not offer the move yourself" in b
+
+
+def test_once_the_link_has_gone_the_coach_is_told_not_to_bring_it_up_again(db, imessage_on, monkeypatch):
+    import agent_loop
+    import photon
+    import sms
+    from agent_tools import dispatch_tool
+    from models import User
+    monkeypatch.setattr(photon, "imessage_link_for_user", lambda uid: "https://example.test/redirect")
+    monkeypatch.setattr(sms, "_send_single", lambda phone, body: "SM1")
+    u = make_user(db, onboarding_step=3, preferred_channel="imessage", channel_failed_over=True, photon_user_id="p1")
+    assert dispatch_tool("move_to_imessage", {}, u.id).startswith("ok: the link went out")
+    db.expire_all()
+    row = db.get(User, u.id)
+    assert (row.features_introduced or {}).get("imessage_move_offered_at")
+    b = agent_loop.sms_thread_block(row)
+    assert "You already sent them the link to move on" in b and "it is on you to" not in b
+
+
+def test_offered_without_knowing_the_link_text_says_if_you_are_on_an_iphone(db, imessage_on, monkeypatch):
+    import photon
+    import sms
+    from agent_tools import dispatch_tool
+    sent = []
+    monkeypatch.setattr(photon, "imessage_link_for_user", lambda uid: "https://example.test/redirect")
+    monkeypatch.setattr(sms, "_send_single", lambda phone, body: (sent.append(body), "SM1")[1])
+    u = make_user(db, onboarding_step=3, preferred_channel="imessage", channel_failed_over=True, photon_user_id="p1")
+    out = dispatch_tool("move_to_imessage", {"knows_iphone": False}, u.id)
+    assert sent[0].lower().startswith("if you're on an iphone") and "not on an iphone? skip this" in sent[0].lower()
+    assert "Do not ask them to confirm their phone" in out
+    v = make_user(db, onboarding_step=3, preferred_channel="imessage", channel_failed_over=True, photon_user_id="p4")
+    dispatch_tool("move_to_imessage", {}, v.id)
+    assert sent[1].startswith("tap this once")
+
+
+def test_the_tool_has_a_place_in_the_index():
     import capability_index as ci
-    from agent_tools import MOVE_TO_IMESSAGE_TOOL
-    assert "'im iphone'" in MOVE_TO_IMESSAGE_TOOL["description"] and "that alone is enough" in MOVE_TO_IMESSAGE_TOOL["description"]
     assert {r["id"]: r for r in ci.ROWS}["move_to_imessage"]["tools"] == ("move_to_imessage",)
 
 

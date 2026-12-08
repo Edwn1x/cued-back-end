@@ -2370,13 +2370,15 @@ def handle_log_event(user_id: int, tool_input: dict, *, message_id=None) -> str:
     if getattr(config, "LOG_EVENT_WHERE_NOTE_ENABLED", True) and _gcal_rows(user_id):
         where = (" — on your side only, NOT on their google calendar: say 'noted' / 'got it', never 'on ur "
                  "calendar'. if they want it on google, offer it (create_calendar_event, after their yes)")
-    elif logged and getattr(config, "HANDOFFS_ENABLED", False) and re.search(r"\bcalendar\b", _inbound_body(message_id) or "", re.I):
+    elif logged and getattr(config, "HANDOFFS_ENABLED", False):
         # Simulated 2026-12-07: "put my math 1b final on my calendar, thursday 4 to 6pm in wheeler 150" was saved on
-        # our side and answered with a thumbs-up. Hours later: "did the math final go on my calendar". With no
-        # calendar connected, the way onto THEIR calendar is the add-to-calendar link, in this same reply.
-        where = (" — on your side only: they asked for it on THEIR calendar and none is connected. Call calendar_link "
-                 "now with the same title, time and place, and send that link in this reply. A reaction alone is not "
-                 "an answer here")
+        # our side and answered with a thumbs-up. Hours later: "did the math final go on my calendar". The coach is
+        # told where the row lives and what it can do about it; whether they wanted it on their own calendar is
+        # the coach's read of what they said.
+        where = (" — saved on your side only. It is NOT on the calendar on their phone (none is connected). If what "
+                 "they said means they want it on THEIR calendar, call calendar_link now with the same title, time and "
+                 "place and send that link in this reply; a reaction alone would leave them thinking it is there. If "
+                 "they were only telling you about it, 'noted' is enough")
     wk = ""
     if weekly:
         wk = "; ".join(f"'{d}' {r['days']} {r['starts_at']}–{r['ends_at'] or '?'} for {r['weeks']} weeks "
@@ -4366,11 +4368,11 @@ SEND_CONNECT_LINK_TOOL = {
 MOVE_TO_IMESSAGE_TOOL = {
     "name": "move_to_imessage",
     "description": (
-        "Move this thread from SMS (green bubbles) to iMessage. Fire it when they ask for iMessage / "
-        "blue bubbles / 'can we text on imsg' / say they have an iPhone ('im iphone', 'i have an iphone': "
-        "that alone is enough, they are on SMS only because the sign-up fell back to it, and on iMessage "
-        "their workouts are a card they tap), or complain "
-        "the bubbles are green — in that same turn, once; never answer with 'want me to send it?' and "
+        "Move this thread from SMS (green bubbles) to iMessage. Use it when they ask for iMessage or blue "
+        "bubbles, when anything they say means they have an iPhone (they are on SMS only because sign-up fell "
+        "back to it), when they complain the bubbles are green, or when you are offering the move yourself "
+        "(the THIS THREAD IS ON SMS note says what is known). Call it in that same turn, once; never answer "
+        "with 'want me to send it?' and "
         "NEVER say you can't move the thread from your end (you can: this). Code texts them a one-tap "
         "link as its own bubble on THIS thread; your reply is the sentence around it: tap it once, say "
         "hey, you pick up over there. The moment their first blue text lands, every reply goes out on "
@@ -4378,7 +4380,12 @@ MOVE_TO_IMESSAGE_TOOL = {
         "green on their side after that = iPhone screening a new number: tell them to save the "
         "number as a contact) or if no line is available right now (say u're on sms for now)."
     ),
-    "input_schema": {"type": "object", "properties": {}},
+    "input_schema": {"type": "object", "properties": {
+        "knows_iphone": {"type": "boolean", "description": (
+            "true (the default) when they said they have an iPhone, asked for iMessage, or the note says they have "
+            "one. false when you are offering the move without knowing: the link text then opens with 'if you're on "
+            "an iPhone' and tells everyone else to skip it.")},
+    }},
 }
 
 
@@ -4436,9 +4443,14 @@ def handle_move_to_imessage(user_id: int, tool_input: dict, *, message_id=None) 
     if not link:
         return "error: no imessage line is available for them right now — say u're on sms for now, don't promise a move"
     import sms as _sms
-    body = _sms.normalize_for_sms(
-        f"tap this once and send the text it opens, i'll pick up over there: {link}\n\n"
-        f"if my reply doesn't show up there, save that number as a contact, iphone hides new numbers sometimes")
+    if (tool_input or {}).get("knows_iphone") is False:
+        body = _sms.normalize_for_sms(
+            f"if you're on an iPhone: tap this once and send the text it opens, and i'll pick up over there on "
+            f"iMessage: {link}\n\nnot on an iPhone? skip this, texting here works fine")
+    else:
+        body = _sms.normalize_for_sms(
+            f"tap this once and send the text it opens, i'll pick up over there: {link}\n\n"
+            f"if my reply doesn't show up there, save that number as a contact, iphone hides new numbers sometimes")
     try:
         sid = _sms._send_single(phone, body)
     except Exception as e:  # noqa: BLE001
@@ -4446,6 +4458,24 @@ def handle_move_to_imessage(user_id: int, tool_input: dict, *, message_id=None) 
         return "error: the link didn't send — say u'll try again in a sec, don't paste a link yourself"
     _sms._log_message(user_id, body, "imessage_invite", channel="sms", provider_sid=sid, delivery_status="sent")
     logger.info("MOVE_TO_IMESSAGE user=%s via=invite_sms", user_id)
+    # The coach is told the link went (agent_loop.sms_thread_block), so the offer is made once.
+    session = get_session()
+    try:
+        from sqlalchemy.orm.attributes import flag_modified
+        u = session.get(User, user_id)
+        feats = dict(u.features_introduced) if isinstance(u.features_introduced, dict) else {}
+        feats["imessage_move_offered_at"] = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+        u.features_introduced = feats
+        flag_modified(u, "features_introduced")
+        session.commit()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("MOVE_TO_IMESSAGE_STAMP_FAILED user=%s err=%s", user_id, e)
+    finally:
+        session.close()
+    if (tool_input or {}).get("knows_iphone") is False:
+        return ("ok: the link went out as its own text on this thread, worded 'if you're on an iPhone'. Your reply "
+                "goes here too (green): one line on what they get there (the workout as a card they tap), then carry "
+                "on with what they asked. Do not ask them to confirm their phone")
     return ("ok: the link went out as its own text on this thread. Your reply goes here too (green, one line): "
             "tap it once, say hey, and u pick up over there. After their first blue text everything goes blue")
 
@@ -5218,8 +5248,13 @@ SEND_STAT_CARD_TOOL = {
         "  rsf: the RSF weight room right now (% full, a bar, 'basically empty. go.'). Use it when "
         "they ask how packed the gym is, or they're deciding whether to go.\n"
         "  macros: today's calories and protein against their targets (with a 'low'/'hit' badge). "
-        "Use it when they ask how today's going or what's left, or right after a log when the day "
-        "total is the point.\n"
+        "It is the answer whenever the answer is the day's numbers: how today is going, what's left, whether "
+        "what they've eaten so far is good, balanced or on track, in whatever words they ask it. If you are about "
+        "to type two or more of today's totals or percentages, send this instead and put your judgment in the "
+        "one line (what is fine, the one thing to fix). Also right after a log when the day total is the point. "
+        "With nothing logged yet today it shows zeros against their targets: that does not answer a question "
+        "about a single food or about whether their targets are right, but it can be a nudge when your line "
+        "invites the first log of the day.\n"
         "  week: their next 5 days, with deadlines/exams from the calendar and their planned lift "
         "days. Use it when they're stressed about the week ('so cooked this week') or ask what's "
         "coming.\n"

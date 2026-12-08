@@ -417,6 +417,54 @@ def _reengagement_cue(user, session) -> str | None:
     return "\n".join(lines)
 
 
+def sms_thread_block(user) -> str | None:
+    """What the coach is told when this thread is on SMS and a move to iMessage is possible. Production 2026-12-07
+    (user 110): "im iphone" got "Got it. What time do you usually go to sleep?", and she had been on SMS for two
+    days because the sign-up link went untapped, not because she has no iPhone. Nobody should have to say it first:
+    the coach sees how they came to be on SMS, what device the sign-up came from, whether the link already went,
+    and what moving gets them. When to bring it up, and reading what they say about their phone, is the coach's."""
+    if not (getattr(config, "MOVE_TO_IMESSAGE_TOOL_ENABLED", True) and config.IMESSAGE_CHANNEL_ENABLED and config.SIDECAR_URL):
+        return None
+    from sms import _resolve_channel as _chan
+    if _chan(user.id) == "imessage":
+        return None
+    feats = user.features_introduced if isinstance(getattr(user, "features_introduced", None), dict) else {}
+    device = feats.get("signup_device")
+    offered = feats.get("imessage_move_offered_at")
+    pref = (getattr(user, "preferred_channel", None) or "sms")
+    if getattr(user, "imessage_opted_in_at", None):
+        how = "They have texted on iMessage before, so they have an iPhone; a send failed and the thread dropped back to SMS."
+    elif pref == "imessage" and getattr(user, "channel_failed_over", False):
+        how = ("At sign-up they were sent a link to start on iMessage and never tapped it, so the thread fell back to "
+               "SMS. They did not say they have no iPhone.")
+    elif getattr(user, "photon_user_id", None):
+        how = "At sign-up they tapped 'I don't have an iPhone'. People mis-tap that, so take their word if they say otherwise."
+    else:
+        how = "They started on SMS. Whether they have an iPhone is not known."
+    lines = ["## THIS THREAD IS ON SMS", how]
+    if device == "iphone":
+        lines.append("The sign-up form was filled in on an iPhone, so they almost certainly have one.")
+    elif device == "android":
+        lines.append("The sign-up form was filled in on an Android phone, so SMS is probably right for them: leave it.")
+    lines.append("On iMessage a workout is a card they tap through, questions come as polls and photos come through "
+                 "sharp. On SMS a workout is one text per exercise and none of that exists.")
+    if offered:
+        lines.append(f"You already sent them the link to move on {str(offered)[:10]}. Do not bring it up again unless they do.")
+    else:
+        said_no = pref != "imessage" and bool(getattr(user, "photon_user_id", None)) and not getattr(user, "imessage_opted_in_at", None)
+        if device == "android" or (said_no and device != "iphone"):
+            lines.append("Do not offer the move yourself. If they ever say they do have an iPhone, call move_to_imessage then.")
+        else:
+            lines.append("You have never offered the move, and it is on you to, once: nobody should have to tell you "
+                         "what phone they have. The moment is the next time they are about to train or you start a "
+                         "workout for them: say in one line what they get there and call move_to_imessage in that "
+                         "same turn (it texts them the one-tap link). Set knows_iphone=false when all you have is "
+                         "that they never said no; the link text then says 'if you're on an iPhone' for you.")
+    lines.append("Whatever they say about their phone, in any words, is yours to read: if it means they have an "
+                 "iPhone, call move_to_imessage in that same turn.")
+    return "\n".join(lines)
+
+
 def build_loop_context(user, session) -> str:
     """The VOLATILE per-user block, injected AFTER the cached voice prefix.
 
@@ -782,6 +830,14 @@ def build_loop_context(user, session) -> str:
         _parked = None
     if _parked:
         parts.append(_parked)
+
+    # Someone on SMS who may have an iPhone (sms_thread_block): the coach is given what is known and decides.
+    try:
+        _sms_block = sms_thread_block(user)
+    except Exception:  # noqa: BLE001
+        _sms_block = None
+    if _sms_block:
+        parts.append(_sms_block)
 
     # 4a-ii. A one-time form-demo link for a movement on their card they haven't been
     # shown yet (exercise_demos.py). Resolver is PURE (no DB write); we mark seen in a
@@ -1792,61 +1848,13 @@ _STAT_CARD_ASK_RES = (
 )
 
 
-_HAS_IPHONE_RE = re.compile(
-    r"\b(?:i'?m|im|i am|i have|i got|i use|i'?ve got|mine is|it'?s|its|on)\s+(?:an?\s+|the\s+)?iphone\b|^\W*iphone\W*$", re.I)
-_NO_IPHONE_RE = re.compile(r"\b(?:no|not|don'?t|dont|do not|never|isn'?t|without)\b[^.?!\n]{0,20}\biphone\b|\bandroid\b", re.I)
-
-
-def _iphone_on_sms_block(user, combined_body: str) -> str | None:
-    """A context block when someone on SMS says they have an iPhone and the move tool is available."""
-    if not (getattr(config, "MOVE_TO_IMESSAGE_TOOL_ENABLED", True) and config.IMESSAGE_CHANNEL_ENABLED and config.SIDECAR_URL):
-        return None
-    text = combined_body or ""
-    if not _HAS_IPHONE_RE.search(text) or _NO_IPHONE_RE.search(text):
-        return None
-    from sms import _resolve_channel as _chan
-    if _chan(user.id) == "imessage":
-        return None
-    return ("## THEY HAVE AN IPHONE AND THIS THREAD IS ON SMS\n"
-            "They just said so. They are on SMS only because sign-up fell back to it. Call move_to_imessage in this "
-            "turn: code texts them the one-tap link, and on iMessage their workouts arrive as a card they tap. Say "
-            "it in one line around the link, then carry on with whatever else they said. Do not just note it.")
-
-
-# Asking whether today's numbers are any good is asking to SEE them. Production 2026-12-07 (user 56): "are these
-# good metrics" and "is this a good proportion ihave no clue" each got three bubbles of numbers ("18g of 92g, so
-# about 20% of your protein but almost 40% of your calories") and no card. Only when something is logged today:
-# the same words about their TARGETS, with nothing eaten yet, are a question for the coach, not a card of zeros.
-_STAT_CARD_JUDGE_RE = re.compile(
-    r"\b(?:are|is)\s+(?:these|those|this|that|my)\s+(?:a\s+)?(?:good|ok|okay|bad|decent)\s+"
-    r"(?:metrics?|macros?|numbers?|stats?|proportions?|ratio|balance)\b"
-    r"|\bhow\s+(?:do|are)\s+(?:my|the|these)\s+(?:numbers|macros|metrics|stats)\s+look(?:ing)?\b"
-    r"|\bam\s+i\s+on\s+track\s+(?:today|for\s+today|so\s+far)\b", re.I)
-
-
-def _logged_food_today(user) -> bool:
-    try:
-        import stat_cards
-        from models import get_session
-        session = get_session()
-        try:
-            return (stat_cards._today_totals(session, user)[0] or 0) > 0
-        finally:
-            session.close()
-    except Exception:  # noqa: BLE001
-        return False
-
-
-def _stat_card_asked(text: str, user=None) -> str | None:
-    """The card kind an inbound asks for outright, or None. `user` lets "are these good metrics" count as an ask
-    for today's card when they have food logged today."""
+def _stat_card_asked(text: str) -> str | None:
+    """The card kind an inbound asks for outright, or None."""
     if not text:
         return None
     for kind, rx in _STAT_CARD_ASK_RES:
         if rx.search(text):
             return kind
-    if user is not None and _STAT_CARD_JUDGE_RE.search(text) and _logged_food_today(user):
-        return "macros"
     return None
 
 
@@ -1858,7 +1866,7 @@ def _stat_card_ask(user, combined_body: str) -> tuple[str | None, str]:
     so the model answers in text and never promises a card."""
     if not (config.STAT_CARD_ASK_IN_CODE_ENABLED and config.STAT_CARD_TOOL_ENABLED):
         return None, ""
-    kind = _stat_card_asked(combined_body, user)
+    kind = _stat_card_asked(combined_body)
     if not kind:
         return None, ""
     try:
@@ -2268,14 +2276,6 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
     session = get_session()
     try:
         context = build_loop_context(user, session)
-        # They said they have an iPhone and this thread is on SMS (production 2026-12-07, user 110: "im iphone" →
-        # "Got it. What time do you usually go to sleep?"; the fact was remembered and nothing was offered).
-        try:
-            _ip = _iphone_on_sms_block(user, combined_body)
-            if _ip:
-                context += "\n\n" + _ip
-        except Exception:  # noqa: BLE001
-            pass
         # Their own protein pick, two weeks on (adaptive_targets.protein_pick_note): reply turns only.
         if not continuation and (getattr(user, "onboarding_step", 0) or 0) >= 3:
             try:
