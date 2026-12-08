@@ -4358,7 +4358,9 @@ MOVE_TO_IMESSAGE_TOOL = {
     "name": "move_to_imessage",
     "description": (
         "Move this thread from SMS (green bubbles) to iMessage. Fire it when they ask for iMessage / "
-        "blue bubbles / 'can we text on imsg' / say they have an iPhone and want to switch, or complain "
+        "blue bubbles / 'can we text on imsg' / say they have an iPhone ('im iphone', 'i have an iphone': "
+        "that alone is enough, they are on SMS only because the sign-up fell back to it, and on iMessage "
+        "their workouts are a card they tap), or complain "
         "the bubbles are green — in that same turn, once; never answer with 'want me to send it?' and "
         "NEVER say you can't move the thread from your end (you can: this). Code texts them a one-tap "
         "link as its own bubble on THIS thread; your reply is the sentence around it: tap it once, say "

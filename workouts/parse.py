@@ -17,7 +17,23 @@ from dataclasses import dataclass
 
 from workouts.templates import slug_for_name
 
-CLOSE_RE = re.compile(r"^\s*(done|finished|finish|that'?s it|thats it|all done|im done|i'?m done|wrapped|wrapped up)\W*$", re.I)
+# The whole text (or the whole last line of a burst) is them saying they are finished. A few lead-in and trailing
+# words are part of how people say it: production 2026-12-07 (user 110), "and now im done!!" was not a close, the
+# session sat open for four hours, no summary went out and her setup could not move on.
+CLOSE_RE = re.compile(
+    r"^\s*(?:(?:and|ok|okay|alright|aight|k|cool|yep|yeah|so|now|and now|ok now|i think|think)\s+){0,3}"
+    r"(done|finished|finish|that'?s it|thats it|all done|im done|i'?m done|i am done|i'?m finished|im finished|"
+    r"wrapped|wrapped up|that'?s a wrap|done done)"
+    r"(?:\s+(?:now|for (?:today|the day|tn|tonight)|today|lol|haha|thanks|ty|w it|with (?:it|that|the workout)))?\W*$", re.I)
+
+
+def split_trailing_close(text: str) -> tuple[str, bool]:
+    """(the text without a final "done" line, whether there was one). Texts sent seconds apart reach the parser as
+    one message, a line each: "i ended up doing goblet squat 25lbs 3 sets 12 reps each" / "and now im done!!"."""
+    lines = [ln for ln in (text or "").splitlines() if ln.strip()]
+    if len(lines) >= 2 and CLOSE_RE.match(lines[-1].strip()):
+        return "\n".join(lines[:-1]), True
+    return text, False
 SKIP_RE = re.compile(r"^\s*(skip(?:ped|ping)?|no|dropped)\s+(.+?)\W*$", re.I)
 SET_IDX_RE = re.compile(r"\bset\s*(\d+)\b", re.I)
 W_X_R = re.compile(r"(\d+(?:\.\d+)?)\s*(?:x|×|\*|for)\s*(\d+)\b", re.I)          # 190x4 · 190 x4 · 190 for 4

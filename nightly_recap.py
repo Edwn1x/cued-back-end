@@ -168,6 +168,24 @@ def _evening_day_bounds(user, now: datetime) -> tuple[datetime, datetime]:
     return local_day_bounds(user, now=local.replace(hour=12, minute=0, second=0, microsecond=0))
 
 
+MEAL_GAP_MIN = 45
+
+
+def meal_occasions(meals) -> int:
+    """How many times they ate, not how many rows were logged. One meal is often several rows (chili, beans and fry
+    bread are three). Production 2026-12-07 (user 110): "Monday's fully logged, six meals and a session" for a lunch
+    and a dinner. Rows eaten within MEAL_GAP_MIN of the one before are the same meal."""
+    times = sorted(m.eaten_at for m in meals if getattr(m, "eaten_at", None))
+    if not times:
+        return len(meals)
+    n, last = 1, times[0]
+    for t in times[1:]:
+        if (t - last) > timedelta(minutes=MEAL_GAP_MIN):
+            n += 1
+        last = t
+    return n
+
+
 def something_happened(session, user, d0: datetime, d1: datetime) -> str | None:
     """What happened today, in a few words for the coach ('2 meals, a session'), or None."""
     from models import Meal, Message, Workout, WorkoutSession
@@ -183,7 +201,8 @@ def something_happened(session, user, d0: datetime, d1: datetime) -> str | None:
     if meals:
         cal = sum(m.calories or 0 for m in meals)
         pro = sum(m.protein_g or 0 for m in meals)
-        bits.append(f"{len(meals)} meal{'' if len(meals) == 1 else 's'} logged ({cal} cal, {pro}g protein)")
+        n = meal_occasions(meals)
+        bits.append(f"{n} meal{'' if n == 1 else 's'} logged ({cal} cal, {pro}g protein)")
     if card or logged:
         bits.append("a session done")
     if texted and not bits:

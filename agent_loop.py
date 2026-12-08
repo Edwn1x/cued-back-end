@@ -757,6 +757,10 @@ def build_loop_context(user, session) -> str:
                      "'go to sleep' / 'it's late' / bedtime talk and no food plan — they got here late, it happens; "
                      "the session is the plan. The summary and review come when they close the card; sleep talk, "
                      "if any, comes after that.")
+        parts.append("When they tell you in their own words that they are finished ('ok that's me done for today', a list "
+                     "of what they did ending in 'done'), log anything they reported first, then call "
+                     "reset_workout_session: it finalizes the session, keeps every logged set and sends the summary. "
+                     "A session left open holds up everything after it.")
 
     # A parked card (workouts/park.py): the coach must not re-call the start tool off a
     # mention or claim the card is 'ready'.
@@ -1777,6 +1781,27 @@ _STAT_CARD_ASK_RES = (
 )
 
 
+_HAS_IPHONE_RE = re.compile(
+    r"\b(?:i'?m|im|i am|i have|i got|i use|i'?ve got|mine is|it'?s|its|on)\s+(?:an?\s+|the\s+)?iphone\b|^\W*iphone\W*$", re.I)
+_NO_IPHONE_RE = re.compile(r"\b(?:no|not|don'?t|dont|do not|never|isn'?t|without)\b[^.?!\n]{0,20}\biphone\b|\bandroid\b", re.I)
+
+
+def _iphone_on_sms_block(user, combined_body: str) -> str | None:
+    """A context block when someone on SMS says they have an iPhone and the move tool is available."""
+    if not (getattr(config, "MOVE_TO_IMESSAGE_TOOL_ENABLED", True) and config.IMESSAGE_CHANNEL_ENABLED and config.SIDECAR_URL):
+        return None
+    text = combined_body or ""
+    if not _HAS_IPHONE_RE.search(text) or _NO_IPHONE_RE.search(text):
+        return None
+    from sms import _resolve_channel as _chan
+    if _chan(user.id) == "imessage":
+        return None
+    return ("## THEY HAVE AN IPHONE AND THIS THREAD IS ON SMS\n"
+            "They just said so. They are on SMS only because sign-up fell back to it. Call move_to_imessage in this "
+            "turn: code texts them the one-tap link, and on iMessage their workouts arrive as a card they tap. Say "
+            "it in one line around the link, then carry on with whatever else they said. Do not just note it.")
+
+
 def _stat_card_asked(text: str) -> str | None:
     """The card kind an inbound asks for outright, or None."""
     if not text:
@@ -2205,6 +2230,14 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
     session = get_session()
     try:
         context = build_loop_context(user, session)
+        # They said they have an iPhone and this thread is on SMS (production 2026-12-07, user 110: "im iphone" →
+        # "Got it. What time do you usually go to sleep?"; the fact was remembered and nothing was offered).
+        try:
+            _ip = _iphone_on_sms_block(user, combined_body)
+            if _ip:
+                context += "\n\n" + _ip
+        except Exception:  # noqa: BLE001
+            pass
         # Their own protein pick, two weeks on (adaptive_targets.protein_pick_note): reply turns only.
         if not continuation and (getattr(user, "onboarding_step", 0) or 0) >= 3:
             try:

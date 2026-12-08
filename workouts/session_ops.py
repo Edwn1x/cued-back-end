@@ -340,6 +340,16 @@ def apply_text_update(user_id: int, text: str) -> str | None:
     ws_id = active_session_id(user_id)
     if not ws_id:
         return None
+    # A burst whose last line is "done": apply what came before it, then close. Only when code could apply the
+    # rest itself; if the rest needs the coach (a swap, a narration), the session stays open for that turn and
+    # the coach is told they also said they were finished (SESSION IN PROGRESS block).
+    from workouts.parse import split_trailing_close
+    rest, closes = split_trailing_close(text)
+    if closes:
+        if apply_text_update(user_id, rest) is None:
+            return None
+        close_session(ws_id, via="text")
+        return ""
     session = get_session()
     try:
         upd = parse_set_text(text, _session_exercises(session, ws_id))
