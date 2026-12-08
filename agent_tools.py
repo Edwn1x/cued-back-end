@@ -344,6 +344,8 @@ START_WORKOUT_SESSION_TOOL = {
         "know or say start light, call this again with no_anchors=true. "
         "After 'ok', reply with exactly [silent] — the text and the card already went out; "
         "never add a per-set prompt or a second intro. On 'error' tell them plainly. "
+        "When they tell you the sets, reps or weights they plan ('hip thrust 20lbs x 12 x 3'), pass those "
+        "numbers in `exercises`: what they said is the plan. "
         "ONE-OFF PLAN: when today's exercises are a one-time thing — limited equipment at "
         "someone else's gym, a deload, a time-boxed session, 'just do these today' — pass them "
         "as `exercises` and the card is built from THAT list for this session only; it is NOT "
@@ -367,7 +369,7 @@ START_WORKOUT_SESSION_TOOL = {
                         "name": {"type": "string"},
                         "sets": {"type": "integer"},
                         "reps": {"type": "integer"},
-                        "weight": {"type": "number", "description": "starting load in lb; omit for bodyweight or to let code calibrate a known lift"},
+                        "weight": {"type": "number", "description": "starting load in lb. When THEY gave a weight for this exercise ('hip thrust 20lbs'), pass exactly that: their number beats any estimate. Omit only for bodyweight, or when they gave none and code should calibrate"},
                     },
                     "required": ["name"],
                 },
@@ -2368,6 +2370,13 @@ def handle_log_event(user_id: int, tool_input: dict, *, message_id=None) -> str:
     if getattr(config, "LOG_EVENT_WHERE_NOTE_ENABLED", True) and _gcal_rows(user_id):
         where = (" — on your side only, NOT on their google calendar: say 'noted' / 'got it', never 'on ur "
                  "calendar'. if they want it on google, offer it (create_calendar_event, after their yes)")
+    elif logged and getattr(config, "HANDOFFS_ENABLED", False) and re.search(r"\bcalendar\b", _inbound_body(message_id) or "", re.I):
+        # Simulated 2026-12-07: "put my math 1b final on my calendar, thursday 4 to 6pm in wheeler 150" was saved on
+        # our side and answered with a thumbs-up. Hours later: "did the math final go on my calendar". With no
+        # calendar connected, the way onto THEIR calendar is the add-to-calendar link, in this same reply.
+        where = (" — on your side only: they asked for it on THEIR calendar and none is connected. Call calendar_link "
+                 "now with the same title, time and place, and send that link in this reply. A reaction alone is not "
+                 "an answer here")
     wk = ""
     if weekly:
         wk = "; ".join(f"'{d}' {r['days']} {r['starts_at']}–{r['ends_at'] or '?'} for {r['weeks']} weeks "

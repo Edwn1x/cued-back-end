@@ -761,6 +761,17 @@ def build_loop_context(user, session) -> str:
                      "of what they did ending in 'done'), log anything they reported first, then call "
                      "reset_workout_session: it finalizes the session, keeps every logged set and sends the summary. "
                      "A session left open holds up everything after it.")
+        # Plain texts: the workout went out as one text per exercise. Production 2026-12-07 (user 110, on SMS):
+        # "use 20 even though the card says 15. Change the number on the card when you tap the set."
+        try:
+            from sms import _resolve_channel as _chan
+            if _chan(user.id) != "imessage":
+                parts.append("They are on plain texts, so this workout is in the thread as one text per exercise. There "
+                             "is NO card and nothing to tap: never say 'the card', 'tap', or 'change it on the card'. "
+                             "When they tell you a different weight, a swap or what they did, log it and name the next "
+                             "exercise with its numbers.")
+        except Exception:  # noqa: BLE001
+            pass
 
     # A parked card (workouts/park.py): the coach must not re-call the start tool off a
     # mention or claim the card is 'ready'.
@@ -1802,13 +1813,40 @@ def _iphone_on_sms_block(user, combined_body: str) -> str | None:
             "it in one line around the link, then carry on with whatever else they said. Do not just note it.")
 
 
-def _stat_card_asked(text: str) -> str | None:
-    """The card kind an inbound asks for outright, or None."""
+# Asking whether today's numbers are any good is asking to SEE them. Production 2026-12-07 (user 56): "are these
+# good metrics" and "is this a good proportion ihave no clue" each got three bubbles of numbers ("18g of 92g, so
+# about 20% of your protein but almost 40% of your calories") and no card. Only when something is logged today:
+# the same words about their TARGETS, with nothing eaten yet, are a question for the coach, not a card of zeros.
+_STAT_CARD_JUDGE_RE = re.compile(
+    r"\b(?:are|is)\s+(?:these|those|this|that|my)\s+(?:a\s+)?(?:good|ok|okay|bad|decent)\s+"
+    r"(?:metrics?|macros?|numbers?|stats?|proportions?|ratio|balance)\b"
+    r"|\bhow\s+(?:do|are)\s+(?:my|the|these)\s+(?:numbers|macros|metrics|stats)\s+look(?:ing)?\b"
+    r"|\bam\s+i\s+on\s+track\s+(?:today|for\s+today|so\s+far)\b", re.I)
+
+
+def _logged_food_today(user) -> bool:
+    try:
+        import stat_cards
+        from models import get_session
+        session = get_session()
+        try:
+            return (stat_cards._today_totals(session, user)[0] or 0) > 0
+        finally:
+            session.close()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _stat_card_asked(text: str, user=None) -> str | None:
+    """The card kind an inbound asks for outright, or None. `user` lets "are these good metrics" count as an ask
+    for today's card when they have food logged today."""
     if not text:
         return None
     for kind, rx in _STAT_CARD_ASK_RES:
         if rx.search(text):
             return kind
+    if user is not None and _STAT_CARD_JUDGE_RE.search(text) and _logged_food_today(user):
+        return "macros"
     return None
 
 
@@ -1820,7 +1858,7 @@ def _stat_card_ask(user, combined_body: str) -> tuple[str | None, str]:
     so the model answers in text and never promises a card."""
     if not (config.STAT_CARD_ASK_IN_CODE_ENABLED and config.STAT_CARD_TOOL_ENABLED):
         return None, ""
-    kind = _stat_card_asked(combined_body)
+    kind = _stat_card_asked(combined_body, user)
     if not kind:
         return None, ""
     try:
