@@ -168,8 +168,28 @@ def _evening_day_bounds(user, now: datetime) -> tuple[datetime, datetime]:
     return local_day_bounds(user, now=local.replace(hour=12, minute=0, second=0, microsecond=0))
 
 
+FOOD_ROWS_SHOWN = 14
+
+
+def food_rows(user, meals) -> str:
+    """What they logged today and when they ate it, for the coach to read: '12:29 pm beef taco meat, 12:29 pm vegan
+    taco meat, 12:30 pm Barebells bar, 3:54 pm chili'. Production 2026-12-07 (user 110): the coach was handed
+    "6 meals logged" (a count of rows) and said "six meals" about a lunch and a dinner. It gets the rows now and
+    does its own counting: things eaten together are one meal."""
+    from timefmt import resolve_tz
+    tz = resolve_tz(user)
+    rows = sorted((m for m in meals if getattr(m, "eaten_at", None)), key=lambda m: m.eaten_at)
+    out = []
+    for m in rows[:FOOD_ROWS_SHOWN]:
+        local = m.eaten_at.replace(tzinfo=timezone.utc).astimezone(tz)
+        out.append(f"{local.strftime('%I:%M %p').lstrip('0').lower()} {' '.join((m.description or 'food').split())[:40]}")
+    if len(rows) > FOOD_ROWS_SHOWN:
+        out.append(f"and {len(rows) - FOOD_ROWS_SHOWN} more")
+    return ", ".join(out)
+
+
 def something_happened(session, user, d0: datetime, d1: datetime) -> str | None:
-    """What happened today, in a few words for the coach ('2 meals, a session'), or None."""
+    """What happened today, as facts for the coach (the food rows with their times, a session), or None."""
     from models import Meal, Message, Workout, WorkoutSession
     meals = (session.query(Meal).filter(Meal.user_id == user.id, Meal.deleted_at.is_(None),
                                         Meal.eaten_at >= d0, Meal.eaten_at < d1).all())
@@ -183,7 +203,9 @@ def something_happened(session, user, d0: datetime, d1: datetime) -> str | None:
     if meals:
         cal = sum(m.calories or 0 for m in meals)
         pro = sum(m.protein_g or 0 for m in meals)
-        bits.append(f"{len(meals)} meal{'' if len(meals) == 1 else 's'} logged ({cal} cal, {pro}g protein)")
+        listing = food_rows(user, meals)
+        bits.append(f"food logged ({cal} cal, {pro}g protein in all), each item with when they ate it: {listing}"
+                    if listing else f"food logged ({cal} cal, {pro}g protein in all)")
     if card or logged:
         bits.append("a session done")
     if texted and not bits:
@@ -270,6 +292,8 @@ def write_line(user, progress: dict, today_note: str) -> str | None:
         f"Their goal: \"{g.get('destination')}\". This week's target: {((g.get('week') or {}).get('text')) or 'none set'}.\n"
         f"So far this week: {week_progress.line(progress)}.\n"
         f"Today: {today_note}.\n\n"
+        "The food list is one item per thing logged, not one per meal: items eaten at about the same time are one "
+        "meal, so count meals yourself if you mention how many.\n"
         "One short line, at most two short sentences, about TODAY in the light of the week: what went right, or the "
         "one thing that would make tomorrow easier. A day with nothing logged is unknown, not a miss: never tell "
         "them off for it, never say they ate nothing. No question unless it is the only natural thing to say. No "

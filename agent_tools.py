@@ -344,6 +344,8 @@ START_WORKOUT_SESSION_TOOL = {
         "know or say start light, call this again with no_anchors=true. "
         "After 'ok', reply with exactly [silent] — the text and the card already went out; "
         "never add a per-set prompt or a second intro. On 'error' tell them plainly. "
+        "When they tell you the sets, reps or weights they plan ('hip thrust 20lbs x 12 x 3'), pass those "
+        "numbers in `exercises`: what they said is the plan. "
         "ONE-OFF PLAN: when today's exercises are a one-time thing — limited equipment at "
         "someone else's gym, a deload, a time-boxed session, 'just do these today' — pass them "
         "as `exercises` and the card is built from THAT list for this session only; it is NOT "
@@ -367,7 +369,7 @@ START_WORKOUT_SESSION_TOOL = {
                         "name": {"type": "string"},
                         "sets": {"type": "integer"},
                         "reps": {"type": "integer"},
-                        "weight": {"type": "number", "description": "starting load in lb; omit for bodyweight or to let code calibrate a known lift"},
+                        "weight": {"type": "number", "description": "starting load in lb. When THEY gave a weight for this exercise ('hip thrust 20lbs'), pass exactly that: their number beats any estimate. Omit only for bodyweight, or when they gave none and code should calibrate"},
                     },
                     "required": ["name"],
                 },
@@ -2368,6 +2370,15 @@ def handle_log_event(user_id: int, tool_input: dict, *, message_id=None) -> str:
     if getattr(config, "LOG_EVENT_WHERE_NOTE_ENABLED", True) and _gcal_rows(user_id):
         where = (" — on your side only, NOT on their google calendar: say 'noted' / 'got it', never 'on ur "
                  "calendar'. if they want it on google, offer it (create_calendar_event, after their yes)")
+    elif logged and getattr(config, "HANDOFFS_ENABLED", False):
+        # Simulated 2026-12-07: "put my math 1b final on my calendar, thursday 4 to 6pm in wheeler 150" was saved on
+        # our side and answered with a thumbs-up. Hours later: "did the math final go on my calendar". The coach is
+        # told where the row lives and what it can do about it; whether they wanted it on their own calendar is
+        # the coach's read of what they said.
+        where = (" — saved on your side only. It is NOT on the calendar on their phone (none is connected). If what "
+                 "they said means they want it on THEIR calendar, call calendar_link now with the same title, time and "
+                 "place and send that link in this reply; a reaction alone would leave them thinking it is there. If "
+                 "they were only telling you about it, 'noted' is enough")
     wk = ""
     if weekly:
         wk = "; ".join(f"'{d}' {r['days']} {r['starts_at']}–{r['ends_at'] or '?'} for {r['weeks']} weeks "
@@ -4354,6 +4365,121 @@ SEND_CONNECT_LINK_TOOL = {
 }
 
 
+MOVE_TO_IMESSAGE_TOOL = {
+    "name": "move_to_imessage",
+    "description": (
+        "Move this thread from SMS (green bubbles) to iMessage. Use it when they ask for iMessage or blue "
+        "bubbles, when anything they say means they have an iPhone (they are on SMS only because sign-up fell "
+        "back to it), when they complain the bubbles are green, or when you are offering the move yourself "
+        "(the THIS THREAD IS ON SMS note says what is known). Call it in that same turn, once; never answer "
+        "with 'want me to send it?' and "
+        "NEVER say you can't move the thread from your end (you can: this). Code texts them a one-tap "
+        "link as its own bubble on THIS thread; your reply is the sentence around it: tap it once, say "
+        "hey, you pick up over there. The moment their first blue text lands, every reply goes out on "
+        "iMessage — nothing else to do. The RESULT says if they're already on iMessage (then say so; "
+        "green on their side after that = iPhone screening a new number: tell them to save the "
+        "number as a contact) or if no line is available right now (say u're on sms for now)."
+    ),
+    "input_schema": {"type": "object", "properties": {
+        "knows_iphone": {"type": "boolean", "description": (
+            "true (the default) when they said they have an iPhone, asked for iMessage, or the note says they have "
+            "one. false when you are offering the move without knowing: the link text then opens with 'if you're on "
+            "an iPhone' and tells everyone else to skip it.")},
+    }},
+}
+
+
+def handle_move_to_imessage(user_id: int, tool_input: dict, *, message_id=None) -> str:
+    """Text the Photon invite over Twilio (never the router: the user is on SMS and their
+    line hasn't heard from them, so an iMessage send would hit the consent gate). The
+    channel flips on their first inbound iMessage (app.py), not here — flipping first
+    would route THIS turn's reply into the gate and fail it back over to SMS with a
+    second link appended. Idempotent per turn; 'already' when they're on iMessage."""
+    if not (config.IMESSAGE_CHANNEL_ENABLED and config.SIDECAR_URL):
+        return "error: imessage isn't available on our side right now — say u're on sms for now, don't promise a move"
+    session = get_session()
+    try:
+        user = session.get(User, user_id)
+        if not user:
+            return "error: user not found"
+        phone = user.phone
+        on_imessage = (user.preferred_channel or "sms") == "imessage" and not user.channel_failed_over
+        opted_in = bool(user.imessage_opted_in_at)
+        photon_id = user.photon_user_id
+    finally:
+        session.close()
+    if on_imessage:
+        return ("already: this thread is on imessage — these bubbles go out blue. Nothing to send. If they "
+                "see green on their side, iphone is screening a new number: tell them to save the number as a contact")
+    if not photon_id:
+        try:
+            import photon
+            if photon.provision_user(user_id):
+                session = get_session()
+                try:
+                    photon_id = session.get(User, user_id).photon_user_id
+                finally:
+                    session.close()
+        except Exception as e:  # noqa: BLE001
+            logger.warning("MOVE_TO_IMESSAGE_PROVISION_FAILED user=%s err=%s", user_id, e)
+    if not photon_id:
+        return "error: no imessage line is available for them right now — say u're on sms for now, don't promise a move"
+    if opted_in:
+        # They've texted their line before (then chose SMS, or the breaker tripped): the
+        # line works for them — flip now, this turn's reply already goes blue.
+        session = get_session()
+        try:
+            u = session.get(User, user_id)
+            u.preferred_channel = "imessage"
+            u.channel_failed_over = False
+            u.channel_failover_at = None
+            session.commit()
+        finally:
+            session.close()
+        logger.info("MOVE_TO_IMESSAGE user=%s via=flip (opted in before)", user_id)
+        return "ok: switched — they've texted their imessage line before, so this reply already goes out blue. No link needed; just say u're over here now"
+    from photon import imessage_link_for_user
+    link = imessage_link_for_user(user_id)
+    if not link:
+        return "error: no imessage line is available for them right now — say u're on sms for now, don't promise a move"
+    import sms as _sms
+    if (tool_input or {}).get("knows_iphone") is False:
+        body = _sms.normalize_for_sms(
+            f"if you're on an iPhone: tap this once and send the text it opens, and i'll pick up over there on "
+            f"iMessage: {link}\n\nnot on an iPhone? skip this, texting here works fine")
+    else:
+        body = _sms.normalize_for_sms(
+            f"tap this once and send the text it opens, i'll pick up over there: {link}\n\n"
+            f"if my reply doesn't show up there, save that number as a contact, iphone hides new numbers sometimes")
+    try:
+        sid = _sms._send_single(phone, body)
+    except Exception as e:  # noqa: BLE001
+        logger.error("MOVE_TO_IMESSAGE_SEND_FAILED user=%s err=%s", user_id, e)
+        return "error: the link didn't send — say u'll try again in a sec, don't paste a link yourself"
+    _sms._log_message(user_id, body, "imessage_invite", channel="sms", provider_sid=sid, delivery_status="sent")
+    logger.info("MOVE_TO_IMESSAGE user=%s via=invite_sms", user_id)
+    # The coach is told the link went (agent_loop.sms_thread_block), so the offer is made once.
+    session = get_session()
+    try:
+        from sqlalchemy.orm.attributes import flag_modified
+        u = session.get(User, user_id)
+        feats = dict(u.features_introduced) if isinstance(u.features_introduced, dict) else {}
+        feats["imessage_move_offered_at"] = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+        u.features_introduced = feats
+        flag_modified(u, "features_introduced")
+        session.commit()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("MOVE_TO_IMESSAGE_STAMP_FAILED user=%s err=%s", user_id, e)
+    finally:
+        session.close()
+    if (tool_input or {}).get("knows_iphone") is False:
+        return ("ok: the link went out as its own text on this thread, worded 'if you're on an iPhone'. Your reply "
+                "goes here too (green): one line on what they get there (the workout as a card they tap), then carry "
+                "on with what they asked. Do not ask them to confirm their phone")
+    return ("ok: the link went out as its own text on this thread. Your reply goes here too (green, one line): "
+            "tap it once, say hey, and u pick up over there. After their first blue text everything goes blue")
+
+
 def handle_set_day_reset(user_id: int, tool_input: dict, *, message_id=None) -> str:
     """Set the user's nutrition-day rollover hour (0–11 local; 0 = midnight). Recomputes
     today's totals against the new window so the change is reflected immediately."""
@@ -5122,8 +5248,13 @@ SEND_STAT_CARD_TOOL = {
         "  rsf: the RSF weight room right now (% full, a bar, 'basically empty. go.'). Use it when "
         "they ask how packed the gym is, or they're deciding whether to go.\n"
         "  macros: today's calories and protein against their targets (with a 'low'/'hit' badge). "
-        "Use it when they ask how today's going or what's left, or right after a log when the day "
-        "total is the point.\n"
+        "It is the answer whenever the answer is the day's numbers: how today is going, what's left, whether "
+        "what they've eaten so far is good, balanced or on track, in whatever words they ask it. If you are about "
+        "to type two or more of today's totals or percentages, send this instead and put your judgment in the "
+        "one line (what is fine, the one thing to fix). Also right after a log when the day total is the point. "
+        "With nothing logged yet today it shows zeros against their targets: that does not answer a question "
+        "about a single food or about whether their targets are right, but it can be a nudge when your line "
+        "invites the first log of the day.\n"
         "  week: their next 5 days, with deadlines/exams from the calendar and their planned lift "
         "days. Use it when they're stressed about the week ('so cooked this week') or ask what's "
         "coming.\n"
@@ -7108,6 +7239,7 @@ _HANDLERS = {
     "lookup_events": handle_lookup_events,
     "schedule_rundown": handle_schedule_rundown,
     "send_connect_link": handle_send_connect_link,
+    "move_to_imessage": handle_move_to_imessage,
     "set_google_account": handle_set_google_account,
     "reply_in_thread": handle_reply_in_thread,
     "remember": handle_remember,
