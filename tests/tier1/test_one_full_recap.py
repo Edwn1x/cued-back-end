@@ -15,17 +15,17 @@ from tests.factories import make_user
 
 
 def _now():
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    return EVENING.replace(tzinfo=None)
 
 
 EVENING = datetime(2026, 12, 8, 21, 50, tzinfo=timezone.utc)       # 9:50 pm for someone on UTC
 
 
 @pytest.fixture(autouse=True)
-def _evening():
-    import time_machine
-    with time_machine.travel(EVENING, tick=False):
-        yield
+def _evening(monkeypatch):
+    """The clock day_recap reads, pinned to the evening (no time_machine: CI does not install it)."""
+    import day_recap
+    monkeypatch.setattr(day_recap, "_utcnow", lambda: EVENING.replace(tzinfo=None))
 
 
 @pytest.fixture
@@ -133,16 +133,14 @@ def test_switch_off_the_nightly_note_is_the_short_one(db, monkeypatch):
 
 
 def test_a_recap_asked_for_after_midnight_is_about_the_day_that_just_ended(db, on):
-    import time_machine
     import day_recap
     from models import User
     u = _her_day(db)
-    with time_machine.travel(datetime(2026, 12, 9, 0, 40, tzinfo=timezone.utc), tick=False):
-        text = day_recap.render(day_recap.facts(db, db.get(User, u.id)))
-        assert "Tiramisu, 1 slice" in text and "Incline walk 30 min" in text
-        day_recap.mark_given(u.id)
-        db.expire_all()
-        assert day_recap.given_today(db.get(User, u.id)) is True                 # last night's recap is done
-    with time_machine.travel(datetime(2026, 12, 9, 21, 30, tzinfo=timezone.utc), tick=False):
-        db.expire_all()
-        assert day_recap.given_today(db.get(User, u.id)) is False                # and tonight's is still to come
+    after_midnight = datetime(2026, 12, 9, 0, 40)
+    text = day_recap.render(day_recap.facts(db, db.get(User, u.id), after_midnight))
+    assert "Tiramisu, 1 slice" in text and "Incline walk 30 min" in text
+    day_recap.mark_given(u.id, after_midnight)
+    db.expire_all()
+    assert day_recap.given_today(db.get(User, u.id), after_midnight) is True                 # last night's recap is done
+    db.expire_all()
+    assert day_recap.given_today(db.get(User, u.id), datetime(2026, 12, 9, 21, 30)) is False  # tonight's is still to come
