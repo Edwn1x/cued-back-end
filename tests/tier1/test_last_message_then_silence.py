@@ -121,7 +121,7 @@ def test_an_inbound_text_lifts_it_before_the_turn(db, on, sms_capture, driver):
     assert not gone_quiet.is_silent(db.get(User, u.id))
 
 
-def test_the_programs_gym_ping_is_the_coachs_text_and_stops_too(db, on, sms_capture):
+def test_the_programs_gym_ping_and_their_own_reminders_stop_too(db, on, sms_capture):
     import gone_quiet
     import reminders
     from models import Reminder
@@ -138,7 +138,28 @@ def test_the_programs_gym_ping_is_the_coachs_text_and_stops_too(db, on, sms_capt
     assert reminders._fire_one(mine.id, _now()) is False and len(sms_capture) == n
     db.expire_all()
     assert db.get(Reminder, mine.id).active and db.get(Reminder, mine.id).fire_at > _now()      # re-armed, not lost
-    assert reminders._fire_one(theirs.id, _now()) is True                                       # their own reminder still goes
+    assert reminders._fire_one(theirs.id, _now()) is False and len(sms_capture) == n            # theirs too (founder 12-09)
+    db.expire_all()
+    assert db.get(Reminder, theirs.id).active and db.get(Reminder, theirs.id).fire_at > _now()  # re-armed for when they're back
+
+
+def test_their_water_pings_stop_too_and_come_back_when_they_text(db, on, sms_capture):
+    import gone_quiet
+    import reminders
+    from models import Reminder, User
+    u = _quiet_person(db)
+    gone_quiet.say_it(u.id)
+    n = len(sms_capture)
+    water = Reminder(user_id=u.id, text="drink water", local_time="06:30", every_hours=3, source="model",
+                     fire_at=_now() - timedelta(minutes=1), active=True)
+    db.add(water)
+    db.commit()
+    assert reminders._fire_one(water.id, _now()) is False and len(sms_capture) == n
+    db.expire_all()
+    gone_quiet.lift(db.get(User, u.id), db)
+    db.expire_all()
+    row = db.get(Reminder, water.id)
+    assert row.active and not gone_quiet.is_silent(db.get(User, u.id))
 
 
 def test_a_line_the_coach_writes_badly_falls_back_to_plain_words(db, monkeypatch):

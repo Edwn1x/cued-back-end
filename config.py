@@ -712,6 +712,11 @@ REMINDER_GYM_REARM_AFTER_H = float(os.getenv("REMINDER_GYM_REARM_AFTER_H", "3"))
 # only after REMINDER_QUIET_CHECKIN_EVERY_DAYS more silent days; a 'stop' goes through the coach.
 REMINDER_MAX_QUIET_DAYS = float(os.getenv("REMINDER_MAX_QUIET_DAYS", "5"))
 REMINDER_QUIET_CHECKIN_ENABLED = os.getenv("REMINDER_QUIET_CHECKIN_ENABLED", "true").lower() == "true"
+# The coach writes each reminder with their day in front of it (reminders._day_context): what they said and logged
+# today. It can name what they told it ("eat the pork and beans you packed") and skip ONE occurrence of a repeating
+# reminder that is plainly moot today. One-offs always go. Production 2026-12-09 (user 110): "Lunch time: eggs or
+# chicken, broccoli, rice or potato" right after she had told the coach the food she packed for the day.
+REMINDER_SEES_THE_DAY_ENABLED = os.getenv("REMINDER_SEES_THE_DAY_ENABLED", "false").lower() == "true"
 REMINDER_QUIET_CHECKIN_EVERY_DAYS = float(os.getenv("REMINDER_QUIET_CHECKIN_EVERY_DAYS", "14"))
 # First text back after a long gap is a door, not an ack (founder 2026-11-04; live u33: 26 days
 # dark, 👍 to the water-ping check-in, coach answered with a bare tapback). When the latest inbound

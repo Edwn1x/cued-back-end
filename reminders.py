@@ -486,6 +486,49 @@ def _poll_ok(user, row: Reminder) -> bool:
         return False
 
 
+SKIP_PREFIX = "SKIP:"
+DAY_CONTEXT_MESSAGES = 14
+
+
+def _day_context(user, row: Reminder) -> str | None:
+    """What the coach knows about their day when a reminder fires: the recent thread with times, and what they have
+    logged today. None when there is nothing to show. Never raises."""
+    if not getattr(config, "REMINDER_SEES_THE_DAY_ENABLED", False):
+        return None
+    try:
+        from models import Meal, Message, Workout
+        from timefmt import local_day_bounds
+        tz = _tz(user.user_timezone)
+        fmt = lambda dt: dt.replace(tzinfo=timezone.utc).astimezone(tz).strftime("%a %-I:%M%p").replace("AM", "am").replace("PM", "pm")
+        session = get_session()
+        try:
+            since = _naive_utcnow() - timedelta(hours=18)
+            msgs = (session.query(Message).filter(Message.user_id == user.id, Message.created_at >= since,
+                                                  Message.message_type.notin_(("water_reminder",)))
+                    .order_by(Message.created_at.desc()).limit(DAY_CONTEXT_MESSAGES).all())
+            d0, d1 = local_day_bounds(user)
+            meals = (session.query(Meal).filter(Meal.user_id == user.id, Meal.deleted_at.is_(None),
+                                                Meal.eaten_at >= d0, Meal.eaten_at < d1).order_by(Meal.eaten_at).all())
+            works = (session.query(Workout).filter(Workout.user_id == user.id, Workout.deleted_at.is_(None),
+                                                   Workout.completed.is_(True), Workout.date >= d0, Workout.date < d1).all())
+        finally:
+            session.close()
+        lines = []
+        if msgs:
+            lines.append("Their thread, most recent last:")
+            for m in reversed(msgs):
+                who = "THEM" if m.direction == "in" else "YOU"
+                lines.append(f"- {fmt(m.created_at)} {who}: {' '.join((m.body or '').split())[:180]}")
+        lines.append("Logged today: " + ("; ".join(f"{fmt(m.eaten_at)} {' '.join((m.description or '').split())[:60]}"
+                                                   for m in meals) if meals else "no food yet"))
+        if works:
+            lines.append("Training logged today: " + "; ".join((w.workout_type or "session") for w in works))
+        return "\n".join(lines)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("REMINDER_DAY_CONTEXT_FAILED user=%s id=%s err=%s", getattr(user, "id", None), row.id, e)
+        return None
+
+
 def _compose(user, row: Reminder) -> str:
     """One short line in the coach's voice that does exactly what they asked. Any
     failure → the plain line; the promise is kept either way. When the reminder may go out
@@ -511,6 +554,9 @@ def _compose(user, row: Reminder) -> str:
         _pv = _plain_voice_block(user)
         if _pv:
             system.append({"type": "text", "text": _pv})
+        day = _day_context(user, row)
+        if day:
+            system.append({"type": "text", "text": "## THEIR DAY SO FAR (from the log and the thread)\n" + day})
         instruction = (
             f"Earlier they asked you to remind them: \"{row.text}\". It's time. Send that reminder "
             f"now — ONE short line in your voice that does exactly that. No preamble, no "
@@ -523,6 +569,22 @@ def _compose(user, row: Reminder) -> str:
                 f"is welcome), but as a heads-up for after, not 'go now': e.g. 'legs after {in_block[0]}, "
                 f"ur out at {in_block[1]}'. One line, nothing nagging."
             )
+        if day:
+            # The row's text was written when the reminder was set up, before today existed. It is the PURPOSE, not
+            # the script: a first version that only added "adapt if needed" still sent "eggs or chicken, broccoli"
+            # to someone who had told the coach exactly what she packed (live check, 2 of 2).
+            instruction = (
+                f"A reminder is due now. Its purpose, as written when it was set up (before today): \"{row.text}\". "
+                "Their day so far is above. Write the reminder for TODAY: ONE short line in your voice, under 20 "
+                "words, no greeting. Where today's thread says something specific, use it instead of the generic "
+                "words in the reminder: they told you the food they packed or plan to eat, so name THAT food and "
+                "drop the generic food list; they moved the session, so say the new time. Never suggest something "
+                "that contradicts what they told you. If nothing today bears on it, keep the reminder's own words.")
+            if row.recur_days or row.every_hours:
+                instruction += (
+                    f" This is a repeating reminder. If today it is plainly moot (they already did it, ate that meal, or "
+                    f"told you they won't or can't today), send nothing: reply with exactly `{SKIP_PREFIX} <the reason, "
+                    "a few words>` and it is skipped this once. When in doubt, send it.")
         if row.every_hours:
             instruction += (
                 f" This one is a standing ping they get every {row.every_hours} hours, not a one-off: "
@@ -1046,9 +1108,10 @@ def _fire_one(rid: int, now: datetime) -> bool:
         # 08:00 while he slept till 11:20. Lands at quiet-end + catch-up when that is within
         # PROGRAM_REMINDER_QUIET_CATCHUP_MIN of its slot (usually up ~9 → 9:20), else this
         # occurrence is skipped (a 3.5h-late "gym time" is noise, not a reminder).
-        if not row.every_hours and row.source == "program":
-            # The coach has gone silent on them (gone_quiet.py): the program's own "gym time" is the coach's
-            # text, not a reminder they asked for. Skipped until they text again.
+        if True:
+            # The coach has gone silent on them (gone_quiet.py): no reminder goes either, theirs included (founder
+            # 2026-12-09: "silence this too unless the user responds"). Each occurrence is skipped and the row
+            # re-armed, so their reminders pick up again the moment they text.
             try:
                 import gone_quiet
                 silent = gone_quiet.is_silent(user)
@@ -1178,7 +1241,18 @@ def _fire_one(rid: int, now: datetime) -> bool:
         else:
             # A POLL line never reaches a phone: the line splits into (question, options) and
             # goes out as a poll when it can; refused or failed → the question in words.
-            text, options = _split_poll(_compose(user, row))
+            composed = _compose(user, row)
+            if (composed or "").strip().upper().startswith(SKIP_PREFIX):
+                why = composed.strip()[len(SKIP_PREFIX):].strip()[:160]
+                if row.recur_days or row.every_hours:
+                    # The coach read their day and this occurrence is moot (REMINDER_SEES_THE_DAY_ENABLED).
+                    row.deferred_since = None
+                    row.fire_at = _next_for_row(user, row, tz, after=now) or row.fire_at
+                    session.commit()
+                    logger.info("REMINDER_SKIPPED_BY_COACH user=%s id=%s why=%r next=%s", user.id, rid, why, row.fire_at)
+                    return False
+                composed = f"reminder: {row.text}"          # a one-off always goes
+            text, options = _split_poll(composed)
             text = text or f"reminder: {row.text}"
             as_poll = False
             if options and not row.every_hours:
