@@ -141,10 +141,10 @@ def test_the_recap_is_asked_for_as_labelled_lines_not_paragraphs(db, monkeypatch
     assert "training: every thing they did" in out and "tomorrow:" in out
 
 
-def test_the_recap_lines_are_set_apart_with_bold_labels():
+def test_the_recap_lines_are_set_apart_with_bold_labels_and_bullets():
     import day_recap
-    out = day_recap.layout("I logged the Barebells bar.\n\nfood: shake at lunch. Protein's the gap.\n"
+    out = day_recap.layout("I logged the Barebells bar.\n\nfood: shake at lunch · protein's the gap\n"
                            "training: upper · barre 60 min\ntomorrow: protein at dinner\nHow was barre?")
-    assert out == ("I logged the Barebells bar.\n\n𝗙𝗢𝗢𝗗\nshake at lunch. Protein's the gap.\n\n𝗧𝗥𝗔𝗜𝗡𝗜𝗡𝗚\n"
-                   "upper · barre 60 min\n\n𝗧𝗢𝗠𝗢𝗥𝗥𝗢𝗪\nprotein at dinner\n\nHow was barre?")
+    assert out == ("I logged the Barebells bar.\n\n𝗙𝗢𝗢𝗗\n• shake at lunch\n• protein's the gap\n\n𝗧𝗥𝗔𝗜𝗡𝗜𝗡𝗚\n"
+                   "• upper\n• barre 60 min\n\n𝗧𝗢𝗠𝗢𝗥𝗥𝗢𝗪\n• protein at dinner\n\nHow was barre?")
     assert day_recap.layout("just a normal reply, no sections") == "just a normal reply, no sections"
