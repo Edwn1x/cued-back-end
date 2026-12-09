@@ -897,7 +897,11 @@ def build_loop_context(user, session) -> str:
     if (user.coaching_summary or "").strip():
         parts.append(f"## COACHING SUMMARY\n{user.coaching_summary.strip()}")
     if (user.delivered_coaching_points or "").strip():
-        parts.append(f"## ALREADY TOLD THEM (don't repeat)\n{user.delivered_coaching_points.strip()}")
+        parts.append("## ALREADY TOLD THEM (they have heard each of these from you, on the date shown)\n"
+                     "When one of these comes up again, do not explain it again. Act on it and, at most, point back "
+                     "in a few words ('same as yesterday, not adding it back'). Explaining something twice reads as "
+                     "not listening.\n"
+                     + user.delivered_coaching_points.strip())
 
     # 5b. Recent episodic notes (Phase 5) — non-fitness life context worth following
     # up on. The heartbeat's raw material ("how'd the midterm go"); the reactive loop
