@@ -2285,15 +2285,44 @@ def handle_update_reminder(user_id: int, tool_input: dict, *, message_id=None) -
         rid = int(tool_input.get("reminder_id"))
     except (TypeError, ValueError):
         return "error: reminder_id required"
-    r = update_reminder_text(user_id, rid, tool_input.get("text"))
-    if "error" in r:
-        return f"error: {r['error']}"
+    import ping_control
+    notes = []
+    if ping_control.enabled():
+        once = tool_input.get("once") if isinstance(tool_input.get("once"), dict) else None
+        wants_standing = tool_input.get("time") not in (None, "") or tool_input.get("days") not in (None, "", [])
+        if not (tool_input.get("text") or once or wants_standing):
+            return "error: nothing to change: pass text, once ({'time': 'HH:MM'} or {'skip': true}), or a standing time / days"
+        if wants_standing:
+            r = ping_control.retime(user_id, rid, tool_input.get("time"), tool_input.get("days"))
+            if "error" in r:
+                return f"error: {r['error']}"
+            notes.append(f"standing schedule changed, next {r['next']}")
+        if once:
+            if once.get("skip"):
+                r = ping_control.skip_next(user_id, rid)
+                if "error" in r:
+                    return f"error: {r['error']}"
+                notes.append(f"the one due {r['skipped']} is skipped; the next is {r['next']}")
+            elif once.get("time"):
+                r = ping_control.move_next(user_id, rid, once.get("time"))
+                if "error" in r:
+                    return f"error: {r['error']}"
+                notes.append(f"moved this one from {r['was']} to {r['now']}; after that it is back at its usual time")
+            else:
+                return "error: once needs a time ('HH:MM') or skip: true"
+    if tool_input.get("text") or not notes:
+        r = update_reminder_text(user_id, rid, tool_input.get("text"))
+        if "error" in r:
+            return f"error: {r['error']}"
+        notes.append("text updated")
     session = get_session()
     try:
         from models import Reminder
         row = session.get(Reminder, rid)
         user = session.get(User, user_id)
-        return f"ok: reminder updated — {describe(row, _tz(user.user_timezone if user else None), user)}"
+        return (f"ok: {'; '.join(notes)} — {describe(row, _tz(user.user_timezone if user else None), user)}"
+                if notes != ["text updated"] else
+                f"ok: reminder updated — {describe(row, _tz(user.user_timezone if user else None), user)}")
     finally:
         session.close()
 
@@ -7292,6 +7321,7 @@ _HANDLERS = {
     "calendar_link": lambda user_id, tool_input, **kw: __import__("handoffs").handle_calendar_link(user_id, tool_input, **kw),
     "close_commitment": lambda user_id, tool_input, **kw: __import__("commitments").handle_close_commitment(user_id, tool_input, **kw),
     "search_history": lambda user_id, tool_input, **kw: __import__("history_search").handle_search_history(user_id, tool_input, **kw),
+    "hold_texts": lambda user_id, tool_input, **kw: __import__("ping_control").handle_hold_texts(user_id, tool_input, **kw),
     "save_term_dates": lambda user_id, tool_input, **kw: __import__("school_calendar").handle_save_term_dates(user_id, tool_input, **kw),
     "goal_dates": lambda user_id, tool_input, **kw: __import__("goals").handle_goal_dates(user_id, tool_input, **kw),
     "set_goal": lambda user_id, tool_input, **kw: __import__("goals").handle_set_goal(user_id, tool_input, **kw),

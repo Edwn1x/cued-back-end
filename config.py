@@ -1470,6 +1470,10 @@ HEARTBEAT_TICK_HISTORY_DATED_ENABLED = os.getenv("HEARTBEAT_TICK_HISTORY_DATED_E
 LAST_MESSAGE_THEN_SILENCE_ENABLED = os.getenv("LAST_MESSAGE_THEN_SILENCE_ENABLED", "false").lower() == "true"
 GONE_QUIET_AFTER_DAYS = int(os.getenv("GONE_QUIET_AFTER_DAYS", "21"))
 GONE_QUIET_MIN_UNANSWERED = int(os.getenv("GONE_QUIET_MIN_UNANSWERED", "6"))
+# The coach can move, skip or hold any text that goes out on a clock (ping_control.py; founder 2026-12-08: "the ai
+# should have control over all pings that are hard set"). update_reminder gains `once` (next occurrence only) and a
+# standing `time` / `days`; hold_texts holds check-ins, briefings, recaps, follow-ups and reminders until a time.
+COACH_MOVES_PINGS_ENABLED = os.getenv("COACH_MOVES_PINGS_ENABLED", "false").lower() == "true"
 # Anti-STACK window (guardrail): within this many minutes of an unanswered proactive
 # nudge, don't send a second one. Clears on time-elapse (no user reply needed) — the
 # fix for the unanswered_gap deadlock. Only proactive (heartbeat) outbounds count;
