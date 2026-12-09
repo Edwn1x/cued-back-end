@@ -64,7 +64,7 @@ def test_the_facts_hold_the_whole_day(db, on):
     assert "cardio: Incline walk 30 min" in text
     assert "ALSO ON THEIR DAY:" in text and "Barre class" in text
     assert "barre class 6:30-7:30pm (they said they would; you have not heard how it went)" in text
-    assert "WEIGH-IN: weighed 117.5 lb" in text
+    assert "WEIGH-IN: weighed 117.5 lb (first weigh-in on file)" in text
 
 
 def test_the_tool_hands_the_coach_the_day_and_counts_as_todays_recap(db, on):
@@ -75,7 +75,7 @@ def test_the_tool_hands_the_coach_the_day_and_counts_as_todays_recap(db, on):
     assert day_recap.given_today(db.get(User, u.id)) is False
     out = dispatch_tool("recap_day", {}, u.id)
     assert out.startswith("ok: their day, from the log.") and "Barre class" in out and "Incline walk 30 min" in out
-    assert "name every thing they did, however small" in out and "ask how it went, do not leave it out" in out
+    assert "every thing they did, however small" in out and "do not leave it out" in out
     assert "call send_stat_card with kind 'macros'" in out
     db.expire_all()
     assert day_recap.given_today(db.get(User, u.id)) is True
@@ -144,3 +144,14 @@ def test_a_recap_asked_for_after_midnight_is_about_the_day_that_just_ended(db, o
     assert day_recap.given_today(db.get(User, u.id), after_midnight) is True                 # last night's recap is done
     db.expire_all()
     assert day_recap.given_today(db.get(User, u.id), datetime(2026, 12, 9, 21, 30)) is False  # tonight's is still to come
+
+
+def test_a_weigh_in_carries_its_change_since_the_last_one(db, on):
+    """Founder 12-09: "the weighed in has more detais like '(-1.5lb)'"."""
+    import day_recap
+    from models import WeightLog
+    u = _her_day(db)
+    db.add(WeightLog(user_id=u.id, weight_lbs=119.0, weighed_at=_now() - timedelta(days=2)))
+    db.commit()
+    text = day_recap.render(day_recap.facts(db, u))
+    assert "WEIGH-IN: weighed 117.5 lb (−1.5 lb since" in text

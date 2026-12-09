@@ -18,6 +18,7 @@ Nothing here decides what a recap says. The coach writes it; this is what it is 
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 
 import config
@@ -135,7 +136,18 @@ def facts(session, user, now: datetime | None = None, bounds: tuple[datetime, da
     wl = (session.query(WeightLog).filter(WeightLog.user_id == user.id, WeightLog.weighed_at >= d0, WeightLog.weighed_at < d1)
           .order_by(WeightLog.weighed_at.desc()).first())
     if wl:
+        # With the change since the last weigh-in on file (founder 2026-12-09: "the weighed in has more detais like
+        # '(-1.5lb)'"). The day is named so a change over a week does not read as overnight.
+        prev = (session.query(WeightLog).filter(WeightLog.user_id == user.id, WeightLog.weighed_at < d0)
+                .order_by(WeightLog.weighed_at.desc()).first())
         out["weight"] = f"weighed {wl.weight_lbs:g} lb"
+        if prev and prev.weight_lbs:
+            delta = round(float(wl.weight_lbs) - float(prev.weight_lbs), 1)
+            when = prev.weighed_at.replace(tzinfo=timezone.utc).astimezone(tz).strftime("%a")
+            out["weight"] += (f" ({'+' if delta > 0 else '−' if delta < 0 else '±'}{abs(delta):g} lb since {when})"
+                              if delta else f" (same as {when})")
+        else:
+            out["weight"] += " (first weigh-in on file)"
     return out
 
 
@@ -206,6 +218,34 @@ RECAP_DAY_TOOL = {
 }
 
 
+_SECTION_RE = re.compile(r"^\s*(food|training|also|tomorrow)\s*:\s*(.+)$", re.I)
+
+
+def layout(text: str) -> str:
+    """The coach's labelled lines, set apart for a phone (founder 2026-12-09: "add more spaces perhaps and also add
+    more bold or different font types to distinguish each little section", then "add more bullet points"): each label
+    in bold capitals on its own line, its items as bullets under it, a blank line between sections. Lines that are
+    not a section stay as they are."""
+    from workouts.summary_card import bold
+    out, prev_section = [], False
+    for line in (text or "").split("\n"):
+        m = _SECTION_RE.match(line)
+        if m:
+            if out and out[-1].strip():
+                out.append("")
+            out.append(bold(m.group(1).upper()))
+            # Each item its own bullet (founder 2026-12-09: "what if we also add more bullet points?").
+            items = [x.strip() for x in re.split(r"\s+·\s+", m.group(2).strip()) if x.strip()]
+            out.extend(f"• {x}" for x in items)
+            prev_section = True
+        else:
+            if prev_section and line.strip() and out and out[-1].strip():
+                out.append("")
+            out.append(line)
+            prev_section = False if not line.strip() else prev_section
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+
+
 def tools() -> list[dict]:
     return [RECAP_DAY_TOOL] if enabled() else []
 
@@ -227,11 +267,19 @@ def handle_recap_day(user_id: int, tool_input: dict, **_kw) -> str:
         mark_given(user_id)
     except Exception as e:  # noqa: BLE001
         logger.warning("DAY_RECAP_MARK_FAILED user=%s err=%s", user_id, e)
-    how = ("HOW TO WRITE IT: cover the whole day, in this order: food (in meals, not items; what was good, the one "
-           "gap), then training and movement (name every thing they did, however small), then anything else on "
-           "their day. Something they said they'd do with no outcome on file: ask how it went, do not leave it out "
-           "and do not assume it happened. End with the one thing that would make tomorrow easier. Three short "
-           "texts at most."
-           + (" The numbers go on the card: call send_stat_card with kind 'macros' and do not list the totals "
-              "beyond one line." if card else ""))
+    # Founder 2026-12-09, on the first demo (three dense paragraphs): "the wall of text might be too much ngl. we can
+    # better format the text and stuff to make it much more structured". One text, labelled lines, a few words each.
+    how = ("HOW TO WRITE IT: ONE text, laid out as short labelled lines, not paragraphs. A line for each that applies, in "
+           "this order, its items separated by ' · ' (each item becomes a bullet point; a few words each):\n"
+           "food: each meal as an item (shake at lunch · veggie fajitas at dinner · tiramisu and two bars), then the "
+           "one thing to know as the last item (protein came up 47g short)\n"
+           "training: every thing they did, however small (barre 60 min · upper · abs 10 min · incline walk 30 min)\n"
+           "also: anything else on their day, with its detail: a weigh-in with its change as given above "
+           "(weighed 117.5 lb, −0.5 since Sun). Leave the line out if nothing\n"
+           "tomorrow: the one thing that would make tomorrow easier\n"
+           "Something they said they'd do with no outcome on file: ask about it as the last line, in a few words; do "
+           "not leave it out and do not assume it happened. No sentences longer than a line, no list of totals."
+           + (" The day's calorie and protein totals go on the card: call send_stat_card with kind 'macros' and don't "
+              "list them. Every other number stays in the text: durations, weights, the weigh-in and its change, and "
+              "one protein figure for the gap if it matters." if card else ""))
     return f"ok: their day, from the log.\n{text}\n{how}"
