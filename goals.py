@@ -132,7 +132,23 @@ def _week_by(today: date) -> date:
     return today + timedelta(days=to_sunday if to_sunday >= 5 else to_sunday + 7)
 
 
-def _week(text, sessions, food_days, today: date, by: date | None = None) -> dict:
+SESSION_KINDS = ("lifting", "cardio", "any")
+
+
+def session_kind(user, week: dict | None = None) -> str:
+    """What counts as a session toward this week's number. The coach says when it sets the week (week_counts).
+    With nothing said: a week that is not about training counts any session (a walk toward "3 brisk walks");
+    a training week, or no goal at all, counts strength sessions, as before."""
+    g = get(user) if enabled() else None
+    week = week if week is not None else (g or {}).get("week") or {}
+    said = week.get("counts")
+    if said in SESSION_KINDS:
+        return said
+    f = focus(user)
+    return "any" if (f and "training" not in f) else "lifting"
+
+
+def _week(text, sessions, food_days, today: date, by: date | None = None, counts: str | None = None) -> dict:
     text = (text or "").strip()
     if not text:
         raise ValueError("week_target is missing: what they will do this week, small enough to be hard to miss")
@@ -141,7 +157,13 @@ def _week(text, sessions, food_days, today: date, by: date | None = None) -> dic
     for name, v, top in (("week_sessions", sessions, 7), ("week_food_days", food_days, 7)):
         if v is not None and not (isinstance(v, int) and 0 <= v <= top):
             raise ValueError(f"{name} must be a whole number from 0 to {top}")
-    return {"text": text, "by": (by or _week_by(today)).isoformat(), "sessions": sessions, "food_days": food_days}
+    out = {"text": text, "by": (by or _week_by(today)).isoformat(), "sessions": sessions, "food_days": food_days}
+    if counts not in (None, ""):
+        counts = str(counts).strip().lower()
+        if counts not in SESSION_KINDS:
+            raise ValueError("week_counts must be one of: " + ", ".join(SESSION_KINDS))
+        out["counts"] = counts
+    return out
 
 
 def _snapshot(goal: dict, reason: str | None) -> dict:
@@ -163,7 +185,7 @@ def set_goal(user_id: int, *, destination: str, by_date: str, by_label: str | No
              month_milestone: str | None = None, month_by: str | None = None, week_target: str | None = None,
              week_sessions: int | None = None, week_food_days: int | None = None, their_words: str | None = None,
              change_reason: str | None = None, focus=None, approach: str | None = None, goal_kind=None,
-             tried_before: str | None = None, today: date | None = None) -> dict:
+             tried_before: str | None = None, week_counts: str | None = None, today: date | None = None) -> dict:
     """Set the goal, or replace it. → {"ok": True, "goal": …} or {"ok": False, "error": …}."""
     if not enabled():
         return {"ok": False, "error": "goals are not switched on"}
@@ -188,7 +210,7 @@ def set_goal(user_id: int, *, destination: str, by_date: str, by_label: str | No
             m_by = _date(month_by, "month_by") if month_by else min(today + timedelta(days=30), by)
             if not (today < m_by <= by):
                 raise ValueError("the one-month mark (month_by) must fall between today and by_date")
-            week = _week(week_target, week_sessions, week_food_days, today)
+            week = _week(week_target, week_sessions, week_food_days, today, counts=week_counts)
             foc = _focus(focus)
             kind = _goal_kind(goal_kind)
         except ValueError as e:
@@ -241,7 +263,7 @@ def set_goal(user_id: int, *, destination: str, by_date: str, by_label: str | No
 def update_milestones(user_id: int, *, week_target: str | None = None, week_sessions: int | None = None,
                       week_food_days: int | None = None, month_milestone: str | None = None,
                       month_by: str | None = None, note: str | None = None, focus=None, approach: str | None = None,
-                      today: date | None = None) -> dict:
+                      week_counts: str | None = None, today: date | None = None) -> dict:
     """The coach's side: a new target for the week, and/or a new one-month milestone."""
     if not enabled():
         return {"ok": False, "error": "goals are not switched on"}
@@ -256,7 +278,7 @@ def update_milestones(user_id: int, *, week_target: str | None = None, week_sess
         goal = {**old, "history": list(old.get("history") or [])}
         try:
             if week_target is not None:
-                goal["week"] = _week(week_target, week_sessions, week_food_days, today)
+                goal["week"] = _week(week_target, week_sessions, week_food_days, today, counts=week_counts)
             if month_milestone is not None or month_by is not None:
                 m_by = _date(month_by, "month_by") if month_by else date.fromisoformat(old["month"]["by"])
                 if m_by <= today:
@@ -369,6 +391,8 @@ SET_GOAL_TOOL = {
         "week_target": {"type": "string", "description": "this week's target, in a few words"},
         "week_sessions": {"type": "integer", "description": "sessions this week, when the target has a number"},
         "week_food_days": {"type": "integer", "description": "days with food logged this week, when the target has a number"},
+        "week_counts": {"type": "string", "enum": list(SESSION_KINDS),
+                        "description": "what counts as a session toward week_sessions: 'lifting' (a strength session), 'cardio' (walks, runs, rides, a class), or 'any'. Set it whenever the target is a number of walks, runs or classes, so their progress card counts them"},
         "their_words": {"type": "string", "description": "a quote from their own text stating the goal (or agreeing to the change)"},
         "focus": {"type": "array", "items": {"type": "string", "enum": list(FOCI)},
                   "description": "what week one starts with: ONE of these, two at most. Not training by default: pick what moves THIS goal most for THIS person"},
@@ -388,6 +412,8 @@ UPDATE_GOAL_MILESTONES_TOOL = {
         "the plan."),
     "input_schema": {"type": "object", "properties": {
         "week_target": {"type": "string"}, "week_sessions": {"type": "integer"}, "week_food_days": {"type": "integer"},
+        "week_counts": {"type": "string", "enum": list(SESSION_KINDS),
+                        "description": "what counts as a session toward week_sessions: 'lifting' (a strength session), 'cardio' (walks, runs, rides, a class), or 'any'. Set it whenever the target is a number of walks, runs or classes, so their progress card counts them"},
         "month_milestone": {"type": "string"}, "month_by": {"type": "string", "description": "YYYY-MM-DD"},
         "focus": {"type": "array", "items": {"type": "string", "enum": list(FOCI)},
                   "description": "change what they are working on now (add training once food is steady, and so on)"},
@@ -440,7 +466,7 @@ def _saved(goal: dict) -> str:
 def handle_set_goal(user_id: int, tool_input: dict, *, message_id=None) -> str:
     keys = ("destination", "by_date", "by_label", "why", "month_milestone", "month_by", "week_target",
             "week_sessions", "week_food_days", "their_words", "change_reason", "focus", "approach", "goal_kind",
-            "tried_before")
+            "tried_before", "week_counts")
     user = _user_row(user_id)
     if not tool_input.get("goal_kind"):
         # Their numbers are computed from it, so it is stated from what they said, not left to the form.
@@ -462,7 +488,8 @@ def handle_set_goal(user_id: int, tool_input: dict, *, message_id=None) -> str:
 
 
 def handle_update_goal_milestones(user_id: int, tool_input: dict, *, message_id=None) -> str:
-    keys = ("week_target", "week_sessions", "week_food_days", "month_milestone", "month_by", "note", "focus", "approach")
+    keys = ("week_target", "week_sessions", "week_food_days", "month_milestone", "month_by", "note", "focus", "approach",
+            "week_counts")
     user = _user_row(user_id)
     r = update_milestones(user_id, **{k: tool_input.get(k) for k in keys}, today=_today(user) if user else None)
     return _saved(r["goal"]) if r["ok"] else f"error: {r['error']}"

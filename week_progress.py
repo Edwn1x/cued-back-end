@@ -70,6 +70,11 @@ def progress(user, session, *, now: datetime | None = None) -> dict:
     today = _local_today(user, now)
     start, end, week = window(user, today)
     session_days, said_days, food_days, unknown = [], set(), [], []
+    try:
+        import goals as _goals
+        counts = _goals.session_kind(user, week)
+    except Exception:  # noqa: BLE001
+        counts = "lifting"
     day = start
     while day <= min(today, end):
         d0, d1 = _day_bounds(user, day)
@@ -79,7 +84,14 @@ def progress(user, session, *, now: datetime | None = None) -> dict:
                         WorkoutSession.finished_at >= d0, WorkoutSession.finished_at < d1).first())
         rows = (session.query(Workout)
                 .filter(Workout.user_id == user.id, Workout.deleted_at.is_(None), Workout.completed.is_(True),
-                        Workout.workout_type != "cardio", Workout.date >= d0, Workout.date < d1).all())
+                        Workout.date >= d0, Workout.date < d1).all())
+        # What counts toward the week's number (goals.session_kind). Production 2026-12-08 (user 112): her week
+        # was "3 brisk 20-minute walks", she walked, the coach said "1 of 3 walks this week", and that night's
+        # card said "0 of 3 sessions": a walk is logged as cardio, and cardio never counted.
+        if counts == "lifting":
+            rows = [w for w in rows if w.workout_type != "cardio"]
+        elif counts == "cardio":
+            rows, card = [w for w in rows if w.workout_type == "cardio"], None
         real = [w for w in rows if not _is_pasted_routine(w)]
         if card or real:
             session_days.append(key)
