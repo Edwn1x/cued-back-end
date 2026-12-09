@@ -507,6 +507,9 @@ def _with_imessage_invite(user_id: int, body: str) -> str:
     return f"{body}\n\n{invite}"
 
 
+_LAYOUT_TYPES = ("workout_summary_layout",)
+
+
 def send_sms(phone: str, body: str, user_id: int = None, message_type: str = "freeform",
              reply_to_sid: str = None):
     """Send an SMS, splitting longer messages into sequential texts with a delay.
@@ -535,7 +538,9 @@ def send_sms(phone: str, body: str, user_id: int = None, message_type: str = "fr
     # Plain English for the people who don't text in slang (plain_voice.py): the one funnel
     # every outbound text takes — code templates and model replies alike — so "ur in" reaches
     # a 67-year-old as "You're in". Idempotent; URLs and the --- separators are untouched.
-    if user_id:
+    # A designed layout (the workout summary's SMS text: a bold title, lowercase lines, two-space columns) is
+    # sent exactly as built; plain voice would capitalize each line and collapse the spacing.
+    if user_id and message_type not in _LAYOUT_TYPES:
         from plain_voice import for_user_id as _voice_for
         plained = _voice_for(user_id, body)
         if plained != body:

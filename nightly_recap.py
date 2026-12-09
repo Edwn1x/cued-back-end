@@ -270,6 +270,13 @@ def due(session, user, now: datetime) -> tuple[bool, str]:
     note = something_happened(session, user, d0, d1)
     if not note:
         return False, "nothing_happened"
+    # The whole day, not only the food and "a session" (day_recap.py): the line can name what they did.
+    try:
+        import day_recap
+        if day_recap.enabled():
+            note = day_recap.today_note(session, user, d0, d1) or note
+    except Exception as e:  # noqa: BLE001 — the short note still goes
+        logger.warning("NIGHTLY_RECAP_DAY_FACTS_FAILED user=%s err=%s", user.id, e)
     streak, last = _unanswered_streak(session, user)
     if streak >= FADE_STOP_AFTER:
         return False, f"faded_stop streak={streak}"

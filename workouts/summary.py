@@ -46,10 +46,12 @@ def summarize(session, ws: WorkoutSession) -> dict:
     # 0 sets done). Volume only sums loaded sets.
     done = [s for s in sets if s.done and s.actual_reps]
     volume = int(round(sum(float(s.actual_weight or 0) * int(s.actual_reps) for s in done)))
-    lines, seen = [], []
+    lines, seen, exercises = [], [], []
     for s in sets:
         if s.exercise not in seen:
             seen.append(s.exercise)
+    prs = session_prs(session, ws, done)
+    pr_slugs = {getattr(p, "exercise", None) for p in prs}
     for ex in seen:
         ex_done = [s for s in done if s.exercise == ex]
         if not ex_done:
@@ -58,7 +60,9 @@ def summarize(session, ws: WorkoutSession) -> dict:
         lines.append(f"{label} — " + " · ".join(
             f"{_fmt(s.actual_weight)}×{s.actual_reps}" if (s.actual_weight or 0) else f"{s.actual_reps}"
             for s in ex_done))
-    prs = session_prs(session, ws, done)
+        # The same sets as data, for the picture card and the SMS layout (workouts/summary_card.py).
+        exercises.append({"label": label, "slug": ex, "pr": ex in pr_slugs,
+                          "sets": [(float(s.actual_weight or 0), int(s.actual_reps)) for s in ex_done]})
     # Duration runs from the FIRST SET, not from when the card was built — a card sent
     # at 22:55 and first tapped at 23:58 is not a 118-minute workout (live 2026-10-18,
     # user 40). Falls back to started_at / date when no set carries a timestamp.
@@ -73,7 +77,7 @@ def summarize(session, ws: WorkoutSession) -> dict:
     owner = session.get(User, ws.user_id)
     when = ws.date or start
     weekday = (to_local(when, owner) if (when and owner) else when).strftime("%a").lower() if when else ""
-    return {"template_key": ws.template_key, "weekday": weekday,
+    return {"template_key": ws.template_key, "weekday": weekday, "exercises": exercises,
             "minutes": minutes, "lines": lines, "volume_lb": volume, "pr_count": len(prs),
             "prs": [p.message for p in prs], "sets_done": len(done), "sets_planned": len(sets),
             "taps": taps, "texts": texts, "tapbacks": tapbacks}

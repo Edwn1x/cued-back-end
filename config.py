@@ -712,6 +712,11 @@ REMINDER_GYM_REARM_AFTER_H = float(os.getenv("REMINDER_GYM_REARM_AFTER_H", "3"))
 # only after REMINDER_QUIET_CHECKIN_EVERY_DAYS more silent days; a 'stop' goes through the coach.
 REMINDER_MAX_QUIET_DAYS = float(os.getenv("REMINDER_MAX_QUIET_DAYS", "5"))
 REMINDER_QUIET_CHECKIN_ENABLED = os.getenv("REMINDER_QUIET_CHECKIN_ENABLED", "true").lower() == "true"
+# The coach writes each reminder with their day in front of it (reminders._day_context): what they said and logged
+# today. It can name what they told it ("eat the pork and beans you packed") and skip ONE occurrence of a repeating
+# reminder that is plainly moot today. One-offs always go. Production 2026-12-09 (user 110): "Lunch time: eggs or
+# chicken, broccoli, rice or potato" right after she had told the coach the food she packed for the day.
+REMINDER_SEES_THE_DAY_ENABLED = os.getenv("REMINDER_SEES_THE_DAY_ENABLED", "false").lower() == "true"
 REMINDER_QUIET_CHECKIN_EVERY_DAYS = float(os.getenv("REMINDER_QUIET_CHECKIN_EVERY_DAYS", "14"))
 # First text back after a long gap is a door, not an ack (founder 2026-11-04; live u33: 26 days
 # dark, 👍 to the water-ping check-in, coach answered with a bare tapback). When the latest inbound
@@ -846,6 +851,9 @@ RESET_SESSION_TOOL_ENABLED = os.getenv("RESET_SESSION_TOOL_ENABLED", "true").low
 # Live 2026-10-28 (user 77): "Can u swap it for me" → the coach finalized the card (a 3-set summary
 # went out) and built new ones, twice, because nothing else could change a lift.
 SWAP_CARD_EXERCISE_TOOL_ENABLED = os.getenv("SWAP_CARD_EXERCISE_TOOL_ENABLED", "true").lower() == "true"
+# The workout summary as a picture card on iMessage and a cleaner text on SMS (workouts/summary_card.py; founder
+# 2026-12-09). Off: the plain "Lower · wed · 38 min / Squat — 35×12 · …" text, as before.
+WORKOUT_SUMMARY_CARD_ENABLED = os.getenv("WORKOUT_SUMMARY_CARD_ENABLED", "false").lower() == "true"
 # Active-session visibility in the loop context: inject the in-progress session's REAL
 # template_key + start + logged-set count so the coach stops confabulating the day (it called
 # a pull session "push"). Inert with no open session.
@@ -1474,6 +1482,19 @@ GONE_QUIET_MIN_UNANSWERED = int(os.getenv("GONE_QUIET_MIN_UNANSWERED", "6"))
 # should have control over all pings that are hard set"). update_reminder gains `once` (next occurrence only) and a
 # standing `time` / `days`; hold_texts holds check-ins, briefings, recaps, follow-ups and reminders until a time.
 COACH_MOVES_PINGS_ENABLED = os.getenv("COACH_MOVES_PINGS_ENABLED", "false").lower() == "true"
+# How long they have been up, for check-ins (asleep_fact.py; founder 12-08 "we have to be careful on the
+# execution"). A fact for the coach, never a block. Off: nothing shown, would-have-shown ticks logged as
+# ASLEEP_FACT_SHADOW.
+PROBABLY_ASLEEP_FACT_ENABLED = os.getenv("PROBABLY_ASLEEP_FACT_ENABLED", "false").lower() == "true"
+# Someone who moved to iMessage AFTER setup never met the workout card: the card step only runs on iMessage, and
+# their setup ran on SMS. Production 2026-12-08 (user 110): moved Monday, trained Tuesday with no card, and the
+# founder sent the extension line and the card by hand that night. On: the first calm moment after the move, code
+# sends that line and the card, once (setup_sequence.late_card_due).
+CARD_AFTER_MOVE_ENABLED = os.getenv("CARD_AFTER_MOVE_ENABLED", "false").lower() == "true"
+# One full recap a day (day_recap.py; founder 2026-12-08: "make the recap better (food, workouts, everything) while
+# also getting rid of the later recap"). The coach gets a recap_day tool that hands it the whole day; calling it
+# counts as today's recap, so the automatic nightly one stays home. The nightly line reads the same facts.
+DAY_RECAP_ENABLED = os.getenv("DAY_RECAP_ENABLED", "false").lower() == "true"
 # Anti-STACK window (guardrail): within this many minutes of an unanswered proactive
 # nudge, don't send a second one. Clears on time-elapse (no user reply needed) — the
 # fix for the unanswered_gap deadlock. Only proactive (heartbeat) outbounds count;

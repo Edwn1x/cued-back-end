@@ -406,6 +406,31 @@ def _parse_exercise_input(d: dict):
     return name, n_sets, w_in, r_in
 
 
+def add_exercise(session, ws, name: str, n_sets: int | None = None, w_in: float | None = None,
+                 r_in: int | None = None) -> dict:
+    """Add an exercise to an open session: the card's own add, shared with the coach's add_card_exercise tool.
+    {"ok": True, "slug", "label", "sets", "weight", "reps"} or {"ok": False, "status", "error"}."""
+    n_sets = n_sets or 3
+    if ws.status in ("done", "abandoned"):
+        return {"ok": False, "status": 409, "error": "session closed"}
+    present = {r[0] for r in session.query(SetLog.exercise).filter(SetLog.session_id == ws.id).distinct().all()}
+    equipment = session.query(User.equipment).filter(User.id == ws.user_id).scalar()
+    slug, label = resolve_exercise_name(name, present, equipment=equipment)
+    if slug in present:
+        return {"ok": False, "status": 409, "error": f"{label} is already in this session — add a set to it instead"}
+    pw, pr_ = _next_plan_for(session, ws, slug, label)
+    weight = w_in if w_in is not None else pw
+    reps = r_in if r_in is not None else pr_
+    if weight is None or reps is None:
+        return {"ok": False, "status": 400, "error": "weight and reps needed for a new exercise"}
+    for i in range(n_sets):
+        session.add(SetLog(session_id=ws.id, exercise=slug, exercise_label=label, set_index=i,
+                           planned_weight=weight, planned_reps=reps, done=False))
+    session.commit()
+    logger.info("CARD_ADD_EXERCISE user=%s session=%s exercise=%s sets=%s", ws.user_id, ws.id, slug, n_sets)
+    return {"ok": True, "slug": slug, "label": label, "sets": n_sets, "weight": weight, "reps": reps}
+
+
 @card_bp.route("/card/api/exercise", methods=["POST"])
 def card_api_add_exercise():
     """Add an exercise to this session: {name, weight?, reps?, sets?}. Known names
@@ -418,29 +443,14 @@ def card_api_add_exercise():
     if isinstance(parsed, str):
         return jsonify({"ok": False, "error": parsed}), 400
     name, n_sets, w_in, r_in = parsed
-    n_sets = n_sets or 3
     session = get_session()
     try:
         ws = _load(session, ids)
         if not ws:
             return jsonify({"ok": False, "error": "not found"}), 404
-        if ws.status in ("done", "abandoned"):
-            return jsonify({"ok": False, "error": "session closed"}), 409
-        present = {r[0] for r in session.query(SetLog.exercise).filter(SetLog.session_id == ws.id).distinct().all()}
-        equipment = session.query(User.equipment).filter(User.id == ws.user_id).scalar()
-        slug, label = resolve_exercise_name(name, present, equipment=equipment)
-        if slug in present:
-            return jsonify({"ok": False, "error": f"{label} is already in this session — add a set to it instead"}), 409
-        pw, pr_ = _next_plan_for(session, ws, slug, label)
-        weight = w_in if w_in is not None else pw
-        reps = r_in if r_in is not None else pr_
-        if weight is None or reps is None:
-            return jsonify({"ok": False, "error": "weight and reps needed for a new exercise"}), 400
-        for i in range(n_sets):
-            session.add(SetLog(session_id=ws.id, exercise=slug, exercise_label=label, set_index=i,
-                               planned_weight=weight, planned_reps=reps, done=False))
-        session.commit()
-        logger.info("CARD_ADD_EXERCISE user=%s session=%s exercise=%s sets=%s", ws.user_id, ws.id, slug, n_sets)
+        r = add_exercise(session, ws, name, n_sets, w_in, r_in)
+        if not r["ok"]:
+            return jsonify({"ok": False, "error": r["error"]}), r["status"]
         return jsonify({"ok": True, **build_state(session, ws)})
     finally:
         session.close()

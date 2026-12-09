@@ -2165,9 +2165,9 @@ def _card_number_guard(user, text: str) -> str:
     if not text or not getattr(config, "CARD_NUMBER_CONFLICT_GUARD_ENABLED", True):
         return text
     try:
-        from agent_tools import turn_called
-        if not turn_called(user.id, "start_workout_session"):
-            return text
+        from agent_tools import get_turn_note
+        if not get_turn_note(user.id, "card_sent"):
+            return text                     # no session went out this turn (none started, or it was parked)
         from workouts.session_ops import active_session_id
         from models import SetLog
         sid = active_session_id(user.id)
@@ -2523,8 +2523,8 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
             from agent_tools import RESET_WORKOUT_SESSION_TOOL
             tools.append(RESET_WORKOUT_SESSION_TOOL)
         if config.SWAP_CARD_EXERCISE_TOOL_ENABLED:
-            from agent_tools import SWAP_CARD_EXERCISE_TOOL
-            tools.append(SWAP_CARD_EXERCISE_TOOL)
+            from agent_tools import SWAP_CARD_EXERCISE_TOOL, ADD_CARD_EXERCISE_TOOL, EDIT_CARD_EXERCISE_TOOL
+            tools.extend([SWAP_CARD_EXERCISE_TOOL, ADD_CARD_EXERCISE_TOOL, EDIT_CARD_EXERCISE_TOOL])
         if config.CARD_LINK_FALLBACK_ENABLED:
             from agent_tools import SET_CARD_DELIVERY_TOOL
             tools.append(SET_CARD_DELIVERY_TOOL)
@@ -2660,6 +2660,8 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         # the booking link as its own bubble (needs CalNet — we never book for them).
         from agent_tools import FIND_STUDY_SPACE_TOOL, SEND_STUDY_ROOM_LINK_TOOL
         tools.extend([FIND_STUDY_SPACE_TOOL, SEND_STUDY_ROOM_LINK_TOOL])
+    import day_recap as _day_recap_tools
+    tools.extend(_day_recap_tools.tools())              # [] unless DAY_RECAP_ENABLED
     if config.STAT_CARD_TOOL_ENABLED:
         # rsf / macros / week picture cards (stat_cards.py), queued on the turn and sent
         # by app.py right after the reply text.
@@ -2976,11 +2978,34 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
                 logger.info("AGENT_LOOP_EMOJI_TEXT_AS_REACTION user=%s emoji=%r", user.id, text.strip())
                 return ""
         if text:
-            # A card went out this turn: a weight the card doesn't show never reaches the thread.
-            text = _card_number_guard(user, text)
+            # A card went out this turn: a weight the card doesn't show never reaches the thread. The coach gets ONE
+            # chance to fix it first (change the card, or say what the card says) instead of being cut silently.
+            # Production 2026-12-09 (user 110): "Hip thrust is in: 25 lb, 3 sets of 12" was dropped whole and she
+            # got nothing at all.
+            guarded = _card_number_guard(user, text)
+            if guarded != text and not state.get("card_conflict_nudged"):
+                state["card_conflict_nudged"] = True
+                logger.info("AGENT_LOOP_CARD_CONFLICT_NUDGE user=%s iter=%d", user.id, i)
+                messages.append({"role": "assistant", "content": resp.content})
+                messages.append({"role": "user", "content": (
+                    "[code check — NOT from the user, do not answer it: your reply states a weight or rep count that "
+                    "the open card does not show. The card is what they look at. Either change the card first "
+                    "(edit_card_exercise / add_card_exercise / swap_card_exercise) and then send your reply, or "
+                    "rewrite the reply to match the card. Never leave them without an answer.]")})
+                continue
+            text = guarded
             if not text:
                 logger.info("AGENT_LOOP_CARD_SPEAKS user=%s iter=%d — reply dropped, the card + plan text already went out", user.id, i)
                 return ""
+        if text:
+            # A recap the coach wrote from recap_day: its labelled lines are set apart for a phone (day_recap.layout).
+            try:
+                from agent_tools import turn_called as _turn_called
+                if _turn_called(user.id, "recap_day"):
+                    import day_recap as _day_recap
+                    text = _day_recap.layout(text)
+            except Exception as e:  # noqa: BLE001 — the reply goes as written
+                logger.warning("RECAP_LAYOUT_FAILED user=%s err=%s", user.id, e)
         if text and _briefing_parts:
             # The reply that is the morning briefing: the tick's completeness check + the
             # first-water-ping fold (see _finish_reactive_briefing).

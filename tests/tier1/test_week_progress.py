@@ -170,3 +170,56 @@ def test_someone_not_starting_with_training_is_not_shown_zero_sessions(db):
     assert "session" not in line and line.startswith("food logged 1 day (mon)")
     _card(db, u, MON)                                   # they lifted anyway: now it is worth saying
     assert "1 session (mon)" in wp.line(_p(db, u, MON))
+
+
+# ── what counts as a session ─────────────────────────────────────────────────
+
+def _walker(db, **week_extra):
+    """Production 2026-12-08 (user 112): no training background, the week is "3 brisk 20-minute walks"."""
+    u = _user(db)
+    u.goal_record = {**u.goal_record, "destination": "run 3 miles without getting tired", "focus": ["movement"],
+                     "week": {"text": "3 brisk 20-minute walks", "by": "2026-12-13", "sessions": 3, "food_days": None, **week_extra}}
+    db.commit()
+    return u
+
+
+def test_a_walk_counts_toward_a_week_of_walks(db):
+    """She walked, the coach said "That's 1 of 3 walks this week", and that night's card said "0 of 3 sessions"."""
+    u = _walker(db)
+    _logged(db, u, MON + timedelta(days=1), kind="cardio", exercises=[{"name": "Brisk walk", "duration_min": 20}])
+    p = _p(db, u, MON + timedelta(days=1))
+    assert p["sessions"]["done"] == 1 and p["sessions"]["days"] == ["tue"] and p["sessions"]["target"] == 3
+
+
+def test_for_someone_whose_week_is_about_lifting_a_run_still_is_not_a_session(db):
+    u = _user(db)                                        # focus: training, as before
+    _logged(db, u, MON, kind="cardio", exercises=[{"name": "Run", "duration_min": 30}])
+    _logged(db, u, MON + timedelta(days=1))
+    p = _p(db, u, MON + timedelta(days=1))
+    assert p["sessions"]["done"] == 1 and p["sessions"]["days"] == ["tue"]
+
+
+def test_the_coach_can_say_what_counts_when_it_sets_the_week(db):
+    import goals
+    u = _walker(db, counts="cardio")
+    _card(db, u, MON)                                    # a strength card is not one of the three walks
+    _logged(db, u, MON + timedelta(days=1), kind="cardio", exercises=[{"name": "Brisk walk", "duration_min": 20}])
+    assert _p(db, u, MON + timedelta(days=1))["sessions"]["days"] == ["tue"]
+    r = goals.update_milestones(u.id, week_target="2 lifts and 2 runs", week_sessions=4, week_counts="any", today=MON)
+    assert r["ok"] and r["goal"]["week"]["counts"] == "any"
+    assert _p(db, u, MON + timedelta(days=1))["sessions"]["days"] == ["mon", "tue"]
+    bad = goals.update_milestones(u.id, week_target="x y z", week_sessions=2, week_counts="steps", today=MON)
+    assert not bad["ok"] and "week_counts must be one of" in bad["error"]
+
+
+def test_the_tools_let_the_coach_say_it():
+    import goals
+    for tool in (goals.SET_GOAL_TOOL, goals.UPDATE_GOAL_MILESTONES_TOOL):
+        prop = tool["input_schema"]["properties"]["week_counts"]
+        assert prop["enum"] == ["lifting", "cardio", "any"] and "walks, runs or classes" in prop["description"]
+
+
+def test_with_no_goal_on_file_nothing_changes(db):
+    import goals
+    u = make_user(db, onboarding_step=3)
+    assert goals.session_kind(u) == "lifting"

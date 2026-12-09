@@ -97,7 +97,8 @@ def _open_card(db, user_id):
 
 def _mark_start_called(user_id):
     import agent_tools
-    agent_tools._TURN_STATE[user_id] = {"reacted": False, "reply_to": None, "called": {"start_workout_session"}}
+    agent_tools._TURN_STATE[user_id] = {"reacted": False, "reply_to": None, "called": {"start_workout_session"},
+                                        "card_sent": True}      # the session actually went out this turn
 
 
 def test_guard_drops_the_sentence_with_a_weight_the_card_does_not_show(db, monkeypatch):

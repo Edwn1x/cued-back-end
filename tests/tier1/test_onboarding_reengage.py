@@ -198,3 +198,32 @@ def test_switched_off_it_sends_in_its_own_window_as_before(db, sms_capture, monk
     monkeypatch.setattr(config, "SETUP_FOLLOWUP_RESPECTS_SLEEP_ENABLED", False)
     _stalled(db, ago_h=24, wake_time="13:00", sleep_time="03:30")
     assert r.sweep(now=PT_NOON_UTC) == 1
+
+
+# ── a date the coach gave them ───────────────────────────────────────────────
+
+def test_it_waits_for_the_day_the_coach_said_it_would_come_back(db, sms_capture):
+    """Production 2026-12-08 (user 111): "Can I start with the plan on the 20th. Right now is finals" → "we'll start on
+    the 21st", with a follow-up written down for the 20th. The next evening this sweep asked him what he had eaten."""
+    import onboarding_reengage as oe
+    from models import Commitment
+    u = _stalled(db)
+    db.add(Commitment(user_id=u.id, who="coach", what="Start their plan now that finals are over", status="open",
+                      due_at=PT_NOON_UTC + timedelta(days=12), next_check_at=PT_NOON_UTC + timedelta(days=12)))
+    db.commit()
+    assert oe.eligible(db, u, PT_NOON_UTC)[:2] == (False, "coach_comes_back_later")
+    assert oe.sweep(PT_NOON_UTC) == 0 and _sent(sms_capture) == []
+    # once that day has come and gone (the coach's own follow-up has had its turn), the sweep is itself again
+    assert oe.eligible(db, u, PT_NOON_UTC + timedelta(days=13))[0] is True
+
+
+def test_their_own_plans_and_closed_promises_do_not_hold_it(db, sms_capture):
+    import onboarding_reengage as oe
+    from models import Commitment
+    u = _stalled(db)
+    db.add(Commitment(user_id=u.id, who="user", what="gym tomorrow at 7", status="open",
+                      due_at=PT_NOON_UTC + timedelta(days=1), next_check_at=PT_NOON_UTC + timedelta(days=1)))
+    db.add(Commitment(user_id=u.id, who="coach", what="check back after the trip", status="done",
+                      due_at=PT_NOON_UTC + timedelta(days=5)))
+    db.commit()
+    assert oe.eligible(db, u, PT_NOON_UTC)[0] is True

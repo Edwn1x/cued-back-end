@@ -1518,6 +1518,13 @@ def _process_inbound(session, user, from_number, body, message_sid, image_url, i
     if (channel == "imessage" and getattr(config, "IMESSAGE_INBOUND_FLIPS_CHANNEL_ENABLED", True)
             and (user.preferred_channel or "sms") != "imessage" and user.photon_user_id):
         user.preferred_channel = "imessage"
+        # When they moved, for the card step they have not had yet (setup_sequence.late_card_due).
+        from sqlalchemy.orm.attributes import flag_modified as _fm
+        from datetime import datetime as _dt_mv, timezone as _tz_mv
+        _feats = dict(user.features_introduced) if isinstance(user.features_introduced, dict) else {}
+        _feats["moved_to_imessage_at"] = _dt_mv.now(_tz_mv.utc).replace(tzinfo=None, microsecond=0).isoformat()
+        user.features_introduced = _feats
+        _fm(user, "features_introduced")
         session.commit()
         logger.info("IMESSAGE_CHANNEL_FLIPPED_ON_INBOUND user_id=%s — they texted their line", user.id)
 

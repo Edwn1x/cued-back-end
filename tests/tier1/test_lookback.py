@@ -122,10 +122,11 @@ def test_it_can_open_and_close_commitments_and_every_write_is_logged(db, model, 
     u = _user(db)
     old = commitments.open_(u.id, "user", "weigh in on friday morning")
     _conversation(db, u)
+    _msg(db, u, "in", "weighed in this morning btw, 171", 65)
     model["script"] = [
         _use("open_commitment", {"who": "coach", "what": "check in about the meal prep", "in_minutes": 1440,
                                  "said": "I'll check in Monday"}, 1),
-        _use("close_commitment", {"id": f"c{old['id']}", "outcome": "weighed in, 171"}, 2),
+        _use("close_commitment", {"id": f"c{old['id']}", "outcome": "weighed in, 171", "said": "weighed in this morning btw, 171"}, 2),
         _text("done"),
     ]
     with caplog.at_level(logging.INFO):
@@ -273,3 +274,36 @@ def test_nothing_for_someone_who_asked_for_fewer_texts(db, model):
     u = _user(db, checkin_level="less")
     _conversation(db, u)
     assert lookback.sweep() == 0 and model["calls"] == []
+
+
+def test_a_plan_nobody_mentioned_again_stays_open(db, model):
+    """Production 2026-12-08 (user 110): "i also sign up for barre class … from 6:30 to 7:30". That night's recap, the
+    coach's own, left the class out. The pass closed it: "didn't happen; day recap shows upper workout + incline walk
+    instead, no mention of barre". Their plan closes on their word, and it has to be quoted."""
+    import commitments
+    import lookback
+    u = _user(db)
+    barre = commitments.open_(u.id, "user", "barre class 6:30-7:30pm")
+    _msg(db, u, "in", "I ate it! Let's recap today", 70)
+    _msg(db, u, "out", "You did upper and the 30-minute incline walk, and you logged everything, treats included.", 69)
+    model["script"] = [
+        _use("close_commitment", {"id": f"c{barre['id']}", "outcome": "didn't happen; no mention of barre", "dropped": True}, 1),
+        _use("close_commitment", {"id": f"c{barre['id']}", "outcome": "didn't happen", "dropped": True,
+                                  "said": "You did upper and the 30-minute incline walk"}, 2),
+        _text("none"),
+    ]
+    assert lookback.sweep() == 1
+    assert [(r.what, r.status) for r in _rows(db, u)] == [("barre class 6:30-7:30pm", "open")]
+    no_quote = model["calls"][1]["messages"][-1]["content"][0]["content"]
+    assert no_quote.startswith("error:") and "it is still open: leave it" in no_quote
+    coach_words = model["calls"][2]["messages"][-1]["content"][0]["content"]
+    assert coach_words.startswith("error:") and "not something they said" in coach_words
+
+
+def test_the_pass_is_told_silence_is_not_an_answer():
+    import lookback
+    assert "silence is not an answer" in lookback.SYSTEM and "is not evidence of what they did" in lookback.SYSTEM
+    closer = [t for t in lookback.tools() if t["name"] == "close_commitment"][0]
+    assert "said" in closer["input_schema"]["required"]
+    import commitments
+    assert "said" not in commitments.CLOSE_COMMITMENT_TOOL["input_schema"]["properties"]      # the coach's own tool is unchanged
