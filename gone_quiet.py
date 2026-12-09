@@ -8,9 +8,9 @@ and then silence".
   due      they finished setup, their last text is GONE_QUIET_AFTER_DAYS or more ago, and at least
            GONE_QUIET_MIN_UNANSWERED texts the coach started have gone out since.
   the text the coach writes it, once, at a moment a check-in could go anyway (the heartbeat's own guardrails).
-  silence  from then on nothing the coach starts goes out: no check-ins, briefings, recaps, Sunday sit-downs,
-           follow-ups or the program's gym pings. Reminders and water pings THEY set up keep their own rule
-           (reminders.py already asks once whether they still want them).
+  silence  from then on nothing goes out: no check-ins, briefings, recaps, Sunday sit-downs, follow-ups, gym
+           pings, and no reminders either, the ones they set up included (founder 2026-12-09: "silence this
+           too unless the user responds"). Recurring reminders are re-armed, not lost.
   back     any text from them lifts it, in code, before the turn runs.
 
 State lives in users.features_introduced["gone_quiet"] = {"at": iso, "last_in": iso, "unanswered": n}.
