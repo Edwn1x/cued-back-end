@@ -451,6 +451,9 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
         logger.error("START_WORKOUT_SESSION_FAILED user=%s err=%s", user_id, e, exc_info=True)
         return f"error: couldn't send the session ({e})"
     how = "card" if r["surface"] == "card" else "one message per exercise"
+    # The card-number guard (agent_loop._card_number_guard) reads this: only a session that actually went out
+    # this turn is "the card speaking". A parked or refused one is not.
+    set_turn_note(user_id, "card_sent", r.get("surface") in ("card", "messages"))
     first = ""
     if r.get("first"):
         first = (" First card: the intro already told them the weights are a guess from their stats they can edit."
@@ -559,6 +562,104 @@ ADD_CARD_EXERCISE_TOOL = {
         "name": {"type": "string"}, "weight": {"type": "number"}, "reps": {"type": "integer"}, "sets": {"type": "integer"}},
         "required": ["name"]},
 }
+
+
+EDIT_CARD_EXERCISE_TOOL = {
+    "name": "edit_card_exercise",
+    "description": (
+        "Change a lift on their OPEN workout card, in place. `exercise` = the lift as the card names it. Any of: "
+        "`weight` and/or `reps` (the plan for the sets not yet done), `sets` (how many sets in total: adds or drops "
+        "sets not yet done), `remove: true` (take the lift off the card; sets they already did are kept in the log). "
+        "Use it the moment they ask ('make the rdl 70', 'only 2 sets of leg press', 'drop the calf raises', 'this is "
+        "too heavy') or you tell them to change something on the card. With add_card_exercise and swap_card_exercise "
+        "you can change anything on an open card: never start a new session to change one, and never just tell them "
+        "to tap the card themselves."
+    ),
+    "input_schema": {"type": "object", "properties": {
+        "exercise": {"type": "string"}, "weight": {"type": "number"}, "reps": {"type": "integer"},
+        "sets": {"type": "integer"}, "remove": {"type": "boolean"}},
+        "required": ["exercise"]},
+}
+
+
+def handle_edit_card_exercise(user_id: int, tool_input: dict, *, message_id=None) -> str:
+    """The card's own edits (plan numbers, set count, remove), for the coach. Done sets are never changed."""
+    import re as _re
+    from models import WorkoutSession, SetLog
+    from workouts.session_ops import active_session_id
+    from workouts.templates import slug_for_name
+    ex = str(tool_input.get("exercise") or "").strip()
+    if not ex:
+        return "error: exercise is required"
+
+    def _num(k, cast):
+        v = tool_input.get(k)
+        try:
+            return cast(v) if v not in (None, "") else None
+        except (TypeError, ValueError):
+            return None
+    weight, reps, sets, remove = _num("weight", float), _num("reps", int), _num("sets", int), bool(tool_input.get("remove"))
+    if not (remove or weight is not None or reps is not None or sets is not None):
+        return "error: nothing to change: give weight, reps, sets, or remove: true"
+    sid = active_session_id(user_id)
+    if not sid:
+        return "error: no open card to change — start_workout_session sends one"
+    session = get_session()
+    try:
+        ws = session.get(WorkoutSession, sid)
+        rows = session.query(SetLog).filter(SetLog.session_id == sid).order_by(SetLog.id).all()
+        on_card = []
+        for r in rows:
+            if r.exercise not in [x for x, _ in on_card]:
+                on_card.append((r.exercise, r.exercise_label or r.exercise.replace("_", " ")))
+        low = _re.sub(r"\s+", " ", ex.lower())
+        free = _re.sub(r"[^a-z0-9]+", "_", low).strip("_")
+        slug = next((x for x, lbl in on_card if low in (x, lbl.lower()) or x in (free, slug_for_name(low))), None)
+        if not slug:
+            return f"error: '{ex}' isn't on the card. on the card: {', '.join(l for _, l in on_card)}"
+        label = dict(on_card)[slug]
+        mine = [r for r in rows if r.exercise == slug]
+        left = [r for r in mine if not r.done]
+        if remove:
+            for r in left:
+                session.delete(r)
+            session.commit()
+            kept = len(mine) - len(left)
+            out = f"ok: took {label} off their card" + (f" ({kept} done set{'s' if kept != 1 else ''} kept in the log)" if kept else "")
+        else:
+            for r in left:
+                if weight is not None:
+                    r.planned_weight = weight
+                if reps is not None:
+                    r.planned_reps = reps
+            changed = []
+            if sets is not None:
+                sets = max(1, min(sets, 10))
+                if sets > len(mine):
+                    base = (left or mine)[-1]
+                    for i in range(sets - len(mine)):
+                        session.add(SetLog(session_id=sid, exercise=slug, exercise_label=base.exercise_label,
+                                           set_index=(mine[-1].set_index or 0) + 1 + i,
+                                           planned_weight=weight if weight is not None else base.planned_weight,
+                                           planned_reps=reps if reps is not None else base.planned_reps, done=False))
+                elif sets < len(mine):
+                    drop = len(mine) - sets
+                    for r in list(reversed(left))[:drop]:
+                        session.delete(r)
+                changed.append(f"{sets} sets")
+            session.commit()
+            if weight is not None:
+                changed.append(f"{weight:g} lb")
+            if reps is not None:
+                changed.append(f"{reps} reps")
+            out = f"ok: {label} on their card is now {', '.join(changed)} for the sets not done yet"
+        logger.info("CARD_EDIT_BY_COACH user=%s session=%s exercise=%s input=%s", user_id, sid, slug,
+                    {k: tool_input.get(k) for k in ("weight", "reps", "sets", "remove")})
+    finally:
+        session.close()
+    from workouts import card as _card
+    _card.refresh_card_async(sid)
+    return out + "; the card updates in place. Say it in a few words."
 
 
 def handle_add_card_exercise(user_id: int, tool_input: dict, *, message_id=None) -> str:
@@ -7374,6 +7475,7 @@ _HANDLERS = {
     "reset_workout_session": handle_reset_workout_session,
     "swap_card_exercise": handle_swap_card_exercise,
     "add_card_exercise": handle_add_card_exercise,
+    "edit_card_exercise": handle_edit_card_exercise,
     "log_event": handle_log_event,
     "set_reminder": handle_set_reminder,
     "goal_invite_answer": lambda user_id, tool_input, **kw: __import__("goal_invite").handle_goal_invite_answer(user_id, tool_input, **kw),

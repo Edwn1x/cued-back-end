@@ -26,8 +26,16 @@ def _now():
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-@pytest.mark.parametrize("run", [1, 2, 3])
-def test_add_hip_thrust_mid_session(db, monkeypatch, imessage_on, sidecar_ok, card_ok, run):
+CASES = [
+    ("can please add 25lbs hip thrust 12 rep 3 set", "add_card_exercise", ("hip_thrust", 25, 12, 3)),
+    ("I will do an ab crunch of 70lbs 12 reps 3 sets", "add_card_exercise", ("crunch", 70, 12, 3)),
+    ("the rdl is way too heavy, can you make it 70", "edit_card_exercise", ("romanian_deadlift", 70, None, None)),
+]
+
+
+@pytest.mark.parametrize("run", [1, 2])
+@pytest.mark.parametrize("text,tool,want", CASES)
+def test_card_requests_mid_session(db, monkeypatch, imessage_on, sidecar_ok, card_ok, run, text, tool, want):
     import agent_tools
     import config
     from agent_loop import run_agent_loop
@@ -54,7 +62,7 @@ def test_add_hip_thrust_mid_session(db, monkeypatch, imessage_on, sidecar_ok, ca
     ws = WorkoutSession(user_id=u.id, status="active", template_key="lower", started_at=_now() - timedelta(minutes=2))
     db.add(ws)
     db.commit()
-    for slug, label, w, r, n in (("squat", "Squat", 35, 5, 4), ("romanian_deadlift", "Romanian deadlift", 45, 8, 3),
+    for slug, label, w, r, n in (("squat", "Squat", 35, 5, 4), ("romanian_deadlift", "Romanian deadlift", 115, 8, 3),
                                  ("leg_press", "Leg press", 50, 10, 3)):
         for i in range(n):
             done = slug == "squat" and i == 0
@@ -66,12 +74,17 @@ def test_add_hip_thrust_mid_session(db, monkeypatch, imessage_on, sidecar_ok, ca
     db.commit()
     s = get_session()
     try:
-        reply = run_agent_loop(s.get(User, u.id), "can please add 25lbs hip thrust 12 rep 3 set", "freeform")
+        reply = run_agent_loop(s.get(User, u.id), text, "freeform")
     finally:
         s.close()
     db.expire_all()
-    rows = db.query(SetLog).filter(SetLog.session_id == ws.id, SetLog.exercise.like("%hip_thrust%")).all()
-    print(f"\n[ADD run {run}] tools={[(n, i) for n, i, _ in seen]} rows={[(r.planned_weight, r.planned_reps) for r in rows]} reply={reply!r}")
-    assert any(n == "add_card_exercise" for n, _, _ in seen), f"not added: {seen}"
-    assert len(rows) == 3 and {(r.planned_weight, r.planned_reps) for r in rows} == {(25, 12)}
+    slug, w, r, n = want
+    rows = db.query(SetLog).filter(SetLog.session_id == ws.id, SetLog.exercise.like(f"%{slug}%"), SetLog.done.is_(False)).all()
+    print(f"\n[CARD {tool} run {run}] {text!r} tools={[(n_, i) for n_, i, _ in seen]} rows={[(x.planned_weight, x.planned_reps) for x in rows]} reply={reply!r}")
+    assert any(n_ == tool for n_, _, _ in seen), f"not done on the card: {seen}"
+    assert not any(n_ == "start_workout_session" for n_, _, _ in seen), "restarted the card"
+    assert rows and {x.planned_weight for x in rows} == {w}
+    if r is not None:
+        assert {x.planned_reps for x in rows} == {r} and len(rows) == n
     assert reply and reply.strip() and "[silent]" not in reply, "she got no answer"
+    assert "tap" not in reply.lower() or "added" in reply.lower(), f"told her to do it herself: {reply!r}"

@@ -82,3 +82,51 @@ def test_the_coach_is_offered_the_tool_and_told_not_to_restart_the_card():
     assert "Never call start_workout_session to add to a card that is already open" in d
     import capability_index as ci
     assert ci.tool_info("add_card_exercise") is not None
+
+
+# ── every other edit, and never a silent drop ────────────────────────────────
+
+def test_the_coach_changes_the_plan_drops_sets_and_removes_a_lift(db, quiet_card):
+    """Her RDL was planned at 115; she changed it to 70 on the card herself."""
+    from agent_tools import dispatch_tool
+    from models import SetLog
+    u, ws = _at_the_gym(db)
+    for i in range(3):
+        db.add(SetLog(session_id=ws.id, exercise="romanian_deadlift", exercise_label="Romanian deadlift", set_index=i,
+                      planned_weight=115, planned_reps=8, done=False))
+    for i in range(3):
+        db.add(SetLog(session_id=ws.id, exercise="calf_raise", exercise_label="Calf raise", set_index=i,
+                      planned_weight=0, planned_reps=15, done=False))
+    db.commit()
+    out = dispatch_tool("edit_card_exercise", {"exercise": "romanian deadlift", "weight": 70}, u.id)
+    assert out.startswith("ok: Romanian deadlift on their card is now 70 lb"), out
+    out = dispatch_tool("edit_card_exercise", {"exercise": "squat", "sets": 2}, u.id)       # 1 done + 3 planned → 2 total
+    assert "2 sets" in out
+    out = dispatch_tool("edit_card_exercise", {"exercise": "calf raise", "remove": True}, u.id)
+    assert out.startswith("ok: took Calf raise off their card")
+    db.expire_all()
+    rdl = db.query(SetLog).filter_by(session_id=ws.id, exercise="romanian_deadlift").all()
+    assert {r.planned_weight for r in rdl} == {70}
+    squats = db.query(SetLog).filter_by(session_id=ws.id, exercise="squat").all()
+    assert len(squats) == 2 and sum(r.done for r in squats) == 1                              # the done set stays
+    assert db.query(SetLog).filter_by(session_id=ws.id, exercise="calf_raise").count() == 0
+    assert "isn't on the card" in dispatch_tool("edit_card_exercise", {"exercise": "bench", "weight": 45}, u.id)
+    assert "nothing to change" in dispatch_tool("edit_card_exercise", {"exercise": "squat"}, u.id)
+
+
+def test_the_guard_only_speaks_for_a_card_that_went_out(db):
+    """A parked start is not the card speaking: her reply was dropped as if a card had gone out."""
+    import agent_tools
+    from agent_loop import _card_number_guard
+    u, ws = _at_the_gym(db)
+    agent_tools._TURN_STATE[u.id] = {"reacted": False, "reply_to": None, "called": {"start_workout_session"}}
+    text = "Hip thrust is in: 25 lb, 3 sets of 12, after the leg press."
+    assert _card_number_guard(u, text) == text
+    agent_tools._TURN_STATE[u.id]["card_sent"] = True
+    assert _card_number_guard(u, text) != text
+
+
+def test_the_coach_is_told_it_controls_the_whole_card():
+    from agent_tools import EDIT_CARD_EXERCISE_TOOL
+    d = EDIT_CARD_EXERCISE_TOOL["description"]
+    assert "you can change anything on an open card" in d and "never just tell them to tap the card themselves" in d
