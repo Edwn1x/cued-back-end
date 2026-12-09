@@ -1034,6 +1034,21 @@ def _fire_one(rid: int, now: datetime) -> bool:
         # PROGRAM_REMINDER_QUIET_CATCHUP_MIN of its slot (usually up ~9 → 9:20), else this
         # occurrence is skipped (a 3.5h-late "gym time" is noise, not a reminder).
         if not row.every_hours and row.source == "program":
+            # The coach has gone silent on them (gone_quiet.py): the program's own "gym time" is the coach's
+            # text, not a reminder they asked for. Skipped until they text again.
+            try:
+                import gone_quiet
+                silent = gone_quiet.is_silent(user)
+            except Exception:  # noqa: BLE001
+                silent = False
+            if silent:
+                nxt = _next_for_row(user, row, tz, after=now)
+                row.fire_at, row.active = (nxt, True) if nxt else (row.fire_at, False)
+                session.commit()
+                logger.info("REMINDER_GATED user=%s id=%s reason=gone_quiet next=%s", row.user_id, rid,
+                            row.fire_at if row.active else None)
+                return False
+        if not row.every_hours and row.source == "program":
             from training_pause import is_paused
             if is_paused(user, now):
                 # They told the coach they're out (sick / away / exams): no "gym time" till it lapses.

@@ -1464,6 +1464,12 @@ STOP_PLAIN_WORDS_ENABLED = os.getenv("STOP_PLAIN_WORDS_ENABLED", "true").lower()
 HEARTBEAT_DECIDE_MAX_TOKENS = int(os.getenv("HEARTBEAT_DECIDE_MAX_TOKENS", "8000"))
 HEARTBEAT_RECENT_TICKS = 8             # tick decisions fed into the next tick (anti-repetition)
 HEARTBEAT_TICK_HISTORY_DATED_ENABLED = os.getenv("HEARTBEAT_TICK_HISTORY_DATED_ENABLED", "true").lower() == "true"
+# One last message, then silence (gone_quiet.py; founder 2026-12-08). Someone who finished setup, has not
+# texted in GONE_QUIET_AFTER_DAYS and has had GONE_QUIET_MIN_UNANSWERED texts the coach started since gets one
+# last text, written by the coach, and then nothing the coach starts until they text again.
+LAST_MESSAGE_THEN_SILENCE_ENABLED = os.getenv("LAST_MESSAGE_THEN_SILENCE_ENABLED", "false").lower() == "true"
+GONE_QUIET_AFTER_DAYS = int(os.getenv("GONE_QUIET_AFTER_DAYS", "21"))
+GONE_QUIET_MIN_UNANSWERED = int(os.getenv("GONE_QUIET_MIN_UNANSWERED", "6"))
 # Anti-STACK window (guardrail): within this many minutes of an unanswered proactive
 # nudge, don't send a second one. Clears on time-elapse (no user reply needed) — the
 # fix for the unanswered_gap deadlock. Only proactive (heartbeat) outbounds count;
