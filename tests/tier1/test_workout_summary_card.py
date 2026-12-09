@@ -26,13 +26,15 @@ def test_identical_sets_fold_and_mixed_sets_are_listed():
     assert sets_text([(0.0, 60)] * 2) == "60 reps ×2" and sets_text([(45.0, 5)]) == "45×5"
 
 
-def test_the_sms_layout_has_a_bold_title_lowercase_lifts_and_marked_prs():
+def test_the_sms_layout_sets_sections_apart_with_space_and_type():
+    """Founder 12-09: "add more spaces perhaps and also add more bold or different font types"."""
     from workouts.summary_card import sms_text
-    t = sms_text(SUE_WED).split("\n")
-    assert t[0] == "𝗹𝗼𝘄𝗲𝗿 · 𝘄𝗲𝗱 · 𝟯𝟴 𝗺𝗶𝗻"
-    assert t[1] == "squat  35×12 ×3  ★ pr" and t[2] == "hip thrust  25×15 ×3"
-    assert t[3] == "romanian deadlift  25×15 · 25×12 · 25×12"
-    assert t[-1] == "9,840 lb lifted · 15 sets · 2 prs"
+    head, lifts, foot = sms_text(SUE_WED).split("\n\n")
+    assert head == "𝗟𝗢𝗪𝗘𝗥 · 𝗪𝗘𝗗 · 𝟯𝟴 𝗠𝗜𝗡"
+    lines = lifts.split("\n")
+    assert lines[0] == "𝘀𝗾𝘂𝗮𝘁   35×12 ×3  ★ PR" and lines[1] == "𝗵𝗶𝗽 𝘁𝗵𝗿𝘂𝘀𝘁   25×15 ×3"
+    assert lines[2] == "𝗿𝗼𝗺𝗮𝗻𝗶𝗮𝗻 𝗱𝗲𝗮𝗱𝗹𝗶𝗳𝘁   25×15 · 25×12 · 25×12"
+    assert foot == "9,840 lb lifted · 15 sets · 2 PRs"
 
 
 def test_the_card_is_a_png_that_grows_with_the_lifts():
@@ -84,7 +86,7 @@ def test_switched_on_the_card_or_the_layout_goes_and_the_thread_keeps_the_plain_
         row = db.query(Message).filter_by(user_id=u.id, message_type="workout_summary").one()
         assert row.body.startswith("Lower · ") or row.body.lower().startswith("lower · ")
     else:
-        assert not sent["png"] and sent["text"][0].startswith("𝗹𝗼𝘄𝗲𝗿")
+        assert not sent["png"] and sent["text"][0].startswith("𝗟𝗢𝗪𝗘𝗥")
 
 
 def test_switched_off_the_plain_text_goes(db, monkeypatch):
@@ -118,7 +120,7 @@ def test_the_sms_layout_is_sent_exactly_as_built(db, monkeypatch):
     monkeypatch.setattr(sms, "_resolve_channel", lambda uid: "sms")
     body = sms_text(SUE_WED)
     sms.send_sms(u.phone, body, user_id=u.id, message_type="workout_summary_layout")
-    assert "squat  35×12 ×3  ★ pr" in captured[0]
+    assert "𝘀𝗾𝘂𝗮𝘁   35×12 ×3  ★ PR" in captured[0]
 
 
 def test_a_short_session_is_never_so_wide_that_imessage_crops_it():
@@ -137,3 +139,12 @@ def test_the_recap_is_asked_for_as_labelled_lines_not_paragraphs(db, monkeypatch
     out = dispatch_tool("recap_day", {}, u.id)
     assert "ONE text, laid out as short labelled lines, not paragraphs" in out
     assert "training: every thing they did" in out and "tomorrow:" in out
+
+
+def test_the_recap_lines_are_set_apart_with_bold_labels():
+    import day_recap
+    out = day_recap.layout("I logged the Barebells bar.\n\nfood: shake at lunch. Protein's the gap.\n"
+                           "training: upper · barre 60 min\ntomorrow: protein at dinner\nHow was barre?")
+    assert out == ("I logged the Barebells bar.\n\n𝗙𝗢𝗢𝗗\nshake at lunch. Protein's the gap.\n\n𝗧𝗥𝗔𝗜𝗡𝗜𝗡𝗚\n"
+                   "upper · barre 60 min\n\n𝗧𝗢𝗠𝗢𝗥𝗥𝗢𝗪\nprotein at dinner\n\nHow was barre?")
+    assert day_recap.layout("just a normal reply, no sections") == "just a normal reply, no sections"

@@ -18,6 +18,7 @@ Nothing here decides what a recap says. The coach writes it; this is what it is 
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 
 import config
@@ -204,6 +205,31 @@ RECAP_DAY_TOOL = {
         "about. Calling it also counts as today's recap, so the automatic nightly one does not follow yours."),
     "input_schema": {"type": "object", "properties": {}},
 }
+
+
+_SECTION_RE = re.compile(r"^\s*(food|training|also|tomorrow)\s*:\s*(.+)$", re.I)
+
+
+def layout(text: str) -> str:
+    """The coach's labelled lines, set apart for a phone (founder 2026-12-09: "add more spaces perhaps and also add
+    more bold or different font types to distinguish each little section"): each label in bold capitals on its own
+    line, its words under it, a blank line between sections. Lines that are not a section stay as they are."""
+    from workouts.summary_card import bold
+    out, prev_section = [], False
+    for line in (text or "").split("\n"):
+        m = _SECTION_RE.match(line)
+        if m:
+            if out and out[-1].strip():
+                out.append("")
+            out.append(bold(m.group(1).upper()))
+            out.append(m.group(2).strip())
+            prev_section = True
+        else:
+            if prev_section and line.strip() and out and out[-1].strip():
+                out.append("")
+            out.append(line)
+            prev_section = False if not line.strip() else prev_section
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
 
 
 def tools() -> list[dict]:

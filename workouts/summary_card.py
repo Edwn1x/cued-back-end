@@ -68,7 +68,9 @@ def _draw(s: dict):
     if s.get("minutes"):
         _text(d, (W_PT - PAD, 26), f"{s['minutes']} min", "Regular", 12, MUTED, anchor="rs")
     d.line((_p(PAD), _p(36), _p(W_PT - PAD), _p(36)), fill=TRACK, width=max(1, _p(0.6)))
-    y = HEAD_H + 8
+    room = h_pt - HEAD_H - FOOT_H                      # rows share whatever space the minimum height leaves
+    row_h = min(ROW_H * 1.6, room / max(1, len(exercises))) if exercises else ROW_H
+    y = HEAD_H + 8 + max(0.0, (room - row_h * len(exercises)) / 2)
     for ex in exercises:
         label_w = (W_PT - 2 * PAD) * 0.46
         label = _fit(ex["label"], "SemiBold", 11.5, label_w - (26 if ex.get("pr") else 0))
@@ -80,7 +82,7 @@ def _draw(s: dict):
             _text(d, (x + 11, y - 4), "PR", "Bold", 8, fg, anchor="mm")
         sets = sets_text(ex["sets"])
         _text(d, (W_PT - PAD, y), _fit(sets, "Regular", 11, (W_PT - 2 * PAD) * 0.54), "Regular", 11, MUTED, anchor="rs")
-        y += ROW_H
+        y += row_h
     y = h_pt - FOOT_H + 8                      # the totals sit at the bottom, however few the lifts
     d.line((_p(PAD), _p(y - 8), _p(W_PT - PAD), _p(y - 8)), fill=TRACK, width=max(1, _p(0.6)))
     x = PAD
@@ -110,16 +112,19 @@ def bold(text: str) -> str:
 
 
 def sms_text(s: dict) -> str:
-    """
-    𝗹𝗼𝘄𝗲𝗿 · 𝘄𝗲𝗱 · 𝟯𝟴 𝗺𝗶𝗻
-    squat  35×12 ×3
-    hip thrust  25×15 ×3  ★ pr
+    """Sections set apart by blank lines and by type (founder 2026-12-09: "add more spaces perhaps and also add more
+    bold or different font types to distinguish each little section"):
+
+    𝗟𝗢𝗪𝗘𝗥 · 𝗪𝗘𝗗 · 𝟯𝟴 𝗠𝗜𝗡
+
+    𝘀𝗾𝘂𝗮𝘁   35×12 ×3  ★ PR
+    𝗵𝗶𝗽 𝘁𝗵𝗿𝘂𝘀𝘁   25×15 ×3
     …
-    9,840 lb · 15 sets · 2 prs
+
+    9,840 lb lifted · 15 sets · 2 PRs
     """
-    head = _title(s).lower() + (f" · {s['minutes']} min" if s.get("minutes") else "")
-    lines = [bold(head)]
-    for ex in s.get("exercises") or []:
-        lines.append(f"{ex['label'].lower()}  {sets_text(ex['sets'])}" + ("  ★ pr" if ex.get("pr") else ""))
-    lines.append(" · ".join(f"{n} {w.lower()}" for n, w in _foot(s)))
-    return "\n".join(lines)
+    head = _title(s).upper() + (f" · {s['minutes']} MIN" if s.get("minutes") else "")
+    lifts = [f"{bold(ex['label'].lower())}   {sets_text(ex['sets'])}" + ("  ★ PR" if ex.get("pr") else "")
+             for ex in s.get("exercises") or []]
+    foot = " · ".join(f"{n} {w}" for n, w in _foot(s))
+    return "\n\n".join([bold(head), "\n".join(lifts), foot])

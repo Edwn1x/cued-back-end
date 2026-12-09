@@ -2997,6 +2997,15 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
             if not text:
                 logger.info("AGENT_LOOP_CARD_SPEAKS user=%s iter=%d — reply dropped, the card + plan text already went out", user.id, i)
                 return ""
+        if text:
+            # A recap the coach wrote from recap_day: its labelled lines are set apart for a phone (day_recap.layout).
+            try:
+                from agent_tools import turn_called as _turn_called
+                if _turn_called(user.id, "recap_day"):
+                    import day_recap as _day_recap
+                    text = _day_recap.layout(text)
+            except Exception as e:  # noqa: BLE001 — the reply goes as written
+                logger.warning("RECAP_LAYOUT_FAILED user=%s err=%s", user.id, e)
         if text and _briefing_parts:
             # The reply that is the morning briefing: the tick's completeness check + the
             # first-water-ping fold (see _finish_reactive_briefing).
