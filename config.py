@@ -851,6 +851,9 @@ RESET_SESSION_TOOL_ENABLED = os.getenv("RESET_SESSION_TOOL_ENABLED", "true").low
 # Live 2026-10-28 (user 77): "Can u swap it for me" → the coach finalized the card (a 3-set summary
 # went out) and built new ones, twice, because nothing else could change a lift.
 SWAP_CARD_EXERCISE_TOOL_ENABLED = os.getenv("SWAP_CARD_EXERCISE_TOOL_ENABLED", "true").lower() == "true"
+# The workout summary as a picture card on iMessage and a cleaner text on SMS (workouts/summary_card.py; founder
+# 2026-12-09). Off: the plain "Lower · wed · 38 min / Squat — 35×12 · …" text, as before.
+WORKOUT_SUMMARY_CARD_ENABLED = os.getenv("WORKOUT_SUMMARY_CARD_ENABLED", "false").lower() == "true"
 # Active-session visibility in the loop context: inject the in-progress session's REAL
 # template_key + start + logged-set count so the coach stops confabulating the day (it called
 # a pull session "push"). Inert with no open session.

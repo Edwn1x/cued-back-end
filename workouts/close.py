@@ -57,6 +57,30 @@ def send_first_workout_line(session_id: int) -> bool:
     return True
 
 
+def _send_summary_card(session_id: int, user_id: int, phone: str, text: str) -> bool:
+    """iMessage: the summary drawn as a card (its own picture bubble). SMS: the cleaner text layout. False when
+    neither could go, and the plain summary is sent instead. The thread row keeps the plain text, so the coach
+    reads the same summary it always has."""
+    from sms import _resolve_channel, _send_imessage_attachment, _log_message
+    from workouts import summary_card
+    session = get_session()
+    try:
+        ws = session.get(WorkoutSession, session_id)
+        s = summarize(session, ws)
+    finally:
+        session.close()
+    try:
+        if _resolve_channel(user_id) == "imessage":
+            pid = _send_imessage_attachment(phone, summary_card.render_png(s), "workout.png", "image/png")
+            _log_message(user_id, text, "workout_summary", channel="imessage", provider_sid=pid, delivery_status="sent")
+            return True
+        send_sms(phone, summary_card.sms_text(s), user_id=user_id, message_type="workout_summary_layout")
+        return True
+    except Exception as e:  # noqa: BLE001 — the plain text still goes
+        logger.warning("WORKOUT_SUMMARY_CARD_FAILED user=%s session=%s err=%s", user_id, session_id, e)
+        return False
+
+
 def send_session_summary(session_id: int) -> bool:
     session = get_session()
     try:
@@ -71,6 +95,9 @@ def send_session_summary(session_id: int) -> bool:
     if not text:
         logger.info("WORKOUT_SUMMARY_SKIPPED user=%s session=%s reason=no_sets_done", user_id, session_id)
         return False
+    if getattr(config, "WORKOUT_SUMMARY_CARD_ENABLED", False) and _send_summary_card(session_id, user_id, phone, text):
+        logger.info("WORKOUT_SUMMARY_SENT user=%s session=%s as=card_or_layout", user_id, session_id)
+        return True
     send_sms(phone, text, user_id=user_id, message_type="workout_summary")
     logger.info("WORKOUT_SUMMARY_SENT user=%s session=%s", user_id, session_id)
     return True
