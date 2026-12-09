@@ -552,6 +552,13 @@ def guardrail_reason(user, session, *, now=None) -> str | None:
     # Opted out — no proactive contact until they resume with any inbound.
     if config.STOP_OPTOUT_ENABLED and getattr(user, "opted_out", False):
         return "opted_out"
+    # The last message went and they have not texted since (gone_quiet.py): nothing the coach starts goes out.
+    try:
+        import gone_quiet
+        if gone_quiet.is_silent(user):
+            return "gone_quiet"
+    except Exception as e:  # noqa: BLE001 — a guard must never break the tick
+        logger.warning("GONE_QUIET_GUARD_FAILED user=%s err=%s", getattr(user, "id", None), e)
     # Standing overnight quiet hours — no proactive send while they'd be asleep. This
     # is the always-on floor; quiet_until (a transient goodnight) is checked below too.
     if _in_standing_quiet_hours(user, now=now, session=session):
@@ -2414,6 +2421,18 @@ def heartbeat_tick(user_id: int):
 
     if reason:
         _log_tick(user_id, False, f"guardrail:{reason}")
+        return
+
+    # Weeks of silence and a pile of unanswered check-ins: this tick is the one last message, not another
+    # check-in (gone_quiet.py). It lands here so it obeys every guardrail a check-in does.
+    try:
+        import gone_quiet
+        last = gone_quiet.say_it(user_id) if gone_quiet.enabled() else None
+    except Exception as e:  # noqa: BLE001
+        logger.warning("GONE_QUIET_SEND_FAILED user=%s err=%s", user_id, e)
+        last = None
+    if last:
+        _log_tick(user_id, True, "last_message", last)
         return
 
     if config.TYPING_INDICATOR_HEARTBEAT:
