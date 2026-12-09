@@ -872,6 +872,12 @@ RECEIPT_EXTRACTOR_MAX_TOKENS = int(os.getenv("RECEIPT_EXTRACTOR_MAX_TOKENS", "80
 # an unsure one asks "meal or groceries?" and resolves in code. Off → every receipt is
 # stocked (the pre-2026-10-03 behaviour, minus the USDA garbage).
 RECEIPT_RESTAURANT_MEAL_ENABLED = os.getenv("RECEIPT_RESTAURANT_MEAL_ENABLED", "true").lower() == "true"
+# A receipt is READ in code and handed to the coach, who decides what to do with it. Production 2026-12-07
+# (user 56): "ok i also had chipotle for dinner" was logged from her words; 50 seconds later her receipt photo was
+# logged again by code, as two more rows, with a canned "logged it as dinner (~1830 cal)". One bowl, three rows.
+# Code could not know the meal was already there; the coach could. On: only a plain grocery receipt sent with no
+# words is still stocked in code. Everything else reaches the coach with the lines read off it, nothing logged.
+RECEIPT_TO_COACH_ENABLED = os.getenv("RECEIPT_TO_COACH_ENABLED", "false").lower() == "true"
 # How long a "meal or groceries?" question stays answerable before the extraction is dropped.
 RECEIPT_PENDING_TTL_MIN = int(os.getenv("RECEIPT_PENDING_TTL_MIN", "30"))
 # USDA canonicalization floor (receipts.score_hit — token containment + head-noun check).

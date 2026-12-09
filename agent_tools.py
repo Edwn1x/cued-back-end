@@ -189,6 +189,11 @@ LOG_WORKOUT_TOOL = {
         "card is re-planned to the next day (the result says so). "
         "A plain 'at the gym now / hitting upper' with no sets and no card: don't call this and don't "
         "ask for sets — code writes that session itself about 90 min later if no card opens. "
+        "LIVE from the gym with NO card open, on a day their PROGRAM says they train ('alright i finished "
+        "rows 25 x 12 x 3'): they started without you. Call start_workout_session first, so today's session is "
+        "open and the rest of it is in front of them, then call this with what they did: it lands on that "
+        "session. Then tell them the next exercise from the plan with its numbers. Never answer a set report "
+        "with 'what's next?': the plan is yours. "
         "But when YOU concede a session you have no row for ('did i not go friday?' → 'yeah u did'), "
         "call this with that date in the same turn: agreeing in text leaves the briefing wrong tomorrow."
     ),
@@ -344,6 +349,9 @@ START_WORKOUT_SESSION_TOOL = {
         "know or say start light, call this again with no_anchors=true. "
         "After 'ok', reply with exactly [silent] — the text and the card already went out; "
         "never add a per-set prompt or a second intro. On 'error' tell them plainly. "
+        "The one exception: they are ALREADY training and told you what they have done (a set report with "
+        "no card open). After 'ok', call log_workout with those sets so the card shows them done, and reply "
+        "with one line: logged, and which exercise is next. "
         "When they tell you the sets, reps or weights they plan ('hip thrust 20lbs x 12 x 3'), pass those "
         "numbers in `exercises`: what they said is the plan. "
         "ONE-OFF PLAN: when today's exercises are a one-time thing — limited equipment at "
@@ -1059,8 +1067,25 @@ def handle_log_workout(user_id: int, tool_input: dict, *, message_id=None) -> st
 
     if is_today:
         confirm_workout_today(user_id)
-    # named day -> confirmed advance; else infer from the notes, then the cycle.
-    day = split_day or parse_named_split_day(notes or "")
+    # named day -> confirmed advance; else infer from the notes, then the cycle. A day word found in the notes
+    # counts only when it is one of THEIR days. Production 2026-12-08 (user 110, upper/lower): "one sided pull
+    # 25lbs each side" in the notes set her pointer to a confirmed "pull" day, which is not in her split, and her
+    # program block fell back to the calendar and called an upper day a lower day.
+    day = split_day
+    if not day:
+        from_notes = parse_named_split_day(notes or "")
+        if from_notes:
+            from split_pointer import cycle_for
+            from workouts.templates import normalize_template_key
+            _s = get_session()
+            try:
+                cyc = [normalize_template_key(d) or d for d in cycle_for(_s.get(User, user_id))]
+            finally:
+                _s.close()
+            if not cyc or (normalize_template_key(from_notes) or from_notes) in cyc:
+                day = from_notes
+            else:
+                logger.info("LOG_WORKOUT_NOTES_DAY_IGNORED user=%s day=%s cycle=%s", user_id, from_notes, cyc)
     from split_pointer import get_split_pointer
     before = get_split_pointer(user_id)
     pointer = advance_split_pointer(user_id, named_day=day)
