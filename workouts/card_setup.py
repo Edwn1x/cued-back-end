@@ -41,6 +41,8 @@ EXTENSION_INTRO = (
     "if ur familiar with imessage games, yk gamepigeon. we got a similar extension. one tap to add, "
     "nothing on ur home screen, and u never leave messages for any of it. tap the card below to add it",
 )
+# Someone who moved to iMessage after setup (founder 2026-12-08, his words for user 110).
+LATE_MOVE_INTRO = ("oh also add this extension, it'll make tracking ur workouts easier. tap the card below to add it",)
 # Founder (2026-09-24): the browser link (PR #113) is offered ONLY when they push back on
 # installing — never up front. The framing is a confident ask; the model holds the link.
 EXTENSION_REMINDER = "heads up, the card needs that imessage extension (like gamepigeon, one tap to add)"
@@ -106,6 +108,10 @@ def send_extension_intro_if_due(user_id: int, phone: str) -> list[str]:
         return []          # they chose the browser link (PR #113): no extension talk at all
     from sms import send_sms
     lines = list(EXTENSION_INTRO) if not getattr(u, "card_setup_at", None) else [EXTENSION_REMINDER]
+    feats = u.features_introduced if isinstance(getattr(u, "features_introduced", None), dict) else {}
+    if (not getattr(u, "card_setup_at", None) and feats.get("moved_to_imessage_at")
+            and getattr(config, "CARD_AFTER_MOVE_ENABLED", False)):
+        lines = list(LATE_MOVE_INTRO)
     for line in lines:
         send_sms(phone, line, user_id=user_id, message_type=MESSAGE_TYPE)
     _stamp(user_id, "card_setup_at")

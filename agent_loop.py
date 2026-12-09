@@ -2660,6 +2660,8 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         # the booking link as its own bubble (needs CalNet — we never book for them).
         from agent_tools import FIND_STUDY_SPACE_TOOL, SEND_STUDY_ROOM_LINK_TOOL
         tools.extend([FIND_STUDY_SPACE_TOOL, SEND_STUDY_ROOM_LINK_TOOL])
+    import day_recap as _day_recap_tools
+    tools.extend(_day_recap_tools.tools())              # [] unless DAY_RECAP_ENABLED
     if config.STAT_CARD_TOOL_ENABLED:
         # rsf / macros / week picture cards (stat_cards.py), queued on the turn and sent
         # by app.py right after the reply text.

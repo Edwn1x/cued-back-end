@@ -1,0 +1,237 @@
+"""
+One full recap a day (DAY_RECAP_ENABLED).
+
+Production 2026-12-08 (user 110): "I ate it! Let's recap today" got three texts of numbers. They were right, and they
+left out the barre class and the ten minutes of abs she had told the coach about, came with no card, and half an hour
+later the automatic nightly recap was still queued to say it all again. The founder: "make the recap better (food,
+workouts, everything) while also getting rid of the later recap".
+
+  facts()      everything on file for their day, in one place: what they ate and when, the totals against their
+               targets, every session, every logged workout and cardio, what was on their day (a class, a shift),
+               a weigh-in, and what they said they'd do that has no outcome yet.
+  recap_day    the coach's tool when they ask for a recap, or when it is closing the day with them. It returns the
+               facts and marks today's recap as given, so the automatic one does not follow it.
+  the nightly  recap (nightly_recap.py) reads the same facts for its line, and stays home when one was given.
+
+Nothing here decides what a recap says. The coach writes it; this is what it is handed.
+"""
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timedelta, timezone
+
+import config
+
+logger = logging.getLogger(__name__)
+
+FOOD_ROWS = 16
+EXERCISES = 10
+
+
+def enabled() -> bool:
+    return bool(getattr(config, "DAY_RECAP_ENABLED", False))
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _clock(dt_naive_utc: datetime, tz) -> str:
+    return dt_naive_utc.replace(tzinfo=timezone.utc).astimezone(tz).strftime("%I:%M %p").lstrip("0").lower()
+
+
+def _one_line(text, n=50) -> str:
+    return " ".join(str(text or "").split())[:n]
+
+
+def _exercise_bits(exercises) -> list[str]:
+    out = []
+    for e in (exercises or [])[:EXERCISES]:
+        if not isinstance(e, dict) or not e.get("name"):
+            continue
+        bit = _one_line(e["name"], 40)
+        if e.get("duration_min"):
+            bit += f" {int(e['duration_min'])} min"
+        elif e.get("sets") and e.get("reps"):
+            bit += f" {e['sets']}x{e['reps']}" + (f" at {e['weight']:g} lb" if isinstance(e.get("weight"), (int, float)) and e["weight"] else "")
+        out.append(bit)
+    return out
+
+
+SMALL_HOURS = 5          # a recap asked for before 5 am is about the day that just ended
+
+
+def day_bounds(user, now: datetime | None = None) -> tuple[datetime, datetime]:
+    """[start, end) of the day a recap asked for right now is about, naive UTC."""
+    from timefmt import local_day_bounds, resolve_tz
+    now = now or _utcnow()
+    local = now.replace(tzinfo=timezone.utc).astimezone(resolve_tz(user))
+    if local.hour < SMALL_HOURS:
+        local = (local - timedelta(days=1)).replace(hour=12, minute=0, second=0, microsecond=0)
+    return local_day_bounds(user, now=local)
+
+
+def facts(session, user, now: datetime | None = None, bounds: tuple[datetime, datetime] | None = None) -> dict:
+    """{'food': [...], 'totals': str|None, 'training': [...], 'on_their_day': [...], 'weight': str|None,
+    'not_heard': [...]} for their local day. Every list is of plain sentences the coach can read."""
+    from models import Commitment, Event, Meal, SetLog, WeightLog, Workout, WorkoutSession
+    from timefmt import resolve_tz
+    now = now or _utcnow()
+    tz = resolve_tz(user)
+    d0, d1 = bounds or day_bounds(user, now)
+    out = {"food": [], "totals": None, "training": [], "on_their_day": [], "weight": None, "not_heard": []}
+
+    meals = (session.query(Meal).filter(Meal.user_id == user.id, Meal.deleted_at.is_(None),
+                                        Meal.eaten_at >= d0, Meal.eaten_at < d1).order_by(Meal.eaten_at, Meal.id).all())
+    for m in meals[:FOOD_ROWS]:
+        out["food"].append(f"{_clock(m.eaten_at, tz)} {_one_line(m.description)} ({m.calories or 0} cal, {m.protein_g or 0}g protein)")
+    if len(meals) > FOOD_ROWS:
+        out["food"].append(f"and {len(meals) - FOOD_ROWS} more items")
+    if meals:
+        cal, pro = sum(m.calories or 0 for m in meals), sum(m.protein_g or 0 for m in meals)
+        t = f"{cal} cal and {pro}g protein eaten"
+        ct, pt = getattr(user, "calorie_target", None), getattr(user, "protein_target", None)
+        if ct and pt:
+            t += f"; their targets are {ct} cal and {pt}g protein ({ct - cal:+d} cal, {pt - pro:+d}g protein to target)"
+        out["totals"] = t
+
+    for ws in (session.query(WorkoutSession)
+               .filter(WorkoutSession.user_id == user.id, WorkoutSession.status == "done",
+                       WorkoutSession.finished_at >= d0, WorkoutSession.finished_at < d1).order_by(WorkoutSession.id).all()):
+        rows = session.query(SetLog).filter(SetLog.session_id == ws.id, SetLog.done.is_(True)).order_by(SetLog.id).all()
+        names = []
+        for r in rows:
+            label = r.exercise_label or r.exercise
+            if label not in names:
+                names.append(label)
+        out["training"].append(f"{(ws.template_key or 'a').replace('_', ' ')} session on the card, {len(rows)} sets done: "
+                               + ", ".join(names[:EXERCISES]))
+    for w in (session.query(Workout).filter(Workout.user_id == user.id, Workout.deleted_at.is_(None),
+                                            Workout.completed.is_(True), Workout.date >= d0, Workout.date < d1)
+              .order_by(Workout.date, Workout.id).all()):
+        bits = _exercise_bits(w.exercises)
+        kind = (w.workout_type or "logged").replace("_", " ")
+        out["training"].append((f"{kind}: " + ", ".join(bits)) if bits else f"{kind} (they said they went; no exercises given)")
+
+    opens = (session.query(Commitment).filter(Commitment.user_id == user.id, Commitment.status == "open",
+                                              Commitment.who == "user", Commitment.due_at.isnot(None),
+                                              Commitment.due_at >= d0, Commitment.due_at < d1).order_by(Commitment.due_at).all())
+    planned = [_one_line(c.what, 80) for c in opens]
+    out["not_heard"] = [f"{p} (they said they would; you have not heard how it went)" for p in planned]
+    try:
+        events = (session.query(Event).filter(Event.user_id == user.id, Event.occurred_at >= d0, Event.occurred_at < d1,
+                                              Event.deleted_at.is_(None),
+                                              Event.event_type.in_(("scheduled", "in_class", "life", "traveling")))
+                  .order_by(Event.occurred_at).all())
+    except Exception as e:  # noqa: BLE001
+        logger.warning("DAY_RECAP_EVENTS_FAILED user=%s err=%s", user.id, e)
+        events = []
+    for ev in events[:8]:
+        label = _one_line(getattr(ev, "title", None) or getattr(ev, "raw_text", None), 50)
+        if label:
+            end = f" to {_clock(ev.ends_at, tz)}" if getattr(ev, "ends_at", None) else ""
+            out["on_their_day"].append(f"{label}, {_clock(ev.occurred_at, tz)}{end}")
+
+    wl = (session.query(WeightLog).filter(WeightLog.user_id == user.id, WeightLog.weighed_at >= d0, WeightLog.weighed_at < d1)
+          .order_by(WeightLog.weighed_at.desc()).first())
+    if wl:
+        out["weight"] = f"weighed {wl.weight_lbs:g} lb"
+    return out
+
+
+def render(f: dict) -> str:
+    """The facts as the coach reads them."""
+    lines = []
+    lines.append("FOOD (one line per item logged, with when they ate it; items eaten together are one meal):")
+    lines += [f"- {x}" for x in f["food"]] or ["- nothing logged today (unknown, not zero)"]
+    if f["totals"]:
+        lines.append(f"TOTALS: {f['totals']}")
+    lines.append("TRAINING AND MOVEMENT (everything on file for today):")
+    lines += [f"- {x}" for x in f["training"]] or ["- nothing on file"]
+    if f["on_their_day"]:
+        lines.append("ALSO ON THEIR DAY:")
+        lines += [f"- {x}" for x in f["on_their_day"]]
+    if f["not_heard"]:
+        lines.append("SAID THEY WOULD, NO OUTCOME ON FILE:")
+        lines += [f"- {x}" for x in f["not_heard"]]
+    if f["weight"]:
+        lines.append(f"WEIGH-IN: {f['weight']}")
+    return "\n".join(lines)
+
+
+def today_note(session, user, d0: datetime, d1: datetime) -> str | None:
+    """The same facts for the automatic nightly line (nightly_recap.write_line). None when nothing happened."""
+    f = facts(session, user, bounds=(d0, d1))
+    if not (f["food"] or f["training"]):
+        return None
+    return render(f)
+
+
+def given_today(user, now: datetime | None = None) -> bool:
+    """A recap already reached them for this day: the nightly one, or one the coach gave when they asked."""
+    import nightly_recap
+    d0, d1 = day_bounds(user, now)
+    return any(d0 <= at < d1 for at in nightly_recap._log(user))
+
+
+def mark_given(user_id: int, now: datetime | None = None) -> None:
+    """Stamp the recapped day in the nightly recap's own log. A recap given after midnight for the day that just
+    ended is stamped inside that day, so it does not also cancel the coming evening's."""
+    import nightly_recap
+    from models import get_session, User
+    now = now or _utcnow()
+    session = get_session()
+    try:
+        user = session.get(User, user_id)
+        if not user:
+            return
+        log = [at.isoformat() for at in nightly_recap._log(user)][-7:]
+        _, d1 = day_bounds(user, now)
+    finally:
+        session.close()
+    at = min(now, d1 - timedelta(minutes=1)).replace(microsecond=0)
+    nightly_recap._set_pref(user_id, nightly_recap_log=log + [at.isoformat()])
+    logger.info("DAY_RECAP_GIVEN user=%s at=%s (the automatic recap stays home for that day)", user_id, at)
+
+
+RECAP_DAY_TOOL = {
+    "name": "recap_day",
+    "description": (
+        "Everything on file for their day, for when they ask for a recap ('let's recap today', 'how did today go', "
+        "'sum up my day') or you are closing the day with them. Call it BEFORE you write the recap: a recap from "
+        "memory leaves things out. The result lists what they ate, the totals against their targets, every session "
+        "and logged workout, what else was on their day, and what they said they'd do that you have not heard "
+        "about. Calling it also counts as today's recap, so the automatic nightly one does not follow yours."),
+    "input_schema": {"type": "object", "properties": {}},
+}
+
+
+def tools() -> list[dict]:
+    return [RECAP_DAY_TOOL] if enabled() else []
+
+
+def handle_recap_day(user_id: int, tool_input: dict, **_kw) -> str:
+    if not enabled():
+        return "error: not available"
+    from models import get_session, User
+    session = get_session()
+    try:
+        user = session.get(User, user_id)
+        if not user:
+            return "error: user not found"
+        text = render(facts(session, user))
+        card = bool(getattr(config, "STAT_CARD_TOOL_ENABLED", False))
+    finally:
+        session.close()
+    try:
+        mark_given(user_id)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("DAY_RECAP_MARK_FAILED user=%s err=%s", user_id, e)
+    how = ("HOW TO WRITE IT: cover the whole day, in this order: food (in meals, not items; what was good, the one "
+           "gap), then training and movement (name every thing they did, however small), then anything else on "
+           "their day. Something they said they'd do with no outcome on file: ask how it went, do not leave it out "
+           "and do not assume it happened. End with the one thing that would make tomorrow easier. Three short "
+           "texts at most."
+           + (" The numbers go on the card: call send_stat_card with kind 'macros' and do not list the totals "
+              "beyond one line." if card else ""))
+    return f"ok: their day, from the log.\n{text}\n{how}"

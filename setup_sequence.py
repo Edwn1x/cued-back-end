@@ -241,6 +241,19 @@ def step_lead(session, user) -> str:
     return "next:" if q.first() is not None else "first thing:"
 
 
+def late_card_due(session, user) -> bool:
+    """They moved to iMessage after setup and have never been sent the card (CARD_AFTER_MOVE_ENABLED). Setup's
+    card step only runs on iMessage, so someone whose setup ran on SMS never met the card or its extension:
+    production 2026-12-08 (user 110) trained a whole session by text the day after she moved. Outside the setup
+    window and for coach-led setups too; once only (users.card_setup_at)."""
+    if not getattr(config, "CARD_AFTER_MOVE_ENABLED", False):
+        return False
+    feats = user.features_introduced if isinstance(getattr(user, "features_introduced", None), dict) else {}
+    if not feats.get("moved_to_imessage_at") or getattr(user, "card_opened_at", None):
+        return False
+    return _card_due(session, user)
+
+
 def next_step(session, user, now: datetime | None = None, *, require_settled: bool = True) -> str | None:
     """'connect' | 'water' | 'card' | 'menu' | None — the one thing setup still owes this user, when
     the previous step is settled (require_settled=False: right at completion, the summary
@@ -252,6 +265,8 @@ def next_step(session, user, now: datetime | None = None, *, require_settled: bo
         return None
     if config.STOP_OPTOUT_ENABLED and getattr(user, "opted_out", False):
         return None
+    if late_card_due(session, user):
+        return "card"
     from connect_offers import in_setup_window, first_offer_candidates
     if not in_setup_window(user, now):
         return None
