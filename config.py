@@ -1478,6 +1478,15 @@ COACH_MOVES_PINGS_ENABLED = os.getenv("COACH_MOVES_PINGS_ENABLED", "false").lowe
 # execution"). A fact for the coach, never a block. Off: nothing shown, would-have-shown ticks logged as
 # ASLEEP_FACT_SHADOW.
 PROBABLY_ASLEEP_FACT_ENABLED = os.getenv("PROBABLY_ASLEEP_FACT_ENABLED", "false").lower() == "true"
+# Someone who moved to iMessage AFTER setup never met the workout card: the card step only runs on iMessage, and
+# their setup ran on SMS. Production 2026-12-08 (user 110): moved Monday, trained Tuesday with no card, and the
+# founder sent the extension line and the card by hand that night. On: the first calm moment after the move, code
+# sends that line and the card, once (setup_sequence.late_card_due).
+CARD_AFTER_MOVE_ENABLED = os.getenv("CARD_AFTER_MOVE_ENABLED", "false").lower() == "true"
+# One full recap a day (day_recap.py; founder 2026-12-08: "make the recap better (food, workouts, everything) while
+# also getting rid of the later recap"). The coach gets a recap_day tool that hands it the whole day; calling it
+# counts as today's recap, so the automatic nightly one stays home. The nightly line reads the same facts.
+DAY_RECAP_ENABLED = os.getenv("DAY_RECAP_ENABLED", "false").lower() == "true"
 # Anti-STACK window (guardrail): within this many minutes of an unanswered proactive
 # nudge, don't send a second one. Clears on time-elapse (no user reply needed) — the
 # fix for the unanswered_gap deadlock. Only proactive (heartbeat) outbounds count;

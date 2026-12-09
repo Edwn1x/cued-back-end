@@ -7489,6 +7489,7 @@ _HANDLERS = {
     "close_commitment": lambda user_id, tool_input, **kw: __import__("commitments").handle_close_commitment(user_id, tool_input, **kw),
     "search_history": lambda user_id, tool_input, **kw: __import__("history_search").handle_search_history(user_id, tool_input, **kw),
     "hold_texts": lambda user_id, tool_input, **kw: __import__("ping_control").handle_hold_texts(user_id, tool_input, **kw),
+    "recap_day": lambda user_id, tool_input, **kw: __import__("day_recap").handle_recap_day(user_id, tool_input, **kw),
     "save_term_dates": lambda user_id, tool_input, **kw: __import__("school_calendar").handle_save_term_dates(user_id, tool_input, **kw),
     "goal_dates": lambda user_id, tool_input, **kw: __import__("goals").handle_goal_dates(user_id, tool_input, **kw),
     "set_goal": lambda user_id, tool_input, **kw: __import__("goals").handle_set_goal(user_id, tool_input, **kw),
