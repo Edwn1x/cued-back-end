@@ -50,8 +50,10 @@ Set it due shortly AFTER the thing would be done.
 "I'll text you tonight"). Set it due when the coach said.
 Every open_commitment needs `said`: the exact words from the conversation that make it a commitment (theirs for \
 who="user", the coach's for who="coach"). No quote, no commitment.
-Close one of THEIRS (close_commitment) when the conversation shows it is resolved, did not happen, or no longer \
-applies. You cannot close one of the coach's own ("YOU said you'd"): those close when the coach has come back to it.
+Close one of THEIRS (close_commitment) only when THEY said how it went, or that it is off. Quote them in `said`. \
+A plan nobody mentioned again is still open: silence is not an answer, and what the coach said or left out (a recap \
+that did not mention it) is not evidence of what they did. Leave it; it is followed up, or it expires by itself. \
+You cannot close one of the coach's own ("YOU said you'd"): those close when the coach has come back to it.
 
 Rules:
 - Only what was actually said. A vague intention ("I should sleep more") is not a commitment.
@@ -82,7 +84,11 @@ def tools() -> list[dict]:
     opener["input_schema"]["properties"]["said"] = {
         "type": "string", "description": "the exact words from the conversation that make this a commitment"}
     opener["input_schema"]["required"] = ["who", "what", "said"]
-    return [opener, commitments.CLOSE_COMMITMENT_TOOL]
+    closer = copy.deepcopy(commitments.CLOSE_COMMITMENT_TOOL)      # and so is one to close: their own words
+    closer["input_schema"]["properties"]["said"] = {
+        "type": "string", "description": "their exact words that show how it went, or that it is off"}
+    closer["input_schema"]["required"] = sorted(set(closer["input_schema"].get("required") or []) | {"id", "outcome", "said"})
+    return [opener, closer]
 
 
 def _state(user) -> dict:
@@ -236,7 +242,17 @@ def _dispatch(user_id: int, name: str, tool_input: dict, msgs: list | None = Non
                             "back to it; you cannot close it. Leave it open.")
             finally:
                 session.close()
-        return commitments.handle_close_commitment(user_id, tool_input)
+        # Their plan closes on their word. Production 2026-12-08 (user 110): a barre class she never mentioned
+        # again was closed as "didn't happen; day recap shows upper workout + incline walk instead, no mention of
+        # barre". The recap was the coach's, and it had simply left the class out.
+        quote = ((tool_input or {}).get("said") or "").strip()
+        if not quote:
+            return ("error: give `said`, THEIR words that show how it went or that it is off. If they never "
+                    "mentioned it again, it is still open: leave it.")
+        if _said_in(msgs or [], quote, "in") is None:
+            return ("error: that quote is not something they said in this conversation. What the coach said or left "
+                    "out is not evidence. Leave it open.")
+        return commitments.handle_close_commitment(user_id, {k: v for k, v in (tool_input or {}).items() if k != "said"})
     return "error: you do not have that tool. You cannot send anything; only open_commitment and close_commitment."
 
 
