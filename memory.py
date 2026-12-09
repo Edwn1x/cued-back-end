@@ -1542,7 +1542,14 @@ def apply_safety_signals_task(user_id: int, user_message: str):
 _COACHING_POINT_MAX_LEN = 120  # per-line guard so one verbose Haiku output can't eat the whole cap
 
 
-def merge_coaching_points(existing: str, new_points) -> str:
+_DATED_POINT_RE = re.compile(r"^\d{2}-\d{2}\s+")
+
+
+def _undated(line: str) -> str:
+    return _DATED_POINT_RE.sub("", (line or "").strip())
+
+
+def merge_coaching_points(existing: str, new_points, today: str | None = None) -> str:
     """
     Pure function. Take the existing delivered_coaching_points text and a list
     of new tag strings; prepend the new tags (newest first), dedup case-
@@ -1554,6 +1561,10 @@ def merge_coaching_points(existing: str, new_points) -> str:
     existing_lines = [ln.strip() for ln in existing.split("\n") if ln.strip()]
     existing_lower = {ln.lower() for ln in existing_lines}
 
+    # A point carries the day it was made ("12-07 explained …"), so the coach can say "same as yesterday". The
+    # date is not part of what makes two points the same.
+    existing_lower = {_undated(ln).lower() for ln in existing_lines}
+    stamp = (today or "").strip()
     additions = []
     for raw in (new_points or []):
         line = (raw or "").strip()
@@ -1564,9 +1575,9 @@ def merge_coaching_points(existing: str, new_points) -> str:
         low = line.lower()
         if low in existing_lower:
             continue
-        if any(low == a.lower() for a in additions):
+        if any(low == _undated(a).lower() for a in additions):
             continue
-        additions.append(line)
+        additions.append(f"{stamp} {line}" if stamp else line)
 
     combined = additions + existing_lines
 
@@ -1594,29 +1605,31 @@ def extract_and_store_coaching_points_task(user_id: int, user_message: str, coac
 
     client = make_client()
 
-    prompt = f"""You are tagging substantive coaching points delivered in a single SMS coaching turn. The goal is to prevent the coach from re-explaining the same thing in future messages.
+    prompt = f"""You are keeping the list of things a coach has already TAUGHT or SETTLED with one person over text, so the coach does not explain the same thing to them twice.
 
-A "coaching point" is something the coach EXPLAINED, DECIDED, or PRESCRIBED — not chat:
-  YES — "explained progressive overload"
-  YES — "set deload week starting Jun 9"
-  YES — "calculated 2200 cal target"
-  YES — "recommended Romanian deadlifts as deadlift alternative"
-  YES — "warned about overhead pressing with shoulder issue"
-  NO  — "asked how the workout went" (it's a question, not a point)
-  NO  — "praised today's effort" (acknowledgment, not substance)
-  NO  — "said good morning" (small talk)
+Keep only what will still be true and worth not repeating next week:
+  YES — an explanation of how or why something works ("explained that cardio machine calorie readouts run high, so burned calories are not added back to the food target")
+  YES — a standing rule or decision about their plan ("set protein target to 110g", "decided upper/lower four days a week")
+  YES — a warning or instruction that keeps applying ("warned against overhead pressing while the shoulder hurts")
+
+Do NOT keep records of the day. These are already in the log and they push the lasting points off the list:
+  NO — anything logged or corrected ("logged lat pulldown 20 lb 3x12", "corrected the meal to veggie fajitas")
+  NO — running totals or what is left today ("day is at 863 cal", "49g short on protein")
+  NO — advice for one meal or one day ("have a shake after barre tonight", "eat before the 6:30 class")
+  NO — questions, praise, acknowledgments, small talk
 
 User said: "{user_message}"
 Coach said: "{coach_response}"
 
 Return ONLY valid JSON:
-  {{"points": ["short tag 1", "short tag 2"]}}
+  {{"points": ["short tag 1"]}}
 
 Rules:
-  - Each tag is a terse statement starting with a verb ("explained", "set", "recommended", "warned", "calculated", "prescribed").
-  - One tag per substantive point. Most turns will have 0 or 1.
-  - Keep each tag under 100 characters.
-  - If the coach gave no substantive coaching content (just acknowledged, asked, or chatted), return: {{"points": []}}
+  - Each tag starts with a verb ("explained", "set", "decided", "warned") and says WHAT was explained, in enough words that the coach will recognise the same topic when it comes up again.
+  - Only what the coach actually explained or decided in THIS turn, in its own words. Something the coach OFFERED and they have not accepted is not a decision ("I can save those as your upper day" is an offer: keep nothing). Never add a detail that is not in the text above.
+  - Most turns have none. A turn that only logs food or a workout has none.
+  - Keep each tag under 110 characters.
+  - Nothing lasting in this turn: {{"points": []}}
 """
 
     try:
@@ -1648,7 +1661,13 @@ Rules:
                     .one_or_none())
             if not user:
                 return
-            new_text = merge_coaching_points(user.delivered_coaching_points, points)
+            try:
+                from timefmt import resolve_tz
+                from datetime import datetime as _dt, timezone as _tz
+                today = _dt.now(_tz.utc).astimezone(resolve_tz(user)).strftime("%m-%d")
+            except Exception:  # noqa: BLE001
+                today = None
+            new_text = merge_coaching_points(user.delivered_coaching_points, points, today)
             if new_text != (user.delivered_coaching_points or ""):
                 user.delivered_coaching_points = new_text
                 session.commit()

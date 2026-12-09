@@ -181,7 +181,10 @@ SEARCH_HISTORY_TOOL_ENABLED = os.getenv("SEARCH_HISTORY_TOOL_ENABLED", "false").
 # Phase A memory architecture — see plans/cued-memory-architecture-joyful-ullman.md
 USER_PROFILE_MEMORY_CHAR_LIMIT = 2000  # global hard cap; eviction trigger
 USER_PROFILE_MEMORY_CATEGORY_SOFT_CAP = 400  # per-category soft cap so no bucket starves others
-COACHING_POINTS_CHAR_LIMIT = 1000  # delivered_coaching_points cap
+# delivered_coaching_points cap. 1000 held about a day of someone who logs a lot: production 2026-12-08 (user 110),
+# "machine calorie numbers run high" was explained on Monday, pushed off the list by Tuesday's log lines, and
+# explained again in full. The extractor no longer keeps log lines; the list holds lasting points for weeks.
+COACHING_POINTS_CHAR_LIMIT = int(os.getenv("COACHING_POINTS_CHAR_LIMIT", "2400"))
 # Coaching lessons (lessons.py): the coach's SELF-authored notes about its own past
 # misses with a user ("verify the meat type in a photo before logging it"), stored in
 # the `coaching_lessons` memory category and rendered as their own authoritative block.
