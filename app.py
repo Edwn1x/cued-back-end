@@ -1494,6 +1494,13 @@ def _process_inbound(session, user, from_number, body, message_sid, image_url, i
         from sms import VOICE_MARKER
         body = f"{body} {VOICE_MARKER}".strip()
 
+    # They texted: if the coach had gone silent on them (gone_quiet.py), it is back, before this turn runs.
+    try:
+        import gone_quiet
+        gone_quiet.lift(user, session)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("GONE_QUIET_LIFT_FAILED user=%s err=%s", user.id, e)
+
     # Photon migration: breaker reset. An iMessage arriving FROM this user is
     # proof the pipe works for them — clear channel_failed_over so the next
     # outbound goes blue again. No timers, no polling; the user's own message

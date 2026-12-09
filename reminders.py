@@ -1028,11 +1028,39 @@ def _fire_one(rid: int, now: datetime) -> bool:
             row.active = False
             session.commit()
             return False
+        # A hold the coach set that covers reminders (ping_control.hold_texts): this occurrence waits for the
+        # end of the hold, or is skipped for today when that would be hours late.
+        try:
+            import ping_control
+            held_to = ping_control.held_reminder_fire_at(user, row, now, lambda after: _next_for_row(user, row, tz, after=after))
+        except Exception as e:  # noqa: BLE001 — a failed check sends the reminder as usual
+            logger.warning("REMINDER_HOLD_CHECK_FAILED user=%s id=%s err=%s", row.user_id, rid, e)
+            held_to = None
+        if held_to is not None:
+            row.fire_at = held_to
+            session.commit()
+            logger.info("REMINDER_GATED user=%s id=%s reason=texts_on_hold next=%s", row.user_id, rid, held_to)
+            return False
         # The program's standing "gym" ping (source='program') is code's own rhythm, not a time
         # they asked for: it honours the quiet window. Live 2026-10-28 (user 77): "gym time" at
         # 08:00 while he slept till 11:20. Lands at quiet-end + catch-up when that is within
         # PROGRAM_REMINDER_QUIET_CATCHUP_MIN of its slot (usually up ~9 → 9:20), else this
         # occurrence is skipped (a 3.5h-late "gym time" is noise, not a reminder).
+        if not row.every_hours and row.source == "program":
+            # The coach has gone silent on them (gone_quiet.py): the program's own "gym time" is the coach's
+            # text, not a reminder they asked for. Skipped until they text again.
+            try:
+                import gone_quiet
+                silent = gone_quiet.is_silent(user)
+            except Exception:  # noqa: BLE001
+                silent = False
+            if silent:
+                nxt = _next_for_row(user, row, tz, after=now)
+                row.fire_at, row.active = (nxt, True) if nxt else (row.fire_at, False)
+                session.commit()
+                logger.info("REMINDER_GATED user=%s id=%s reason=gone_quiet next=%s", row.user_id, rid,
+                            row.fire_at if row.active else None)
+                return False
         if not row.every_hours and row.source == "program":
             from training_pause import is_paused
             if is_paused(user, now):

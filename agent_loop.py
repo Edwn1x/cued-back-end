@@ -897,7 +897,11 @@ def build_loop_context(user, session) -> str:
     if (user.coaching_summary or "").strip():
         parts.append(f"## COACHING SUMMARY\n{user.coaching_summary.strip()}")
     if (user.delivered_coaching_points or "").strip():
-        parts.append(f"## ALREADY TOLD THEM (don't repeat)\n{user.delivered_coaching_points.strip()}")
+        parts.append("## ALREADY TOLD THEM (they have heard each of these from you, on the date shown)\n"
+                     "When one of these comes up again, do not explain it again. Act on it and, at most, point back "
+                     "in a few words ('same as yesterday, not adding it back'). Explaining something twice reads as "
+                     "not listening.\n"
+                     + user.delivered_coaching_points.strip())
 
     # 5b. Recent episodic notes (Phase 5) — non-fitness life context worth following
     # up on. The heartbeat's raw material ("how'd the midterm go"); the reactive loop
@@ -1067,9 +1071,20 @@ def build_loop_context(user, session) -> str:
         from reminders import context_block as _rem_block
         _rb = _rem_block(user, session)
         if _rb:
+            import ping_control as _pc
+            if _pc.enabled():
+                _rb += ("\nThese are yours to adjust: update_reminder moves or skips the NEXT one (`once`) or changes a "
+                        "standing time. When one will land at a bad moment today, move or skip that one occurrence.")
             parts.append(_rb)
     except Exception as e:  # noqa: BLE001
         logger.warning("REMINDER_CONTEXT_FAILED user=%s err=%s", user.id, e)
+    try:
+        import ping_control as _pc
+        _hb = _pc.context_block(user)
+        if _hb:
+            parts.append(_hb)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("TEXTS_HOLD_CONTEXT_FAILED user=%s err=%s", user.id, e)
 
     # 7e. First text back after a long gap — their 👍 is a door, not an ack (founder 2026-11-04;
     # live u33). Code-dated because the model cannot date the transcript's previous message.
@@ -2541,8 +2556,14 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         # when WATER_REMINDERS_ENABLED.
         tools.extend([set_reminder_tool(), CANCEL_REMINDER_TOOL])
         if config.UPDATE_REMINDER_TOOL_ENABLED:
-            from agent_tools import UPDATE_REMINDER_TOOL
-            tools.append(UPDATE_REMINDER_TOOL)
+            import ping_control as _ping_control
+            if _ping_control.enabled():
+                # move or skip one occurrence, change the standing time; and hold_texts for everything on a clock
+                tools.append(_ping_control.UPDATE_REMINDER_TOOL_FULL)
+                tools.extend(_ping_control.tools())
+            else:
+                from agent_tools import UPDATE_REMINDER_TOOL
+                tools.append(UPDATE_REMINDER_TOOL)
     if config.SET_CHECKIN_LEVEL_TOOL_ENABLED:
         from agent_tools import SET_CHECKIN_LEVEL_TOOL
         tools.append(SET_CHECKIN_LEVEL_TOOL)

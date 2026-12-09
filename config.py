@@ -181,7 +181,10 @@ SEARCH_HISTORY_TOOL_ENABLED = os.getenv("SEARCH_HISTORY_TOOL_ENABLED", "false").
 # Phase A memory architecture — see plans/cued-memory-architecture-joyful-ullman.md
 USER_PROFILE_MEMORY_CHAR_LIMIT = 2000  # global hard cap; eviction trigger
 USER_PROFILE_MEMORY_CATEGORY_SOFT_CAP = 400  # per-category soft cap so no bucket starves others
-COACHING_POINTS_CHAR_LIMIT = 1000  # delivered_coaching_points cap
+# delivered_coaching_points cap. 1000 held about a day of someone who logs a lot: production 2026-12-08 (user 110),
+# "machine calorie numbers run high" was explained on Monday, pushed off the list by Tuesday's log lines, and
+# explained again in full. The extractor no longer keeps log lines; the list holds lasting points for weeks.
+COACHING_POINTS_CHAR_LIMIT = int(os.getenv("COACHING_POINTS_CHAR_LIMIT", "2400"))
 # Coaching lessons (lessons.py): the coach's SELF-authored notes about its own past
 # misses with a user ("verify the meat type in a photo before logging it"), stored in
 # the `coaching_lessons` memory category and rendered as their own authoritative block.
@@ -1461,6 +1464,16 @@ STOP_PLAIN_WORDS_ENABLED = os.getenv("STOP_PLAIN_WORDS_ENABLED", "true").lower()
 HEARTBEAT_DECIDE_MAX_TOKENS = int(os.getenv("HEARTBEAT_DECIDE_MAX_TOKENS", "8000"))
 HEARTBEAT_RECENT_TICKS = 8             # tick decisions fed into the next tick (anti-repetition)
 HEARTBEAT_TICK_HISTORY_DATED_ENABLED = os.getenv("HEARTBEAT_TICK_HISTORY_DATED_ENABLED", "true").lower() == "true"
+# One last message, then silence (gone_quiet.py; founder 2026-12-08). Someone who finished setup, has not
+# texted in GONE_QUIET_AFTER_DAYS and has had GONE_QUIET_MIN_UNANSWERED texts the coach started since gets one
+# last text, written by the coach, and then nothing the coach starts until they text again.
+LAST_MESSAGE_THEN_SILENCE_ENABLED = os.getenv("LAST_MESSAGE_THEN_SILENCE_ENABLED", "false").lower() == "true"
+GONE_QUIET_AFTER_DAYS = int(os.getenv("GONE_QUIET_AFTER_DAYS", "21"))
+GONE_QUIET_MIN_UNANSWERED = int(os.getenv("GONE_QUIET_MIN_UNANSWERED", "6"))
+# The coach can move, skip or hold any text that goes out on a clock (ping_control.py; founder 2026-12-08: "the ai
+# should have control over all pings that are hard set"). update_reminder gains `once` (next occurrence only) and a
+# standing `time` / `days`; hold_texts holds check-ins, briefings, recaps, follow-ups and reminders until a time.
+COACH_MOVES_PINGS_ENABLED = os.getenv("COACH_MOVES_PINGS_ENABLED", "false").lower() == "true"
 # Anti-STACK window (guardrail): within this many minutes of an unanswered proactive
 # nudge, don't send a second one. Clears on time-elapse (no user reply needed) — the
 # fix for the unanswered_gap deadlock. Only proactive (heartbeat) outbounds count;
