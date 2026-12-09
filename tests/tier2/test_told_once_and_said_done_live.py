@@ -75,6 +75,12 @@ def test_the_extractor_keeps_the_explanation_and_not_the_log_line(db, run):
                                                   "I logged the seated rows: 70 lb, 3 sets of 12. That's your heaviest pull today. What's next?")
     memory.extract_and_store_coaching_points_task(u.id, "The fajita is literally just onion, green pepper and mushroom",
                                                   "I fixed it to veggie fajitas, about 150 cal. My bad for adding chicken. Your day is now at 863 cal, 43g protein.")
+    # an offer she has not answered is not a decision (it was recorded as "set upper day template from today's six lifts")
+    memory.extract_and_store_coaching_points_task(
+        u.id, "i just had tiramisu + an trader joe apple bar",
+        "I logged the tiramisu as one regular slice, about 400 cal, and the Trader Joe's apple bar, 120 cal. "
+        "Also, you texted me your six upper lifts today. I can save those as your upper day, so next time you get a "
+        "workout card with those exactly and just tap each set as you finish it.")
     db.expire_all()
     assert not (db.get(User, u.id).delivered_coaching_points or "").strip(), db.get(User, u.id).delivered_coaching_points
     memory.extract_and_store_coaching_points_task(

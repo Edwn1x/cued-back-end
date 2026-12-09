@@ -1626,6 +1626,7 @@ Return ONLY valid JSON:
 
 Rules:
   - Each tag starts with a verb ("explained", "set", "decided", "warned") and says WHAT was explained, in enough words that the coach will recognise the same topic when it comes up again.
+  - Only what the coach actually explained or decided in THIS turn, in its own words. Something the coach OFFERED and they have not accepted is not a decision ("I can save those as your upper day" is an offer: keep nothing). Never add a detail that is not in the text above.
   - Most turns have none. A turn that only logs food or a workout has none.
   - Keep each tag under 110 characters.
   - Nothing lasting in this turn: {{"points": []}}

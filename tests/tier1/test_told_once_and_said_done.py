@@ -48,6 +48,10 @@ def test_the_extractor_is_told_log_lines_are_not_points(db, anthropic_stub):
     assert "Do NOT keep records of the day" in prompt and '"logged lat pulldown 20 lb 3x12"' in prompt
     assert "A turn that only logs food or a workout has none" in prompt
     assert "so the coach does not explain the same thing to them twice" in prompt
+    # Production 2026-12-08 (user 110): "I can save those as your upper day" was recorded as "set upper day template
+    # from today's six lifts", and a Barebells bar became "with Krispy Kreme donut".
+    assert "Something the coach OFFERED and they have not accepted is not a decision" in prompt
+    assert "Never add a detail that is not in the text above" in prompt
 
 
 def test_what_the_extractor_keeps_lands_dated_on_their_row(db, anthropic_stub):
