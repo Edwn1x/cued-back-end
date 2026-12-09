@@ -227,11 +227,15 @@ def handle_recap_day(user_id: int, tool_input: dict, **_kw) -> str:
         mark_given(user_id)
     except Exception as e:  # noqa: BLE001
         logger.warning("DAY_RECAP_MARK_FAILED user=%s err=%s", user_id, e)
-    how = ("HOW TO WRITE IT: cover the whole day, in this order: food (in meals, not items; what was good, the one "
-           "gap), then training and movement (name every thing they did, however small), then anything else on "
-           "their day. Something they said they'd do with no outcome on file: ask how it went, do not leave it out "
-           "and do not assume it happened. End with the one thing that would make tomorrow easier. Three short "
-           "texts at most."
-           + (" The numbers go on the card: call send_stat_card with kind 'macros' and do not list the totals "
-              "beyond one line." if card else ""))
+    # Founder 2026-12-09, on the first demo (three dense paragraphs): "the wall of text might be too much ngl. we can
+    # better format the text and stuff to make it much more structured". One text, labelled lines, a few words each.
+    how = ("HOW TO WRITE IT: ONE text, laid out as short labelled lines, not paragraphs. A line for each that applies, "
+           "a few words each, in this order:\n"
+           "food: the meals in a few words and the one thing to know (what carried the day, or the gap)\n"
+           "training: every thing they did, however small, separated by ' · ' (barre 60 min · upper · abs 10 min)\n"
+           "also: anything else on their day worth a word (leave the line out if nothing)\n"
+           "tomorrow: the one thing that would make tomorrow easier\n"
+           "Something they said they'd do with no outcome on file: ask about it as the last line, in a few words; do "
+           "not leave it out and do not assume it happened. No sentences longer than a line, no list of totals."
+           + (" The numbers go on the card: call send_stat_card with kind 'macros'; at most one number in the text." if card else ""))
     return f"ok: their day, from the log.\n{text}\n{how}"

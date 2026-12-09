@@ -75,7 +75,7 @@ def test_the_tool_hands_the_coach_the_day_and_counts_as_todays_recap(db, on):
     assert day_recap.given_today(db.get(User, u.id)) is False
     out = dispatch_tool("recap_day", {}, u.id)
     assert out.startswith("ok: their day, from the log.") and "Barre class" in out and "Incline walk 30 min" in out
-    assert "name every thing they did, however small" in out and "ask how it went, do not leave it out" in out
+    assert "every thing they did, however small" in out and "do not leave it out" in out
     assert "call send_stat_card with kind 'macros'" in out
     db.expire_all()
     assert day_recap.given_today(db.get(User, u.id)) is True

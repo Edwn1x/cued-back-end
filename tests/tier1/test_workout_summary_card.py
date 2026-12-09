@@ -119,3 +119,21 @@ def test_the_sms_layout_is_sent_exactly_as_built(db, monkeypatch):
     body = sms_text(SUE_WED)
     sms.send_sms(u.phone, body, user_id=u.id, message_type="workout_summary_layout")
     assert "squat  35×12 ×3  ★ pr" in captured[0]
+
+
+def test_a_short_session_is_never_so_wide_that_imessage_crops_it():
+    from PIL import Image
+    import io
+    from workouts.summary_card import MAX_ASPECT, render_png
+    one = Image.open(io.BytesIO(render_png({**SUE_WED, "exercises": SUE_WED["exercises"][:1]})))
+    assert one.size[0] / one.size[1] <= MAX_ASPECT + 0.01
+
+
+def test_the_recap_is_asked_for_as_labelled_lines_not_paragraphs(db, monkeypatch):
+    import day_recap
+    from agent_tools import dispatch_tool
+    monkeypatch.setattr(config, "DAY_RECAP_ENABLED", True)
+    u = make_user(db, onboarding_step=3)
+    out = dispatch_tool("recap_day", {}, u.id)
+    assert "ONE text, laid out as short labelled lines, not paragraphs" in out
+    assert "training: every thing they did" in out and "tomorrow:" in out

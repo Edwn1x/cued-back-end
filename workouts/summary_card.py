@@ -23,6 +23,10 @@ PAD = 16
 ROW_H = 22
 HEAD_H = 46
 FOOT_H = 34
+# iMessage crops a picture sent as an attachment when it is much wider than tall (the founder's thread, 12-09: the
+# 2.5:1 macros card lost both edges). A short session would come out that wide, so the card is never wider than
+# 1.6:1; the lifts keep their place at the top and the totals stay at the bottom.
+MAX_ASPECT = 1.6
 
 
 def _w(v: float) -> str:
@@ -57,7 +61,7 @@ def _foot(s: dict) -> list[tuple[str, str]]:
 def _draw(s: dict):
     from PIL import Image, ImageDraw
     exercises = s.get("exercises") or []
-    h_pt = HEAD_H + ROW_H * max(1, len(exercises)) + FOOT_H
+    h_pt = max(HEAD_H + ROW_H * max(1, len(exercises)) + FOOT_H, W_PT / MAX_ASPECT)
     img = Image.new("RGB", (_p(W_PT), _p(h_pt)), BG)
     d = ImageDraw.Draw(img)
     _text(d, (PAD, 26), _title(s), "Bold", 17, FG)
@@ -77,6 +81,7 @@ def _draw(s: dict):
         sets = sets_text(ex["sets"])
         _text(d, (W_PT - PAD, y), _fit(sets, "Regular", 11, (W_PT - 2 * PAD) * 0.54), "Regular", 11, MUTED, anchor="rs")
         y += ROW_H
+    y = h_pt - FOOT_H + 8                      # the totals sit at the bottom, however few the lifts
     d.line((_p(PAD), _p(y - 8), _p(W_PT - PAD), _p(y - 8)), fill=TRACK, width=max(1, _p(0.6)))
     x = PAD
     for i, (num, word) in enumerate(_foot(s)):
