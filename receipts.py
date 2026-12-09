@@ -570,6 +570,79 @@ def handle_receipt_image(user_id: int, image_data: dict, caption: str | None = N
     return _ingest_by_kind(user_id, data, kind)
 
 
+# ─── read for the coach (RECEIPT_TO_COACH_ENABLED) ──────────────────────────
+
+def to_coach_enabled() -> bool:
+    return bool(getattr(config, "RECEIPT_TO_COACH_ENABLED", False))
+
+
+def _line_for_coach(it: dict) -> str:
+    name = str(it.get("food") or it.get("name") or "").strip().lower()[:80]
+    printed = str(it.get("name") or "").strip().lower()[:60]
+    qty = _num(it.get("qty"))
+    bits = []
+    if qty and qty != 1:
+        bits.append(f"qty {qty:g}")
+    cal, pro = _num(it.get("calories"), int), _num(it.get("protein_g"), int)
+    if cal is not None:
+        bits.append(f"~{cal} cal" + (f", {pro}g protein" if pro is not None else ""))
+    grams = _num(it.get("est_grams"), int)
+    if cal is None and grams:
+        bits.append(f"~{grams} g")
+    price = _num(it.get("price"))
+    if price is not None:
+        bits.append(f"${price:.2f}")
+    shown = name if (not printed or printed == name) else f"{name} (printed '{printed}')"
+    return f"- {shown}" + (": " + ", ".join(bits) if bits else "")
+
+
+def note_for_coach(extraction: dict) -> str:
+    """The receipt as the coach reads it: where it is from, each food line with the reader's estimate, and what
+    a receipt does and does not tell you. Nothing is written anywhere."""
+    merchant = merchant_of(extraction) or "an unnamed place"
+    read_as = str(extraction.get("kind") or "unsure").strip().lower()
+    lines = [_line_for_coach(it) for it in _food_items(extraction)]
+    return "\n".join([
+        "[A RECEIPT, READ FOR YOU. NOTHING FROM IT HAS BEEN LOGGED OR SAVED YET.]",
+        f"From: {merchant}. It reads as: {read_as if read_as in ('restaurant', 'grocery') else 'could be a meal or groceries'}.",
+        "Food lines read off the picture (numbers are the reader's estimates for each whole line):",
+        *(lines or ["- (no food lines could be read)"]),
+        "What to do with it is yours to decide from the picture, these lines, what they said and what is already "
+        "logged today. A receipt shows what was ORDERED: one dish is often printed over several lines (the item, "
+        "then its add-ons), and a line can be for someone else. If this is food they already told you about, it is "
+        "the same meal: correct that row with manage_log, never add a second one. If they ate it and it is not "
+        "logged, log it once with log_meal, using these numbers or better ones you know for the place. If it is "
+        "food to take home, stock_pantry. If you cannot tell whether they ate it, ask in one line.",
+    ])
+
+
+def read_for_coach(user_id: int, image_data: dict, caption: str | None = None) -> tuple[str | None, str | None]:
+    """(a finished reply, a note for the coach's turn). Not a receipt: (None, None), the turn runs as usual. A
+    grocery receipt sent with no words is stocked in code as before (reply). Any other receipt is read and handed
+    to the coach as a note, with nothing logged."""
+    if not config.RECEIPTS_ENABLED:
+        return None, None
+    if classify_image(image_data, user_id) != "receipt":
+        return None, None
+    data = extract_receipt(image_data, user_id)
+    if data is TRUNCATED:
+        return None, ("[This is a long receipt and its lines could not all be read off automatically. Read what "
+                      "you can from the picture. Nothing from it has been logged or saved.]")
+    if not data:
+        return None, ("[This looks like a receipt, but its lines could not be read off automatically. Read what "
+                      "you can from the picture, or ask what they got. Nothing from it has been logged or saved.]")
+    merchant = merchant_of(data)
+    said_something = bool((caption or "").strip())
+    # The reader's own read of the receipt decides, not a list of store names.
+    grocery = str(data.get("kind") or "").strip().lower() == "grocery"
+    if grocery and not said_something:
+        logger.info("RECEIPT_KIND user=%s kind=grocery (in code) merchant=%r", user_id, merchant)
+        return _ingest_by_kind(user_id, data, "grocery"), None
+    logger.info("RECEIPT_TO_COACH user=%s merchant=%r model_kind=%s lines=%d caption=%s", user_id, merchant,
+                data.get("kind"), len(_food_items(data)), said_something)
+    return None, note_for_coach(data)
+
+
 # ─── 1.4 text updates ───────────────────────────────────────────────────────
 
 DEPLETE_RE = re.compile(

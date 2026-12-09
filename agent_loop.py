@@ -2406,12 +2406,18 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         if estimation:
             system += f"\n\n{estimation}"
 
+    receipt_note = None
     if image_data and config.READ_IMAGE_ENABLED and config.RECEIPTS_ENABLED:
         # Series §1.2: a cheap pre-classifier. A receipt is itemized and answered in
         # code — grocery → pantry, restaurant → one grouped meal, unsure → one question
         # (the caption is a kind signal). The meal path never sees it. meal/other → unchanged.
-        from receipts import handle_receipt_image
-        receipt_reply = handle_receipt_image(user.id, image_data, caption=combined_body)
+        import receipts as _receipts
+        if _receipts.to_coach_enabled():
+            # RECEIPT_TO_COACH_ENABLED: the receipt is read in code and handed to the coach on this turn, with
+            # nothing logged. Only a plain grocery receipt sent without a word is still stocked in code.
+            receipt_reply, receipt_note = _receipts.read_for_coach(user.id, image_data, caption=combined_body)
+        else:
+            receipt_reply = _receipts.handle_receipt_image(user.id, image_data, caption=combined_body)
         if receipt_reply is not None:
             return receipt_reply
     # Step 5a: a voice memo on this turn → the stored marker becomes the code note.
@@ -2428,6 +2434,8 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
                                 else f"(the user sent {len(images)} images)")
         if voice_note:
             caption = f"{caption}\n{voice_note}"
+        if receipt_note:
+            caption = f"{caption}\n{receipt_note}"
         user_content = [*images, {"type": "text", "text": caption}]
     elif image_data:
         # read_image off: don't send vision; note it so the coach can ask, never invent.
