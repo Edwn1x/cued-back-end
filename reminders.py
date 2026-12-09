@@ -1028,6 +1028,19 @@ def _fire_one(rid: int, now: datetime) -> bool:
             row.active = False
             session.commit()
             return False
+        # A hold the coach set that covers reminders (ping_control.hold_texts): this occurrence waits for the
+        # end of the hold, or is skipped for today when that would be hours late.
+        try:
+            import ping_control
+            held_to = ping_control.held_reminder_fire_at(user, row, now, lambda after: _next_for_row(user, row, tz, after=after))
+        except Exception as e:  # noqa: BLE001 — a failed check sends the reminder as usual
+            logger.warning("REMINDER_HOLD_CHECK_FAILED user=%s id=%s err=%s", row.user_id, rid, e)
+            held_to = None
+        if held_to is not None:
+            row.fire_at = held_to
+            session.commit()
+            logger.info("REMINDER_GATED user=%s id=%s reason=texts_on_hold next=%s", row.user_id, rid, held_to)
+            return False
         # The program's standing "gym" ping (source='program') is code's own rhythm, not a time
         # they asked for: it honours the quiet window. Live 2026-10-28 (user 77): "gym time" at
         # 08:00 while he slept till 11:20. Lands at quiet-end + catch-up when that is within

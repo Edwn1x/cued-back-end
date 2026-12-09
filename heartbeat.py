@@ -559,6 +559,14 @@ def guardrail_reason(user, session, *, now=None) -> str | None:
             return "gone_quiet"
     except Exception as e:  # noqa: BLE001 — a guard must never break the tick
         logger.warning("GONE_QUIET_GUARD_FAILED user=%s err=%s", getattr(user, "id", None), e)
+    # A hold the coach set (ping_control.hold_texts: "barre 6:30 to 7:30", "don't text me till 8"): nothing on a
+    # clock goes out until it ends. Unlike quiet_until, their own texts do not lift it.
+    try:
+        import ping_control
+        if ping_control.active_hold(user, _naive(_ref(now)) if now else None):
+            return "texts_on_hold"
+    except Exception as e:  # noqa: BLE001 — a guard must never break the tick
+        logger.warning("TEXTS_HOLD_GUARD_FAILED user=%s err=%s", getattr(user, "id", None), e)
     # Standing overnight quiet hours — no proactive send while they'd be asleep. This
     # is the always-on floor; quiet_until (a transient goodnight) is checked below too.
     if _in_standing_quiet_hours(user, now=now, session=session):
