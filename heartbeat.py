@@ -1957,6 +1957,16 @@ def _proactive_context(user, session, *, state: dict | None = None) -> str:
     if gap:
         parts.append(gap)
 
+    # How long they have been up and quiet (asleep_fact.py): a fact for the decision, never a block. Production
+    # 2026-12-08 (user 42): "Have you eaten anything today?" at 2:13 am, eighteen hours after his only text that day.
+    try:
+        import asleep_fact
+        asleep = asleep_fact.block(session, user)
+        if asleep:
+            parts.append(asleep)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("ASLEEP_FACT_CONTEXT_FAILED user=%s err=%s", user.id, e)
+
     # They said "later" to the goal conversation and that time has come (goal_invite.py).
     try:
         import goal_invite as _goal_invite

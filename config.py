@@ -1474,6 +1474,10 @@ GONE_QUIET_MIN_UNANSWERED = int(os.getenv("GONE_QUIET_MIN_UNANSWERED", "6"))
 # should have control over all pings that are hard set"). update_reminder gains `once` (next occurrence only) and a
 # standing `time` / `days`; hold_texts holds check-ins, briefings, recaps, follow-ups and reminders until a time.
 COACH_MOVES_PINGS_ENABLED = os.getenv("COACH_MOVES_PINGS_ENABLED", "false").lower() == "true"
+# How long they have been up, for check-ins (asleep_fact.py; founder 12-08 "we have to be careful on the
+# execution"). A fact for the coach, never a block. Off: nothing shown, would-have-shown ticks logged as
+# ASLEEP_FACT_SHADOW.
+PROBABLY_ASLEEP_FACT_ENABLED = os.getenv("PROBABLY_ASLEEP_FACT_ENABLED", "false").lower() == "true"
 # Anti-STACK window (guardrail): within this many minutes of an unanswered proactive
 # nudge, don't send a second one. Clears on time-elapse (no user reply needed) — the
 # fix for the unanswered_gap deadlock. Only proactive (heartbeat) outbounds count;
