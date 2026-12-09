@@ -421,6 +421,13 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
             try:
                 _u = _s.get(User, user_id)
                 reason = park.hold_reason(_u, _inbound_body(message_id)) if _u else None
+                # A session already under way means they are at the gym, whatever the usual time says.
+                # Production 2026-12-09 (user 110): an add request mid-session was parked for 1 pm.
+                if reason:
+                    from workouts.session_ops import session_in_progress
+                    if session_in_progress(user_id, session=_s):
+                        logger.info("CARD_EARLY_GATE_SKIPPED user=%s reason=session_in_progress", user_id)
+                        reason = None
             finally:
                 _s.close()
         except Exception as e:  # noqa: BLE001 — the gate never blocks a card by accident
@@ -536,6 +543,63 @@ SWAP_CARD_EXERCISE_TOOL = {
         "weight": {"type": "number"}, "reps": {"type": "integer"}, "sets": {"type": "integer"}},
         "required": ["exercise", "to"]},
 }
+
+
+ADD_CARD_EXERCISE_TOOL = {
+    "name": "add_card_exercise",
+    "description": (
+        "Add a lift to their OPEN workout card, in place: the card's own + button. Use it when they ask you to "
+        "add something to today's session ('can you add 25lb hip thrust 12 reps 3 sets', 'throw some curls on "
+        "there'), or when you tell them to do an extra lift. Pass the weight, reps and sets they said; for a lift "
+        "they named without numbers, leave them out and the card plans it from their history. The card updates "
+        "in place: no new card, no restart, done sets stay. Never call start_workout_session to add to a card "
+        "that is already open."
+    ),
+    "input_schema": {"type": "object", "properties": {
+        "name": {"type": "string"}, "weight": {"type": "number"}, "reps": {"type": "integer"}, "sets": {"type": "integer"}},
+        "required": ["name"]},
+}
+
+
+def handle_add_card_exercise(user_id: int, tool_input: dict, *, message_id=None) -> str:
+    """Production 2026-12-09 (user 110), mid-session: "can please add 25lbs hip thrust 12 rep 3 set". The coach had
+    no way to add a lift, called start_workout_session, the card was parked for 1 pm, and its reply was dropped:
+    she got nothing, and added it on the card herself."""
+    from card_page import add_exercise
+    from models import WorkoutSession
+    from workouts.session_ops import active_session_id
+    name = str(tool_input.get("name") or "").strip()
+    if not name:
+        return "error: name is required"
+
+    def _num(k, cast):
+        v = tool_input.get(k)
+        try:
+            return cast(v) if v not in (None, "") else None
+        except (TypeError, ValueError):
+            return None
+    sid = active_session_id(user_id)
+    if not sid:
+        return "error: no open card to add to — start_workout_session sends one, with this lift in `exercises`"
+    session = get_session()
+    try:
+        ws = session.get(WorkoutSession, sid)
+        sets = _num("sets", int)
+        r = add_exercise(session, ws, name, max(1, min(sets, 10)) if sets else None, _num("weight", float), _num("reps", int))
+    finally:
+        session.close()
+    if not r["ok"]:
+        if "already in this session" in r["error"]:
+            return f"error: {r['error'].split(' — ')[0]}: it is on the card; they log to it there"
+        if "weight and reps" in r["error"]:
+            return f"error: {name} is new to them — give weight and reps"
+        return f"error: {r['error']}"
+    from workouts import card as _card
+    _card.refresh_card_async(sid)
+    w = r["weight"]
+    load = f"{w:g} lb" if w else "bodyweight"
+    return (f"ok: added {r['label']} to their open card ({r['sets']}×{r['reps']} @ {load}); the card updates in place. "
+            "Say it in a few words; no new card, no restart.")
 
 
 def handle_swap_card_exercise(user_id: int, tool_input: dict, *, message_id=None) -> str:
@@ -7309,6 +7373,7 @@ _HANDLERS = {
     "start_workout_session": lambda user_id, tool_input, **kw: handle_start_workout_session(user_id, tool_input, **kw),
     "reset_workout_session": handle_reset_workout_session,
     "swap_card_exercise": handle_swap_card_exercise,
+    "add_card_exercise": handle_add_card_exercise,
     "log_event": handle_log_event,
     "set_reminder": handle_set_reminder,
     "goal_invite_answer": lambda user_id, tool_input, **kw: __import__("goal_invite").handle_goal_invite_answer(user_id, tool_input, **kw),
