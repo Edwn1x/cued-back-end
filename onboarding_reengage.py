@@ -356,6 +356,20 @@ def eligible(session, user, now: datetime) -> tuple[bool, str, int, bool]:
         return False, "held", 0, False
     if not user.preferred_channel and not user.phone:
         return False, "no_channel", 0, False
+    # The coach told them it would come back on a later day, and wrote that down. Production 2026-12-08 (user
+    # 111): "Can I start with the plan on the 20th. Right now is finals" got "we'll start on the 21st" and a
+    # follow-up for the 20th, and the next evening this sweep texted "What have you eaten so far today?". The
+    # date the coach gave is the date; the nudges wait for it.
+    try:
+        from models import Commitment
+        waits = (session.query(Commitment.due_at)
+                 .filter(Commitment.user_id == user.id, Commitment.status == "open", Commitment.who == "coach",
+                         Commitment.due_at.isnot(None), Commitment.due_at > now).first())
+    except Exception as e:  # noqa: BLE001 — a failed look never stops the follow-up for good
+        logger.warning("ONBOARDING_REENGAGE_COMMITMENT_CHECK_FAILED user=%s err=%s", user.id, e)
+        waits = None
+    if waits:
+        return False, "coach_comes_back_later", 0, False
     sent = _nudges(session, user.id)
     if len(sent) >= MAX_NUDGES:
         return False, "max_nudges", 0, False
