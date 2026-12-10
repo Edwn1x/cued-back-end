@@ -2357,6 +2357,18 @@ def is_duplicate_question(reply: str, prev: str, threshold: float | None = None,
 def strip_questions(text: str) -> str:
     """The coach text with its question sentences removed (the reaction stays); '' when
     the whole text was the question."""
+    if "\n• " in f"\n{text or ''}":
+        # A laid-out text (data_layout.py): the labelled lines and bullets stay as they are, line breaks included;
+        # only the plain lines under them are checked for the question.
+        out = []
+        for line in (text or "").split("\n"):
+            if not line.strip() or line.startswith("• ") or not re.search(r"[a-z]", line):
+                out.append(line)
+                continue
+            kept = strip_questions(line)
+            if kept:
+                out.append(kept)
+        return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
     parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+|\n+", text or "") if p.strip()]
     keep = [p for i, p in enumerate(parts) if not _is_question_sentence(p, last=(i == len(parts) - 1))]
     # a trailing "so food —" style lead-in is part of the question
@@ -3035,7 +3047,8 @@ def shape_reply(absorbed: "Absorbed", text: str, *, mode: str, privacy: bool = F
         if field is not None:
             appended = f"also, {_plain(field, user_row)}?"
             logger.info("ONBOARDING_QUESTION_APPENDED user=%s field=%s reply=%r", user_row.id, field[0], text[:80])
-            text = f"{text.rstrip()} {appended}"
+            # Under a laid-out text the ask is its own line, not the tail of the last bullet.
+            text = f"{text.rstrip()}\n\n{appended}" if "\n• " in f"\n{text}" else f"{text.rstrip()} {appended}"
     return text, "send"
 
 

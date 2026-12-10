@@ -104,6 +104,25 @@ def turn_state(user_id: int | None) -> dict | None:
     return _turns.get(user_id) if user_id is not None else None
 
 
+_SHAPE = "1-3 short sentences, one paragraph, no `---`, no greeting — you already said hey."
+
+
+def _shape_line() -> str:
+    """The shape of a setup reply. With the data layout on, what was just logged is the one exception to 'one
+    paragraph': live 2026-12-10 (user 115), a first meal log mid-setup went out as a paragraph with the amounts
+    buried in it, because this line outranked the layout instructions."""
+    try:
+        import data_layout
+        if data_layout.enabled():
+            return (_SHAPE + " The one exception is data: when you just logged two or more things, or one thing plus "
+                    "your guesses, write that part as the labelled lines (LAYING OUT A TEXT THAT REPORTS DATA), with "
+                    "no totals against targets since they have none yet, and put your one sentence and the ONE "
+                    "question as the plain line under them.")
+    except Exception:  # noqa: BLE001
+        pass
+    return _SHAPE
+
+
 def filter_tools(user_id: int | None, tools: list) -> list:
     """The loop's tool list minus EXCLUDED_TOOLS, only on an intake turn."""
     if not is_turn(user_id):
@@ -268,7 +287,7 @@ def context_block(user) -> str | None:
             f"setup — code does those once the basics are in. If they ask for a workout, say it's coming once u "
             f"have {card}, in your words. Never say a card is loading, glitching, should pop up, or already "
             f"went; never write a workout out as text.\n"
-            f"- 1-3 short sentences, one paragraph, no `---`, no greeting — you already said hey. Decide your ONE "
+            f"- {_shape_line()} Decide your ONE "
             f"question before you write, then write the reply once.\n\n"
             f"{_mode_lines(user, state)}"
         )
