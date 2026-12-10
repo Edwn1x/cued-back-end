@@ -502,6 +502,10 @@ CAPABILITY_INDEX_ENABLED = os.getenv("CAPABILITY_INDEX_ENABLED", "false").lower(
 # The confirm gate reads what they actually replied (build plan step 6.3): confirmed=true is honoured only
 # when their texts since the read-back read as a yes. Off = any later turn confirms, as before.
 CONFIRM_READS_REPLY_ENABLED = os.getenv("CONFIRM_READS_REPLY_ENABLED", "false").lower() == "true"
+# What the school calendar says about this week, beside the day's events (school_week.py): reading week, finals,
+# the break between terms. Founder's thread 2026-12-10: classes listed in a briefing during RRR week.
+SCHOOL_WEEK_FACT_ENABLED = os.getenv("SCHOOL_WEEK_FACT_ENABLED", "false").lower() == "true"
+
 # Term dates for schools other than Berkeley (school_calendar.py, build plan step 6.5): the coach looks them up
 # once, the person confirms, they are stored and the goal date helper reads them. Off = no tool, nothing read.
 SCHOOL_CALENDAR_ENABLED = os.getenv("SCHOOL_CALENDAR_ENABLED", "false").lower() == "true"
@@ -1495,6 +1499,13 @@ CARD_AFTER_MOVE_ENABLED = os.getenv("CARD_AFTER_MOVE_ENABLED", "false").lower() 
 # also getting rid of the later recap"). The coach gets a recap_day tool that hands it the whole day; calling it
 # counts as today's recap, so the automatic nightly one stays home. The nightly line reads the same facts.
 DAY_RECAP_ENABLED = os.getenv("DAY_RECAP_ENABLED", "false").lower() == "true"
+# The automatic nightly text in the same labelled layout (FOOD / TRAINING / ALSO / TOMORROW) instead of one line;
+# the week card still follows. Needs DAY_RECAP_ENABLED. Founder 2026-12-10: "did we ever finish the recap ... work".
+NIGHTLY_RECAP_LAYOUT_ENABLED = os.getenv("NIGHTLY_RECAP_LAYOUT_ENABLED", "false").lower() == "true"
+# A text that reports data (a meal log with its numbers, a correction, a schedule, reminders set) is laid out like
+# the recap: labelled lines the coach writes, rendered as bold-capital labels and bullets (data_layout.py). Founder
+# 2026-12-10: "this should also be the default formatting for log texts and stuff like that."
+DATA_TEXT_LAYOUT_ENABLED = os.getenv("DATA_TEXT_LAYOUT_ENABLED", "false").lower() == "true"
 # Anti-STACK window (guardrail): within this many minutes of an unanswered proactive
 # nudge, don't send a second one. Clears on time-elapse (no user reply needed) — the
 # fix for the unanswered_gap deadlock. Only proactive (heartbeat) outbounds count;

@@ -246,6 +246,34 @@ def layout(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
 
 
+def how_text(*, totals: str = "none") -> str:
+    """How a recap of the day is written, for the coach: on ask (recap_day) and for the nightly text.
+    `totals` says where the day's calorie and protein totals go: 'card' (the macros card follows), 'text' (no day
+    card follows, so they close the food line), or 'none'.
+
+    Founder 2026-12-09, on the first demo (three dense paragraphs): "the wall of text might be too much ngl. we can
+    better format the text and stuff to make it much more structured". One text, labelled lines, a few words each."""
+    how = ("HOW TO WRITE IT: ONE text, laid out as short labelled lines, not paragraphs. A line for each that applies, in "
+           "this order, its items separated by ' · ' (each item becomes a bullet point; a few words each):\n"
+           "food: each meal as an item (shake at lunch · veggie fajitas at dinner · tiramisu and two bars), then the "
+           "one thing to know as the last item (protein came up 47g short)\n"
+           "training: every thing they did, however small (barre 60 min · upper · abs 10 min · incline walk 30 min)\n"
+           "also: anything else on their day, with its detail: a weigh-in with its change as given above "
+           "(weighed 117.5 lb, −0.5 since Sun). Leave the line out if nothing\n"
+           "tomorrow: the one thing that would make tomorrow easier\n"
+           "Something they said they'd do with no outcome on file: ask about it as the last line, in a few words; do "
+           "not leave it out and do not assume it happened. No sentences longer than a line, no list of totals.")
+    if totals == "card":
+        how += (" The day's calorie and protein totals go on the card: call send_stat_card with kind 'macros' and don't "
+                "list them. Every other number stays in the text: durations, weights, the weigh-in and its change, and "
+                "one protein figure for the gap if it matters.")
+    elif totals == "text":
+        how += (" No card of the day follows, so close the food line with the day's totals against their targets, as "
+                "two items exactly as TOTALS gives them (1,540 of 2,600 cal · 115 of 150g protein). Every other number "
+                "stays too: durations, weights, the weigh-in and its change.")
+    return how
+
+
 def tools() -> list[dict]:
     return [RECAP_DAY_TOOL] if enabled() else []
 
@@ -267,19 +295,5 @@ def handle_recap_day(user_id: int, tool_input: dict, **_kw) -> str:
         mark_given(user_id)
     except Exception as e:  # noqa: BLE001
         logger.warning("DAY_RECAP_MARK_FAILED user=%s err=%s", user_id, e)
-    # Founder 2026-12-09, on the first demo (three dense paragraphs): "the wall of text might be too much ngl. we can
-    # better format the text and stuff to make it much more structured". One text, labelled lines, a few words each.
-    how = ("HOW TO WRITE IT: ONE text, laid out as short labelled lines, not paragraphs. A line for each that applies, in "
-           "this order, its items separated by ' · ' (each item becomes a bullet point; a few words each):\n"
-           "food: each meal as an item (shake at lunch · veggie fajitas at dinner · tiramisu and two bars), then the "
-           "one thing to know as the last item (protein came up 47g short)\n"
-           "training: every thing they did, however small (barre 60 min · upper · abs 10 min · incline walk 30 min)\n"
-           "also: anything else on their day, with its detail: a weigh-in with its change as given above "
-           "(weighed 117.5 lb, −0.5 since Sun). Leave the line out if nothing\n"
-           "tomorrow: the one thing that would make tomorrow easier\n"
-           "Something they said they'd do with no outcome on file: ask about it as the last line, in a few words; do "
-           "not leave it out and do not assume it happened. No sentences longer than a line, no list of totals."
-           + (" The day's calorie and protein totals go on the card: call send_stat_card with kind 'macros' and don't "
-              "list them. Every other number stays in the text: durations, weights, the weigh-in and its change, and "
-              "one protein figure for the gap if it matters." if card else ""))
+    how = how_text(totals="card" if card else "none")
     return f"ok: their day, from the log.\n{text}\n{how}"

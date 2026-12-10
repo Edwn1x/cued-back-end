@@ -538,7 +538,7 @@ class WorkoutSession(Base):
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     date = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
     template_key = Column(String(30))            # push / pull / legs / upper / lower / full_body
-    status = Column(String(12), default="planned")  # planned | active | done | abandoned
+    status = Column(String(12), default="planned")  # planned | active | done | abandoned | deleted (they had it removed)
     started_at = Column(DateTime)
     finished_at = Column(DateTime)
     card_session = Column(JSON)                  # sidecar card_session (edit() handle)

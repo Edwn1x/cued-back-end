@@ -1313,12 +1313,53 @@ def _rollback_pointer_for_deleted_workout(user_id: int, row) -> str | None:
             if restored else "split pointer cleared (nothing logged before this)")
 
 
+_CARD_SESSION_NOTE_RE = re.compile(r"^card session #(\d+)$")
+
+
+def _workout_line(w, tz=None) -> str:
+    """What a logged workout IS, for the coach: its type, the local day, and what was in it. The bare type
+    ('cardio') was all the list gave, and a dance rehearsal got described to its owner as 'the walks'
+    (live 2026-12-09, user 56)."""
+    bits = [str(w.workout_type or "workout")]
+    if w.date:
+        at = w.date.replace(tzinfo=timezone.utc).astimezone(tz) if tz else w.date
+        bits.append(f"{at:%a %b} {at.day}")
+    names = []
+    for e in (w.exercises or []):
+        n = (e.get("name") if isinstance(e, dict) else str(e)) or ""
+        if n and n not in names:
+            names.append(n)
+    if names:
+        bits.append(", ".join(names[:5]) + (f" +{len(names) - 5} more" if len(names) > 5 else ""))
+    note = " ".join(str(w.user_notes or "").split())
+    if note:
+        bits.append("a card session" if _CARD_SESSION_NOTE_RE.match(note) else f"note: {note[:80]}")
+    return " · ".join(bits)
+
+
+def _card_session_of(session, row):
+    """The workout-card session a `workouts` row mirrors (user_notes 'card session #N'), or None."""
+    from models import WorkoutSession
+    m = _CARD_SESSION_NOTE_RE.match(str(getattr(row, "user_notes", "") or "").strip())
+    if not m:
+        return None
+    ws = session.get(WorkoutSession, int(m.group(1)))
+    return ws if ws is not None and ws.user_id == row.user_id else None
+
+
 MANAGE_LOG_TOOL = {
     "name": "manage_log",
     "description": (
-        "List, edit, or soft-delete the user's logged meals / workouts / events by "
+        "List, edit, soft-delete or restore the user's logged meals / workouts / events by "
         "their short id (shown in your context). Use delete for a duplicate or wrong "
-        "entry, edit to fix macros or details. entity='pantry' (delete only) takes a "
+        "entry, edit to fix macros or details. Deleting a workout that came from a card also "
+        "takes that card session and its sets out of their history, so it no longer counts as "
+        "a session, a PR, or the starting point for their next card. A delete can be undone: "
+        "action='restore' with the same id puts a deleted meal or workout back exactly as it "
+        "was (list shows what was deleted lately) — when they say 'wait, keep that', restore "
+        "it, never re-log it from memory. Before you delete, and when you tell them what you "
+        "deleted, say what the entry IS from the list or the result (its day and what was in "
+        "it), not a guess from its type. entity='pantry' (delete only) takes a "
         "PANTRY stock item off the list — use it when something in PANTRY was actually "
         "a meal they ate (log_meal it in the same turn) or they no longer have it; "
         "scope='receipt' clears every item stocked together with it. IMPORTANT: only "
@@ -1328,7 +1369,7 @@ MANAGE_LOG_TOOL = {
     "input_schema": {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["list", "delete", "edit"]},
+            "action": {"type": "string", "enum": ["list", "delete", "edit", "restore"]},
             "entity": {"type": "string", "enum": ["meal", "workout", "event", "pantry"]},
             "id": {"type": "integer", "description": "the short id of the entry (delete/edit)"},
             "label": {"type": "string",
@@ -2905,6 +2946,47 @@ def _manage_pantry(user_id: int, action: str, tool_input: dict) -> str:
             + " | if they ATE this, make sure the meal is logged too (log_meal) before you say it's fixed")
 
 
+RESTORE_LIST_DAYS = 7
+
+
+def _restore_log_entry(user_id: int, entity: str, entry_id) -> str:
+    """Put a soft-deleted meal or workout back exactly as it was. The coach could delete and not undo:
+    asked to 'keep' something it had just deleted, it logged a new entry from memory instead
+    (live 2026-12-09, user 56)."""
+    if entity not in ("meal", "workout"):
+        return "error: restore works on a meal or a workout (pass entity and id)"
+    if not entry_id:
+        return "error: restore requires an id (manage_log list shows what was deleted lately)"
+    Model = _ENTITY_MODEL[entity]
+    session = get_session()
+    try:
+        row = session.query(Model).filter(Model.user_id == user_id, Model.id == entry_id).one_or_none()
+        if row is None:
+            return f"error: no {entity} with id {entry_id}"
+        if row.deleted_at is None:
+            return f"error: {entity} id={entry_id} is not deleted, nothing to restore"
+        row.deleted_at = None
+        extra = ""
+        if entity == "workout":
+            ws = _card_session_of(session, row)
+            if ws is not None and ws.status == "deleted":
+                ws.status = "done"
+                extra = "; its card session and sets count again"
+            what = _workout_line(row, _user_tz(session, user_id))
+        else:
+            what = f"{row.description} — {row.calories or 0}cal/{row.protein_g or 0}g"
+        session.commit()
+        day = ""
+        if entity == "meal":
+            recompute_daily_totals(user_id)
+            u = session.get(User, user_id)
+            day = _affected_days_suffix(user_id, [_nutrition_day_of(u, row.eaten_at)]) if row.eaten_at else _day_total_suffix(user_id)
+        logger.info("MANAGE_LOG user=%s restore %s id=%s", user_id, entity, entry_id)
+        return f"ok: restored {entity} id={entry_id} ({what}){extra}" + day
+    finally:
+        session.close()
+
+
 def handle_manage_log(user_id: int, tool_input: dict, *, message_id=None) -> str:
     """List / edit / soft-delete the user's records by short id. Deletes are soft;
     meal changes recompute today's totals. Returns 'ok:...' ONLY on real success —
@@ -2919,7 +3001,8 @@ def handle_manage_log(user_id: int, tool_input: dict, *, message_id=None) -> str
             events = active(session, Event, user_id=user_id).order_by(Event.occurred_at.desc()).limit(10).all()
             lines = [f"meal [id {m.id}] {m.description} — {m.calories or 0}cal/{m.protein_g or 0}g"
                      for m in meals]
-            lines += [f"workout [id {w.id}] {w.workout_type}" for w in workouts]
+            tz = _user_tz(session, user_id)
+            lines += [f"workout [id {w.id}] {_workout_line(w, tz)}" for w in workouts]
             lines += [f"event [id {e.id}] {(e.raw_text or e.event_type or '').strip()}"
                       + (f" ({e.occurred_at:%m-%d %H:%M}Z)" if e.occurred_at else "")
                       for e in events]
@@ -2928,14 +3011,26 @@ def handle_manage_log(user_id: int, tool_input: dict, *, message_id=None) -> str
                       .order_by(PantryItem.added_at.desc()).limit(15).all())
             lines += [f"pantry [id {p.id}] {p.label or p.item}" + (f" ({p.qty:g})" if p.qty is not None else "")
                       for p in pantry]
+            # What was deleted lately, so a delete can be undone by id (action='restore').
+            since = _naive_utcnow() - timedelta(days=RESTORE_LIST_DAYS)
+            gone = [f"meal [id {m.id}] {m.description} — {m.calories or 0}cal/{m.protein_g or 0}g"
+                    for m in (session.query(Meal).filter(Meal.user_id == user_id, Meal.deleted_at >= since)
+                              .order_by(Meal.deleted_at.desc()).limit(8).all())]
+            gone += [f"workout [id {w.id}] {_workout_line(w, tz)}"
+                     for w in (session.query(Workout).filter(Workout.user_id == user_id, Workout.deleted_at >= since)
+                               .order_by(Workout.deleted_at.desc()).limit(8).all())]
+            if gone:
+                lines += ["DELETED IN THE LAST WEEK (action='restore' with the id puts one back):"] + gone
             return "ok:\n" + ("\n".join(lines) if lines else "(nothing logged)")
         finally:
             session.close()
 
-    if action not in ("delete", "edit"):
+    if action not in ("delete", "edit", "restore"):
         return f"error: unknown action {action!r}"
 
     entity = (tool_input.get("entity") or "").lower()
+    if action == "restore":
+        return _restore_log_entry(user_id, entity, tool_input.get("id"))
     if entity == "pantry":
         return _manage_pantry(user_id, action, tool_input)
     Model = _ENTITY_MODEL.get(entity)
@@ -2994,12 +3089,25 @@ def handle_manage_log(user_id: int, tool_input: dict, *, message_id=None) -> str
                 # the deleted rows' own day(s) — yesterday's meal → yesterday's total
                 day = _affected_days_suffix(user_id, source_days) if source_days else _day_total_suffix(user_id)
             note = _rollback_pointer_for_deleted_workout(user_id, row) if entity == "workout" else None
+            what = ""
+            if entity == "workout":
+                # A workout that came off a card: the card session goes with it, or its sets keep
+                # counting as a finished session, a PR and the next card's starting weights while
+                # the coach says it is gone (live 2026-12-09, user 56, a demo session).
+                ws = _card_session_of(session, row)
+                if ws is not None and ws.status in ("done", "abandoned"):
+                    ws.status = "deleted"
+                    session.commit()
+                    note = "; ".join(x for x in (note, "its card session and sets are out of their history too") if x)
+                    logger.info("MANAGE_LOG_CARD_SESSION_DELETED user=%s workout_id=%s session=%s", user_id, row.id, ws.id)
+                what = f" ({_workout_line(row, _user_tz(session, user_id))})"
             logger.info("MANAGE_LOG user=%s delete %s id=%s scope=%s n=%s",
                         user_id, entity, entry_id, scope, len(targets))
             if len(targets) > 1:
                 ids = [int(r.id) for r in targets]
                 return f"ok: deleted meal ({len(targets)} items, ids {ids})" + day
-            return f"ok: deleted {entity} id={entry_id}" + (f"; {note}" if note else "") + day
+            return (f"ok: deleted {entity} id={entry_id}{what}" + (f"; {note}" if note else "") + day
+                    + (" | undo with action='restore' and this id" if entity == "workout" else ""))
 
         # Whole-meal day move: scope='meal' + a `date` edit re-dates every item logged with
         # this one in a single op. Group edits are date-only — macros/description are

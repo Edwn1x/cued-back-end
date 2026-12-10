@@ -25,7 +25,8 @@ def _last_session_sets(session, user_id: int, exercise: str) -> list[SetLog]:
     at least one DONE set of it (the plan reads a whole session, not a lone set)."""
     last = (session.query(WorkoutSession)
             .join(SetLog, SetLog.session_id == WorkoutSession.id)
-            .filter(WorkoutSession.user_id == user_id, SetLog.exercise == exercise, SetLog.done.is_(True))
+            .filter(WorkoutSession.user_id == user_id, SetLog.exercise == exercise, SetLog.done.is_(True),
+                    WorkoutSession.status != "deleted")          # a session they had deleted is not history
             .order_by(WorkoutSession.date.desc(), WorkoutSession.id.desc()).first())
     if not last:
         return []

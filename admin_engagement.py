@@ -102,7 +102,8 @@ def _collect(session, users, messages, now):
             by_id[uid].core.append(_naive(at))
     for uid, done_at, sess_date in (session.query(WorkoutSession.user_id, SetLog.done_at, WorkoutSession.date)
                                     .join(SetLog, SetLog.session_id == WorkoutSession.id)
-                                    .filter(WorkoutSession.user_id.in_(uids), SetLog.done.is_(True)).all()):
+                                    .filter(WorkoutSession.user_id.in_(uids), SetLog.done.is_(True),
+                                            WorkoutSession.status != "deleted").all()):
         at = done_at or sess_date
         if at is not None:
             by_id[uid].core.append(_naive(at))
