@@ -2950,6 +2950,9 @@ def _compute_cost_metrics(session):
 
 
 # ─── Admin Dashboard ────────────────────────────────
+RECENT_MESSAGES_SHOWN = 400     # newest messages sent to the page; the feeds reveal them 50 at a time
+
+
 @app.route("/admin")
 def admin():
     """Metrics dashboard for tracking beta performance."""
@@ -2959,7 +2962,10 @@ def admin():
     session = get_session()
     try:
         now = datetime.now(timezone.utc)
-        today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        # "Today" on this page is the Pacific day (the console's clock). It was UTC midnight,
+        # so from 4 pm Pacific "Active Today", meals today and workouts today all reset to zero.
+        _local = now.astimezone(pst)
+        today_start = pst.localize(datetime(_local.year, _local.month, _local.day)).astimezone(timezone.utc)
 
         def as_utc(dt):
             if dt is None:
@@ -3003,14 +3009,19 @@ def admin():
         response_rate = round((total_received / total_sent * 100) if total_sent > 0 else 0)
 
         # ── TODAY'S ACTIVITY ──
-        today_active = 0
-        for u in all_users:
-            user_msgs_today = [m for m in all_messages
-                               if m.user_id == u.id
-                               and m.direction == "in"
-                               and as_utc(m.created_at) >= today_start]
-            if user_msgs_today:
-                today_active += 1
+        # Who texted in today, most recent first (founder, 2026-12-09: names under the card).
+        _live_ids = {u.id: u for u in all_users}
+        _texted_today = {}                       # user id → [texts today, last one]
+        for m in all_messages:
+            if m.direction == "in" and m.user_id in _live_ids and m.created_at and as_utc(m.created_at) >= today_start:
+                row = _texted_today.setdefault(m.user_id, [0, as_utc(m.created_at)])
+                row[0] += 1
+                row[1] = max(row[1], as_utc(m.created_at))
+        today_active = len(_texted_today)
+        today_active_people = [
+            {"id": uid, "name": ((_live_ids[uid].name or "").split(" ")[0] or f"#{uid}"), "texts": n,
+             "at": last.astimezone(pst).strftime("%I:%M %p").lstrip("0")}
+            for uid, (n, last) in sorted(_texted_today.items(), key=lambda kv: kv[1][1], reverse=True)]
 
         # ── RETENTION COHORTS ──
         d1_responded = 0
@@ -3139,7 +3150,7 @@ def admin():
             })
 
         # ── RECENT MESSAGES ──
-        recent = sorted(all_messages, key=lambda m: m.created_at if m.created_at else now, reverse=True)[:50]
+        recent = sorted(all_messages, key=lambda m: m.created_at if m.created_at else now, reverse=True)[:RECENT_MESSAGES_SHOWN]
         user_map = {u.id: u.name for u in _all_users_raw}   # archived rows still own their messages/meals
         recent_messages_data = [{
             "time": fmt_pst(m.created_at),
@@ -3263,6 +3274,7 @@ def admin():
             avg_rating=avg_rating,
             total_ratings=total_ratings,
             today_active=today_active,
+            today_active_people=today_active_people,
             total_meals=total_meals,
             meals_today=meals_today,
             avg_meal_calories=avg_meal_calories,

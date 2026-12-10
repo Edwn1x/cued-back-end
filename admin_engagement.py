@@ -58,6 +58,12 @@ def _pct(num: int, den: int) -> str:
     return f"{(100.0 * num / den):.0f}%" if den else "—"
 
 
+def _clock(t: datetime) -> str:
+    """A naive-UTC instant as the console's clock time (Pacific), e.g. '5:18 PM'."""
+    from zoneinfo import ZoneInfo
+    return t.replace(tzinfo=timezone.utc).astimezone(ZoneInfo("America/Los_Angeles")).strftime("%I:%M %p").lstrip("0")
+
+
 def _ratio(num: int, den: int) -> str:
     return f"{num} / {den}" + (f" ({_pct(num, den)})" if den else "")
 
@@ -207,12 +213,25 @@ def engagement(session, users, messages, *, now: datetime | None = None) -> dict
     # Today, by each user's LOCAL day — the headline card on the Metrics page, beside the
     # legacy "Active Today" (any inbound since UTC midnight).
     today = {"engaged": 0, "core": 0, "pull": 0, "texted": 0}
+    # The people behind those numbers (founder, 2026-12-09: "i want to see who"): one row per
+    # user with anything today, most recent first, with what they did and when they last did it.
+    today_people = []
     for u in users:
         s = sigs[u.id]
         day = local_day(now, s.tz)
+        did, last = {}, None
         for k in today:
-            if day in s.days(k):
+            at = [t for t in getattr(s, k) if local_day(t, s.tz) == day]
+            did[k] = bool(at)
+            if at:
                 today[k] += 1
+                last = max(at) if last is None else max(last, max(at))
+        if last is not None:
+            today_people.append({"id": u.id, "name": (u.name or "").split(" ")[0] or f"#{u.id}",
+                                 **did, "last": last, "at": _clock(last)})
+    today_people.sort(key=lambda r: r["last"], reverse=True)
+    for r in today_people:
+        del r["last"]                     # a datetime; the page gets the formatted clock time
 
     # ── chart series (founder 2026-10-28: visualise, spot trends) ──
     # daily: users per LOCAL day, last SERIES_DAYS days — texted (legacy) / engaged / core.
@@ -275,6 +294,7 @@ def engagement(session, users, messages, *, now: datetime | None = None) -> dict
 
     return {
         "today": today,
+        "today_people": today_people,
         "daily": daily,
         "weekly": weekly,
         "curves": curves,
