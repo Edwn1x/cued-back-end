@@ -49,6 +49,20 @@ body{font-family:-apple-system,system-ui,sans-serif;background:var(--bg);color:v
 .stat-label{font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:1.5px;margin-bottom:8px}
 .stat-val{font-size:30px;font-weight:700;letter-spacing:-1px;line-height:1}
 .stat-sub{font-size:11px;color:var(--text3);margin-top:5px}
+/* who is behind a today number: names under the card, newest first */
+.who{margin-top:10px;display:flex;flex-wrap:wrap;gap:5px}
+.who a{font-size:11px;color:var(--text2);text-decoration:none;background:rgba(124,110,255,.08);border:1px solid var(--border);border-radius:999px;padding:2px 8px;white-space:nowrap}
+.who a:hover{border-color:var(--accent);color:var(--text)}
+.who a span{color:var(--text3)}
+.who a.core{border-color:rgba(74,222,128,.45)}
+.who .more-toggle{font-size:11px;color:var(--accent);background:none;border:none;cursor:pointer;padding:2px 4px}
+.who .extra{display:none}
+.who.open .extra{display:inline-block}
+.feed-bar{display:flex;gap:6px;align-items:center;margin-left:auto;font-weight:400}
+.feed-bar button{font-size:11px;color:var(--text2);background:var(--card);border:1px solid var(--border);border-radius:999px;padding:3px 10px;cursor:pointer}
+.feed-bar button.on{border-color:var(--accent);color:var(--text)}
+.feed-more{display:block;width:100%;padding:10px;font-size:12px;color:var(--accent);background:none;border:none;border-top:1px solid var(--border);cursor:pointer}
+.msg-item.hidden{display:none}
 .green{color:var(--green)}.yellow{color:var(--yellow)}.red{color:var(--red)}.blue{color:var(--blue)}.accent{color:var(--accent)}
 
 /* ── SECTION ── */
@@ -261,7 +275,13 @@ tr.clickable:hover td{background:rgba(124,110,255,.05)}
     <div class="stat-card">
       <div class="stat-label">Active Today</div>
       <div class="stat-val blue">{{ today_active }}</div>
-      <div class="stat-sub">users who texted in</div>
+      <div class="stat-sub">users who texted in today (Pacific day) · last text</div>
+      <div class="who" data-who="active">
+        {% for p in today_active_people %}
+        <a href="/admin/user/{{ p.id }}" class="{{ 'extra' if loop.index > 6 else '' }}" title="{{ p.texts }} text{{ '' if p.texts == 1 else 's' }} today">{{ p.name }} <span>{{ p.at }}</span></a>
+        {% endfor %}
+        {% if today_active_people|length > 6 %}<button class="more-toggle" data-n="{{ today_active_people|length - 6 }}"></button>{% endif %}
+      </div>
     </div>
     <div class="stat-card">
       <div class="stat-label">Response Rate</div>
@@ -287,6 +307,13 @@ tr.clickable:hover td{background:rgba(124,110,255,.05)}
       <div class="stat-label">Engaged Today</div>
       <div class="stat-val accent">{{ eng.today.engaged }}</div>
       <div class="stat-sub">{{ eng.today.core }} logged something · {{ eng.today.pull }} came to us · {{ eng.today.texted }} texted (their local day)</div>
+      <div class="who" data-who="engaged">
+        {% set engaged_people = eng.today_people | selectattr('engaged') | list %}
+        {% for p in engaged_people %}
+        <a href="/admin/user/{{ p.id }}" class="{{ 'core ' if p.core else '' }}{{ 'extra' if loop.index > 6 else '' }}" title="{{ 'logged something' if p.core else 'came to us, nothing logged' }}">{{ p.name }} <span>{{ 'logged' if p.core else 'came to us' }} · {{ p.at }}</span></a>
+        {% endfor %}
+        {% if engaged_people|length > 6 %}<button class="more-toggle" data-n="{{ engaged_people|length - 6 }}"></button>{% endif %}
+      </div>
       <svg class="spark viz" data-spark="engaged" aria-label="engaged users per day, last 14 days"></svg>
     </div>
     {% for w in eng.windows if w.days in (7, 30) %}
@@ -344,14 +371,14 @@ tr.clickable:hover td{background:rgba(124,110,255,.05)}
   </div>
 
   <div class="section">
-    <div class="section-title">Recent Activity</div>
-    <div class="msg-feed">
-      {% for m in recent_messages[:20] %}
-      <div class="msg-item" onclick="window.location.href='/admin/user/{{ m.user_id }}'">
+    <div class="section-title">Recent Activity <span class="feed-bar"><button data-feed-filter="all">Everything</button><button data-feed-filter="in">From users only</button></span></div>
+    <div class="msg-feed" data-feed="metrics" data-step="20">
+      {% for m in recent_messages[:120] %}
+      <div class="msg-item" data-dir="{{ m.direction }}" title="{{ m.body[:300] }}" onclick="window.location.href='/admin/user/{{ m.user_id }}'">
         <div class="msg-time">{{ m.time }}</div>
         <div class="msg-user">{{ m.user_name }}</div>
         <div>{{ '→' if m.direction == 'out' else '←' }}</div>
-        <div class="msg-body">{{ m.body[:100] }}{{ '…' if m.body|length > 100 else '' }}</div>
+        <div class="msg-body">{{ m.body[:160] }}{{ '…' if m.body|length > 160 else '' }}</div>
         <div class="msg-type">{{ m.message_type }}</div>
       </div>
       {% endfor %}
@@ -474,14 +501,14 @@ tr.clickable:hover td{background:rgba(124,110,255,.05)}
   </div>
 
   <div class="section">
-    <div class="section-title">Recent Messages (last 50)</div>
-    <div class="msg-feed">
+    <div class="section-title">Recent Messages <span class="feed-bar"><button data-feed-filter="all">Everything</button><button data-feed-filter="in">From users only</button></span></div>
+    <div class="msg-feed" data-feed="activity" data-step="50">
       {% for m in recent_messages %}
-      <div class="msg-item" onclick="window.location.href='/admin/user/{{ m.user_id }}'">
+      <div class="msg-item" data-dir="{{ m.direction }}" title="{{ m.body[:300] }}" onclick="window.location.href='/admin/user/{{ m.user_id }}'">
         <div class="msg-time">{{ m.time }}</div>
         <div class="msg-user">{{ m.user_name }}</div>
         <div>{{ '→' if m.direction == 'out' else '←' }}</div>
-        <div class="msg-body">{{ m.body[:100] }}{{ '…' if m.body|length > 100 else '' }}</div>
+        <div class="msg-body">{{ m.body[:160] }}{{ '…' if m.body|length > 160 else '' }}</div>
         <div class="msg-type">{{ m.message_type }}</div>
       </div>
       {% endfor %}
@@ -1142,6 +1169,53 @@ async function sendManual(e) {
 }
 
 setTimeout(() => location.reload(), 60000);
+
+// ─── Names under the today cards: six shown, the rest behind a toggle that survives the reload. ───
+document.querySelectorAll('.who').forEach(box => {
+  const btn = box.querySelector('.more-toggle');
+  if (!btn) return;
+  const key = 'cued_who_' + box.dataset.who;
+  const paint = () => { btn.textContent = box.classList.contains('open') ? 'show fewer' : '+' + btn.dataset.n + ' more'; };
+  if (localStorage.getItem(key) === '1') box.classList.add('open');
+  paint();
+  btn.addEventListener('click', () => { box.classList.toggle('open'); localStorage.setItem(key, box.classList.contains('open') ? '1' : '0'); paint(); });
+});
+
+// ─── Message feeds: everything or only what users sent, revealed a page at a time.
+// The filter and how far each feed is opened both survive the 60s reload. ───
+function paintFeeds() {
+  const only = localStorage.getItem('cued_feed_filter') === 'in';
+  document.querySelectorAll('[data-feed-filter]').forEach(b => b.classList.toggle('on', (b.dataset.feedFilter === 'in') === only));
+  document.querySelectorAll('.msg-feed[data-feed]').forEach(feed => {
+    const step = parseInt(feed.dataset.step, 10);
+    const limit = parseInt(localStorage.getItem('cued_feed_n_' + feed.dataset.feed) || step, 10);
+    let shown = 0, matching = 0;
+    feed.querySelectorAll('.msg-item').forEach(row => {
+      const match = !only || row.dataset.dir === 'in';
+      if (match) matching += 1;
+      const show = match && shown < limit;
+      if (show) shown += 1;
+      row.classList.toggle('hidden', !show);
+    });
+    let more = feed.querySelector('.feed-more');
+    if (!more) {
+      more = document.createElement('button');
+      more.className = 'feed-more';
+      more.addEventListener('click', () => {
+        const cur = parseInt(localStorage.getItem('cued_feed_n_' + feed.dataset.feed) || step, 10);
+        localStorage.setItem('cued_feed_n_' + feed.dataset.feed, cur + step);
+        paintFeeds();
+      });
+      feed.appendChild(more);
+    }
+    more.style.display = matching > shown ? 'block' : 'none';
+    more.textContent = 'Show ' + Math.min(step, matching - shown) + ' more (' + (matching - shown) + ' older loaded)';
+  });
+}
+document.querySelectorAll('[data-feed-filter]').forEach(b => b.addEventListener('click', () => {
+  localStorage.setItem('cued_feed_filter', b.dataset.feedFilter); paintFeeds();
+}));
+paintFeeds();
 
 // ─── VIZ: engaged-day charts (admin_engagement.py). Plain SVG, no library. ───
 const VIZ = {
