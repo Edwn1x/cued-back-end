@@ -193,7 +193,9 @@ def test_delete_leaves_pointer_alone_if_a_later_log_moved_it(db):
     wid = int(out.split("id=")[1].split(",")[0].rstrip(")"))
     handle_log_workout(user.id, {"split_day": "legs"})              # later log owns the pointer
     res = handle_manage_log(user.id, {"action": "delete", "entity": "workout", "id": wid})
-    assert res == f"ok: deleted workout id={wid}", res
+    # the result names what was deleted (type and day) and how to undo it; no pointer note here
+    assert res.startswith(f"ok: deleted workout id={wid} (pull · ") and "pointer" not in res, res
+    assert res.endswith("| undo with action='restore' and this id"), res
     assert get_split_pointer(user.id)["day"] == "legs"
 
 

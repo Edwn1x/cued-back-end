@@ -812,7 +812,7 @@ def _training_gap_signal(user, session) -> str | None:
     if gap_days < threshold:
         return None
     card = (session.query(WorkoutSession)
-            .filter(WorkoutSession.user_id == user.id, WorkoutSession.status != "done",
+            .filter(WorkoutSession.user_id == user.id, WorkoutSession.status.notin_(("done", "deleted")),
                     WorkoutSession.date >= since)
             .order_by(WorkoutSession.date.desc()).first())
     card_line = ""
