@@ -8,10 +8,14 @@ had ended the Friday before. Corrected ("It's RRR week"), it made up a reason ("
 The same week a user said "this week is berkeley's dead week/rrr week" (12-07, user 56) and another asked whether
 the gym is open over winter break (12-09, user 120).
 
-The dates are data: the place profile's academic_calendar (formal_classes_end, reading_week, finals, the gap
-between terms, named breaks), or the term dates another school's student confirmed. This module only says what
-those dates mean for the days in front of the coach. It does not hide or drop any event: the coach reads the
-calendar and this note together and decides what is actually on.
+The dates are data in the place profile's academic_calendar (formal_classes_end, reading_week, finals, the gap
+between terms, named breaks). This module only says what those dates mean for the days in front of the coach. It
+does not hide or drop any event: the coach reads the calendar and this note together and decides what is on.
+
+Who gets it (founder, 2026-12-10: "this fact should only apply to the people with the uc berkeley profile since
+this is only a berkeley thing"): only a student whose place profile carries the calendar, which today is
+Berkeley. Term dates another school's student confirmed (school_calendar.py) still aim their goal dates, but they
+do not produce this note.
 
 SCHOOL_WEEK_FACT_ENABLED off = no note.
 """
@@ -78,13 +82,23 @@ def periods(cal: dict | None) -> list[dict]:
     return sorted(out, key=lambda p: p["from"])
 
 
+def _profile_calendar(user) -> dict | None:
+    """The calendar written into this student's place profile (Berkeley's). Not a calendar they confirmed for
+    another school: this note is only for the place whose weeks we have entered ourselves."""
+    import goal_horizon
+    import place_profiles
+    if not goal_horizon._is_student(user):
+        return None
+    cal = (place_profiles.place_for(user) or {}).get("academic_calendar")
+    return cal if isinstance(cal, dict) and cal.get("terms") else None
+
+
 def note(user, today: date) -> str | None:
     """The lines for the coach's context, or None when the calendar has nothing to say about the next week."""
     if not enabled():
         return None
     try:
-        import goal_horizon
-        cal = goal_horizon._calendar(user)
+        cal = _profile_calendar(user)
         if not cal:
             return None
         horizon = today + timedelta(days=LOOK_AHEAD_DAYS)

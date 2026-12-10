@@ -72,13 +72,19 @@ def test_finals_then_the_break_between_terms(db):
     assert school_week.note(u, date(2027, 1, 19)) is None                     # instruction begins: back to normal
 
 
-def test_another_schools_confirmed_dates_work_without_a_reading_week(db, monkeypatch):
+def test_only_the_berkeley_profile_gets_the_note_not_another_schools_confirmed_dates(db, monkeypatch):
+    """Founder, 2026-12-10: "this fact should only apply to the people with the uc berkeley profile"."""
+    import goal_horizon
     import school_week
     monkeypatch.setattr(config, "SCHOOL_CALENDAR_ENABLED", True)
-    u = make_user(db, onboarding_step=3, name="Sam", occupation_kind="student", school="nyu", place_id="other",
-                  user_timezone="America/New_York", school_calendar=NYU)
-    note = school_week.note(u, date(2026, 12, 15))
-    assert "- NOW, finals week, Mon Dec 14 to Fri Dec 18" in note and "reading/review" not in note
+    nyu = make_user(db, onboarding_step=3, name="Sam", occupation_kind="student", school="nyu", place_id="other",
+                    user_timezone="America/New_York", school_calendar=NYU)
+    assert goal_horizon._calendar(nyu) is not None                            # their term dates still aim goal dates
+    assert school_week.note(nyu, date(2026, 12, 15)) is None                  # but no school-week note, even in finals
+    assert school_week.note(nyu, date(2026, 12, 10)) is None
+    assert school_week.note(_berkeley(db), date(2026, 12, 15)) is not None
+    # the pure reader still understands the other shape, for when another place's weeks are entered in a profile
+    assert [p["name"] for p in school_week.periods(NYU)][0] == "finals week"
 
 
 def test_no_note_for_a_non_student_or_with_the_switch_off(db, monkeypatch):
