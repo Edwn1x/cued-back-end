@@ -502,6 +502,10 @@ CAPABILITY_INDEX_ENABLED = os.getenv("CAPABILITY_INDEX_ENABLED", "false").lower(
 # The confirm gate reads what they actually replied (build plan step 6.3): confirmed=true is honoured only
 # when their texts since the read-back read as a yes. Off = any later turn confirms, as before.
 CONFIRM_READS_REPLY_ENABLED = os.getenv("CONFIRM_READS_REPLY_ENABLED", "false").lower() == "true"
+# What the school calendar says about this week, beside the day's events (school_week.py): reading week, finals,
+# the break between terms. Founder's thread 2026-12-10: classes listed in a briefing during RRR week.
+SCHOOL_WEEK_FACT_ENABLED = os.getenv("SCHOOL_WEEK_FACT_ENABLED", "false").lower() == "true"
+
 # Term dates for schools other than Berkeley (school_calendar.py, build plan step 6.5): the coach looks them up
 # once, the person confirms, they are stored and the goal date helper reads them. Off = no tool, nothing read.
 SCHOOL_CALENDAR_ENABLED = os.getenv("SCHOOL_CALENDAR_ENABLED", "false").lower() == "true"

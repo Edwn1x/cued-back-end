@@ -52,7 +52,7 @@
   "academic_calendar": {
     "system": "semester",
     "source": "https://registrar.berkeley.edu/wp-content/uploads/UCB_AcademicCalendar_2026-27_a11y.pdf",
-    "checked": "2026-12-04",
+    "checked": "2026-12-10",
     "terms": [
       {
         "id": "fall-2026",
@@ -64,7 +64,12 @@
           "2026-12-14",
           "2026-12-18"
         ],
-        "ends": "2026-12-18"
+        "ends": "2026-12-18",
+        "formal_classes_end": "2026-12-04",
+        "reading_week": [
+          "2026-12-07",
+          "2026-12-11"
+        ]
       },
       {
         "id": "spring-2027",
@@ -76,7 +81,12 @@
           "2027-05-10",
           "2027-05-14"
         ],
-        "ends": "2027-05-14"
+        "ends": "2027-05-14",
+        "formal_classes_end": "2027-04-30",
+        "reading_week": [
+          "2027-05-03",
+          "2027-05-07"
+        ]
       }
     ],
     "breaks": [

@@ -621,6 +621,16 @@ def build_loop_context(user, session) -> str:
     # 3a. Today's events (local-day). Regex floor (went_to_gym / in_class) AND
     # model-logged dated schedule items (log_event) — the latter carry a description
     # in raw_text + a start/end window, so a timely check-in can reference them.
+    # What the school's own calendar says about this week (school_week.py): a synced calendar
+    # keeps listing a repeating lecture through reading week and finals.
+    try:
+        import school_week
+        _sw = school_week.note(user, to_local(_now_utc, user).date())
+        if _sw:
+            parts.append(_sw)
+    except Exception as _e:  # noqa: BLE001 — a note must never break the context
+        logger.warning("SCHOOL_WEEK_BLOCK_FAILED user=%s err=%s", user.id, _e)
+
     evs = todays_events(user.id)
     if evs:
         def _fmt_event(e):
