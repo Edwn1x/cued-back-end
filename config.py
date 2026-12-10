@@ -1495,6 +1495,9 @@ CARD_AFTER_MOVE_ENABLED = os.getenv("CARD_AFTER_MOVE_ENABLED", "false").lower() 
 # also getting rid of the later recap"). The coach gets a recap_day tool that hands it the whole day; calling it
 # counts as today's recap, so the automatic nightly one stays home. The nightly line reads the same facts.
 DAY_RECAP_ENABLED = os.getenv("DAY_RECAP_ENABLED", "false").lower() == "true"
+# The automatic nightly text in the same labelled layout (FOOD / TRAINING / ALSO / TOMORROW) instead of one line;
+# the week card still follows. Needs DAY_RECAP_ENABLED. Founder 2026-12-10: "did we ever finish the recap ... work".
+NIGHTLY_RECAP_LAYOUT_ENABLED = os.getenv("NIGHTLY_RECAP_LAYOUT_ENABLED", "false").lower() == "true"
 # Anti-STACK window (guardrail): within this many minutes of an unanswered proactive
 # nudge, don't send a second one. Clears on time-elapse (no user reply needed) — the
 # fix for the unanswered_gap deadlock. Only proactive (heartbeat) outbounds count;

@@ -313,6 +313,63 @@ def write_line(user, progress: dict, today_note: str) -> str | None:
         return None
 
 
+# ── the whole day, in labelled lines (founder 2026-12-09/10) ───────────────────
+
+RECAP_MAX_CHARS = 900          # past this it is the wall of text again; the one line goes instead
+# A text with bold capitals is sent to a green-bubble phone 67 characters a segment, and carriers refuse a message
+# past about ten segments (sms_encoding.py). Under this it is at most nine.
+RECAP_MAX_CHARS_SMS = 560
+
+
+def layout_enabled() -> bool:
+    """The nightly text as the labelled recap (FOOD / TRAINING / ALSO / TOMORROW) the founder approved on 12-09
+    for a recap on ask. Needs the day's facts (day_recap) to be on too."""
+    if not getattr(config, "NIGHTLY_RECAP_LAYOUT_ENABLED", False):
+        return False
+    try:
+        import day_recap
+        return day_recap.enabled()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def write_recap(user, progress: dict, today_note: str) -> str | None:
+    """The coach's recap of their day as labelled lines (not laid out yet). None when the model gives nothing."""
+    import day_recap
+    import goals
+    import week_progress
+    from workouts.review import _call, _system
+    g = goals.get(user) or {}
+    instruction = (
+        "Write tonight's recap of their day. It goes out as one text, followed by a card that is a picture of their "
+        "WEEK against its target, so do not list the week's numbers.\n\n"
+        f"Their goal: \"{g.get('destination')}\". This week's target: {((g.get('week') or {}).get('text')) or 'none set'}.\n"
+        f"So far this week: {week_progress.line(progress)}.\n\n"
+        f"Their day, from the log:\n{today_note}\n\n"
+        + day_recap.how_text(totals="text") + "\n"
+        "A day with no food logged is unknown, not a miss: leave the food line out, never tell them off for it, never "
+        "say they ate nothing. A line with nothing to say is left out. No greeting, no sign-off, no '---', nothing "
+        "before the first labelled line.")
+    try:
+        return _call(user.id, "recap.day", _system(user.name or "them", getattr(user, "user_timezone", None)), instruction,
+                     max_tokens=1200)
+    except Exception as e:  # noqa: BLE001 — the one line is the fallback
+        logger.warning("NIGHTLY_RECAP_DAY_FAILED user=%s err=%s", user.id, e)
+        return None
+
+
+def shape_recap(raw: str | None, *, max_chars: int = RECAP_MAX_CHARS) -> str | None:
+    """Lay the labelled lines out for a phone. None (the caller sends the one line instead) when what came back
+    is not a labelled recap: fewer than two sections, or long enough to be a wall of text."""
+    import day_recap
+    lines = [l.rstrip() for l in (raw or "").replace("---", "\n").split("\n")]
+    sections = [l for l in lines if day_recap._SECTION_RE.match(l)]
+    if len(sections) < 2:
+        return None
+    text = day_recap.layout("\n".join(l for l in lines if l.strip()))
+    return text if len(text) <= max_chars else None
+
+
 def _one_bubble(text: str | None) -> str:
     t = (text or "").strip()
     t = re.split(r"\s*---\s*|\n\s*\n", t)[0].strip()
@@ -337,11 +394,26 @@ def send(user_id: int, today_note: str, now: datetime) -> bool:
         session.expunge(user)
     finally:
         session.close()
-    line = _one_bubble(write_line(user, progress, today_note))
+    line, laid_out = None, False
+    if layout_enabled():
+        try:
+            import sms as _sms
+            on_sms = _sms._resolve_channel(user_id) != "imessage"
+        except Exception:  # noqa: BLE001 — unknown channel: hold to the tighter limit
+            on_sms = True
+        line = shape_recap(write_recap(user, progress, today_note),
+                           max_chars=RECAP_MAX_CHARS_SMS if on_sms else RECAP_MAX_CHARS)
+        laid_out = bool(line)
+        if not laid_out:
+            logger.info("NIGHTLY_RECAP_LAYOUT_FELL_BACK user=%s — sending the one line", user_id)
+    if not line:
+        line = _one_bubble(write_line(user, progress, today_note))
     if not line:
         logger.info("NIGHTLY_RECAP_SKIPPED user=%s reason=no_line", user_id)
         return False
-    if first:
+    if first and laid_out:
+        line = f"{line}\n\n{FIRST_NOTE}"            # its own line under the recap
+    elif first:
         # The note is its own sentence: a line that ends without a full stop ran straight into it
         # ("…that's the whole target this is your nightly recap btw", simulated 2026-12-05).
         line = f"{line if line[-1:] in '.!?' else line + '.'} {FIRST_NOTE}"
@@ -352,7 +424,7 @@ def send(user_id: int, today_note: str, now: datetime) -> bool:
         stat_cards.send_stat_card(user_id, "progress", now_utc=now.replace(tzinfo=timezone.utc))
     except Exception as e:  # noqa: BLE001 — the line went; a refused card is logged, not retried tonight
         logger.warning("NIGHTLY_RECAP_CARD_FAILED user=%s err=%s", user_id, e)
-    logger.info("NIGHTLY_RECAP_SENT user=%s first=%s", user_id, first)
+    logger.info("NIGHTLY_RECAP_SENT user=%s first=%s layout=%s", user_id, first, laid_out)
     return True
 
 
