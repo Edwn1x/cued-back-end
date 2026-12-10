@@ -1502,6 +1502,10 @@ DAY_RECAP_ENABLED = os.getenv("DAY_RECAP_ENABLED", "false").lower() == "true"
 # The automatic nightly text in the same labelled layout (FOOD / TRAINING / ALSO / TOMORROW) instead of one line;
 # the week card still follows. Needs DAY_RECAP_ENABLED. Founder 2026-12-10: "did we ever finish the recap ... work".
 NIGHTLY_RECAP_LAYOUT_ENABLED = os.getenv("NIGHTLY_RECAP_LAYOUT_ENABLED", "false").lower() == "true"
+# A text that reports data (a meal log with its numbers, a correction, a schedule, reminders set) is laid out like
+# the recap: labelled lines the coach writes, rendered as bold-capital labels and bullets (data_layout.py). Founder
+# 2026-12-10: "this should also be the default formatting for log texts and stuff like that."
+DATA_TEXT_LAYOUT_ENABLED = os.getenv("DATA_TEXT_LAYOUT_ENABLED", "false").lower() == "true"
 # Anti-STACK window (guardrail): within this many minutes of an unanswered proactive
 # nudge, don't send a second one. Clears on time-elapse (no user reply needed) — the
 # fix for the unanswered_gap deadlock. Only proactive (heartbeat) outbounds count;

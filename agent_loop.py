@@ -480,6 +480,14 @@ def build_loop_context(user, session) -> str:
     _pv = _plain_voice_block(user)
     if _pv:
         parts.append(_pv)
+    # How a text that reports data is written (data_layout.py). Beside the voice override it amends.
+    try:
+        import data_layout as _data_layout
+        _dl = _data_layout.prompt_block()
+        if _dl:
+            parts.append(_dl)
+    except Exception as _e:  # noqa: BLE001 — a block must never break the context
+        logger.warning("DATA_LAYOUT_BLOCK_FAILED err=%s", _e)
 
     # GOAL (goals.py): what they are going for, the one-month mark, this week. At the top, on
     # every path that starts here: a reply, a heartbeat tick, a setup turn.
@@ -3010,8 +3018,16 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         if text:
             # A recap the coach wrote from recap_day: its labelled lines are set apart for a phone (day_recap.layout).
             try:
+                import data_layout as _data_layout
                 from agent_tools import turn_called as _turn_called
-                if _turn_called(user.id, "recap_day"):
+                if _data_layout.enabled():
+                    # Any text that reports data, laid out the same way (data_layout.py): the coach writes
+                    # labelled lines when the text is data, and a reply without them is left exactly as written.
+                    _laid = _data_layout.layout(text)
+                    if _laid != text:
+                        logger.info("DATA_TEXT_LAID_OUT user=%s chars=%d", user.id, len(_laid))
+                    text = _laid
+                elif _turn_called(user.id, "recap_day"):
                     import day_recap as _day_recap
                     text = _day_recap.layout(text)
             except Exception as e:  # noqa: BLE001 — the reply goes as written
