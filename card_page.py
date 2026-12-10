@@ -87,7 +87,7 @@ def _prior_by_exercise(session, user_id: int, session_id: int, exercises: list[s
         return {}
     q = (session.query(SetLog.exercise, SetLog.actual_weight, SetLog.actual_reps)
          .join(WS, SetLog.session_id == WS.id)
-         .filter(WS.user_id == user_id, SetLog.session_id != session_id, SetLog.done.is_(True),
+         .filter(WS.user_id == user_id, SetLog.session_id != session_id, SetLog.done.is_(True), WS.status != "deleted",
                  SetLog.exercise.in_(exercises), SetLog.actual_weight.isnot(None), SetLog.actual_reps.isnot(None)))
     out: dict = {}
     for ex, w, r in q.all():
@@ -281,7 +281,7 @@ def card_api_set(set_id):
         row = session.get(SetLog, set_id)
         if not ws or not row or row.session_id != ws.id:
             return jsonify({"ok": False, "error": "not found"}), 404
-        if ws.status in ("done", "abandoned"):
+        if ws.status in ("done", "abandoned", "deleted"):
             return jsonify({"ok": False, "error": "session closed"}), 409
         try:
             aw = float(d["actual_weight"]) if d.get("actual_weight") not in (None, "") else None
@@ -333,7 +333,7 @@ def card_api_add_set():
         ws = _load(session, ids)
         if not ws:
             return jsonify({"ok": False, "error": "not found"}), 404
-        if ws.status in ("done", "abandoned"):
+        if ws.status in ("done", "abandoned", "deleted"):
             return jsonify({"ok": False, "error": "session closed"}), 409
         rows = session.query(SetLog).filter(SetLog.session_id == ws.id, SetLog.exercise == ex).order_by(SetLog.id).all()
         if not rows:
@@ -360,7 +360,7 @@ def card_api_remove_set(set_id):
         row = session.get(SetLog, set_id)
         if not ws or not row or row.session_id != ws.id:
             return jsonify({"ok": False, "error": "not found"}), 404
-        if ws.status in ("done", "abandoned"):
+        if ws.status in ("done", "abandoned", "deleted"):
             return jsonify({"ok": False, "error": "session closed"}), 409
         session.delete(row)
         session.commit()
@@ -411,7 +411,7 @@ def add_exercise(session, ws, name: str, n_sets: int | None = None, w_in: float 
     """Add an exercise to an open session: the card's own add, shared with the coach's add_card_exercise tool.
     {"ok": True, "slug", "label", "sets", "weight", "reps"} or {"ok": False, "status", "error"}."""
     n_sets = n_sets or 3
-    if ws.status in ("done", "abandoned"):
+    if ws.status in ("done", "abandoned", "deleted"):
         return {"ok": False, "status": 409, "error": "session closed"}
     present = {r[0] for r in session.query(SetLog.exercise).filter(SetLog.session_id == ws.id).distinct().all()}
     equipment = session.query(User.equipment).filter(User.id == ws.user_id).scalar()
@@ -485,7 +485,7 @@ def swap_exercise(session, ws, slug: str, name: str, n_in=None, w_in=None, r_in=
     """Swap the REMAINING (undone) sets of `slug` in `ws` for `name` — the card's swap button and
     the coach's swap_card_exercise tool both land here. Done sets stay. → {"ok": True, "removed",
     "added", "slug", "label", "weight", "reps"} or {"ok": False, "error", "status"}. Commits."""
-    if ws.status in ("done", "abandoned"):
+    if ws.status in ("done", "abandoned", "deleted"):
         return {"ok": False, "error": "session closed", "status": 409}
     rows = session.query(SetLog).filter(SetLog.session_id == ws.id, SetLog.exercise == slug).order_by(SetLog.id).all()
     if not rows:
@@ -526,7 +526,7 @@ def card_api_remove_exercise(slug):
         ws = _load(session, ids)
         if not ws:
             return jsonify({"ok": False, "error": "not found"}), 404
-        if ws.status in ("done", "abandoned"):
+        if ws.status in ("done", "abandoned", "deleted"):
             return jsonify({"ok": False, "error": "session closed"}), 409
         rows = session.query(SetLog).filter(SetLog.session_id == ws.id, SetLog.exercise == slug).all()
         if not rows:

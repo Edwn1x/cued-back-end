@@ -63,7 +63,8 @@ def exercise_history(session, user_id: int, slug: str, *, exclude_session_id=Non
     """Last `limit` sessions with done sets of this exercise: [{date, sets: [(w, r)], best}]."""
     q = (session.query(WorkoutSession.id, WorkoutSession.date, WorkoutSession.finished_at)
          .join(SetLog, SetLog.session_id == WorkoutSession.id)
-         .filter(WorkoutSession.user_id == user_id, SetLog.exercise == slug, SetLog.done.is_(True)))
+         .filter(WorkoutSession.user_id == user_id, SetLog.exercise == slug, SetLog.done.is_(True),
+                 WorkoutSession.status != "deleted"))
     if exclude_session_id:
         q = q.filter(WorkoutSession.id != exclude_session_id)
     rows = q.distinct().order_by(WorkoutSession.date.desc(), WorkoutSession.id.desc()).limit(limit).all()
