@@ -50,11 +50,11 @@ def test_profile_endpoint_serves_the_users_own_data(db, client):
         },
     )
     db.add_all([
-        Meal(user_id=user.id, eaten_at=now - timedelta(minutes=30), description="chicken bowl",
+        Meal(user_id=user.id, eaten_at=now - timedelta(seconds=3), description="chicken bowl",
              calories=650, protein_g=48, carbs_g=60, fat_g=20, source="text"),
         Meal(user_id=user.id, eaten_at=now - timedelta(days=3), description="old pizza",
              calories=900, protein_g=30, carbs_g=100, fat_g=40, source="photo"),
-        Meal(user_id=user.id, eaten_at=now - timedelta(minutes=10), description="deleted snack",
+        Meal(user_id=user.id, eaten_at=now - timedelta(seconds=2), description="deleted snack",
              calories=999, protein_g=1, deleted_at=now),
         Workout(user_id=user.id, date=now - timedelta(days=1), workout_type="push",
                 exercises=[{"name": "bench", "sets": 3, "reps": 5, "weight": 175}], completed=True),
@@ -186,8 +186,8 @@ def test_nutrition_daily_series(db, client):
     user = make_user(db, name="Nau")
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     db.add_all([
-        Meal(user_id=user.id, eaten_at=now - timedelta(minutes=5), description="a", calories=500, protein_g=40),
-        Meal(user_id=user.id, eaten_at=now - timedelta(minutes=10), description="b", calories=300, protein_g=20),
+        Meal(user_id=user.id, eaten_at=now - timedelta(seconds=2), description="a", calories=500, protein_g=40),
+        Meal(user_id=user.id, eaten_at=now - timedelta(seconds=3), description="b", calories=300, protein_g=20),
         Meal(user_id=user.id, eaten_at=now - timedelta(days=1), description="c", calories=700, protein_g=50),
         Meal(user_id=user.id, eaten_at=now - timedelta(days=1, minutes=1), description="gone", calories=999, deleted_at=now),
         Meal(user_id=user.id, eaten_at=now - timedelta(days=30), description="old", calories=999),

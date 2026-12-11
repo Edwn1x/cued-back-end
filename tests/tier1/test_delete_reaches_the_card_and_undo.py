@@ -19,14 +19,16 @@ def _now():
 def _card_session(db, user, *, when=None):
     """A finished card session with done sets and its mirrored `workouts` row, as a close leaves them."""
     from models import SetLog, Workout, WorkoutSession
-    when = when or _now() - timedelta(hours=2)
+    # Seconds ago and finished in the same second: a session that starts on one side of local midnight and finishes on
+    # the other is counted on two days of the week (this failed when the suite ran at 1:55 am Pacific, 2026-12-11).
+    when = when or _now() - timedelta(seconds=20)
     ws = WorkoutSession(user_id=user.id, date=when, template_key="legs", status="done", started_at=when,
-                        finished_at=when + timedelta(minutes=5), total_volume_lb=1425, pr_count=1)
+                        finished_at=when + timedelta(seconds=1), total_volume_lb=1425, pr_count=1)
     db.add(ws)
     db.flush()
     for i in range(3):
         db.add(SetLog(session_id=ws.id, exercise="squat", exercise_label="Squat", set_index=i, planned_weight=95,
-                      planned_reps=5, actual_weight=95, actual_reps=5, done=True, done_at=when + timedelta(minutes=i + 1),
+                      planned_reps=5, actual_weight=95, actual_reps=5, done=True, done_at=when + timedelta(seconds=i),
                       source="card"))
     w = Workout(user_id=user.id, workout_type="legs", completed=True, date=when, user_notes=f"card session #{ws.id}",
                 exercises=[{"name": "Squat", "sets": 3, "reps": 5, "weight": 95.0}])
