@@ -1826,6 +1826,11 @@ TARGET_RAMP_ENABLED = os.getenv("TARGET_RAMP_ENABLED", "true").lower() == "true"
 # target is the computed deficit, never "what you eat now plus a step". Off = stepped up on a cut too.
 TARGET_RAMP_GAIN_ONLY_ENABLED = os.getenv("TARGET_RAMP_GAIN_ONLY_ENABLED", "true").lower() == "true"
 INTAKE_ASK_ENABLED = os.getenv("INTAKE_ASK_ENABLED", "true").lower() == "true"   # the setup ask itself
+# What they eat, read off their log instead of asked (intake_from_logs.py). Founder 2026-12-10: "do we really need
+# to keep asking the 'do you know how many cals you normally eat?' i feel like no one has known and we can find a
+# better approach for this that isnt blocking the complete set up thing". On: setup never asks it and does not wait
+# for it; once a few full days are logged the coach is shown their real average beside the target.
+INTAKE_FROM_LOGS_ENABLED = os.getenv("INTAKE_FROM_LOGS_ENABLED", "false").lower() == "true"
 # Intake in the loop (intake.py, founder 2026-11-21): a mid-setup turn is the agent loop's turn
 # with the SETUP block in context — every tool the coach has, minus the post-setup ones — instead
 # of the separate intake agent (which had no tools: "i can't move us over from my end"). Off by
