@@ -115,3 +115,16 @@ def test_a_heading_with_a_comma_and_a_plain_dash_list_without_a_heading():
     plain = "Here's your leg day.\n1. Back squat: 3x5 at 95\n2. Leg press: 3x10 at 170\n- keep your back flat"
     assert dl.layout(plain) == plain                                           # a list in a sentence reply is not a layout
     assert dl.layout("OK\nSee you at 6.") == "OK\nSee you at 6."               # capitals with no bullets under them
+
+
+def test_a_short_lead_in_over_dashes_is_drawn_as_its_heading():
+    """Live 2026-12-10 (user 108): 'I logged:' over two dash items went out as typed."""
+    raw = "I logged:\n- Grüns, 1 pack: 35 cal, 1g protein\n- SmartSweets, a regular 50g bag: 130 cal, 0g protein\n\nThat puts today at 945 cal and 41g protein."
+    assert dl.layout(raw).split("\n") == [
+        bold("LOGGED"), "• Grüns, 1 pack: 35 cal, 1g protein", "• SmartSweets, a regular 50g bag: 130 cal, 0g protein", "",
+        "That puts today at 945 cal and 41g protein."]
+    # a lead-in over ONE dash, a long sentence ending in a colon, and a numbered plan are not layouts
+    for talk in ("Here's what I'd do:\n- eat before 5",
+                 "Moving is still worth it for your legs and circulation on a flight this long:\n- Walk the aisle every hour.\n- Do calf raises.",
+                 "Here's your leg day:\n1. Back squat: 3x5 at 95\n2. Leg press: 3x10 at 170"):
+        assert dl.layout(talk) == talk

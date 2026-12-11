@@ -81,6 +81,26 @@ HEADING_RE = re.compile(r"^[*_#\s]*(?P<h>[A-Z][A-Z0-9 ,'&/-]{1,30}?)\s*:?[*_\s]*
 BULLET_RE = re.compile(r"^\s*[-*•]\s+(?P<item>\S.*)$")
 
 
+LEAD_IN_RE = re.compile(r"^(?:(?:I|I've|i|i've)\s+)?(?P<h>[A-Za-z][A-Za-z' ]{2,24}?)\s*:\s*$")
+
+
+def _lead_in(lines: list[str], i: int) -> str | None:
+    """A short lead-in the coach wrote over its own dashes ('I logged:' then '- Grüns, 1 pack: 35 cal'), live
+    2026-12-10 (user 108). Rendered as the heading it stands for (LOGGED) so the list does not go out half-drawn.
+    Only when it is a few words ending in a colon with at least two dash items right under it."""
+    m = LEAD_IN_RE.match(lines[i].strip())
+    if not m or len(m.group("h").split()) > 3:
+        return None
+    under = []
+    for l in lines[i + 1:]:
+        if not l.strip():
+            break
+        if not BULLET_RE.match(l):
+            break
+        under.append(l)
+    return m.group("h").strip() if len(under) >= 2 else None
+
+
 def _heading(lines: list[str], i: int) -> str | None:
     """A heading the coach drew itself: a short line in capitals with a bullet right under it. Live 2026-12-10 the
     model wrote the layout out by hand about one time in three ('LOGGED' then '- 3 scrambled eggs ...', or
@@ -99,7 +119,7 @@ def is_data_text(text: str) -> bool:
     hits = [m for m in (_label(l) for l in lines) if m]
     if len(hits) >= 2 or any(ITEM_SEP_RE.search(m.group("items")) for m in hits):
         return True
-    return any(_heading(lines, i) for i in range(len(lines)))
+    return any(_heading(lines, i) or _lead_in(lines, i) for i in range(len(lines)))
 
 
 def _lay_out_one(text: str) -> str:
@@ -110,7 +130,7 @@ def _lay_out_one(text: str) -> str:
     out, in_section = [], False
     for i, line in enumerate(lines):
         m = _label(line)
-        head = None if m else _heading(lines, i)
+        head = None if m else (_heading(lines, i) or _lead_in(lines, i))
         bullet = BULLET_RE.match(line) if in_section else None
         if m or head:
             if out and out[-1].strip():
