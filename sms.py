@@ -540,6 +540,11 @@ def send_sms(phone: str, body: str, user_id: int = None, message_type: str = "fr
     # a 67-year-old as "You're in". Idempotent; URLs and the --- separators are untouched.
     # A designed layout (the workout summary's SMS text: a bold title, lowercase lines, two-space columns) is
     # sent exactly as built; plain voice would capitalize each line and collapse the spacing.
+    # A text that reports data is drawn here, the same whoever wrote it (data_layout.py): a reply, a setup turn,
+    # a reminder, a follow-up. Before plain voice, which capitalises line starts.
+    if message_type not in _LAYOUT_TYPES:
+        import data_layout as _data_layout
+        body = _data_layout.at_the_door(body, user_id, message_type)
     if user_id and message_type not in _LAYOUT_TYPES:
         from plain_voice import for_user_id as _voice_for
         plained = _voice_for(user_id, body)

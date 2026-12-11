@@ -280,6 +280,32 @@ def _next_for_row(user, row: Reminder, tz: ZoneInfo, *, after: datetime | None =
     return None
 
 
+def rearm_for_timezone(user_id: int) -> int:
+    """Their clock moved (where.py): every standing reminder keeps its LOCAL time and is re-armed for the next one
+    on the new clock. One-off reminders are instants and are left alone. Returns how many moved."""
+    from zoneinfo import ZoneInfo
+    session = get_session()
+    try:
+        user = session.get(User, user_id)
+        if user is None:
+            return 0
+        tz = ZoneInfo(user.user_timezone or "America/Los_Angeles")
+        moved = 0
+        for row in session.query(Reminder).filter(Reminder.user_id == user_id, Reminder.active.is_(True)).all():
+            if not (row.recur_days or row.every_hours):
+                continue
+            nxt = _next_for_row(user, row, tz)
+            if nxt is not None and nxt != row.fire_at:
+                row.fire_at = nxt
+                moved += 1
+        session.commit()
+        if moved:
+            logger.info("REMINDERS_REARMED_FOR_TIMEZONE user=%s tz=%s n=%d", user_id, tz.key, moved)
+        return moved
+    finally:
+        session.close()
+
+
 def create_reminder(user_id: int, text: str, local_time: str | None = None, *, days=None,
                     date_str: str | None = None, source: str = "model", replace_id: int | None = None,
                     every_hours=None, window_start: str | None = None, window_end: str | None = None) -> dict:
@@ -442,6 +468,16 @@ def context_block(user, session) -> str | None:
     lines = ["## REMINDERS (code sends these at the named time — do NOT pre-empt or duplicate them)"]
     for r in rows:
         lines.append(f"- pending: {describe(r, tz, user)}")
+    if any(r.source == "program" for r in rows) and getattr(config, "GYM_PING_FACT_ENABLED", True):
+        # What the gym ping IS. Live 2026-12-10 (user 128): the coach told a new person "At 2 I'll send today's
+        # upper workout"; at 2 the ping went and no card did, because a card is only sent when they say they
+        # are going (founder, 12-10: "we dont want to be sending a bunch of cards if theyre not actually going
+        # to be working out"). The same day it told two others "text me when you're starting and I'll send the
+        # workout", which is what happens.
+        lines.append("- what the 'gym' one is: a short text at that time, nothing more. The workout card does NOT go "
+                     "out with it and nothing sends a workout on a clock. A card goes the moment they tell you they are "
+                     "starting or heading in (start_workout_session). So never promise a workout or a card \"at 2\"; "
+                     "say it the way it works: \"text me when you're heading in and I'll send it\".")
     for r in sent:
         lines.append(f"- sent {_fmt_local(r.last_sent_at, tz)}: '{r.text}'")
     return "\n".join(lines)

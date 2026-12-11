@@ -104,6 +104,32 @@ def turn_state(user_id: int | None) -> dict | None:
     return _turns.get(user_id) if user_id is not None else None
 
 
+# This path limits how much a setup reply SAYS and leaves how data is reported to the voice guide's one rule
+# (data_layout.py). Before, it prescribed both ("say what it was with ~cal and protein", "one paragraph"), and a
+# first meal logged mid-setup went out as a paragraph while the same log after setup was laid out (2026-12-10,
+# user 115). With the data layout off the old wording stands.
+_SHAPE_OLD = "1-3 short sentences, one paragraph, no `---`, no greeting — you already said hey."
+_SHAPE_SAY = ("Apart from any data you report (the voice guide says how that is laid out), what you SAY is 1-3 short "
+              "sentences, no `---`, no greeting — you already said hey.")
+
+
+def _layout_on() -> bool:
+    try:
+        import data_layout
+        return data_layout.enabled()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _say_line() -> str:
+    return _SHAPE_SAY if _layout_on() else _SHAPE_OLD
+
+
+def _meal_report() -> str:
+    return ("report what it was with ~cal and protein as data, the way the voice guide lays data out"
+            if _layout_on() else "say what it was with ~cal and protein")
+
+
 def filter_tools(user_id: int | None, tools: list) -> list:
     """The loop's tool list minus EXCLUDED_TOOLS, only on an intake turn."""
     if not is_turn(user_id):
@@ -259,7 +285,7 @@ def context_block(user) -> str | None:
             f"- If they ask you something, answer it first, fully. 'how'd you know?' / 'i already told you' → "
             f"it's in RECENT CONVERSATION or WHAT YOU KNOW; never claim you don't have something written there.\n"
             f"- Everything you can normally DO works right now, mid-setup, and you do it in the same reply: a "
-            f"meal they mention or a photo → log_meal and say what it was with ~cal and protein (no targets to "
+            f"meal they mention or a photo → log_meal and {_meal_report()} (no targets to "
             f"compare against), 'remind me' → set_reminder, a link / a menu / the calendar connect link / a "
             f"poll / a search → the tool. Then keep setup moving: the one question still ends the reply. A "
             f"pasted routine, a stated lift ('i bench 135') and their stats are saved by code before you see "
@@ -268,7 +294,7 @@ def context_block(user) -> str | None:
             f"setup — code does those once the basics are in. If they ask for a workout, say it's coming once u "
             f"have {card}, in your words. Never say a card is loading, glitching, should pop up, or already "
             f"went; never write a workout out as text.\n"
-            f"- 1-3 short sentences, one paragraph, no `---`, no greeting — you already said hey. Decide your ONE "
+            f"- {_say_line()} Decide your ONE "
             f"question before you write, then write the reply once.\n\n"
             f"{_mode_lines(user, state)}"
         )

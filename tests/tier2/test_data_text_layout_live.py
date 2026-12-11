@@ -56,7 +56,8 @@ def _say(db, text, prior=()):
         for t in list(prior) + [text]:
             reply = run_agent_loop(s.get(User, u.id), t, "freeform")
             s.expire_all()
-        return reply or ""
+        import data_layout
+        return data_layout.layout(reply or "")        # as it leaves through the door (sms.send_sms)
     finally:
         s.close()
 

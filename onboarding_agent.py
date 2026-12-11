@@ -2357,8 +2357,26 @@ def is_duplicate_question(reply: str, prev: str, threshold: float | None = None,
 def strip_questions(text: str) -> str:
     """The coach text with its question sentences removed (the reaction stays); '' when
     the whole text was the question."""
-    parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+|\n+", text or "") if p.strip()]
-    keep = [p for i, p in enumerate(parts) if not _is_question_sentence(p, last=(i == len(parts) - 1))]
+    if "\n" in (text or "").strip():
+        # A reply of several lines keeps its lines (a list the coach wrote is not a paragraph): each line is
+        # checked on its own, and only a line that was nothing but the question goes.
+        lines = (text or "").split("\n")
+        last = max((i for i, l in enumerate(lines) if l.strip()), default=-1)
+        out = []
+        for i, line in enumerate(lines):
+            if not line.strip():
+                out.append("")
+                continue
+            kept = _strip_questions_line(line, last=(i == last))
+            if kept:
+                out.append(kept)
+        return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+    return _strip_questions_line(text or "", last=True)
+
+
+def _strip_questions_line(text: str, *, last: bool) -> str:
+    parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+", text or "") if p.strip()]
+    keep = [p for i, p in enumerate(parts) if not _is_question_sentence(p, last=(last and i == len(parts) - 1))]
     # a trailing "so food —" style lead-in is part of the question
     keep = [p for p in keep if not re.match(r"^(so|and|anyway|also|oh and)\b[^.!?]{0,12}[—:-]\s*$", p, re.I)]
     return " ".join(keep).strip()
@@ -3035,7 +3053,8 @@ def shape_reply(absorbed: "Absorbed", text: str, *, mode: str, privacy: bool = F
         if field is not None:
             appended = f"also, {_plain(field, user_row)}?"
             logger.info("ONBOARDING_QUESTION_APPENDED user=%s field=%s reply=%r", user_row.id, field[0], text[:80])
-            text = f"{text.rstrip()} {appended}"
+            # Under a reply of several lines the ask is its own line, not the tail of the last one.
+            text = f"{text.rstrip()}\n\n{appended}" if "\n" in text.strip() else f"{text.rstrip()} {appended}"
     return text, "send"
 
 

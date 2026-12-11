@@ -110,6 +110,19 @@ def start_scheduler():
             max_instances=1,
         )
 
+    # A stay's clock (where.sweep_clocks): the person's time zone moves on the day a saved stay starts and back
+    # when it ends, whether or not they text that day. Inert unless PLACE_CLOCK_ENABLED.
+    if getattr(config, "CURRENT_PLACE_ENABLED", False):
+        from where import sweep_clocks as place_clock_sweep
+        scheduler.add_job(
+            place_clock_sweep,
+            trigger=_IT(minutes=15),
+            id="place_clock_sweep",
+            replace_existing=True,
+            coalesce=True,
+            max_instances=1,
+        )
+
     # Setup sequence (setup_sequence.sweep): the first card as the LAST setup step once
     # the connect offers are through and the conversation went quiet — every 10 min,
     # inside the heartbeat's guardrails.
