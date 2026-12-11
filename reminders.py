@@ -280,6 +280,32 @@ def _next_for_row(user, row: Reminder, tz: ZoneInfo, *, after: datetime | None =
     return None
 
 
+def rearm_for_timezone(user_id: int) -> int:
+    """Their clock moved (where.py): every standing reminder keeps its LOCAL time and is re-armed for the next one
+    on the new clock. One-off reminders are instants and are left alone. Returns how many moved."""
+    from zoneinfo import ZoneInfo
+    session = get_session()
+    try:
+        user = session.get(User, user_id)
+        if user is None:
+            return 0
+        tz = ZoneInfo(user.user_timezone or "America/Los_Angeles")
+        moved = 0
+        for row in session.query(Reminder).filter(Reminder.user_id == user_id, Reminder.active.is_(True)).all():
+            if not (row.recur_days or row.every_hours):
+                continue
+            nxt = _next_for_row(user, row, tz)
+            if nxt is not None and nxt != row.fire_at:
+                row.fire_at = nxt
+                moved += 1
+        session.commit()
+        if moved:
+            logger.info("REMINDERS_REARMED_FOR_TIMEZONE user=%s tz=%s n=%d", user_id, tz.key, moved)
+        return moved
+    finally:
+        session.close()
+
+
 def create_reminder(user_id: int, text: str, local_time: str | None = None, *, days=None,
                     date_str: str | None = None, source: str = "model", replace_id: int | None = None,
                     every_hours=None, window_start: str | None = None, window_end: str | None = None) -> dict:
