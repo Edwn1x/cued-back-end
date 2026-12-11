@@ -255,7 +255,7 @@ def late_card_due(session, user) -> bool:
 
 
 def next_step(session, user, now: datetime | None = None, *, require_settled: bool = True) -> str | None:
-    """'connect' | 'water' | 'card' | 'menu' | None — the one thing setup still owes this user, when
+    """'connect' | 'water' | 'card' | 'menu' | 'intake' | None — the one thing setup still owes this user, when
     the previous step is settled (require_settled=False: right at completion, the summary
     itself is the previous step). Pure read."""
     if not enabled():
@@ -277,16 +277,27 @@ def next_step(session, user, now: datetime | None = None, *, require_settled: bo
         if active_session_id(user.id) is not None:
             logger.info("SETUP_STEP_HELD user=%s reason=open_session", user.id)
             return None
-        if _menu_sent(session, user) or not menu_items(session, user):
-            return None
-        return "menu"
+        if not _menu_sent(session, user) and menu_items(session, user):
+            return "menu"
+        return "intake" if _intake_due(session, user, now) else None
     if first_offer_candidates(session, user):
         return "connect"
     if _water_due(session, user):
         return "water"
     if _card_due(session, user):
         return "card"
-    return None
+    return "intake" if _intake_due(session, user, now) else None
+
+
+def _intake_due(session, user, now: datetime) -> bool:
+    """The one-tap "about how much do you eat on a normal day?" poll (intake_from_logs.py): the last setup step,
+    about a day in, once, and only where a poll can land. Nothing waits on it."""
+    try:
+        import intake_from_logs
+        return intake_from_logs.ask_due(session, user, now)
+    except Exception as e:  # noqa: BLE001 — never block setup on it
+        logger.warning("SETUP_INTAKE_CHECK_FAILED user=%s err=%s", getattr(user, "id", "?"), e)
+        return False
 
 
 def run_step(user_id: int, step: str, now: datetime | None = None, *, trigger: str) -> str:
@@ -323,6 +334,9 @@ def run_step(user_id: int, step: str, now: datetime | None = None, *, trigger: s
         if items and phone and not as_poll:
             send_sms(phone, menu_text(items), user_id=user_id, message_type=MENU_TYPE)
         result = f"menu:{len(items)}" + (":poll" if as_poll else "")
+    elif step == "intake":
+        import intake_from_logs
+        result = f"intake:{'poll' if intake_from_logs.send_ask(user_id) else 'skipped'}"
     else:
         result = "noop"
     logger.info("SETUP_STEP user=%s step=%s trigger=%s result=%s", user_id, step, trigger, result)
@@ -463,7 +477,7 @@ def sweep(now: datetime | None = None) -> int:
                 logger.info("SETUP_STEP_DEFERRED user=%s reason=briefing_owed", u.id)
                 continue
             step = next_step(session, u, now)
-            if step in ("connect", "water", "card", "menu"):
+            if step in ("connect", "water", "card", "menu", "intake"):
                 todo.append((u.id, step))
     finally:
         session.close()

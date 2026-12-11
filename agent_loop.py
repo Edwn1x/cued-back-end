@@ -1029,6 +1029,13 @@ def build_loop_context(user, session) -> str:
                      + (f" / {user.reported_protein_intake}g protein" if getattr(user, "reported_protein_intake", None) else "")
                      + "; the target started within 20% of that and steps up off the scale — never call it low, "
                      "it's the feasible first step")
+    try:
+        import intake_from_logs
+        _seen = intake_from_logs.fact_line(user, session)
+        if _seen:
+            lines.append(_seen)
+    except Exception as _e:  # noqa: BLE001 — a fact must never break the context
+        logger.warning("INTAKE_FROM_LOGS_LINE_FAILED user=%s err=%s", user.id, _e)
     from timefmt import describe_day_reset
     reset_txt = describe_day_reset(user)
     parts.append(
