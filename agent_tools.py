@@ -175,7 +175,12 @@ LOG_WORKOUT_TOOL = {
         "advance. NEVER guess it from their split, the pointer, or the day of the week: "
         "omit it and code infers the next day. (Live: 'went to the gym 9-11' was logged "
         "as pull before the user said pull.) Include exercises the user mentioned with "
-        "any sets/reps/weight. If the session was NOT today ('yesterday', 'tuesday'), "
+        "any sets/reps/weight. An exercise that is already in today's session is UPDATED by "
+        "logging it again: a correction ('sorry, 145 not 155') or more detail (the reps, "
+        "after the weight) takes the place of the earlier entry, it is never listed twice. "
+        "Send the entry as it should now read (for more sets of the same lift, the new total "
+        "sets). The result says what was added and what was updated; tell them that, not "
+        "something else. If the session was NOT today ('yesterday', 'tuesday'), "
         "pass date as YYYY-MM-DD in the user's local calendar — otherwise it's logged today. "
         "CARDIO (a run, bike, swim, walk, hike, sport): pass cardio=true and NEVER a split_day — "
         "cardio is recorded as its own session and does not move the split pointer. Put "
@@ -1133,6 +1138,39 @@ def _slugify_exercise(name: str) -> str | None:
     return s[:60] or None
 
 
+def _exercise_key(entry) -> str:
+    name = (entry.get("name") if isinstance(entry, dict) else str(entry or "")) or ""
+    return re.sub(r"[^a-z0-9]+", " ", name.lower()).strip()
+
+
+def _merge_exercises(current, incoming) -> tuple[list, list[str]]:
+    """`incoming` folded into `current`: an exercise with the same name takes the place of the entry already
+    there (same position, fields it does not restate are kept); a new name is added at the end. Returns
+    (merged list, the names that were updated). Names are compared exactly once lowercased, so a goblet squat
+    and a squat stay two exercises."""
+    merged = [dict(e) if isinstance(e, dict) else e for e in (current or [])]
+    index = {}
+    for i, e in enumerate(merged):
+        k = _exercise_key(e)
+        if k:
+            index[k] = i                       # the latest entry of a name is the one a correction means
+    replaced = []
+    for e in (incoming or []):
+        k = _exercise_key(e)
+        if k and k in index and isinstance(e, dict) and isinstance(merged[index[k]], dict):
+            old = merged[index[k]]
+            # A correction that gives a new weight without sets or reps does not inherit the old weight's reps.
+            keep = {} if (e.get("weight") is not None and e.get("weight") != old.get("weight")) else \
+                {f: old[f] for f in ("sets", "reps", "weight", "detail") if f in old and f not in e}
+            merged[index[k]] = {**keep, **e}
+            replaced.append(str(e.get("name") or k))
+        else:
+            merged.append(e)
+            if k:
+                index[k] = len(merged) - 1
+    return merged, replaced
+
+
 def handle_log_workout(user_id: int, tool_input: dict, *, message_id=None) -> str:
     """Create a Workout and advance the split pointer under the Phase-1 policy.
 
@@ -1197,7 +1235,10 @@ def handle_log_workout(user_id: int, tool_input: dict, *, message_id=None) -> st
                     existing = w0
                     break
         if existing is not None:
-            merged = list(existing.exercises or []) + list(exercises)
+            # An exercise already in this session is UPDATED by a later report of it, not listed twice. Live
+            # 2026-12-10 (user 103): "plate and 10" (155) then "sorry, plate and 5, 3 reps for 3 sets" left both a
+            # 155 and a 145 bench in the same workout while the coach said it had changed it.
+            merged, replaced = _merge_exercises(existing.exercises, exercises)
             existing.exercises = merged
             flag_modified(existing, "exercises")
             if notes:
@@ -1214,8 +1255,12 @@ def handle_log_workout(user_id: int, tool_input: dict, *, message_id=None) -> st
                 pointer = advance_split_pointer(user_id, named_day=split_day)
             logger.info("LOG_WORKOUT_TOOL user=%s appended workout_id=%s split_day=%s +%d exercises pointer=%s",
                         user_id, wid, split_day, len(exercises), pointer)
-            return (f"ok: added {len(exercises)} exercises to today's {wtype} session (id={wid}, "
-                    f"{len(merged)} total)"
+            added = len(exercises) - len(replaced)
+            did = f"added {added} exercises to" if not replaced else " and ".join(x for x in (
+                f"added {added} exercises" if added else "",
+                "updated " + ", ".join(replaced) + " (the earlier entry is replaced, not kept beside it)",
+            ) if x) + " in"
+            return (f"ok: {did} today's {wtype} session (id={wid}, {len(merged)} total)"
                     + (f", split pointer now {pointer['day']} ({pointer['source']})" if pointer else ""))
 
         w = Workout(user_id=user_id,

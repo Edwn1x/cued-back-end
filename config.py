@@ -59,6 +59,10 @@ ROLE_PLACE_FIELDS_ENABLED = os.getenv("ROLE_PLACE_FIELDS_ENABLED", "true").lower
 # with dates (home for break, travelling), and role changes (graduated, new job, transferred), both saved
 # by the coach only after a confirmation. Off = no WHERE THEY ARE block, no tools, nobody is "away".
 CURRENT_PLACE_ENABLED = os.getenv("CURRENT_PLACE_ENABLED", "false").lower() == "true"
+# A stay carries its clock (where.py): set_current_place takes a time zone and a future start date; while the stay
+# is active their timezone is that zone and standing reminders keep their local hours; both revert when it ends.
+# Production 2026-12-10 (user 110): six weeks in Vietnam, every clock-based text twelve hours off.
+PLACE_CLOCK_ENABLED = os.getenv("PLACE_CLOCK_ENABLED", "false").lower() == "true"
 # A goal on file for every person (goals.py, build plan step 2.1): the destination in their words
 # with a reasoned date (goal_horizon.py), the coach's one-month milestone and week target, a GOAL
 # block at the top of every context, and the three tools that fill it in. Off = no block, no tools.
@@ -702,6 +706,9 @@ SCHEDULE_RUNDOWN_MAX_EVENTS = int(os.getenv("SCHEDULE_RUNDOWN_MAX_EVENTS", "40")
 # 60s firing sweep. Ships ON (founder rule: capabilities ship on + budgeted + instrumented);
 # one flag covers all three so a revert is one var.
 REMINDERS_ENABLED = os.getenv("REMINDERS_ENABLED", "true").lower() == "true"
+# The coach is told what the program's gym ping is (a text; the card goes when they say they are going), so it
+# does not promise a workout at a time. On by default: it is a fact about what the code does.
+GYM_PING_FACT_ENABLED = os.getenv("GYM_PING_FACT_ENABLED", "true").lower() == "true"
 # update_reminder: rewrite what a reminder SAYS, keeping its schedule — a swapped move or a changed dose
 # reaches the standing reminder in the same turn (live 2026-10-28, user 77: the coach swapped "lean back
 # over chair" and both daily posture reminders kept prescribing it).
