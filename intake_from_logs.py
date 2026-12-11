@@ -8,9 +8,16 @@ wording: two people said "No idea" and three never answered, and it was the last
 them and a finished setup. Founder, 2026-12-10: "i feel like no one has known and we can find a better approach
 for this that isnt blocking the complete set up thing".
 
-The better source is the log. With INTAKE_FROM_LOGS_ENABLED:
-  - setup does not ask, and does not wait (onboarding_agent leaves `current_intake` out of what is missing).
+Founder, the next morning, on the first version of this (which dropped the question): "wait no i feel like we
+should still ask it but it shouldnt be a limiter. we also need to use the polls more".
+
+So it is still asked, once, as a one-tap poll, after setup is done. With INTAKE_FROM_LOGS_ENABLED:
+  - setup does not wait for it (onboarding_agent leaves `current_intake` out of what is missing).
     A number they volunteer ("i eat like 2000") is still stored, as before.
+  - about a day into coaching the setup sequence sends the ask as a poll (send_ask): "About how much do you eat
+    on a normal day?" with three ranges and "No idea". A tap is stored by code (on_vote) the same way a typed
+    answer was: a range as its middle, "No idea" as 0 (asked, doesn't know). No tap is fine; it is asked once.
+    Someone whose phone cannot take a poll is not sent one; the coach may ask once in words when it fits.
   - once they have FULL_DAYS_NEEDED full days logged, the coach is shown their real average beside the target
     (fact_line, in TODAY'S TOTALS). What to do about a gap is the coach's call: it already has set_targets
     (current_intake=...) to re-base a target on what someone eats.
@@ -37,6 +44,97 @@ OCCASION_GAP_MIN = 90            # items logged closer together than this are on
 
 def enabled() -> bool:
     return bool(getattr(config, "INTAKE_FROM_LOGS_ENABLED", False))
+
+
+# ── the ask, as a poll ───────────────────────────────────────────────────────
+
+ASK_TOPIC = "normal day eating"
+ASK_TITLE = "About how much do you eat on a normal day?"
+ASK_OPTIONS = ("Under 1,500 cal", "1,500 to 2,000", "Over 2,000", "No idea")
+ASK_AFTER_HOURS = 20                 # a day into coaching, not in the minutes after setup closes
+
+
+def asked(session, user) -> bool:
+    """The poll has gone to them (answered or not): it is asked once."""
+    from models import Message
+    return (session.query(Message.id)
+            .filter(Message.user_id == user.id, Message.direction == "out", Message.message_type == "poll",
+                    Message.body.like(f"%({ASK_TOPIC})%")).first()) is not None
+
+
+def _poll_can_land(session, user) -> bool:
+    try:
+        import polls
+        import sms
+        return (polls.send_poll_enabled_for(user.id) and sms._resolve_channel(user.id) == "imessage"
+                and not polls.untapped_streak(session, user.id))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def ask_due(session, user, now: datetime | None = None) -> bool:
+    """The setup sequence's question: is this the moment to send the poll?"""
+    if not enabled() or (getattr(user, "onboarding_step", 0) or 0) < 3:
+        return False
+    if getattr(user, "reported_intake", None) is not None:        # a number, or 0 = already said they don't know
+        return False
+    done = getattr(user, "onboarding_completed_at", None)
+    now = now or datetime.now(timezone.utc).replace(tzinfo=None)
+    if done is None or now - done < timedelta(hours=ASK_AFTER_HOURS):
+        return False
+    return not asked(session, user) and _poll_can_land(session, user)
+
+
+def send_ask(user_id: int) -> bool:
+    import polls
+    out = polls.send_poll_to_user(user_id, ASK_TITLE, list(ASK_OPTIONS), topic=ASK_TOPIC, source="setup")
+    logger.info("INTAKE_POLL user=%s result=%s", user_id, str(out)[:80])
+    return str(out).startswith("ok")
+
+
+def answer_from_option(option: str) -> int | None:
+    """A tapped option as a daily number: a range is its middle, "under"/"over" a step past the bound, no number
+    at all ("No idea") is 0, which is how "asked, doesn't know" has always been stored."""
+    import re
+    text = (option or "").lower()
+    nums = [int(n.replace(",", "")) for n in re.findall(r"\d[\d,]*", text)]
+    nums = [n for n in nums if n >= 500]
+    if not nums:
+        return 0
+    if len(nums) >= 2:
+        return int(round(sum(nums[:2]) / 2 / 50.0) * 50)
+    n = nums[0]
+    if re.search(r"\b(under|below|less)\b", text):
+        return int(round(n * 0.85 / 50.0) * 50)
+    if re.search(r"\b(over|above|more)\b|\+", text):
+        return int(round(n * 1.15 / 50.0) * 50)
+    return n
+
+
+def on_vote(session, user, vote: dict) -> int | None:
+    """A tap on OUR poll is their answer, stored by code. Returns what was stored, or None when the vote is not
+    on this poll (or they un-picked)."""
+    if not enabled() or not isinstance(vote, dict) or vote.get("selected") is False:
+        return None
+    try:
+        import polls
+        from models import Message
+        poll_id = str(vote.get("poll_id") or "")
+        if not poll_id:
+            return None
+        row = (session.query(Message)
+               .filter(Message.user_id == user.id, Message.direction == "out", Message.message_type == "poll",
+                       Message.provider_sid == poll_id).order_by(Message.id.desc()).first())
+        if row is None or polls.poll_topic(row.body) != ASK_TOPIC:
+            return None
+        value = answer_from_option(str(vote.get("option") or ""))
+        user.reported_intake = value
+        session.commit()
+        logger.info("INTAKE_POLL_ANSWER user=%s option=%r stored=%s", user.id, str(vote.get("option"))[:40], value)
+        return value
+    except Exception as e:  # noqa: BLE001 — the vote still reaches the coach as text
+        logger.warning("INTAKE_POLL_ANSWER_FAILED user=%s err=%s", getattr(user, "id", None), e)
+        return None
 
 
 def _occasions(times: list[datetime]) -> int:
@@ -81,9 +179,19 @@ def fact_line(user, session, *, now: datetime | None = None) -> str | None:
     seen = observed(user, session, now=now)
     target = getattr(user, "calorie_target", None)
     if seen is None:
-        return ("nobody has asked them how much they eat, and fewer than "
+        line = ("nobody knows yet how much they eat: fewer than "
                 f"{FULL_DAYS_NEEDED} full days are logged, so the calorie target is the formula's estimate: a starting "
                 "number, said as one. A few logged days will show what they really eat")
+        if getattr(user, "reported_intake", None) == 0:
+            line += ". They were asked and said they have no idea: do not ask again"
+        elif asked(session, user):
+            line += ". They were asked once by poll and have not tapped it: leave it, do not ask again"
+        elif _poll_can_land(session, user):
+            line += ". A one-tap poll asking it goes out on its own about a day in: do not ask it yourself"
+        else:
+            line += (". They cannot be sent a poll, so if a moment fits, ask once in a few words (a guess is fine, so is "
+                     "'no idea'); nothing waits on the answer")
+        return line
     line = (f"from their own log: {seen['days']} full days in the last {LOOKBACK_DAYS}, averaging {seen['calories']:,} cal "
             f"and {seen['protein']}g protein a day (days with fewer than {MEALS_FOR_A_FULL_DAY} meals logged are left out). "
             "That is what they actually eat; they were never asked")

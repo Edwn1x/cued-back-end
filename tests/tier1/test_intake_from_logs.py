@@ -1,9 +1,13 @@
-"""What they eat is read off their log, not asked (intake_from_logs.py, INTAKE_FROM_LOGS_ENABLED).
+"""How much they eat: still asked, never a limiter, and answered by the log too (intake_from_logs.py).
 
 Founder, 2026-12-10: "do we really need to keep asking the 'do you know how many cals you normally eat?' i feel like
 no one has known and we can find a better approach for this that isnt blocking the complete set up thing".
-In the week to 12-10 the question went out five times: two "No idea", three never answered, and it was the last
-thing between each of them and a finished setup.
+Then, on a first version that dropped the question: "wait no i feel like we should still ask it but it shouldnt be a
+limiter. we also need to use the polls more".
+
+  - setup does not wait for it
+  - about a day into coaching it goes out once as a one-tap poll; the tap is stored by code
+  - after three full days logged the coach sees their real average beside the target
 """
 from __future__ import annotations
 
@@ -79,7 +83,7 @@ def test_a_day_with_one_snack_is_not_what_they_eat(db, monkeypatch):
         line = il.fact_line(user, s)
     finally:
         s.close()
-    assert "nobody has asked them how much they eat" in line and "a starting number" in line
+    assert "nobody knows yet how much they eat" in line and "a starting number" in line
 
 
 def test_a_close_target_is_said_to_be_close_and_a_stated_number_wins(db, monkeypatch):
@@ -113,5 +117,128 @@ def test_switch_off_nothing_is_added_and_the_line_reaches_the_coach_when_on(db, 
         assert "from their own log" not in build_loop_context(s.get(User, u.id), s)
         monkeypatch.setattr(config, "INTAKE_FROM_LOGS_ENABLED", True)
         assert "from their own log: 3 full days" in build_loop_context(s.get(User, u.id), s)
+    finally:
+        s.close()
+
+
+# ── still asked, as a one-tap poll, after setup ──────────────────────────────
+
+@pytest.fixture
+def polls_on(monkeypatch):
+    import polls
+    import sms
+    for f in ("INTAKE_FROM_LOGS_ENABLED", "SEND_POLL_TOOL_ENABLED"):
+        monkeypatch.setattr(config, f, True)
+    monkeypatch.setattr(config, "SEND_POLL_USER_IDS", frozenset())
+    monkeypatch.setattr(sms, "_resolve_channel", lambda user_id: "imessage")
+    sent = []
+
+    def fake_send(user_id, title, options, *, topic=None, source="coach"):
+        from models import Message, get_session
+        s = get_session()
+        try:
+            s.add(Message(user_id=user_id, direction="out", message_type="poll", provider_sid=f"poll-{len(sent) + 1}",
+                          body=polls.poll_row_body(title, list(options), topic), created_at=_now()))
+            s.commit()
+        finally:
+            s.close()
+        sent.append((user_id, title, list(options), topic, source))
+        return "ok: poll sent"
+    monkeypatch.setattr(polls, "send_poll_to_user", fake_send)
+    return sent
+
+
+def _done(db, hours_ago, **over):
+    kw = dict(onboarding_step=3, reported_intake=None, calorie_target=2200, user_timezone="America/Los_Angeles",
+              preferred_channel="imessage", onboarding_completed_at=_now() - timedelta(hours=hours_ago))
+    kw.update(over)
+    return make_user(db, **kw)
+
+
+def test_the_ask_goes_out_once_as_a_poll_about_a_day_in(db, polls_on):
+    import intake_from_logs as il
+    from models import get_session, User
+    fresh, day_in, told = _done(db, 2), _done(db, 26), _done(db, 26, reported_intake=2000)
+    s = get_session()
+    try:
+        assert not il.ask_due(s, s.get(User, fresh.id))                    # not in the minutes after setup closes
+        assert not il.ask_due(s, s.get(User, told.id))                     # they already said
+        assert il.ask_due(s, s.get(User, day_in.id))
+        assert il.send_ask(day_in.id)
+        s.expire_all()
+        assert il.asked(s, s.get(User, day_in.id)) and not il.ask_due(s, s.get(User, day_in.id))    # once
+    finally:
+        s.close()
+    (uid, title, options, topic, source) = polls_on[0]
+    assert title == "About how much do you eat on a normal day?" and topic == il.ASK_TOPIC and source == "setup"
+    assert options == ["Under 1,500 cal", "1,500 to 2,000", "Over 2,000", "No idea"] and len(options) <= 4
+
+
+def test_it_is_the_setup_sequences_last_step_and_nothing_waits_on_it(db, polls_on, monkeypatch):
+    import setup_sequence
+    from models import get_session, User
+    u = _done(db, 26)
+    s = get_session()
+    try:
+        monkeypatch.setattr(setup_sequence, "_intake_due", lambda session, user, now: True)
+        assert "intake" in setup_sequence.next_step.__doc__
+    finally:
+        s.close()
+    assert setup_sequence.run_step(u.id, "intake", trigger="test") == "intake:poll" and polls_on
+
+
+@pytest.mark.parametrize("option,stored", [("Under 1,500 cal", 1300), ("1,500 to 2,000", 1750), ("Over 2,000", 2300),
+                                           ("No idea", 0), ("2,000–2,500", 2250)])
+def test_a_tap_is_stored_by_code_as_their_answer(db, polls_on, option, stored):
+    import intake_from_logs as il
+    from models import get_session, User
+    u = _done(db, 26)
+    il.send_ask(u.id)
+    s = get_session()
+    try:
+        assert il.on_vote(s, s.get(User, u.id), {"poll_id": "poll-1", "option": option, "selected": True}) == stored
+        s.expire_all()
+        assert s.get(User, u.id).reported_intake == stored
+        assert not il.ask_due(s, s.get(User, u.id))                        # answered, "No idea" included: never re-asked
+    finally:
+        s.close()
+
+
+def test_a_vote_on_another_poll_or_an_untap_changes_nothing(db, polls_on):
+    import intake_from_logs as il
+    import polls
+    from models import get_session, User
+    u = _done(db, 26)
+    polls.send_poll_to_user(u.id, "What time tonight?", ["6pm", "7pm"], topic="gym time")
+    s = get_session()
+    try:
+        assert il.on_vote(s, s.get(User, u.id), {"poll_id": "poll-1", "option": "7pm", "selected": True}) is None
+        il.send_ask(u.id)
+        assert il.on_vote(s, s.get(User, u.id), {"poll_id": "poll-2", "option": "Over 2,000", "selected": False}) is None
+        s.expire_all()
+        assert s.get(User, u.id).reported_intake is None
+    finally:
+        s.close()
+
+
+def test_the_coach_is_told_who_asks_and_never_to_re_ask(db, polls_on, monkeypatch):
+    import intake_from_logs as il
+    import sms
+    from models import get_session, User
+    u = _done(db, 2)
+    s = get_session()
+    try:
+        assert "A one-tap poll asking it goes out on its own about a day in: do not ask it yourself" in il.fact_line(s.get(User, u.id), s)
+        il.send_ask(u.id)
+        s.expire_all()
+        assert "asked once by poll and have not tapped it" in il.fact_line(s.get(User, u.id), s)
+        il.on_vote(s, s.get(User, u.id), {"poll_id": "poll-1", "option": "No idea", "selected": True})
+        s.expire_all()
+        assert "said they have no idea: do not ask again" in il.fact_line(s.get(User, u.id), s)
+        monkeypatch.setattr(sms, "_resolve_channel", lambda user_id: "sms")           # a phone that cannot take a poll
+        other = _done(db, 2, preferred_channel="sms")
+        line = il.fact_line(s.get(User, other.id), s)
+        assert "ask once in a few words" in line and "nothing waits on the answer" in line
+        assert not il.ask_due(s, s.get(User, other.id), _now() + timedelta(days=2))
     finally:
         s.close()
