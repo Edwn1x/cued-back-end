@@ -171,7 +171,8 @@ def test_the_ask_goes_out_once_as_a_poll_about_a_day_in(db, polls_on):
         s.close()
     (uid, title, options, topic, source) = polls_on[0]
     assert title == "About how much do you eat on a normal day?" and topic == il.ASK_TOPIC and source == "setup"
-    assert options == ["Under 1,500 cal", "1,500 to 2,000", "Over 2,000", "No idea"] and len(options) <= 4
+    assert options == ["Under 1,500 cal", "1,500 to 2,000", "Over 2,000", "No idea, help me figure it out"]
+    assert len(options) <= 4 and all(len(o) <= 40 for o in options)
 
 
 def test_it_is_the_setup_sequences_last_step_and_nothing_waits_on_it(db, polls_on, monkeypatch):
@@ -188,7 +189,7 @@ def test_it_is_the_setup_sequences_last_step_and_nothing_waits_on_it(db, polls_o
 
 
 @pytest.mark.parametrize("option,stored", [("Under 1,500 cal", 1300), ("1,500 to 2,000", 1750), ("Over 2,000", 2300),
-                                           ("No idea", 0), ("2,000–2,500", 2250)])
+                                           ("No idea, help me figure it out", 0), ("2,000–2,500", 2250)])
 def test_a_tap_is_stored_by_code_as_their_answer(db, polls_on, option, stored):
     import intake_from_logs as il
     from models import get_session, User
@@ -231,14 +232,55 @@ def test_the_coach_is_told_who_asks_and_never_to_re_ask(db, polls_on, monkeypatc
         assert "A one-tap poll asking it goes out on its own about a day in: do not ask it yourself" in il.fact_line(s.get(User, u.id), s)
         il.send_ask(u.id)
         s.expire_all()
-        assert "asked once by poll and have not tapped it" in il.fact_line(s.get(User, u.id), s)
-        il.on_vote(s, s.get(User, u.id), {"poll_id": "poll-1", "option": "No idea", "selected": True})
+        assert "A poll asking it is in their thread right now" in il.fact_line(s.get(User, u.id), s)
+        il.on_vote(s, s.get(User, u.id), {"poll_id": "poll-1", "option": "No idea, help me figure it out", "selected": True})
         s.expire_all()
-        assert "said they have no idea: do not ask again" in il.fact_line(s.get(User, u.id), s)
+        line = il.fact_line(s.get(User, u.id), s)
+        assert "said they have no idea and want help figuring it out: do not ask again" in line and "a few full days logged" in line
         monkeypatch.setattr(sms, "_resolve_channel", lambda user_id: "sms")           # a phone that cannot take a poll
         other = _done(db, 2, preferred_channel="sms")
         line = il.fact_line(s.get(User, other.id), s)
         assert "ask once in a few words" in line and "nothing waits on the answer" in line
         assert not il.ask_due(s, s.get(User, other.id), _now() + timedelta(days=2))
+    finally:
+        s.close()
+
+
+def test_no_tap_is_saved_as_not_answered_once_the_poll_has_aged_out(db, polls_on):
+    """Founder, 2026-12-11: "just save it as not answered, its similiar enough to the coaching being told they have
+    no idea but just without them explicitly saying that"."""
+    import intake_from_logs as il
+    from models import get_session, User
+    u = _done(db, 26)
+    il.send_ask(u.id)
+    s = get_session()
+    try:
+        user = s.get(User, u.id)
+        assert not il.unanswered(s, user) and not il.settle_unanswered(s, user)            # still open: nothing saved yet
+        later = _now() + timedelta(hours=config.POLL_LIFETIME_HOURS, minutes=1)
+        assert il.unanswered(s, user, later)
+        assert not il.ask_due(s, user, later)                                              # the sweep's check saves it
+        s.expire_all()
+        user = s.get(User, u.id)
+        assert user.features_introduced["intake_ask"] == "not_answered" and user.reported_intake is None
+        line = il.fact_line(user, s)
+        assert "did not answer. Treat that like not knowing: do not ask again" in line
+        assert not il.ask_due(s, user, later + timedelta(days=3))                          # never sent a second time
+    finally:
+        s.close()
+    assert len(polls_on) == 1
+
+
+def test_a_tap_after_it_was_saved_as_not_answered_still_counts(db, polls_on):
+    import intake_from_logs as il
+    from models import get_session, User
+    u = _done(db, 26)
+    il.send_ask(u.id)
+    s = get_session()
+    try:
+        il.settle_unanswered(s, s.get(User, u.id), _now() + timedelta(hours=9))
+        assert il.on_vote(s, s.get(User, u.id), {"poll_id": "poll-1", "option": "1,500 to 2,000", "selected": True}) == 1750
+        s.expire_all()
+        assert s.get(User, u.id).reported_intake == 1750 and not il.unanswered(s, s.get(User, u.id))
     finally:
         s.close()

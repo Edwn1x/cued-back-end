@@ -15,8 +15,11 @@ So it is still asked, once, as a one-tap poll, after setup is done. With INTAKE_
   - setup does not wait for it (onboarding_agent leaves `current_intake` out of what is missing).
     A number they volunteer ("i eat like 2000") is still stored, as before.
   - about a day into coaching the setup sequence sends the ask as a poll (send_ask): "About how much do you eat
-    on a normal day?" with three ranges and "No idea". A tap is stored by code (on_vote) the same way a typed
-    answer was: a range as its middle, "No idea" as 0 (asked, doesn't know). No tap is fine; it is asked once.
+    on a normal day?" with three ranges and "No idea, help me figure it out". A tap is stored by code (on_vote)
+    the same way a typed answer was: a range as its middle, "No idea" as 0 (asked, doesn't know).
+  - no tap is saved too, as "not answered" (settle_unanswered), once the poll has aged out. Founder, 12-11: "just
+    save it as not answered, its similiar enough to the coaching being told they have no idea but just without
+    them explicitly saying that". It is asked once either way.
     Someone whose phone cannot take a poll is not sent one; the coach may ask once in words when it fits.
   - once they have FULL_DAYS_NEEDED full days logged, the coach is shown their real average beside the target
     (fact_line, in TODAY'S TOTALS). What to do about a gap is the coach's call: it already has set_targets
@@ -50,7 +53,7 @@ def enabled() -> bool:
 
 ASK_TOPIC = "normal day eating"
 ASK_TITLE = "About how much do you eat on a normal day?"
-ASK_OPTIONS = ("Under 1,500 cal", "1,500 to 2,000", "Over 2,000", "No idea")
+ASK_OPTIONS = ("Under 1,500 cal", "1,500 to 2,000", "Over 2,000", "No idea, help me figure it out")   # founder's wording, 12-11
 ASK_AFTER_HOURS = 20                 # a day into coaching, not in the minutes after setup closes
 
 
@@ -60,6 +63,46 @@ def asked(session, user) -> bool:
     return (session.query(Message.id)
             .filter(Message.user_id == user.id, Message.direction == "out", Message.message_type == "poll",
                     Message.body.like(f"%({ASK_TOPIC})%")).first()) is not None
+
+
+NOT_ANSWERED = "not_answered"
+
+
+def _ask_state(user) -> str | None:
+    feats = getattr(user, "features_introduced", None)
+    return feats.get("intake_ask") if isinstance(feats, dict) else None
+
+
+def unanswered(session, user, now: datetime | None = None) -> bool:
+    """The poll went out, nothing is on file from them, and it has aged out (or was already saved as such)."""
+    if getattr(user, "reported_intake", None) is not None:
+        return False
+    if _ask_state(user) == NOT_ANSWERED:
+        return True
+    from models import Message
+    row = (session.query(Message.created_at)
+           .filter(Message.user_id == user.id, Message.direction == "out", Message.message_type == "poll",
+                   Message.body.like(f"%({ASK_TOPIC})%")).order_by(Message.id.desc()).first())
+    if not row or not row[0]:
+        return False
+    now = now or datetime.now(timezone.utc).replace(tzinfo=None)
+    return now - row[0] >= timedelta(hours=int(getattr(config, "POLL_LIFETIME_HOURS", 4)))
+
+
+def settle_unanswered(session, user, now: datetime | None = None) -> bool:
+    """Save "not answered" on the person once the poll has aged out with no tap. True when it is (now) saved."""
+    if not enabled() or _ask_state(user) == NOT_ANSWERED:
+        return _ask_state(user) == NOT_ANSWERED
+    if not unanswered(session, user, now):
+        return False
+    from sqlalchemy.orm.attributes import flag_modified
+    feats = dict(user.features_introduced or {})
+    feats["intake_ask"] = NOT_ANSWERED
+    user.features_introduced = feats
+    flag_modified(user, "features_introduced")
+    session.commit()
+    logger.info("INTAKE_POLL_NOT_ANSWERED user=%s", user.id)
+    return True
 
 
 def _poll_can_land(session, user) -> bool:
@@ -82,7 +125,10 @@ def ask_due(session, user, now: datetime | None = None) -> bool:
     now = now or datetime.now(timezone.utc).replace(tzinfo=None)
     if done is None or now - done < timedelta(hours=ASK_AFTER_HOURS):
         return False
-    return not asked(session, user) and _poll_can_land(session, user)
+    if asked(session, user):
+        settle_unanswered(session, user, now)       # the sweep that would have sent it is where no-tap gets saved
+        return False
+    return _poll_can_land(session, user)
 
 
 def send_ask(user_id: int) -> bool:
@@ -183,9 +229,14 @@ def fact_line(user, session, *, now: datetime | None = None) -> str | None:
                 f"{FULL_DAYS_NEEDED} full days are logged, so the calorie target is the formula's estimate: a starting "
                 "number, said as one. A few logged days will show what they really eat")
         if getattr(user, "reported_intake", None) == 0:
-            line += ". They were asked and said they have no idea: do not ask again"
+            line += (". They were asked and said they have no idea and want help figuring it out: do not ask again. The "
+                     "way to figure it out is a few full days logged; say that once, when it fits, and then show them "
+                     "the average when it is there")
+        elif unanswered(session, user):
+            line += (". They were asked once by poll and did not answer. Treat that like not knowing: do not ask "
+                     "again, the log will show it")
         elif asked(session, user):
-            line += ". They were asked once by poll and have not tapped it: leave it, do not ask again"
+            line += ". A poll asking it is in their thread right now: leave it, do not ask in words"
         elif _poll_can_land(session, user):
             line += ". A one-tap poll asking it goes out on its own about a day in: do not ask it yourself"
         else:
