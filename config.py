@@ -706,6 +706,9 @@ SCHEDULE_RUNDOWN_MAX_EVENTS = int(os.getenv("SCHEDULE_RUNDOWN_MAX_EVENTS", "40")
 # 60s firing sweep. Ships ON (founder rule: capabilities ship on + budgeted + instrumented);
 # one flag covers all three so a revert is one var.
 REMINDERS_ENABLED = os.getenv("REMINDERS_ENABLED", "true").lower() == "true"
+# The coach is told what the program's gym ping is (a text; the card goes when they say they are going), so it
+# does not promise a workout at a time. On by default: it is a fact about what the code does.
+GYM_PING_FACT_ENABLED = os.getenv("GYM_PING_FACT_ENABLED", "true").lower() == "true"
 # update_reminder: rewrite what a reminder SAYS, keeping its schedule — a swapped move or a changed dose
 # reaches the standing reminder in the same turn (live 2026-10-28, user 77: the coach swapped "lean back
 # over chair" and both daily posture reminders kept prescribing it).

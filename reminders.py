@@ -468,6 +468,16 @@ def context_block(user, session) -> str | None:
     lines = ["## REMINDERS (code sends these at the named time — do NOT pre-empt or duplicate them)"]
     for r in rows:
         lines.append(f"- pending: {describe(r, tz, user)}")
+    if any(r.source == "program" for r in rows) and getattr(config, "GYM_PING_FACT_ENABLED", True):
+        # What the gym ping IS. Live 2026-12-10 (user 128): the coach told a new person "At 2 I'll send today's
+        # upper workout"; at 2 the ping went and no card did, because a card is only sent when they say they
+        # are going (founder, 12-10: "we dont want to be sending a bunch of cards if theyre not actually going
+        # to be working out"). The same day it told two others "text me when you're starting and I'll send the
+        # workout", which is what happens.
+        lines.append("- what the 'gym' one is: a short text at that time, nothing more. The workout card does NOT go "
+                     "out with it and nothing sends a workout on a clock. A card goes the moment they tell you they are "
+                     "starting or heading in (start_workout_session). So never promise a workout or a card \"at 2\"; "
+                     "say it the way it works: \"text me when you're heading in and I'll send it\".")
     for r in sent:
         lines.append(f"- sent {_fmt_local(r.last_sent_at, tz)}: '{r.text}'")
     return "\n".join(lines)
