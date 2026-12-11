@@ -59,6 +59,10 @@ ROLE_PLACE_FIELDS_ENABLED = os.getenv("ROLE_PLACE_FIELDS_ENABLED", "true").lower
 # with dates (home for break, travelling), and role changes (graduated, new job, transferred), both saved
 # by the coach only after a confirmation. Off = no WHERE THEY ARE block, no tools, nobody is "away".
 CURRENT_PLACE_ENABLED = os.getenv("CURRENT_PLACE_ENABLED", "false").lower() == "true"
+# A stay carries its clock (where.py): set_current_place takes a time zone and a future start date; while the stay
+# is active their timezone is that zone and standing reminders keep their local hours; both revert when it ends.
+# Production 2026-12-10 (user 110): six weeks in Vietnam, every clock-based text twelve hours off.
+PLACE_CLOCK_ENABLED = os.getenv("PLACE_CLOCK_ENABLED", "false").lower() == "true"
 # A goal on file for every person (goals.py, build plan step 2.1): the destination in their words
 # with a reasoned date (goal_horizon.py), the coach's one-month milestone and week target, a GOAL
 # block at the top of every context, and the three tools that fill it in. Off = no block, no tools.
