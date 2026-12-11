@@ -103,7 +103,13 @@ def _voice_prompt() -> str:
         else:
             with open(_prompt_path("voice_v2.md") if v2 else _VOICE_PATH, "r", encoding="utf-8") as f:
                 _voice_cache = identity_prompt() + "\n\n---\n\n" + f.read()
-    return _voice_cache
+    # The one shape rule (data_layout.py) is part of the voice every path reads, not a block one path adds.
+    try:
+        import data_layout
+        return data_layout.in_voice(_voice_cache)
+    except Exception as e:  # noqa: BLE001 — the voice goes without it
+        logger.warning("DATA_LAYOUT_RULE_FAILED err=%s", e)
+        return _voice_cache
 
 
 _place_doc_cache: dict = {}
@@ -465,6 +471,27 @@ def sms_thread_block(user) -> str | None:
     return "\n".join(lines)
 
 
+def _ends_on_the_shape_pointer(build):
+    """Every loop-based path's context (a reply, a setup turn, a check-in, a follow-up, a background task) ends on
+    the same one-line pointer to the shape rule (data_layout.closing_line). The rule itself is in the voice prompt;
+    this is the last thing read before writing, after whatever a path added about how much to say."""
+    import functools
+
+    @functools.wraps(build)
+    def with_pointer(user, session) -> str:
+        context = build(user, session)
+        try:
+            import data_layout
+            closing = data_layout.closing_line()
+            if closing:
+                context = f"{context}\n\n{closing}"
+        except Exception as e:  # noqa: BLE001 — the context goes without it
+            logger.warning("DATA_LAYOUT_CLOSING_FAILED err=%s", e)
+        return context
+    return with_pointer
+
+
+@_ends_on_the_shape_pointer
 def build_loop_context(user, session) -> str:
     """The VOLATILE per-user block, injected AFTER the cached voice prefix.
 
@@ -480,14 +507,6 @@ def build_loop_context(user, session) -> str:
     _pv = _plain_voice_block(user)
     if _pv:
         parts.append(_pv)
-    # How a text that reports data is written (data_layout.py). Beside the voice override it amends.
-    try:
-        import data_layout as _data_layout
-        _dl = _data_layout.prompt_block()
-        if _dl:
-            parts.append(_dl)
-    except Exception as _e:  # noqa: BLE001 — a block must never break the context
-        logger.warning("DATA_LAYOUT_BLOCK_FAILED err=%s", _e)
 
     # GOAL (goals.py): what they are going for, the one-month mark, this week. At the top, on
     # every path that starts here: a reply, a heartbeat tick, a setup turn.
@@ -3027,14 +3046,8 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
             try:
                 import data_layout as _data_layout
                 from agent_tools import turn_called as _turn_called
-                if _data_layout.enabled():
-                    # Any text that reports data, laid out the same way (data_layout.py): the coach writes
-                    # labelled lines when the text is data, and a reply without them is left exactly as written.
-                    _laid = _data_layout.layout(text)
-                    if _laid != text:
-                        logger.info("DATA_TEXT_LAID_OUT user=%s chars=%d", user.id, len(_laid))
-                    text = _laid
-                elif _turn_called(user.id, "recap_day"):
+                # With the data layout on, every text is drawn at the one door it leaves through (sms.send_sms).
+                if not _data_layout.enabled() and _turn_called(user.id, "recap_day"):
                     import day_recap as _day_recap
                     text = _day_recap.layout(text)
             except Exception as e:  # noqa: BLE001 — the reply goes as written

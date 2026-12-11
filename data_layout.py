@@ -1,28 +1,36 @@
 """
-A text that reports data is laid out; a text that talks is not.
+A text that reports data is laid out; a text that talks is not. One rule, one renderer, every path.
 
 Founder, 2026-12-09, on the recap demos: "the wall of text might be too much ngl. we can better format the text
 and stuff to make it much more structured", then "add more spaces ... more bold", then "add more bullet points".
-The recap got labelled lines (day_recap.layout). On 2026-12-10: "keep in mind this should also be the default
-formatting for log texts and stuff like that."
+On 2026-12-10: "keep in mind this should also be the default formatting for log texts and stuff like that."
 
-The same night a meal log went out as: "I logged the steak bowl and the yogurt: 1170 cal, 83g protein for the
-day. The steak is 620 cal and 62g protein, worked out from the 0.65 lb on the package. The yogurt is 130 cal and
-12g from its label. The sides are my guesses: about 1 cup rice, 1 oz feta, 1/2 cup mango pico, 3 tbsp guac salsa
-and 1 tbsp chimichurri." Every number is right and none of them can be found at a glance.
+The first version (2026-12-10 morning) taught the reply loop and rendered there. By that evening it had needed a
+patch for setup ("one paragraph" outranked it) and another for one more way the model drew a list ("I logged:"
+over dashes). Founder, that night: "the solution that you proposed is going back towards the 'fix one specific
+thing now because it showed up as an issue' and moving away from the 'make a adaptable and flexible solution in
+general'". So this is the general shape:
 
-Division of labour:
-  - the coach decides WHEN a text is data and writes it as labelled lines (`label: item · item`), choosing its own
-    labels. PROMPT_BLOCK says how and when; there is no list of labels in code.
-  - code only renders: each label in bold capitals on its own line, each item a bullet under it, a blank line
-    between groups. A reply without labelled lines is returned untouched.
+  ONE RULE      rule() is part of the voice prompt itself (agent_loop._voice_prompt), the prefix every path that
+                writes a text already reads: replies, setup, check-ins, follow-ups, reminders, recaps. No path
+                states its own layout rule; a path may still limit how much is SAID.
+  ONE RENDERER  layout() runs at the one door every outbound text takes (sms.send_sms), so a text is drawn the
+                same whoever wrote it.
+  STRUCTURE     the renderer recognises a list with a heading over it, however it was written, plus the compact
+                `label: item · item` line. It does not know any label and does not enumerate forms:
+                  - list items are lines that start with a list marker (- * •)
+                  - a heading is a SHORT line directly above list items (plain, in capitals, in **asterisks**,
+                    ending in a colon, "I logged:" ...). A sentence above a list is a sentence, not a heading.
+                  - a compact line is `label: a · b · c` with a short label and items that are phrases, not
+                    sentences. A lone `label: one thing` belongs to a layout only beside others, and only when
+                    the label is written in lowercase (the convention the rule teaches; a sentence starts with
+                    a capital).
+                Anything else is returned exactly as written.
 
-A labelled line is recognised by its shape, which a sentence in the coach's standard voice never has: it starts
-at the beginning of a line with one to three LOWERCASE words and a colon. A sentence starts with a capital; a time
-("12:30pm: lecture") starts with a digit; a link has "//" after its colon. One labelled line with one item is not a
-layout either (it is a sentence with a colon in it), so it is left alone.
+Rendered the same everywhere: each heading in bold capitals on its own line, each item a bullet under it, a
+blank line between groups, plain sentences set apart.
 
-DATA_TEXT_LAYOUT_ENABLED off = no prompt block, and only a recap_day reply is laid out, as before.
+DATA_TEXT_LAYOUT_ENABLED off = no rule in the prompt and nothing rendered at the door.
 """
 from __future__ import annotations
 
@@ -33,32 +41,45 @@ import config
 
 logger = logging.getLogger("cued.data_layout")
 
-LABEL_RE = re.compile(r"^(?P<label>[a-z][a-z']*(?: [a-z][a-z']*){0,2})\s*:\s*(?P<items>(?!//)\S.*)$")
-_NOT_LABELS = frozenset({"http", "https", "ps", "eg", "ie", "re", "note", "btw", "also yes", "ok", "lol"})
 ITEM_SEP_RE = re.compile(r"\s+·\s+")
+BULLET_RE = re.compile(r"^\s*[-*•]\s+(?P<item>\S.*)$")
+INLINE_RE = re.compile(r"^(?P<label>[A-Za-z][A-Za-z']*(?: [A-Za-z][A-Za-z']*){0,2})\s*:\s*(?P<items>(?!//)\S.*)$")
+_SENTENCE_INSIDE_RE = re.compile(r"[.?!]\s+[A-Za-z]")
+_MARKUP_RE = re.compile(r"^[\s*_#>]+|[\s*_]+$")
+_NOT_LABELS = frozenset({"http", "https", "ps", "eg", "ie", "re", "ok", "lol", "btw", "note"})
+HEADING_MAX_WORDS, HEADING_MAX_CHARS = 4, 32
+OLD_RULE = ("- No markdown, no headers, no bold, no bullet symbols. Numbers for exercise lists,\n"
+            "  dashes for sub-items. Line breaks for scannability in longer messages.")
+NEW_RULE = ("- What you SAY is plain sentences: no markdown, no headers, no bold, no bullet symbols in talk. A text\n"
+            "  that reports data is laid out instead (LAYING OUT A TEXT THAT REPORTS DATA, at the end of this guide).\n"
+            "  Numbers for exercise lists.")
 
-PROMPT_BLOCK = (
-    "## LAYING OUT A TEXT THAT REPORTS DATA (for these texts this replaces 'no headers, no bold, no bullet symbols')\n"
-    "Some of what you send is read; some is scanned. When the text is data they will scan (what you just logged "
-    "with its numbers, a correction with the new total, what is left for the day, the day's or the week's schedule, "
-    "reminders you set or moved, a plan with several parts), write it as labelled lines and code lays it out: each "
-    "label in bold capitals on its own line, each item a bullet under it.\n"
+RULE = (
+    "## LAYING OUT A TEXT THAT REPORTS DATA\n"
+    "This holds for everything you write, on every path: a reply, a setup turn, a check-in, a follow-up, a "
+    "reminder, a recap. Some of what you send is read; some is scanned. When the text is data they will scan (what "
+    "you just logged with its numbers, a correction with the new total, what is left for the day, a day's or a "
+    "week's schedule, reminders you set or moved, a recap, a plan with several parts), write it as a list with a "
+    "heading and code draws it the same way everywhere: the heading in bold capitals on its own line, each item a "
+    "bullet under it, space between groups.\n"
+    "Write it compactly, one line per group, `label: item · item · item`:\n"
     "  logged: steak 0.65 lb, 620 cal, 62g protein · yogurt, 130 cal, 12g protein\n"
-    "  my guesses: 1 cup rice · 1 oz feta · 1/2 cup mango pico · 3 tbsp guac salsa\n"
+    "  my guesses: 1 cup rice · 1 oz feta · 1/2 cup mango pico\n"
     "  today: 1,170 cal · 83g protein\n"
     "  Anything off?\n"
-    "How: a label is one to three lowercase words you choose for what the group is (logged, fixed, my guesses, "
-    "today, left today, set, moved, on today, this week), then a colon. Items are separated by ' · ', a few words "
-    "each, and they keep the specific numbers and the brand or amount you used. Under the labelled lines, at most "
-    "ONE plain sentence: the question, or the one thing worth knowing. Nothing before the first label. It is one "
-    "text: never put '---' between labelled lines. Write the lines in exactly this form and let code draw them: no "
-    "capital headings, no dashes or bullets, no asterisks from you.\n"
+    "A label is one to three lowercase words you choose for what the group is (logged, fixed, my guesses, today, "
+    "left today, set, moved, on today, this week), then a colon. Items are a few words each, separated by ' · ', and "
+    "keep the specific numbers and the brand or amount you used. A short heading line with its items under it, one "
+    "per line starting with '- ', is read the same way. Do not draw it yourself beyond that: no capitals, no "
+    "asterisks, no bullet symbols.\n"
+    "Under the groups, at most ONE plain sentence: the question, or the one thing worth knowing. Nothing before "
+    "the first group. It is one text: never put '---' between groups. A limit on how much you say (\"1-3 short "
+    "sentences\", \"one line\") is about that sentence, not about the groups.\n"
     "When not to: talking. Advice, a reaction, encouragement, a question, an explanation, an answer that is one "
-    "fact all stay plain sentences. One item with its total is a sentence too (\"I logged the shake: 160 cal and 30g "
-    "protein. You're at 1,330 cal and 113g.\"), not a layout. Lay a text out when there are two or more items, or "
-    "an item plus your guesses, or several numbers they would otherwise have to dig out of a paragraph. If you "
-    "also have something to say (the food is light on protein, tomorrow's plan), say it as the one sentence under "
-    "the lines or in a second text after '---', in plain words."
+    "fact all stay plain sentences. One item with its total is a sentence too (\"I logged the shake: 160 cal and "
+    "30g protein. You're at 1,330 cal and 113g.\"). Lay a text out when there are two or more items, or an item "
+    "plus your guesses, or several numbers they would otherwise have to dig out of a paragraph. If you also have "
+    "something to say, say it as the one sentence under the groups or in a second text after '---', in plain words."
 )
 
 
@@ -66,79 +87,163 @@ def enabled() -> bool:
     return bool(getattr(config, "DATA_TEXT_LAYOUT_ENABLED", False))
 
 
-def prompt_block() -> str | None:
-    return PROMPT_BLOCK if enabled() else None
+def rule() -> str | None:
+    return RULE if enabled() else None
 
 
-def _label(line: str):
-    m = LABEL_RE.match(line.strip()) if line else None
-    if not m or m.group("label") in _NOT_LABELS:
+CLOSING = (
+    "## THE SHAPE OF WHAT YOU SEND (the last check before you write, whatever path this is)\n"
+    "Does this text report data: two or more things logged, an item plus your guesses, a correction with the new "
+    "total, a schedule, reminders set? Then write that part as groups, `label: item · item`, one line each, exactly "
+    "as LAYING OUT A TEXT THAT REPORTS DATA says, and put your sentence or question on a plain line under them. Any "
+    "limit above on sentences, lines or paragraphs is about what you SAY, not about the groups. If it is talk, it is "
+    "plain sentences.")
+
+
+def closing_line() -> str | None:
+    """The pointer every loop-based context ends on (agent_loop.build_loop_context). The rule is long and sits in
+    the cached voice prefix, far from the turn. Live 2026-12-11: with the rule only there, a path block that comes
+    after it (setup: "the way a friend asks", one question) won, and three of nine mid-setup logs were laid out."""
+    return CLOSING if enabled() else None
+
+
+def in_voice(voice: str) -> str:
+    """The voice prompt with the rule in it (and the old 'no headers, no bullets' line narrowed to talk)."""
+    if not enabled():
+        return voice
+    return voice.replace(OLD_RULE, NEW_RULE) + "\n\n" + RULE
+
+
+# ── recognising structure ────────────────────────────────────────────────────
+
+def _heading_text(line: str) -> str | None:
+    """`line` as a heading, when it is short enough to be one: markup, a trailing colon and a leading 'I' dropped."""
+    h = _MARKUP_RE.sub("", line or "").strip()
+    if h.endswith(":"):
+        h = h[:-1].rstrip()
+    h = re.sub(r"^(?:I|I've|I have)\s+", "", h)
+    if not h or len(h) > HEADING_MAX_CHARS or len(h.split()) > HEADING_MAX_WORDS:
         return None
-    return m
-
-
-HEADING_RE = re.compile(r"^[*_#\s]*(?P<h>[A-Z][A-Z0-9 ,'&/-]{1,30}?)\s*:?[*_\s]*$")
-BULLET_RE = re.compile(r"^\s*[-*•]\s+(?P<item>\S.*)$")
-
-
-def _heading(lines: list[str], i: int) -> str | None:
-    """A heading the coach drew itself: a short line in capitals with a bullet right under it. Live 2026-12-10 the
-    model wrote the layout out by hand about one time in three ('LOGGED' then '- 3 scrambled eggs ...', or
-    '**SET, SATURDAY**'); it is rendered the same as the labelled form instead of going out half-drawn."""
-    m = HEADING_RE.match(lines[i])
-    if not m or sum(c.isalpha() for c in m.group("h")) < 2:
+    if re.search(r"[.?!;]", h) or sum(c.isalpha() for c in h) < 2 or BULLET_RE.match(line) or h[0].isdigit():
         return None
-    nxt = next((l for l in lines[i + 1:] if l.strip()), "")
-    return m.group("h").strip() if BULLET_RE.match(nxt) else None
+    return h
+
+
+def _inline(line: str):
+    """(label, [items]) for a compact `label: a · b` line; None when it is not one (a sentence with a colon, a
+    time, a link, or a 'list' whose items are sentences)."""
+    m = INLINE_RE.match((line or "").strip())
+    if not m or m.group("label").lower() in _NOT_LABELS:
+        return None
+    items = [x.strip() for x in ITEM_SEP_RE.split(m.group("items").strip()) if x.strip()]
+    if any(_SENTENCE_INSIDE_RE.search(x) for x in items):
+        return None
+    return m.group("label"), items
+
+
+def _parse(text: str) -> list[tuple]:
+    """The text as blocks: ('group', heading, [items]) | ('line', text) | ('blank',). Compact lines and
+    heading-over-list blocks become groups; a lone lowercase `label: one thing` is a candidate group, decided by
+    is_data_text; everything else is a line."""
+    lines = (text or "").split("\n")
+    out, i = [], 0
+    while i < len(lines):
+        line = lines[i]
+        if not line.strip():
+            out.append(("blank",))
+            i += 1
+            continue
+        nxt = lines[i + 1] if i + 1 < len(lines) else ""
+        if BULLET_RE.match(nxt) and not BULLET_RE.match(line):
+            head = _heading_text(line)
+            if head:
+                items, j = [], i + 1
+                while j < len(lines) and BULLET_RE.match(lines[j]):
+                    items.append(BULLET_RE.match(lines[j]).group("item").strip())
+                    j += 1
+                out.append(("group", head, items, "list"))
+                i = j
+                continue
+        inl = _inline(line)
+        if inl and len(inl[1]) >= 2:
+            out.append(("group", inl[0], inl[1], "compact"))
+        elif inl and inl[0] == inl[0].lower():
+            out.append(("group", inl[0], inl[1], "single"))
+        elif BULLET_RE.match(line):
+            out.append(("item", BULLET_RE.match(line).group("item").strip(), line))
+        else:
+            out.append(("line", line))
+        i += 1
+    return out
+
+
+def _is_data(blocks: list[tuple]) -> bool:
+    groups = [b for b in blocks if b[0] == "group"]
+    strong = [b for b in groups if b[3] == "compact" or (b[3] == "list" and len(b[2]) >= 2)]
+    return bool(strong) or len(groups) >= 2
 
 
 def is_data_text(text: str) -> bool:
-    """Labelled lines the coach meant as a layout: two or more of them, or one that carries several items; or a
-    layout it drew by hand (a capitals heading over bullets)."""
-    lines = (text or "").split("\n")
-    hits = [m for m in (_label(l) for l in lines) if m]
-    if len(hits) >= 2 or any(ITEM_SEP_RE.search(m.group("items")) for m in hits):
-        return True
-    return any(_heading(lines, i) for i in range(len(lines)))
+    """A list with a heading, written as data: at least one group with several items, or two groups."""
+    return _is_data(_parse(text))
+
+
+def is_laid_out(text: str) -> bool:
+    """Already drawn (a bullet line is in it): code that reshapes a reply keeps its lines."""
+    return "\n• " in f"\n{text or ''}"
 
 
 def _lay_out_one(text: str) -> str:
     from workouts.summary_card import bold
-    if not is_data_text(text):
+    blocks = _parse(text)
+    if not _is_data(blocks):
         return text
-    lines = text.split("\n")
-    out, in_section = [], False
-    for i, line in enumerate(lines):
-        m = _label(line)
-        head = None if m else _heading(lines, i)
-        bullet = BULLET_RE.match(line) if in_section else None
-        if m or head:
-            if out and out[-1].strip():
-                out.append("")
-            out.append(bold((m.group("label") if m else head).upper()))
-            if m:
-                out.extend(f"• {x.strip()}" for x in ITEM_SEP_RE.split(m.group("items").strip()) if x.strip())
-            in_section = True
-        elif bullet:
-            out.append(f"• {bullet.group('item').strip()}")
-        elif not line.strip():
-            if out and out[-1].strip():
-                out.append("")
-            in_section = False
+    out: list[str] = []
+
+    def gap():
+        if out and out[-1].strip():
+            out.append("")
+
+    prev = None
+    for b in blocks:
+        kind = b[0]
+        if kind == "group":
+            gap()
+            out.append(bold(b[1].upper()))
+            out.extend(f"• {x}" for x in b[2])
+        elif kind == "item":                       # a list item with no heading over it, inside a data text
+            if prev not in ("item", "group"):
+                gap()
+            out.append(f"• {b[1]}")
+        elif kind == "blank":
+            gap()
         else:
-            if in_section and out and out[-1].strip():
-                out.append("")                     # the plain sentence under the lines stands apart
-            out.append(line)
-            in_section = False
+            if prev in ("group", "item"):
+                gap()                              # the plain sentence under the groups stands apart
+            out.append(b[1])
+        prev = kind
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
 
 
 def layout(text: str) -> str:
-    """Each text of the reply (split on '---') laid out on its own. A reply with no labelled lines comes back
-    exactly as it went in."""
-    if not text or ":" not in text:
+    """Each text of the message (split on '---') drawn on its own. A message with no list-with-a-heading in it
+    comes back exactly as it went in. Idempotent."""
+    if not text or ("\n" not in text and " · " not in text):
         return text
     parts = re.split(r"(\n?\s*---\s*\n?)", text)
     laid = [p if i % 2 else _lay_out_one(p.strip("\n")) for i, p in enumerate(parts)]
-    out = "".join(laid)
-    return out if any(a != b.strip("\n") for a, b in zip(laid[::2], parts[::2])) else text
+    return "".join(laid) if any(a != b.strip("\n") for a, b in zip(laid[::2], parts[::2])) else text
+
+
+def at_the_door(body: str, user_id=None, message_type: str = "") -> str:
+    """Called by sms.send_sms for every outbound text."""
+    if not enabled():
+        return body
+    try:
+        laid = layout(body)
+    except Exception as e:  # noqa: BLE001 — the text goes as written
+        logger.warning("DATA_LAYOUT_FAILED user=%s type=%s err=%s", user_id, message_type, e)
+        return body
+    if laid != body:
+        logger.info("DATA_TEXT_LAID_OUT user=%s type=%s chars=%d", user_id, message_type, len(laid))
+    return laid
