@@ -248,7 +248,9 @@ def _get_missing_fields(user, *, include_optional: bool = False) -> list:
     # What they eat NOW (2026-10-27, user 77: ate ~2000, was handed 3100 — "I cannot afford that
     # much food"). The one input the equations never see; the first target ramps from it
     # (macro_calculator). 0 = asked, no idea — that is a complete answer, never re-asked.
-    if getattr(config, "INTAKE_ASK_ENABLED", True) and getattr(user, "reported_intake", None) is None:
+    # With INTAKE_FROM_LOGS_ENABLED it is never asked and setup does not wait for it (intake_from_logs.py).
+    if (getattr(config, "INTAKE_ASK_ENABLED", True) and not getattr(config, "INTAKE_FROM_LOGS_ENABLED", False)
+            and getattr(user, "reported_intake", None) is None):
         missing.append(("current_intake", "roughly how much they eat in a normal day right now — a calorie "
                         "guess if they have any idea ('like 2000?'), and 'no idea' is a full answer: ask ONCE, "
                         "a guess is fine, never push for precision ('roughly how many cals u think u eat in a "

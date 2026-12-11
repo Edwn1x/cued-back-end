@@ -2086,6 +2086,12 @@ def internal_inbound():
             # The title comes from OUR row for that poll (provider_sid == poll_id), never from the
             # wire: iMessage polls have no title field (founder 2026-11-14: a person-to-person poll shows none either), so the sidecar's text may say
             # "" — and the open-poll gate matches a pick to its poll by title.
+            try:
+                # A tap on the "how much do you eat" poll is their answer, stored by code (intake_from_logs.py).
+                import intake_from_logs as _intake_from_logs
+                _intake_from_logs.on_vote(session, user, poll_vote)
+            except Exception as _e:  # noqa: BLE001 — the vote still reaches the coach as text
+                logger.warning("INTAKE_POLL_HOOK_FAILED user=%s err=%s", user.id, _e)
             from polls import vote_body
             body = vote_body(session, user.id, poll_vote, fallback=body)
             logger.info("POLL_VOTE_IN user=%s poll=%s option=%r", user.id,
