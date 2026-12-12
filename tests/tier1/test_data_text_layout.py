@@ -199,3 +199,17 @@ def test_a_list_of_groups_is_drawn_as_the_groups_one_level_deep():
     # and items that carry a detail after a colon, none of them a list, stay items
     detail = "LOGGED\n- 3 scrambled eggs: 250 cal\n- Banana: 105 cal"
     assert dl.layout(detail).split("\n") == [bold("LOGGED"), "• 3 scrambled eggs: 250 cal", "• Banana: 105 cal"]
+
+
+def test_markdown_emphasis_never_reaches_a_phone():
+    """Live 2026-12-12 (user 56): '• **Walk:** 10 min' and '**Today so far:** 1540 cal, 63g protein' went out as typed."""
+    raw = ("Logged both\n- **Walk:** 10 min\n- **Boba Ninja popcorn chicken, no spice:** 600 cal, 35g protein\n\n"
+           "Boba Ninja doesn't post nutrition info, so the chicken is my estimate.\n\n**Today so far:** 1540 cal, 63g protein")
+    out = dl.at_the_door(raw, 56, "freeform")
+    assert "*" not in out
+    assert out.split("\n")[:3] == [bold("LOGGED BOTH"), "• Walk: 10 min", "• Boba Ninja popcorn chicken, no spice: 600 cal, 35g protein"]
+    assert out.endswith("Today so far: 1540 cal, 63g protein")
+    # talk with emphasis loses the markers and nothing else; a lone asterisk is not emphasis
+    assert dl.at_the_door("That's **really** good. Keep it __exactly__ like that.", 1, "freeform") == "That's really good. Keep it exactly like that."
+    for same in ("3 sets * 12 reps is plenty.", "Bench 5*5 at 135, then rows 3*8.", "* means a PR"):
+        assert dl.at_the_door(same, 1, "freeform") == same

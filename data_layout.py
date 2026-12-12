@@ -243,12 +243,22 @@ def layout(text: str) -> str:
     return "".join(laid) if any(a != b.strip("\n") for a, b in zip(laid[::2], parts[::2])) else text
 
 
+_EMPHASIS_RE = re.compile(r"(\*\*|__)(?=\S)(.+?)(?<=\S)\1")
+
+
+def plain_emphasis(text: str) -> str:
+    """Markdown emphasis never reaches a phone, where it shows as literal asterisks. Live 2026-12-12 (user 56):
+    a drawn log went out with '• **Walk:** 10 min' and '**Today so far:** 1540 cal'. Paired ** or __ around text
+    is removed and the text kept; a lone asterisk (5*3, a footnote star) is left alone."""
+    return _EMPHASIS_RE.sub(lambda m: m.group(2), text or "")
+
+
 def at_the_door(body: str, user_id=None, message_type: str = "") -> str:
     """Called by sms.send_sms for every outbound text."""
     if not enabled():
         return body
     try:
-        laid = layout(body)
+        laid = plain_emphasis(layout(body))
     except Exception as e:  # noqa: BLE001 — the text goes as written
         logger.warning("DATA_LAYOUT_FAILED user=%s type=%s err=%s", user_id, message_type, e)
         return body
