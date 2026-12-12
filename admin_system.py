@@ -895,7 +895,7 @@ _REFERRALS_BODY = """
       {% endfor %}
     </table>
   </div>
-  <p style="color:var(--text3);font-size:12px;margin-top:8px">A sign-up is credited when the new user types a friend's code in the sign-up chat on cued.fit (last question). Users get their own code by asking the coach ("what's my referral code").</p>
+  <p style="color:var(--text3);font-size:12px;margin-top:8px">A sign-up is credited when the new user types a friend's code in the sign-up chat on cued.fit (last question), or arrives through the friend's invite link (app.cued.fit/i/CODE, which carries the code). Users get their own code by asking the coach ("what's my referral code"), and their link by asking for one to send a friend.</p>
 </div>
 <div class="section">
   <div class="section-title">Every code</div>
