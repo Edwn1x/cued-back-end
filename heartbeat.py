@@ -1047,7 +1047,8 @@ def _morning_anchor_hhmm(user, session, local, *, now=None, info=None) -> tuple[
 # Outbound types that are code-sent setup/system steps, not the coach talking: they never
 # count as the morning open (see _morning_open_signal). Mirrors setup_sequence.STEP_TYPES.
 _CODE_STEP_TYPES = ("connect_offer", "connect_link", "water_offer", "card_setup", "workout_intro",
-                    "workout_card", "routine_capture_offer", "inbound_recovery")
+                    "workout_card", "routine_capture_offer", "inbound_recovery",
+                    "invite_link", "invite_joined")
 
 
 def _morning_open_signal(user, session, *, now=None, state: dict | None = None,

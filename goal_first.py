@@ -65,6 +65,8 @@ HOOK_HELLO = "Hey {name}, it's your cued coach! \U0001F44B"
 HOOK_WITH_GOAL = ("You put down {goal_label} on the form. To get a better understanding of your goals, what does that "
                   "actually look like for you a few months from now?")
 HOOK_PLAIN = "To get a better understanding of your goals, what are you actually going for a few months from now?"
+# Someone a friend invited (invites.py): the hello names the friend once, first name only.
+HOOK_HELLO_INVITED = "Hey {name}, it's your cued coach! \U0001F44B {inviter} said you'd be down."
 HELLO_TYPE = "onboarding_hello"      # the hello is not a setup turn: it is not counted as one
 
 
@@ -84,10 +86,12 @@ def filter_missing(user, missing: list) -> list:
     return ([GOAL_FIELD] if goals.get(user) is None else []) + out
 
 
-def hook_texts(user, goal_label: str | None) -> tuple[str, str]:
-    """(the hello, the goal question): two texts."""
+def hook_texts(user, goal_label: str | None, inviter: str | None = None) -> tuple[str, str]:
+    """(the hello, the goal question): two texts. `inviter`: the first name of the friend whose
+    invite brought them in, when there is one."""
     name = (getattr(user, "name", None) or "").split()[0] if getattr(user, "name", None) else "there"
-    hello = HOOK_HELLO.format(name=name)
+    hello = (HOOK_HELLO_INVITED.format(name=name, inviter=inviter) if inviter
+             else HOOK_HELLO.format(name=name))
     if getattr(user, "goal", None) and goal_label:
         return hello, HOOK_WITH_GOAL.format(goal_label=goal_label.replace(",", " and ").replace("_", " "))
     return hello, HOOK_PLAIN

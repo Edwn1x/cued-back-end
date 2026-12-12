@@ -22,7 +22,7 @@ general'". So this is the general shape:
                   - a heading is a SHORT line directly above list items (plain, in capitals, in **asterisks**,
                     ending in a colon, "I logged:" ...). A sentence above a list is a sentence, not a heading.
                   - a compact line is `label: a · b · c` with a short label and items that are phrases, not
-                    sentences. A lone `label: one thing` belongs to a layout only beside others, and only when
+                    sentences. A list whose items are all compact lines is drawn as those groups (one level). A lone `label: one thing` belongs to a layout only beside others, and only when
                     the label is written in lowercase (the convention the rule teaches; a sentence starts with
                     a capital).
                 Anything else is returned exactly as written.
@@ -161,7 +161,15 @@ def _parse(text: str) -> list[tuple]:
                 while j < len(lines) and BULLET_RE.match(lines[j]):
                     items.append(BULLET_RE.match(lines[j]).group("item").strip())
                     j += 1
-                out.append(("group", head, items, "list"))
+                # A list whose every item is itself a group ("- lunch: wings · rice", "- dinner: ...") is two levels
+                # of data, and a text has one: each item becomes its own group and the heading over them, which
+                # now holds nothing, is dropped. Live 2026-12-11 (user 103): two meals written under "Logged" went
+                # out as three long bullets with the separators still in them.
+                subs = [_inline(x) for x in items]
+                if len(items) >= 2 and all(subs) and any(len(sub[1]) >= 2 for sub in subs):
+                    out.extend(("group", sub[0], sub[1], "compact") for sub in subs)
+                else:
+                    out.append(("group", head, items, "list"))
                 i = j
                 continue
         inl = _inline(line)
@@ -235,12 +243,22 @@ def layout(text: str) -> str:
     return "".join(laid) if any(a != b.strip("\n") for a, b in zip(laid[::2], parts[::2])) else text
 
 
+_EMPHASIS_RE = re.compile(r"(\*\*|__)(?=\S)(.+?)(?<=\S)\1")
+
+
+def plain_emphasis(text: str) -> str:
+    """Markdown emphasis never reaches a phone, where it shows as literal asterisks. Live 2026-12-12 (user 56):
+    a drawn log went out with '• **Walk:** 10 min' and '**Today so far:** 1540 cal'. Paired ** or __ around text
+    is removed and the text kept; a lone asterisk (5*3, a footnote star) is left alone."""
+    return _EMPHASIS_RE.sub(lambda m: m.group(2), text or "")
+
+
 def at_the_door(body: str, user_id=None, message_type: str = "") -> str:
     """Called by sms.send_sms for every outbound text."""
     if not enabled():
         return body
     try:
-        laid = layout(body)
+        laid = plain_emphasis(layout(body))
     except Exception as e:  # noqa: BLE001 — the text goes as written
         logger.warning("DATA_LAYOUT_FAILED user=%s type=%s err=%s", user_id, message_type, e)
         return body

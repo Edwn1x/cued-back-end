@@ -2698,7 +2698,14 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         # Their referral code + credited sign-ups (referrals.py) — the real capability
         # behind "what's my referral code", so the coach never invents one.
         from agent_tools import GET_REFERRAL_CODE_TOOL
-        tools.append(GET_REFERRAL_CODE_TOOL)
+        import invites as _invites
+        if _invites.enabled():
+            # The invite flow (invites.py): their personal link as its own bubble, a card they can
+            # forward. Asks about sharing go there; the code tool keeps "what's my code" and the count.
+            from agent_tools import GET_REFERRAL_CODE_WITH_LINK_TOOL, SEND_INVITE_LINK_TOOL
+            tools.extend([GET_REFERRAL_CODE_WITH_LINK_TOOL, SEND_INVITE_LINK_TOOL])
+        else:
+            tools.append(GET_REFERRAL_CODE_TOOL)
     if config.FIND_STUDY_SPACE_TOOL_ENABLED:
         # Campus libraries: bookable study rooms (LibCal grid) + library hours/tags, and
         # the booking link as its own bubble (needs CalNet — we never book for them).

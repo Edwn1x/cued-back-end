@@ -983,6 +983,23 @@ SEND_GYM_LINE_LINK_TOOL_ENABLED = os.getenv("SEND_GYM_LINE_LINK_TOOL_ENABLED", "
 # get_referral_code tool, the code line in the onboarding prompt, and crediting the code a
 # new sign-up typed on the site (/waitlist). Default ON.
 REFERRALS_ENABLED = os.getenv("REFERRALS_ENABLED", "true").lower() == "true"
+# The invite flow (invites.py, spec 2026-12-11): a personal link that carries the code
+# (app.cued.fit/i/KATE1263) with its own preview card, sent by the send_invite_link tool; the
+# inviter's first name in the friend's first text and setup context; and one line to the inviter
+# when the friend finishes setup. An invite is a nicer way in, nothing more: no cap, no count, no
+# reward (those wait for pricing). The /i/ route, the card image and the name lookup are always
+# served (a link already sent must keep working); this flag is what the coach does. Default OFF
+# until the site's /invite page is live: a link sent before then lands on a 404.
+INVITE_FLOW_ENABLED = os.getenv("INVITE_FLOW_ENABLED", "false").lower() == "true"
+# Where the link lives (empty -> CONNECT_LINK_BASE_URL -> INTEGRATIONS_BASE_URL) and the site
+# page it forwards to (gets ?ref=CODE).
+INVITE_LINK_BASE_URL = os.getenv("INVITE_LINK_BASE_URL", "")
+INVITE_SITE_URL = os.getenv("INVITE_SITE_URL", "https://cued.fit/invite")
+# The join notice: how often the sweep looks, and how long after a friend finishes setup the
+# inviter can still be told (quiet hours and a workout only delay it; past this it is dropped,
+# and nobody who finished before the flag went on is announced late).
+INVITE_JOIN_SWEEP_MINUTES = int(os.getenv("INVITE_JOIN_SWEEP_MINUTES", "5"))
+INVITE_JOIN_NOTICE_MAX_AGE_HOURS = int(os.getenv("INVITE_JOIN_NOTICE_MAX_AGE_HOURS", "36"))
 # Live 2026-10-17 16:48 PT: the coach put a 👎 tapback on the founder's "I had to get here to
 # find out bruh". Meant as sympathy; on iMessage a thumbs-down on someone's complaint reads
 # as disagreeing with them. The tool refuses 'dislike' and asks for a line of text instead.

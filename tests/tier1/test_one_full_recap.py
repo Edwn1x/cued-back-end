@@ -155,3 +155,22 @@ def test_a_weigh_in_carries_its_change_since_the_last_one(db, on):
     db.commit()
     text = day_recap.render(day_recap.facts(db, u))
     assert "WEIGH-IN: weighed 117.5 lb (−1.5 lb since" in text
+
+
+def test_a_plan_whose_time_has_not_come_is_not_asked_about(db, on):
+    """Production 2026-12-10 and 12-11 (user 103): the recap asked "How did push day go?" two hours after "going
+    tonight", and "How did the run go?" 33 minutes after "planning on going for a 3-4 mile run tonight" (due 10 pm)."""
+    import day_recap
+    from models import Commitment
+    u = _her_day(db)
+    day0 = _now().replace(hour=0, minute=0, second=0, microsecond=0)
+    db.add(Commitment(user_id=u.id, who="user", what="3-4 mile run tonight", status="open",
+                      due_at=day0 + timedelta(hours=23), next_check_at=day0 + timedelta(hours=23)))
+    db.commit()
+    f = day_recap.facts(db, u)                                   # 9:50 pm: barre was due 7:45 pm, the run is due 11 pm
+    assert any("barre class" in x for x in f["not_heard"]) and not any("run" in x for x in f["not_heard"])
+    assert f["still_ahead"] == ["3-4 mile run tonight (planned for 11:00 pm; that time has not come)"]
+    text = day_recap.render(f)
+    assert "STILL AHEAD TODAY (a plan, not a result: do not ask how it went" in text
+    assert text.index("STILL AHEAD TODAY") < text.index("SAID THEY WOULD, NO OUTCOME ON FILE")
+    assert "whose time has passed" in day_recap.how_text() and "A plan that is still ahead is not asked about" in day_recap.how_text()

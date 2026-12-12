@@ -80,7 +80,7 @@ def facts(session, user, now: datetime | None = None, bounds: tuple[datetime, da
     now = now or _utcnow()
     tz = resolve_tz(user)
     d0, d1 = bounds or day_bounds(user, now)
-    out = {"food": [], "totals": None, "training": [], "on_their_day": [], "weight": None, "not_heard": []}
+    out = {"food": [], "totals": None, "training": [], "on_their_day": [], "weight": None, "not_heard": [], "still_ahead": []}
 
     meals = (session.query(Meal).filter(Meal.user_id == user.id, Meal.deleted_at.is_(None),
                                         Meal.eaten_at >= d0, Meal.eaten_at < d1).order_by(Meal.eaten_at, Meal.id).all())
@@ -117,8 +117,13 @@ def facts(session, user, now: datetime | None = None, bounds: tuple[datetime, da
     opens = (session.query(Commitment).filter(Commitment.user_id == user.id, Commitment.status == "open",
                                               Commitment.who == "user", Commitment.due_at.isnot(None),
                                               Commitment.due_at >= d0, Commitment.due_at < d1).order_by(Commitment.due_at).all())
-    planned = [_one_line(c.what, 80) for c in opens]
-    out["not_heard"] = [f"{p} (they said they would; you have not heard how it went)" for p in planned]
+    # A plan whose time has not come is not something to ask "how did it go" about. Production 2026-12-10 and
+    # 12-11 (user 103): the recap asked "How did push day go?" two hours after "going tonight", and "How did the
+    # run go?" 33 minutes after "planning on going for a run tonight" (due 10 pm).
+    out["not_heard"] = [f"{_one_line(c.what, 80)} (they said they would; you have not heard how it went)"
+                        for c in opens if c.due_at <= now]
+    out["still_ahead"] = [f"{_one_line(c.what, 80)} (planned for {_clock(c.due_at, tz)}; that time has not come)"
+                          for c in opens if c.due_at > now]
     try:
         events = (session.query(Event).filter(Event.user_id == user.id, Event.occurred_at >= d0, Event.occurred_at < d1,
                                               Event.deleted_at.is_(None),
@@ -163,6 +168,9 @@ def render(f: dict) -> str:
     if f["on_their_day"]:
         lines.append("ALSO ON THEIR DAY:")
         lines += [f"- {x}" for x in f["on_their_day"]]
+    if f.get("still_ahead"):
+        lines.append("STILL AHEAD TODAY (a plan, not a result: do not ask how it went; at most wish them well for it):")
+        lines += [f"- {x}" for x in f["still_ahead"]]
     if f["not_heard"]:
         lines.append("SAID THEY WOULD, NO OUTCOME ON FILE:")
         lines += [f"- {x}" for x in f["not_heard"]]
@@ -261,8 +269,9 @@ def how_text(*, totals: str = "none") -> str:
            "also: anything else on their day, with its detail: a weigh-in with its change as given above "
            "(weighed 117.5 lb, −0.5 since Sun). Leave the line out if nothing\n"
            "tomorrow: the one thing that would make tomorrow easier\n"
-           "Something they said they'd do with no outcome on file: ask about it as the last line, in a few words; do "
-           "not leave it out and do not assume it happened. No sentences longer than a line, no list of totals.")
+           "Something they said they'd do whose time has passed, with no outcome on file: ask about it as the last "
+           "line, in a few words; do not leave it out and do not assume it happened. A plan that is still ahead is "
+           "not asked about. No sentences longer than a line, no list of totals.")
     if totals == "card":
         how += (" The day's calorie and protein totals go on the card: call send_stat_card with kind 'macros' and don't "
                 "list them. Every other number stays in the text: durations, weights, the weigh-in and its change, and "

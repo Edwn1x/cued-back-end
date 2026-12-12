@@ -104,6 +104,11 @@ HOOK_TEMPLATES = [
 HOOK_ACTIVATED_TEXT = ("hey {name}, it's cued. ur spot's open. quick setup before i can actually help: gonna get "
                        "to know u a bit over the next few texts, then run u through everything i can do. "
                        "how's ur day going")
+# Someone who came in off a friend's invite (invites.py): the first text names the friend once,
+# first name only, then goes on as usual.
+HOOK_INVITED_TEXT = ("hey {name}, it's cued. {inviter} said u'd be down. quick setup before i can actually help: "
+                     "gonna get to know u a bit over the next few texts, then run u through everything i can do. "
+                     "how's ur day going")
 
 GOAL_LABELS = {
     "fat_loss": "losing fat",
@@ -457,6 +462,13 @@ def _build_system_prompt(user) -> str:
                             f"invent a different one.")
     except Exception as e:  # noqa: BLE001
         logger.warning("REFERRAL_PROFILE_LINE_FAILED user=%s err=%s", getattr(user, "id", None), e)
+    try:
+        import invites
+        _invited = invites.setup_context_line(user)     # None unless a friend's invite brought them in
+        if _invited:
+            profile += f"\n{_invited}"
+    except Exception as e:  # noqa: BLE001
+        logger.warning("INVITE_PROFILE_LINE_FAILED user=%s err=%s", getattr(user, "id", None), e)
     try:
         from workouts.routine import describe_routine
         rd = describe_routine(getattr(user, "custom_templates", None))
@@ -2529,16 +2541,25 @@ def send_onboarding_hook(user_id: int, *, reason: str = "signup") -> bool:
     except Exception as e:  # never block onboarding on Photon
         logger.warning(f"PHOTON_PROVISION_SKIPPED user={user_id} err={e}")
 
+    inviter = None
+    try:
+        # A friend's invite brought them in (invites.py): the first text says so, first name only.
+        import invites
+        inviter = invites.inviter_first_name(user)
+    except Exception as e:  # noqa: BLE001 — today's first text stands
+        logger.warning("INVITE_HOOK_NAME_FAILED user=%s err=%s", user_id, e)
+
     hook = HOOK_TEMPLATES[0]
-    text = (HOOK_ACTIVATED_TEXT if reason == "waitlist_activate" else hook["text"]).format(
-        name=name, goal_label=_goal_label(goal))
+    template = (HOOK_ACTIVATED_TEXT if reason == "waitlist_activate"
+                else HOOK_INVITED_TEXT if inviter else hook["text"])
+    text = template.format(name=name, goal_label=_goal_label(goal), inviter=(inviter or "").lower())
     hook_id = hook["id"]
     hello = None
     try:
         # The goal-first conversation (goal_first.py) opens with a hello, then what they are going for.
         import goal_first
         if goal_first.enabled_for(user):
-            hello, text = goal_first.hook_texts(user, _goal_label(goal) if goal else None)
+            hello, text = goal_first.hook_texts(user, _goal_label(goal) if goal else None, inviter=inviter)
             hook_id = "hook_goal"
     except Exception as e:  # noqa: BLE001 — today's first text stands
         logger.warning("GOAL_FIRST_HOOK_FAILED user=%s err=%s", user_id, e)
@@ -2555,7 +2576,8 @@ def send_onboarding_hook(user_id: int, *, reason: str = "signup") -> bool:
             session.commit()
     finally:
         session.close()
-    logger.info("ONBOARDING_HOOK_SENT user=%s template=%s reason=%s", user_id, hook_id, reason)
+    logger.info("ONBOARDING_HOOK_SENT user=%s template=%s reason=%s%s", user_id, hook_id, reason,
+                " invited=True" if inviter else "")
     return True
 
 

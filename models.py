@@ -257,6 +257,9 @@ class User(Base):
     referral_code = Column(String(16), unique=True, default=None)
     referred_by_user_id = Column(Integer, default=None)
     referral_code_entered = Column(String(32), default=None)
+    # The invite flow (invites.py): when the person who invited them was told they finished setup
+    # (or when that notice was dropped). Naive UTC. NULL = not yet.
+    invite_join_notified_at = Column(DateTime, default=None)
     waitlist_status = Column(String(20), default=None)     # None = not on waitlist (legacy + activated). "pending" = currently on waitlist.
     activated_at = Column(DateTime, default=None)          # stamped when admin promotes from waitlist; source of truth for "ever activated"
 

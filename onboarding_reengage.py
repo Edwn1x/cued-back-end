@@ -128,6 +128,8 @@ def own_words(session, user_id: int, limit: int = 6) -> list[str]:
         t = " ".join((b or "").split())
         if len(t) < 3 or t.lower().strip("!. ") in ("hey cued", "hi cued", "hello", "hi", "hey"):
             continue
+        if __import__("invites").is_opening_text(t):      # "hey, kate sent me": the invite page's pre-filled tap
+            continue
         out.append(t[:120])
         if len(out) >= limit:
             break

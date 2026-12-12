@@ -205,10 +205,12 @@ def imessage_link(photon_user_id: str | None, msg: str = DEFAULT_INVITE_MSG) -> 
             f"?msg={quote(msg, safe='')}")
 
 
-def imessage_link_for_user(user_id: int) -> str | None:
+def imessage_link_for_user(user_id: int, msg: str | None = None) -> str | None:
+    """`msg`: the text Messages opens pre-filled with, when it isn't the default "hey cued"
+    (invites.opening_text: "hey, kate sent me" for someone who came in off an invite)."""
     session = get_session()
     try:
         row = session.query(User.photon_user_id).filter(User.id == user_id).first()
     finally:
         session.close()
-    return imessage_link(row[0]) if row else None
+    return imessage_link(row[0], msg or DEFAULT_INVITE_MSG) if row else None
