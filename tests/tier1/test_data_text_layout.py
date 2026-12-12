@@ -180,3 +180,22 @@ def test_dropping_a_repeated_question_keeps_the_lines_of_a_reply():
     assert strip_questions("logged: a, 1 cal · b, 2 cal\nWhat time do you train?") == "logged: a, 1 cal · b, 2 cal"
     assert strip_questions("Nice. What time do you train?") == "Nice."           # one line: exactly as before
     assert strip_questions("What time do you train?") == ""
+
+
+def test_a_list_of_groups_is_drawn_as_the_groups_one_level_deep():
+    """Live 2026-12-11 (user 103): two meals written as items under "Logged", each with its own items."""
+    raw = ("Logged\n- lunch: wings 4-5, 450 cal, 41g protein · rice bowl, 300 cal · boiled lettuce, 40 cal\n"
+           "- dinner: same as lunch · tomato and egg small plate, 200 cal, 12g protein\n"
+           "- today: 1,780 cal · 110g protein\n\n"
+           "My guesses: 4-5 wings per meal, and a plate of tomato and egg with about 2 eggs. Tell me if either is off.")
+    assert dl.layout(raw).split("\n") == [
+        bold("LUNCH"), "• wings 4-5, 450 cal, 41g protein", "• rice bowl, 300 cal", "• boiled lettuce, 40 cal", "",
+        bold("DINNER"), "• same as lunch", "• tomato and egg small plate, 200 cal, 12g protein", "",
+        bold("TODAY"), "• 1,780 cal", "• 110g protein", "",
+        "My guesses: 4-5 wings per meal, and a plate of tomato and egg with about 2 eggs. Tell me if either is off."]
+    # a list where only some items have a colon in them stays one group
+    mixed = "Logged\n- eggs: 2, scrambled\n- banana, 105 cal\n- toast, 180 cal"
+    assert dl.layout(mixed).split("\n") == [bold("LOGGED"), "• eggs: 2, scrambled", "• banana, 105 cal", "• toast, 180 cal"]
+    # and items that carry a detail after a colon, none of them a list, stay items
+    detail = "LOGGED\n- 3 scrambled eggs: 250 cal\n- Banana: 105 cal"
+    assert dl.layout(detail).split("\n") == [bold("LOGGED"), "• 3 scrambled eggs: 250 cal", "• Banana: 105 cal"]

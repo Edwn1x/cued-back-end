@@ -22,7 +22,7 @@ general'". So this is the general shape:
                   - a heading is a SHORT line directly above list items (plain, in capitals, in **asterisks**,
                     ending in a colon, "I logged:" ...). A sentence above a list is a sentence, not a heading.
                   - a compact line is `label: a · b · c` with a short label and items that are phrases, not
-                    sentences. A lone `label: one thing` belongs to a layout only beside others, and only when
+                    sentences. A list whose items are all compact lines is drawn as those groups (one level). A lone `label: one thing` belongs to a layout only beside others, and only when
                     the label is written in lowercase (the convention the rule teaches; a sentence starts with
                     a capital).
                 Anything else is returned exactly as written.
@@ -161,7 +161,15 @@ def _parse(text: str) -> list[tuple]:
                 while j < len(lines) and BULLET_RE.match(lines[j]):
                     items.append(BULLET_RE.match(lines[j]).group("item").strip())
                     j += 1
-                out.append(("group", head, items, "list"))
+                # A list whose every item is itself a group ("- lunch: wings · rice", "- dinner: ...") is two levels
+                # of data, and a text has one: each item becomes its own group and the heading over them, which
+                # now holds nothing, is dropped. Live 2026-12-11 (user 103): two meals written under "Logged" went
+                # out as three long bullets with the separators still in them.
+                subs = [_inline(x) for x in items]
+                if len(items) >= 2 and all(subs) and any(len(sub[1]) >= 2 for sub in subs):
+                    out.extend(("group", sub[0], sub[1], "compact") for sub in subs)
+                else:
+                    out.append(("group", head, items, "list"))
                 i = j
                 continue
         inl = _inline(line)
