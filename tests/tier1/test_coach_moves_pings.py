@@ -225,3 +225,27 @@ def test_switch_off_nothing_changes(db, monkeypatch, sms_capture):
     row.fire_at = _now() - timedelta(seconds=30)
     db.commit()
     assert reminders._fire_one(row.id, _now()) is True
+
+
+def test_a_late_reminder_moved_past_midnight_goes_to_the_next_morning_not_an_error(db, on):
+    """A reminder due at 11:50 pm moved 45 minutes later is 12:35 am the NEXT day. It used to answer "12:35am has
+    already passed" (and the test above failed whenever the suite ran between 11:15 pm and midnight New York)."""
+    import ping_control
+    from models import Reminder
+    u = _user(db)
+    row = _daily(db, u)
+    due_local = datetime(2026, 12, 11, 23, 50, tzinfo=NY)
+    now = due_local.astimezone(timezone.utc).replace(tzinfo=None) - timedelta(minutes=30)        # 11:20 pm
+    r = db.get(Reminder, row.id)
+    r.fire_at = due_local.astimezone(timezone.utc).replace(tzinfo=None)
+    db.commit()
+    out = ping_control.move_next(u.id, row.id, "00:35", now=now)
+    assert "error" not in out, out
+    db.expire_all()
+    got = _local(db.get(Reminder, row.id).fire_at)
+    assert (got.year, got.month, got.day, got.hour, got.minute) == (2026, 12, 12, 0, 35)
+    # a clock time that is hours gone, not just past midnight, is still refused
+    r = db.get(Reminder, row.id)
+    r.fire_at = due_local.astimezone(timezone.utc).replace(tzinfo=None)
+    db.commit()
+    assert "has already passed" in ping_control.move_next(u.id, row.id, "09:00", now=now)["error"]

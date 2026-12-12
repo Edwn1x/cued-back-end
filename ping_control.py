@@ -205,6 +205,9 @@ UPDATE_REMINDER_TOOL_FULL = {
 }
 
 
+MOVE_PAST_MIDNIGHT_HOURS = 6
+
+
 def move_next(user_id: int, reminder_id: int, local_time: str, now: datetime | None = None) -> dict:
     """The next occurrence only, at another time on the day it was due. The standing row is untouched."""
     from models import get_session, Reminder, User
@@ -223,7 +226,15 @@ def move_next(user_id: int, reminder_id: int, local_time: str, now: datetime | N
         new_local = due_local.replace(hour=hm[0], minute=hm[1], second=0, microsecond=0)
         new = new_local.astimezone(timezone.utc).replace(tzinfo=None)
         if new <= now:
-            return {"error": f"{_clock(new, tz)} has already passed: pick a later time, or skip this one"}
+            # A late reminder moved a little later lands after midnight ("11:50 pm" to "12:35 am"): that clock time
+            # on the day it was due is long gone, but the next one is what was meant. Only when it is close (within
+            # MOVE_PAST_MIDNIGHT_HOURS of when it was due); anything further is still an error the coach can act on.
+            nxt_local = (new_local + timedelta(days=1))
+            nxt = nxt_local.astimezone(timezone.utc).replace(tzinfo=None)
+            if nxt - max(row.fire_at, now) <= timedelta(hours=MOVE_PAST_MIDNIGHT_HOURS):
+                new = nxt
+            else:
+                return {"error": f"{_clock(new, tz)} has already passed: pick a later time, or skip this one"}
         old = row.fire_at
         row.fire_at = new
         row.deferred_since = None
