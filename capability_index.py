@@ -82,6 +82,7 @@ ROWS: list[dict] = [
     _r("campus_lookup", "lookup", "search the web"),
     _r("fetch_page", "lookup", "read a page they send"),
     _r("tasks", "lookup", "find out and text back"),
+    _r("computer", "lookup", "its own computer and browser", flag="COMPUTER_ENABLED"),
     _r("sources", "lookup", "keep where things are posted"),
     _r("send_image", "lookup", "send a picture"),
     _r("weather", "lookup", "weather"),

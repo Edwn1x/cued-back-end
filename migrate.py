@@ -485,6 +485,23 @@ MIGRATIONS = [
     "ALTER TABLE agent_tasks ADD COLUMN IF NOT EXISTS at_local VARCHAR(5)",
     "ALTER TABLE agent_tasks ADD COLUMN IF NOT EXISTS weekday INTEGER",
     "ALTER TABLE agent_tasks ADD COLUMN IF NOT EXISTS cycle_at TIMESTAMP",
+    # The coach's own computer (computer.py, 2026-12-12): a job is an agent_tasks row of kind "computer";
+    # what it made is kept here behind an unguessable link.
+    "ALTER TABLE agent_tasks ADD COLUMN IF NOT EXISTS computer JSON",
+    """CREATE TABLE IF NOT EXISTS computer_files (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        task_id INTEGER NOT NULL REFERENCES agent_tasks(id) ON DELETE CASCADE,
+        token VARCHAR(40) NOT NULL UNIQUE,
+        filename VARCHAR(120) NOT NULL,
+        mime VARCHAR(80) NOT NULL,
+        size INTEGER NOT NULL,
+        data BYTEA NOT NULL,
+        created_at TIMESTAMP DEFAULT NOW(),
+        opens INTEGER DEFAULT 0
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_computer_files_user ON computer_files (user_id)",
+    "CREATE INDEX IF NOT EXISTS idx_computer_files_task ON computer_files (task_id)",
     "CREATE INDEX IF NOT EXISTS idx_reminders_user ON reminders (user_id)",
     # Daily rhythm (2026-09-22): per-user check-in level + interval (water) reminders
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS checkin_level VARCHAR(10)",

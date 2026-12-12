@@ -502,6 +502,16 @@ CAPABILITIES: list[Capability] = [
         reveal_when="they ask about something you can't see yet (a room not posted, a seat, a grade) or say 'tell me later'",
     ),
     Capability(
+        id="computer",
+        what="i have my own computer and browser, so i can do the legwork: click through a site, compare options across a few, or build you a spreadsheet or a pdf and send the link",
+        how="tell me the job ('which study rooms are open tomorrow at 3', 'put three flights home under $200 in a sheet'); it takes a few minutes and i text you what it found. it can't sign in or pay for you yet",
+        tools=("use_computer",),
+        enabled=lambda u: __import__("computer").enabled_for(u),
+        relevance=lambda u: 6,
+        used=None,
+        reveal_when="they ask for something that takes more than reading one page: comparing options, checking a site that needs clicking, or wanting a file back",
+    ),
+    Capability(
         id="fetch_page",
         what="send me a link — a syllabus, a course site, a place's hours page — and i'll actually read it and pull out what matters",
         how="text me the link (or name the class and i'll find its site); i'll grab exam dates, due dates, grading, hours — and put the dated stuff on your calendar",
