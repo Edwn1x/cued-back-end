@@ -708,9 +708,9 @@ Return ONLY valid JSON. Use null for anything NOT found in this message.
 {{
   "height_ft": number or null (e.g. 5 from "5'7"),
   "height_in": number or null (e.g. 7 from "5'7"),
-  "weight_lbs": number or null,
+  "weight_lbs": number or null (THEIR OWN BODY WEIGHT, and only that. A weight they lift or a rep count ("185 x 5", "bench 225 lbs", "80lbs dumbbells"), a friend's numbers, a weight they want to reach, pounds lost or gained ("down 10 lbs"), the weight of food: all null),
   "height_cm": number or null (ONLY when they gave height in cm or metres — "168 cm" → 168, "1.68m" → 168; never convert to feet yourself),
-  "weight_kg": number or null (ONLY when they gave weight in kg — "50 kg" → 50; never convert to lbs yourself),
+  "weight_kg": number or null (ONLY when they gave THEIR BODY weight in kg — "50 kg" → 50; never convert to lbs yourself; a lift in kg is null, same as above),
   "occupation": "student, desk job, retail, construction, etc." or null,
   "activity_level": "short phrase describing their activity, e.g. 'sedentary', 'lightly active', 'active — walks 8-10k steps, mix of sitting and moving', 'very active — physical job'" or null,
   "workout_days": "comma separated days like mon,tue,wed,thu,fri" or number like "4" or null,
@@ -2765,6 +2765,11 @@ def absorb_turn(user, incoming_message: str, *, capture_reminder: bool = True):
     # field" — the question is woven, not scheduled) so a bare number or yes/no
     # maps to what was asked.
     code_found = parse_stats(incoming_message)
+    # A weight with no height beside it is only a number with a unit: "80lbs dumbbells", "bench 225 lbs", "my
+    # friend is 190 lbs" (live 2026-12-09, user 120: a friend's 80 lb dumbbells became his body weight, and his
+    # targets were worked out for an 80 lb man). Code holds it back; the extractor reads the sentence, and the
+    # number is stored only when it says this message gives THEIR body weight. Beside a height it is a stat pair.
+    lone_weight = code_found.pop("weight_lbs", None) if "height_ft" not in code_found else None
     if code_found:
         _store_extracted_data(user_row.id, code_found)
         logger.info("ONBOARDING_STATS_IN_CODE user=%s found=%s", user_row.id, sorted(code_found))
@@ -2776,6 +2781,24 @@ def absorb_turn(user, incoming_message: str, *, capture_reminder: bool = True):
     prev_coach = _last_coach_message(user_row.id)
     extracted = _extract_data_from_message(incoming_message, user_row,
                                            last_coach_message=prev_coach)
+    if lone_weight is not None:
+        from signup_stats import kg_to_lbs
+        try:
+            theirs = float(extracted.get("weight_lbs") or kg_to_lbs(extracted.get("weight_kg") or 0) or 0)
+        except (TypeError, ValueError):
+            theirs = 0.0
+        if theirs and abs(theirs - float(lone_weight)) <= 2:
+            code_found["weight_lbs"] = lone_weight          # the model says it is theirs; code's arithmetic stands
+            _store_extracted_data(user_row.id, {"weight_lbs": lone_weight})
+            session = get_session()
+            try:
+                user_row = session.get(UserModel, user.id)
+            finally:
+                session.close()
+        else:
+            # Not theirs, or the model read a different number as theirs ("i'm 170, my friend curls 80 lbs"):
+            # whatever the model gave stays in `extracted` and is stored the usual way.
+            logger.info("ONBOARDING_WEIGHT_NOT_THEIRS user=%s number=%s model=%s", user_row.id, lone_weight, theirs or None)
     for k in code_found:                      # code beats the model on what it parsed
         extracted.pop(k, None)
     if code_found.get("height_ft"):
