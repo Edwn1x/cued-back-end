@@ -50,6 +50,10 @@ app.register_blueprint(handoff_bp)
 # is populated before the first request (each is a no-op behind its own flag).
 from integrations.routes import integrations_bp
 app.register_blueprint(integrations_bp)
+# The invite flow (invites.py): /i/<code> (the link + its preview card), /invite/<code> (the
+# inviter's first name for the site's invite screens). Rate-limited below, once the limiter exists.
+from invites import invite_bp
+app.register_blueprint(invite_bp)
 import integrations.providers_boot  # noqa: F401  (registers gcal/strava when wired)
 
 
@@ -126,6 +130,9 @@ limiter = Limiter(
     storage_uri="memory://",
     default_limits=[],
 )
+# The invite routes are public and keyed on a guessable code (a first name + four digits):
+# per-IP limits keep them from being walked.
+limiter.limit("60/minute;600/hour")(invite_bp)
 signup_phone_limit = limiter.limit(lambda: config.SIGNUP_PHONE_LIMIT, key_func=phone_key)
 signup_global_limit = limiter.shared_limit(lambda: config.SIGNUP_GLOBAL_LIMIT,
                                            scope="signup_texts", key_func=lambda: "all")
@@ -1126,6 +1133,11 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
         if turn.get("stat_cards") and not loop_raised:
             from agent_tools import flush_stat_cards
             flush_stat_cards(user.id, turn)
+        # What a tool queued to follow the reply as its own bubble (send_invite_link: the line,
+        # then the link card). Sent even after a glitch reply: they asked for it and the tool ran.
+        if turn.get("after_reply"):
+            from agent_tools import flush_after_reply
+            flush_after_reply(user.id, turn)
 
         # Setup sequence (setup_sequence.py): while they're engaged in the hours after
         # onboarding, the next owed setup step (a connect offer, then the first card)
@@ -2195,6 +2207,17 @@ def _ensure_referral_code(user_id: int) -> None:
         logger.warning("REFERRAL_CODE_AT_SIGNUP_FAILED user=%s err=%s", user_id, e)
 
 
+def _invite_opener(referral: dict | None, source: str | None) -> str | None:
+    """Off an invite, Messages opens with "hey, kate sent me" (invites.opening_text); None = the
+    default opener. Never raises: the opt-in link matters more than what it is pre-filled with."""
+    try:
+        import invites
+        return invites.opening_text(referral, source)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("INVITE_OPENER_FAILED err=%s", e)
+        return None
+
+
 def _credit_referral(user_id: int, raw_code: str | None) -> dict | None:
     """The friend's code typed on the site's sign-up chat → referrals.credit_signup. Returns
     the small dict the success screen can show ({"credited", "referrer"}) or None."""
@@ -2768,7 +2791,7 @@ def waitlist_signup():
         try:
             import photon
             if photon.provision_user(uid):
-                imessage_link = photon.imessage_link_for_user(uid)
+                imessage_link = photon.imessage_link_for_user(uid, msg=_invite_opener(referral, source))
         except Exception as e:  # noqa: BLE001 — never block the sign-up on Photon
             logger.warning("PHOTON_PROVISION_SKIPPED user=%s err=%s", uid, e)
         if not live:

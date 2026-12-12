@@ -26,7 +26,7 @@ DEFAULT_DAYS, MAX_DAYS = 90, 730
 MAX_RESULTS = 8
 SNIPPET = 220
 # Rows that are not something either of them said.
-_NOISE_TYPES = ("water_reminder", "reaction", "workout_card", "connect_link", "poll")
+_NOISE_TYPES = ("water_reminder", "reaction", "workout_card", "connect_link", "invite_link", "poll")
 _STOP = frozenset(
     "the a an and or but of to in on at for with from about that this what when where which who how did do does was "
     "were is are you your u ur me my i we it its be been said say told tell talked talk mentioned thing stuff one "
