@@ -478,6 +478,11 @@ def context_block(user, session) -> str | None:
                      "out with it and nothing sends a workout on a clock. A card goes the moment they tell you they are "
                      "starting or heading in (start_workout_session). So never promise a workout or a card \"at 2\"; "
                      "say it the way it works: \"text me when you're heading in and I'll send it\".")
+    try:
+        import quiet_pings
+        lines.extend(quiet_pings.context_lines(user, tz))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("QUIET_PINGS_CONTEXT_FAILED user=%s err=%s", user.id, e)
     for r in sent:
         lines.append(f"- sent {_fmt_local(r.last_sent_at, tz)}: '{r.text}'")
     return "\n".join(lines)
@@ -1089,6 +1094,16 @@ def _quiet_checkin_due(user, session, now: datetime) -> bool:
             .filter(Message.user_id == user.id, Message.direction == "out", Message.message_type == QUIET_CHECKIN_TYPE)
             .order_by(Message.created_at.desc()).first())
     if last and last[0] and (now - last[0].replace(tzinfo=None)) < timedelta(days=every):
+        # Asked not long ago. With quiet_pings on, that only counts for THIS silence: someone who showed up after
+        # the ask and has gone quiet again is asked again at the limit, not left for the rest of the window
+        # (live 2026-12-12, user 77: asked 11-29, texted 11-30, then 80 pings a week with the next ask due 12-13).
+        try:
+            import quiet_pings
+            ask_age = (now - last[0].replace(tzinfo=None)).total_seconds() / 86400.0
+            if quiet_pings.enabled() and dq < ask_age:
+                return True
+        except Exception as e:  # noqa: BLE001
+            logger.warning("QUIET_PINGS_ASK_CHECK_FAILED user=%s err=%s", getattr(user, "id", None), e)
         return False
     return True
 
@@ -1160,6 +1175,21 @@ def _fire_one(rid: int, now: datetime) -> bool:
                 logger.info("REMINDER_GATED user=%s id=%s reason=gone_quiet next=%s", row.user_id, rid,
                             row.fire_at if row.active else None)
                 return False
+        # They went quiet and their repeating pings were stopped, and they were told (quiet_pings.py). Each
+        # occurrence is skipped and the row re-armed; anything from them since lifts it right here.
+        try:
+            import quiet_pings
+            stopped = quiet_pings.holds(user, row, session, now)
+        except Exception as e:  # noqa: BLE001 — a failed check sends the reminder as usual
+            logger.warning("QUIET_PINGS_CHECK_FAILED user=%s id=%s err=%s", row.user_id, rid, e)
+            stopped = False
+        if stopped:
+            nxt = _next_for_row(user, row, tz, after=now)
+            row.fire_at, row.active = (nxt, True) if nxt else (row.fire_at, False)
+            session.commit()
+            logger.info("REMINDER_GATED user=%s id=%s reason=pings_stopped next=%s", row.user_id, rid,
+                        row.fire_at if row.active else None)
+            return False
         if not row.every_hours and row.source == "program":
             from training_pause import is_paused
             if is_paused(user, now):
@@ -1257,6 +1287,20 @@ def _fire_one(rid: int, now: datetime) -> bool:
         # what if they're actually using them"). The ask replaces this occurrence; the next
         # ones go out as usual; it repeats only after REMINDER_QUIET_CHECKIN_EVERY_DAYS more
         # silent days. Their reply (👍 / "stop") goes through the coach: cancel_reminder on stop.
+        # Asked already and still nothing (founder 2026-12-12: "it should stop them and tell them that"): this
+        # occurrence becomes the one text that says the pings are stopped. quiet_pings.py; off → the ask below.
+        if row.recur_days or row.every_hours:
+            try:
+                import quiet_pings
+                told = quiet_pings.stop_if_due(user, session, now)
+            except Exception as e:  # noqa: BLE001 — a failed check sends the reminder as usual
+                logger.warning("QUIET_PINGS_STOP_FAILED user=%s id=%s err=%s", row.user_id, rid, e)
+                told = None
+            if told:
+                row.deferred_since = None
+                row.fire_at = _next_for_row(user, row, tz, after=now) or row.fire_at
+                session.commit()
+                return True
         if (row.recur_days or row.every_hours) and _quiet_checkin_due(user, session, now):
             ask = _quiet_checkin_text(row)
             send_sms(user.phone, ask, user_id=user.id, message_type=QUIET_CHECKIN_TYPE)

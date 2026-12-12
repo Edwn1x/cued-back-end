@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 MESSAGE_TYPE = "last_message"
 KEY = "gone_quiet"
 # Texts they set up themselves are not the coach reaching out.
-_THEIR_OWN_TYPES = ("reminder", "water_reminder", "reminder_checkin")
+_THEIR_OWN_TYPES = ("reminder", "water_reminder", "reminder_checkin", "pings_stopped")
 FALLBACK = "I'll stop texting so I'm not filling up your phone. Nothing's lost. Text me anytime and we'll pick up from there."
 
 

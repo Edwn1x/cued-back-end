@@ -1512,6 +1512,12 @@ def _process_inbound(session, user, from_number, body, message_sid, image_url, i
         gone_quiet.lift(user, session)
     except Exception as e:  # noqa: BLE001
         logger.warning("GONE_QUIET_LIFT_FAILED user=%s err=%s", user.id, e)
+    # Same for repeating pings that were stopped because they went quiet (quiet_pings.py).
+    try:
+        import quiet_pings
+        quiet_pings.lift(user, session)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("QUIET_PINGS_LIFT_FAILED user=%s err=%s", user.id, e)
 
     # Photon migration: breaker reset. An iMessage arriving FROM this user is
     # proof the pipe works for them — clear channel_failed_over so the next
