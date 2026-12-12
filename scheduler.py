@@ -84,6 +84,18 @@ def start_scheduler():
         max_instances=1,
     )
 
+    # The invite flow (invites.py): one line to the inviter when a friend finishes setup, held
+    # through their quiet hours / a workout / a hold. A no-op while INVITE_FLOW_ENABLED is off.
+    from invites import notify_joined_sweep
+    scheduler.add_job(
+        notify_joined_sweep,
+        trigger=_IT(minutes=config.INVITE_JOIN_SWEEP_MINUTES),
+        id="invite_join_notice_sweep",
+        replace_existing=True,
+        coalesce=True,
+        max_instances=1,
+    )
+
     # Water-reminder offer for EXISTING users: every 10 min, guarded by the heartbeat's
     # own guardrails, each user at most once ever (water_offer.sweep).
     if config.WATER_OFFER_ENABLED:

@@ -5454,7 +5454,112 @@ def handle_get_referral_code(user_id: int, tool_input: dict, *, message_id=None)
             f"{st['signups']}")
     if st["signups"]:
         line += f" ({st['completed']} finished setup): " + ", ".join(st["names"])
+    try:
+        import invites
+        if invites.enabled():
+            line += (". their invite link already carries the code, so a friend who taps it types nothing: if they "
+                     "want to share or invite someone, send_invite_link (never paste a link yourself)")
+    except Exception as e:  # noqa: BLE001 — the code is the answer either way
+        logger.warning("REFERRAL_CODE_INVITE_HINT_FAILED user=%s err=%s", user_id, e)
     return line
+
+
+# With the invite flow on (invites.py), asks about SHARING go to send_invite_link; this one keeps
+# "what's my code" and "how many have i referred". Same tool name, narrower description.
+GET_REFERRAL_CODE_WITH_LINK_TOOL = {
+    "name": "get_referral_code",
+    "description": (
+        "Look up the user's own referral code and how many sign-ups it has been credited "
+        "with. Call it when they ask for the code itself or the count ('what's my referral code', "
+        "'how many people have i referred', 'did my friend's sign-up count') — never state a code or "
+        "a count from memory, only what this returns. When what they want is a way to bring a friend "
+        "in (a link, how to invite someone, how friends join), that is send_invite_link, not this. "
+        "Takes no arguments."
+    ),
+    "input_schema": {"type": "object", "properties": {}},
+}
+
+
+SEND_INVITE_LINK_TOOL = {
+    "name": "send_invite_link",
+    "description": (
+        "Send the user their personal invite link, for a friend. Call it whenever they ask for a way "
+        "to bring someone in, however they put it: 'send me a link i can send to a friend', 'how do i "
+        "invite someone', 'how do my friends join', 'my roommate wants in', 'can i share this'. That "
+        "ask IS the request: fire it in the same turn, never answer with 'want me to send it?' and "
+        "never answer with the site name or a code to pass on by hand. The link goes out as its own "
+        "bubble right AFTER your reply and shows as a card with their name on it that they can "
+        "forward as is; the friend taps it and signs up with nothing to type, and the sign-up counts "
+        "for them. Your reply is ONE short line before it (who it's for, or that they can just "
+        "forward it). Never paste a link, the site or the code in your reply, and no steps. Only when "
+        "they ask: never offer the link or bring up inviting people yourself. There is no limit on "
+        "invites and nothing is earned for them, so never mention a count, a cap or a reward. Takes "
+        "no arguments."
+    ),
+    "input_schema": {"type": "object", "properties": {}},
+}
+
+
+def handle_send_invite_link(user_id: int, tool_input: dict, *, message_id=None) -> str:
+    """Queue the user's invite link (invites.link_for_user) to go out as its own bubble right
+    after the reply, so the thread reads line → card and the card can be forwarded alone.
+    app.py flushes the queue (flush_after_reply); mid-setup the link goes now instead."""
+    import invites
+    if not invites.enabled():
+        return "error: invite links are off right now — say so plainly; get_referral_code still has their code"
+    session = get_session()
+    try:
+        user = session.get(User, user_id)
+        phone = user.phone if user else None
+        in_setup = bool(user) and (user.onboarding_step or 0) < 3
+    finally:
+        session.close()
+    if not phone:
+        return "error: no phone on file"
+    link = invites.link_for_user(user_id)
+    if not link:
+        return "error: couldn't make the link just now — say so plainly, they can ask again in a bit"
+    if in_setup:
+        # A setup turn's reply is sent by one of several paths (intake, the meal detours) and
+        # none of them flushes a queue: send the link now, as send_connect_link does.
+        from sms import send_sms
+        send_sms(phone, link, user_id=user_id, message_type=invites.LINK_MESSAGE_TYPE)
+        logger.info("SEND_INVITE_LINK user=%s when=now", user_id)
+        return ("ok: sent their invite link as its own bubble, a card they can forward. one short line from "
+                "you, no link, no code, no steps")
+    st = _TURN_STATE.setdefault(user_id, {"reacted": False, "reply_to": None})
+    queued = st.setdefault("after_reply", [])
+    if any(t == invites.LINK_MESSAGE_TYPE for _b, t in queued):
+        return "ok: the invite link is already going out after your reply"
+    queued.append((link, invites.LINK_MESSAGE_TYPE))
+    logger.info("SEND_INVITE_LINK user=%s when=after_reply", user_id)
+    return ("ok: their invite link goes out as its own bubble right after your reply, as a card they can forward. "
+            "one short line from you, no link, no code, no steps")
+
+
+def flush_after_reply(user_id: int, turn: dict) -> int:
+    """Send what this turn queued to follow the reply text (today: the invite link). Called by
+    app.py after the reply of a finished-setup turn. Never raises: the reply already went."""
+    items = (turn or {}).pop("after_reply", None) or []
+    if not items:
+        return 0
+    sent = 0
+    try:
+        session = get_session()
+        try:
+            user = session.get(User, user_id)
+            phone = user.phone if user else None
+        finally:
+            session.close()
+        if not phone:
+            return 0
+        from sms import send_sms
+        for body, message_type in items:
+            send_sms(phone, body, user_id=user_id, message_type=message_type)
+            sent += 1
+    except Exception as e:  # noqa: BLE001
+        logger.warning("AFTER_REPLY_FLUSH_FAILED user=%s err=%s", user_id, e)
+    return sent
 
 
 FIND_STUDY_SPACE_TOOL = {
@@ -7596,6 +7701,7 @@ _HANDLERS = {
     "react_to_message": handle_react_to_message,
     "send_gym_line_link": handle_send_gym_line_link,
     "get_referral_code": handle_get_referral_code,
+    "send_invite_link": handle_send_invite_link,
     "find_study_space": handle_find_study_space,
     "send_study_room_link": handle_send_study_room_link,
     "send_stat_card": handle_send_stat_card,
