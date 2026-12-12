@@ -1094,6 +1094,16 @@ def _quiet_checkin_due(user, session, now: datetime) -> bool:
             .filter(Message.user_id == user.id, Message.direction == "out", Message.message_type == QUIET_CHECKIN_TYPE)
             .order_by(Message.created_at.desc()).first())
     if last and last[0] and (now - last[0].replace(tzinfo=None)) < timedelta(days=every):
+        # Asked not long ago. With quiet_pings on, that only counts for THIS silence: someone who showed up after
+        # the ask and has gone quiet again is asked again at the limit, not left for the rest of the window
+        # (live 2026-12-12, user 77: asked 11-29, texted 11-30, then 80 pings a week with the next ask due 12-13).
+        try:
+            import quiet_pings
+            ask_age = (now - last[0].replace(tzinfo=None)).total_seconds() / 86400.0
+            if quiet_pings.enabled() and dq < ask_age:
+                return True
+        except Exception as e:  # noqa: BLE001
+            logger.warning("QUIET_PINGS_ASK_CHECK_FAILED user=%s err=%s", getattr(user, "id", None), e)
         return False
     return True
 

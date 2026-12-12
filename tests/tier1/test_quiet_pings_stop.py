@@ -124,17 +124,23 @@ def test_a_thumbs_up_on_the_ask_keeps_them(db, sent):
     assert not quiet_pings.is_stopped(_user(db, u.id))
 
 
-def test_someone_who_texted_after_the_ask_and_went_quiet_again_is_asked_again_first(db, sent):
-    """The shape in production: asked 11-29, texted 11-30 about something else, silent since."""
+def test_someone_who_texted_after_the_ask_and_went_quiet_again_is_asked_again_not_stopped_cold(db, sent, monkeypatch):
+    """The shape in production: asked 11-29, texted 11-30 about something else, silent since. That ask was not
+    left unanswered, so nothing stops yet; and the next ask does not wait out the two-week window either."""
     import quiet_pings
     from reminders import _fire_one, QUIET_CHECKIN_TYPE
     u, water, posture, gym = _person(db, last_text_days_ago=12, asked_days_ago=13)
     _due(db, posture)
-    assert _fire_one(posture, _now()) is True and sent[-1][1] == "reminder"
+    assert _fire_one(posture, _now()) is True and sent[-1][1] == QUIET_CHECKIN_TYPE
     assert not quiet_pings.is_stopped(_user(db, u.id))
-    u2, w2, p2, g2 = _person(db, last_text_days_ago=14.5, asked_days_ago=15)
+    _asked(db, u.id, days_ago=2.1)                                   # that new ask, two days on, still nothing
+    _due(db, posture)
+    assert _fire_one(posture, _now()) is True and sent[-1][1] == quiet_pings.MESSAGE_TYPE
+    # switched off, the old window stands: asked 13 days ago means not asked again until 14
+    monkeypatch.setattr(config, "QUIET_PINGS_STOP_ENABLED", False)
+    u2, w2, p2, g2 = _person(db, last_text_days_ago=12, asked_days_ago=13)
     _due(db, p2)
-    assert _fire_one(p2, _now()) is True and sent[-1][1] == QUIET_CHECKIN_TYPE
+    assert _fire_one(p2, _now()) is True and sent[-1][1] == "reminder"
 
 
 def test_a_one_time_reminder_they_asked_for_still_goes(db, sent):
