@@ -1506,6 +1506,13 @@ HEARTBEAT_TICK_HISTORY_DATED_ENABLED = os.getenv("HEARTBEAT_TICK_HISTORY_DATED_E
 LAST_MESSAGE_THEN_SILENCE_ENABLED = os.getenv("LAST_MESSAGE_THEN_SILENCE_ENABLED", "false").lower() == "true"
 GONE_QUIET_AFTER_DAYS = int(os.getenv("GONE_QUIET_AFTER_DAYS", "21"))
 GONE_QUIET_MIN_UNANSWERED = int(os.getenv("GONE_QUIET_MIN_UNANSWERED", "6"))
+# Someone who went quiet and did not answer "still want these?" has their repeating pings stopped, and is told
+# (quiet_pings.py; founder 2026-12-12: "it should stop them and tell them that"). The ask still goes first, past
+# REMINDER_MAX_QUIET_DAYS; QUIET_PINGS_STOP_AFTER_ASK_DAYS later with nothing from them, one text says the pings
+# are stopped and that a text brings them back. QUIET_PINGS_ASK_FIRST off: no ask, stopped and told at the limit.
+QUIET_PINGS_STOP_ENABLED = os.getenv("QUIET_PINGS_STOP_ENABLED", "false").lower() == "true"
+QUIET_PINGS_STOP_AFTER_ASK_DAYS = float(os.getenv("QUIET_PINGS_STOP_AFTER_ASK_DAYS", "2"))
+QUIET_PINGS_ASK_FIRST = os.getenv("QUIET_PINGS_ASK_FIRST", "true").lower() == "true"
 # The coach can move, skip or hold any text that goes out on a clock (ping_control.py; founder 2026-12-08: "the ai
 # should have control over all pings that are hard set"). update_reminder gains `once` (next occurrence only) and a
 # standing `time` / `days`; hold_texts holds check-ins, briefings, recaps, follow-ups and reminders until a time.
