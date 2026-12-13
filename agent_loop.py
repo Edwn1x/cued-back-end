@@ -905,7 +905,9 @@ def build_loop_context(user, session) -> str:
                     "Don't force it, don't list it robotically, and offer it just this once."
                 )
                 _keys = [k for k in (_resolve(ex) for ex in demos) if k]
-                mark_demos_seen(user.id, _keys)
+                # At the turn's gate when this turn can still be thrown away (turn_gate.py).
+                import turn_gate
+                turn_gate.defer(lambda _uid=user.id, _k=_keys: mark_demos_seen(_uid, _k))
         except Exception as e:  # noqa: BLE001 — a form-demo hint must never break a turn
             logger.warning("EXERCISE_DEMOS_CONTEXT_FAILED user=%s err=%s", user.id, e)
 
@@ -1760,7 +1762,8 @@ def _demo_ask_block(user, combined_body: str, session) -> str | None:
             shows = exercise_demos.DEMO_CLIP_SHOWS.get(k)
             return f"{k.replace('_', ' ')}: {exercise_demos.EXERCISE_DEMO_LINKS[k]}" + (f" (shows: {shows})" if shows else "")
         lines = "\n".join(_line(k) for k in keys)
-        exercise_demos.mark_demos_seen(user.id, keys)
+        import turn_gate
+        turn_gate.defer(lambda _uid=user.id, _k=list(keys): exercise_demos.mark_demos_seen(_uid, _k))
         logger.info("DEMO_ASK_CLIPS user=%s keys=%s", user.id, ",".join(keys))
         return (
             "## DEMO CLIPS ON FILE (they asked for a video — these are verified PT/coach clips, send them as-is)\n"
@@ -2319,12 +2322,31 @@ _IMAGE_REGISTER_REMINDER = (
 
 def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict = None,
                    message_id: str = None, image_data_list: list = None,
-                   continuation: bool = False) -> str:
+                   continuation: bool = False, commit_gate=None) -> str:
     """One agentic turn → the reply text.
     continuation — this text landed while the previous reply was being written (or seconds
     after it flushed) and the buffer waited for that reply: the CONTINUATION block tells
     the model, and a [silent] answer becomes a 👍 on the text. Raises only on genuine anomalies (caller
-    falls back to legacy); truncation and the iteration bound degrade gracefully."""
+    falls back to legacy); truncation and the iteration bound degrade gracefully.
+    commit_gate — no-wait replies (turn_gate.py): a callable asked ONCE, after the context is
+    built and the first model call is back and before anything is written or sent. False
+    means a newer text arrived: TurnSuperseded is raised and the caller re-runs the turn with
+    it. (The receipt reader asks earlier, the moment it is about to stock a pantry in code.)"""
+    if commit_gate is not None:
+        import turn_gate
+        if not turn_gate.is_open():
+            # A gated turn: open the gate's scope on this thread, run this same function
+            # inside it, and close it whatever happens (the body stays in this function —
+            # the source-pinning tests read it here).
+            turn_gate.begin(commit_gate)
+            try:
+                out = run_agent_loop(user, combined_body, message_type, image_data=image_data,
+                                     message_id=message_id, image_data_list=image_data_list,
+                                     continuation=continuation, commit_gate=commit_gate)
+                turn_gate.pass_()                # a reply that never reached a model call still asks
+                return out
+            finally:
+                turn_gate.end()
     # Multi-image: the user may have sent several photos (product + its label). The
     # model sees ALL of them; image_data stays the PRIMARY (first) for the single-image
     # signals below (estimation prompt, receipt pre-classifier, has_image marker).
@@ -2789,6 +2811,15 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
             track(user.id, "agent_loop.run", config.AGENT_LOOP_MODEL, resp)
         except Exception as e:  # cost telemetry must never break the reply
             logger.warning("AGENT_LOOP_COST_TRACK_FAILED user=%s err=%s", user.id, e)
+
+        if commit_gate is not None and i == 0:
+            # No-wait replies: the first call is back and nothing has been written or sent.
+            # The gate holds the turn to its floor, then says whether a newer text arrived
+            # (TurnSuperseded → the caller re-runs with it). A no-op once passed.
+            import turn_gate
+            _t_gate = time.perf_counter()
+            turn_gate.pass_()
+            _st["timing"]["gate_ms"] = round((time.perf_counter() - _t_gate) * 1000)
 
         stop = getattr(resp, "stop_reason", None)
         block_types = [getattr(b, "type", None) for b in resp.content]

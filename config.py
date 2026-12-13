@@ -429,6 +429,38 @@ BUFFER_MIN_REMAINING_S = float(os.getenv("BUFFER_MIN_REMAINING_S", "1.0"))
 # Typing dots on arrival only when the wait is short; a 45–60s photo hold would leave
 # dots up for a minute, so those get dots at flush (existing behaviour).
 TYPING_ON_ARRIVAL_MAX_S = int(os.getenv("TYPING_ON_ARRIVAL_MAX_S", "20"))
+
+# No-wait replies (turn_gate.py, message_buffer.Turn; founder 2026-12-12). Measured 12-06→12-12 over
+# 293 coach turns: the median reply took 21.8s and 12.0s of that was the wait above, while 88% of
+# turns were a single text. With this on, NO text is held — in setup or after it, words or a
+# photo: the model starts NO_WAIT_START_DELAY_S after it arrives, and what the wait protected is
+# kept another way —
+# nothing is written or sent until the model's first call is back, and a text that lands before
+# then throws that work away and the turn runs again with both texts. A text that lands after it
+# is a continuation, as before.
+#   NO_WAIT_REPLY_ENABLED     — the switch. Off = every band above applies, exactly as before.
+#   NO_WAIT_USER_IDS          — when set, only these user ids get it (a trial on a few people).
+#   NO_WAIT_START_DELAY_S     — how long after arrival the turn starts (parts of one message
+#                               arrive as separate events a fraction of a second apart).
+#   NO_WAIT_ACT_FLOOR_S       — the turn never acts sooner than this after the newest text, even
+#                               when the model is ready earlier. 0 = act the moment it is ready.
+#                               Of 28 follow-ups the old wait caught, 6 came within ~4s (the
+#                               model's own time), 11 within 6s, 15 within 8s.
+#   NO_WAIT_UNFINISHED_FLOOR_S — the floor for a text that plainly is not finished ("did legs
+#                               and", "wait one more thing", a trailing "...").
+#   NO_WAIT_PHOTO_FLOOR_S     — the floor for a photo sent without words (the caption usually
+#                               follows). The model reads the photo DURING this time, so it is
+#                               close to the whole wait, where PHOTO_BUFFER_S (45–60s) was a hold
+#                               before the model even started. Of 13 captions measured after a
+#                               bare photo: 7 came within 10s, 8 within 12s, 11 within 16s; a
+#                               caption that misses is a continuation and corrects the log.
+NO_WAIT_REPLY_ENABLED = os.getenv("NO_WAIT_REPLY_ENABLED", "false").lower() == "true"
+NO_WAIT_USER_IDS = frozenset(
+    int(x) for x in os.getenv("NO_WAIT_USER_IDS", "").replace(" ", "").split(",") if x.isdigit())
+NO_WAIT_START_DELAY_S = float(os.getenv("NO_WAIT_START_DELAY_S", "0.5"))
+NO_WAIT_ACT_FLOOR_S = float(os.getenv("NO_WAIT_ACT_FLOOR_S", "6"))
+NO_WAIT_UNFINISHED_FLOOR_S = float(os.getenv("NO_WAIT_UNFINISHED_FLOOR_S", "10"))
+NO_WAIT_PHOTO_FLOOR_S = float(os.getenv("NO_WAIT_PHOTO_FLOOR_S", "12"))
 AGENT_LOOP_MAX_TOOL_ITERS = int(os.getenv("AGENT_LOOP_MAX_TOOL_ITERS", "8"))
 # NARRATION_SALVAGE_ENABLED (2026-10-02, live incident founder msg 5656): the model sent
 # two paragraphs of planning notes ("They're angry and venting… Best move: brief…") and

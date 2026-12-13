@@ -247,7 +247,9 @@ def for_reply_turn(user, session) -> str | None:
             if keeps():
                 _PENDING[user.id] = _utcnow()
             else:
-                mark_shown(user.id)
+                # Counted at the turn's gate when this turn can still be thrown away (turn_gate.py).
+                import turn_gate
+                turn_gate.defer(lambda _uid=user.id: mark_shown(_uid))
             logger.info("GOAL_INVITE_SHOWN user=%s", user.id)
         return block
     except Exception as e:  # noqa: BLE001 — never cost a turn
