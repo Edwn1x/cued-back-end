@@ -2335,6 +2335,15 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
     session = get_session()
     try:
         context = build_loop_context(user, session)
+        # The day's totals are the macros card's to show (data_layout.CLOSING_DAY_CARD): reply turns only, the
+        # one path that can send a card. It sits right under the shape pointer the context ends on.
+        try:
+            import data_layout as _dl
+            _day_card = _dl.day_card_line()
+            if _day_card:
+                context = f"{context}\n{_day_card}"
+        except Exception as e:  # noqa: BLE001
+            logger.warning("DAY_CARD_LINE_FAILED user=%s err=%s", user.id, e)
         # Their own protein pick, two weeks on (adaptive_targets.protein_pick_note): reply turns only.
         if not continuation and (getattr(user, "onboarding_step", 0) or 0) >= 3:
             try:
