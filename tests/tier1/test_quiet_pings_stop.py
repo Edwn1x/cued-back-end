@@ -83,11 +83,13 @@ def _person(db, *, last_text_days_ago, asked_days_ago=None):
 
 
 def test_asked_and_still_silent_the_pings_stop_and_they_are_told_once(db, sent, caplog):
+    """The founder's timing, 12-12: asked at 3 quiet days, stopped 1 day after an unanswered ask."""
     import logging
     import quiet_pings
     from reminders import _fire_one
     caplog.set_level(logging.INFO)
-    u, water, posture, gym = _person(db, last_text_days_ago=9, asked_days_ago=3)
+    assert (config.REMINDER_MAX_QUIET_DAYS, config.QUIET_PINGS_STOP_AFTER_ASK_DAYS) == (3, 1)
+    u, water, posture, gym = _person(db, last_text_days_ago=4.2, asked_days_ago=1.1)
     _due(db, posture)
     assert _fire_one(posture, _now()) is True
     assert sent == [("stopping the water, posture break and gym pings", quiet_pings.MESSAGE_TYPE)]
@@ -105,12 +107,12 @@ def test_asked_and_still_silent_the_pings_stop_and_they_are_told_once(db, sent, 
 def test_the_ask_still_comes_first_and_gets_time_to_be_answered(db, sent):
     import quiet_pings
     from reminders import _fire_one, QUIET_CHECKIN_TYPE
-    u, water, posture, gym = _person(db, last_text_days_ago=6)
+    u, water, posture, gym = _person(db, last_text_days_ago=3.2)
     _due(db, posture)
     assert _fire_one(posture, _now()) is True and sent[-1][1] == QUIET_CHECKIN_TYPE      # never asked: ask
-    _asked(db, u.id, days_ago=1)
+    _asked(db, u.id, days_ago=0.5)
     _due(db, posture)
-    assert _fire_one(posture, _now()) is True and sent[-1][1] == "reminder"              # asked yesterday: wait
+    assert _fire_one(posture, _now()) is True and sent[-1][1] == "reminder"              # asked this morning: wait
     assert not quiet_pings.is_stopped(_user(db, u.id))
 
 
@@ -208,10 +210,10 @@ def test_with_the_ask_switched_off_they_are_stopped_at_the_limit_and_told(db, se
     import quiet_pings
     from reminders import _fire_one
     monkeypatch.setattr(config, "QUIET_PINGS_ASK_FIRST", False)
-    u, water, posture, gym = _person(db, last_text_days_ago=6)
+    u, water, posture, gym = _person(db, last_text_days_ago=4)
     _due(db, posture)
     assert _fire_one(posture, _now()) is True and sent[-1][1] == quiet_pings.MESSAGE_TYPE
-    u2, w2, p2, g2 = _person(db, last_text_days_ago=3)
+    u2, w2, p2, g2 = _person(db, last_text_days_ago=2)
     _due(db, p2)
     assert _fire_one(p2, _now()) is True and sent[-1][1] == "reminder"
 

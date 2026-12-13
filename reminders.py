@@ -1083,7 +1083,7 @@ def _quiet_checkin_due(user, session, now: datetime) -> bool:
     nothing on record is never quiet."""
     if not getattr(config, "REMINDER_QUIET_CHECKIN_ENABLED", True):
         return False
-    limit = float(getattr(config, "REMINDER_MAX_QUIET_DAYS", 5))
+    limit = float(getattr(config, "REMINDER_MAX_QUIET_DAYS", 3))
     if limit <= 0:
         return False
     dq = _quiet_days(user, session, now)

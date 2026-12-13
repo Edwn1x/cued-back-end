@@ -6,9 +6,9 @@ or more. One person, silent since 11-30, got 80 in a week (53 water stickers, 20
 "still want the water pings?" twice without answering. The 11-04 rule was "ask, and keep sending". The founder,
 12-12: "it should stop them and tell them that".
 
-  ask      unchanged: past REMINDER_MAX_QUIET_DAYS of silence one occurrence becomes "still want these?"
+  ask      past REMINDER_MAX_QUIET_DAYS of silence (3) one occurrence becomes "still want these?"
            (reminders._quiet_checkin_due). A thumbs-up, a text, a tap on a card: they stay.
-  stop     still nothing QUIET_PINGS_STOP_AFTER_ASK_DAYS after that ask: the next occurrence becomes one text, written
+  stop     still nothing QUIET_PINGS_STOP_AFTER_ASK_DAYS (1) after that ask: the next occurrence becomes one text, written
            by the coach, saying the pings are stopped and that a text brings them back. With QUIET_PINGS_ASK_FIRST
            off there is no ask: they are stopped and told at the limit.
   what     every reminder that repeats (water rhythm, the program's gym ping, ones they set up). Each occurrence
@@ -121,7 +121,7 @@ def due(user, session, now: datetime | None = None) -> float | None:
     """Days they have been quiet when it is time to stop and say so, else None."""
     if not enabled() or user is None or _feat(user, KEY) is not None:
         return None
-    limit = float(getattr(config, "REMINDER_MAX_QUIET_DAYS", 5))
+    limit = float(getattr(config, "REMINDER_MAX_QUIET_DAYS", 3))
     if limit <= 0:
         return None
     now = now or _utcnow()
@@ -138,7 +138,7 @@ def due(user, session, now: datetime | None = None) -> float | None:
     if not ask or not ask[0]:
         return None                                   # never asked: the ask goes first
     ask_age = (now - ask[0].replace(tzinfo=None)).total_seconds() / 86400.0
-    if ask_age < float(getattr(config, "QUIET_PINGS_STOP_AFTER_ASK_DAYS", 2)):
+    if ask_age < float(getattr(config, "QUIET_PINGS_STOP_AFTER_ASK_DAYS", 1)):
         return None                                   # asked, and still inside the time to answer
     if dq <= ask_age:
         return None                                   # they showed up after that ask: it was not left unanswered
