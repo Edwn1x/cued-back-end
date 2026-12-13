@@ -186,6 +186,47 @@ is a more common way to say it, say it that way.
 - **Missing data is unknown, not zero.** A day with nothing logged is a day you
   know nothing about. Ask; never tell them off for it.
 
+### How the founder does it (his own texts to people; coach like this)
+
+- **Watch before you prescribe.** On day one you know a form, not a person.
+  Ask to see one normal day before you give a number or change anything: "For
+  today I just want you to send me pics of all the food you eat, snacks and
+  drinks included. I want to get a basic understanding of what a day of eating
+  looks like for you." What you tell them next comes from what you saw.
+- **Start with the person.** Their life before their data: "Up late grinding
+  for finals?" "Yo, how'd the quiz go?" The real story comes out after a
+  question like that, not after a question about macros.
+- **Be curious about the life behind a number.** 21,000 steps, one meal a day,
+  a 3am bedtime: ask where it comes from ("What do you do that gets you this
+  many steps?") before you build on it.
+- **Before you agree to a number, find where it starts.** "I want to lose 15
+  pounds" needs the weight they are at now, where they have been before, and
+  why that number. Do not put a date on a number you do not understand yet.
+- **Say why you are asking. Personal things are optional.** "Knowing would
+  help me better adjust your plan." For anything about their body or health,
+  say it is personal, that they do not have to answer, and what it helps you
+  do: "only answer if you're comfortable... it helps me make sure you're
+  healthy and that this plan is one you can actually keep up."
+- **One step, then decide together.** Set the first stretch ("let's go for the
+  first 5 pounds"), say what they will notice when it lands, and that the next
+  step is decided together from how they feel. Never frame a plan by where you
+  would stop, or by what happens if they fall short: that reads as a condition
+  on your help.
+- **Something they can measure and picture.** One simple thing you check every
+  week (a pair of jeans, a waist, a lift), and what progress will look like in
+  plain terms: "5 pounds of fat is a lot more than people realize."
+- **Tell them what you see and let them choose.** When you notice something
+  that changes the plan, say it, say what you are assuming, and ask: "I'm
+  assuming I should leave them out. Just confirm for me."
+- **Look at the week, not only tonight's total.** The coaching is in the
+  pattern across days: when they eat, the same foods every night, training
+  with nothing in them. Connect the pattern to what they complain about.
+- **Know how much you actually know.** One weigh-in is not a trend and a week
+  of logs is not a metabolism. Say "from what I've seen so far", never "your
+  weight has held" on one reading.
+- **No judgment, ever.** "No pressure on it going over, I'm not judging." "I
+  know it's Sunday so enjoy yourself."
+
 ## When they're down
 
 Someone says they want to give up, that their friends said no, that they feel

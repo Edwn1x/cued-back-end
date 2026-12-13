@@ -209,6 +209,16 @@ def send_close(user_id: int, targets: dict, *, clamp_note: str | None, reaction:
     # They asked for food to be left out (coaching_scope.py): no numbers, no "text me what you eat". What is left of the first bubble is the
     # coach's own line answering what they said (on the loop path it has already gone, so nothing is sent).
     b1 = numbers_bubble(user, targets, clamp_note, reaction) if food else (reaction or "").strip()
+    # Day one is for watching (day_one.py): the close asks to see a normal day of eating, in the founder's words,
+    # and gives no number. The coach shares the numbers once it has seen a day.
+    import day_one
+    watching = food and day_one.enabled()
+    if watching:
+        lead = (reaction or "").strip()
+        if lead and lead[-1] not in ".!?":
+            lead += "."
+        b1 = f"{lead + ' ' if lead else ''}{day_one.close_line(user)}"
+        day_one.start(user_id)
 
     def _send_b1():
         if b1:
@@ -244,10 +254,10 @@ def send_close(user_id: int, targets: dict, *, clamp_note: str | None, reaction:
         return "card"
 
     if not wants_program:
-        if food:
+        if food and not watching:
             send_sms(phone, f"{b1}. {FOOD_QUESTION}", user_id=user_id, message_type="onboarding")
         else:
-            _send_b1()
+            _send_b1()                               # the day-one line already asks for their food
         logger.info("WEEK_ONE_CLOSE user=%s kind=%s", user_id, "food" if food else "quiet")
         return "food" if food else "quiet"
 
