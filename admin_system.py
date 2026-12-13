@@ -228,6 +228,7 @@ tr.clickable{cursor:pointer}tr.clickable:hover td{background:rgba(124,110,255,.0
   <a class="nav {{ 'here' if active_nav == 'heartbeat' }}" href="/admin/heartbeat">Heartbeat</a>
   <a class="nav {{ 'here' if active_nav == 'consolidation' }}" href="/admin/consolidation">Memory Jobs</a>
   <a class="nav {{ 'here' if active_nav == 'adoption' }}" href="/admin/adoption">Adoption</a>
+  <a class="nav {{ 'here' if active_nav == 'insights' }}" href="/admin/insights">Insights</a>
   <a class="nav {{ 'here' if active_nav == 'referrals' }}" href="/admin/referrals">Referrals</a>
   <span style="margin-left:auto;font-size:11px;color:var(--text3)">{{ rendered_at }}</span>
 </div>
@@ -866,6 +867,190 @@ def adoption_page():
     return _render("adoption", "Adoption",
                    "Are people connecting and accepting what setup proposes? Offered → accepted, per step.",
                    _ADOPTION_BODY, a=a)
+
+
+# ─── /admin/insights ────────────────────────────────────────────────────────
+
+_INSIGHTS_BODY = """
+{% set w = i.days %}
+<p style="color:var(--text3);font-size:12px;margin:-6px 0 16px">Window: <a href="/admin/insights?days=7">7d</a> · <a href="/admin/insights?days=30">30d</a> · <a href="/admin/insights?days=90">90d</a> — showing the last {{ w }} days. Medians, not averages. Each person's own numbers (with the typical user beside them) are on their page under "Averages".</p>
+{% if i.empty %}<div class="info-card">No users yet.</div>{% else %}
+{% set d = i.dropoff %}
+<h2 style="font-size:15px;margin:8px 0 12px">Drop-off</h2>
+<div class="grid grid-3" style="margin-bottom:18px">
+  <div class="info-card"><h3>Gone quiet ({{ quiet_days }}d+ with no text)</h3><div style="font-size:26px;font-weight:600">{{ d.quiet_total }} <span style="font-size:13px;color:var(--text3)">of {{ i.users }}</span></div></div>
+  <div class="info-card"><h3>Fading (this week ≤ half their start)</h3><div style="font-size:26px;font-weight:600">{{ d.fading|length }}</div></div>
+  <div class="info-card"><h3>Messages we sent after their last text (median)</h3><div style="font-size:26px;font-weight:600">{{ d.sent_into_silence_median if d.sent_into_silence_median is not none else '—' }}</div></div>
+</div>
+
+<div class="section">
+  <div class="section-title">How the thread ended — our reply to their last text, by type</div>
+  <div class="table-wrap"><table>
+    <tr><th>Our reply's type</th><th>People</th></tr>
+    {% for t, n in d.ended_on %}<tr><td>{{ t }}</td><td>{{ n }}</td></tr>{% else %}<tr><td colspan="2" class="empty">Nobody has gone quiet.</td></tr>{% endfor %}
+  </table></div>
+</div>
+
+<div class="section">
+  <div class="section-title">Gone quiet — most recent first</div>
+  <div class="table-wrap"><table>
+    <tr><th>Who</th><th>Quiet</th><th>Their last text</th><th>Our reply to it</th><th>Sent since</th></tr>
+    {% for r in d.quiet %}
+    <tr>
+      <td style="white-space:nowrap"><a href="/admin/user/{{ r.id }}">{{ r.name }}</a>{% if r.opted_out %} <span class="badge badge-red">opted out</span>{% endif %}</td>
+      <td style="white-space:nowrap">{{ r.days_quiet }}d</td>
+      <td style="font-size:12px"><span style="color:var(--text3)">{{ fmt(r.last_in_at) }}</span><br>{{ r.last_in }}</td>
+      <td style="font-size:12px"><span class="badge badge-gray">{{ r.our_reply_type }}</span> {{ r.our_reply }}</td>
+      <td style="font-size:12px">{{ r.sent_after }}{% if r.sent_after_types %}<br><span style="color:var(--text3)">{{ r.sent_after_types }}</span>{% endif %}</td>
+    </tr>
+    {% else %}<tr><td colspan="5" class="empty">Nobody has gone quiet.</td></tr>{% endfor %}
+  </table></div>
+  {% if d.quiet_total > d.quiet|length %}<p style="color:var(--text3);font-size:12px;margin-top:6px">Showing {{ d.quiet|length }} of {{ d.quiet_total }}.</p>{% endif %}
+</div>
+
+<div class="grid" style="grid-template-columns:1fr 1fr;gap:16px">
+<div class="section">
+  <div class="section-title">Setup funnel — {{ d.cohort }} people who started in the last {{ w }} days</div>
+  <div class="table-wrap"><table>
+    <tr><th>Step</th><th>People</th><th>Rate</th></tr>
+    {% for r in d.funnel %}<tr><td>{{ r.step }}</td><td>{{ r.count }} <span style="color:var(--text3)">/ {{ r.of }}</span></td><td>{{ r.rate }}</td></tr>{% endfor %}
+  </table></div>
+  <p style="color:var(--text3);font-size:12px;margin-top:6px">Each step is out of everyone who started; week 2 is out of those who started 14+ days ago. Steps aren't strictly in order (a card can come before a meal).</p>
+</div>
+<div class="section">
+  <div class="section-title">Time to first value — from starting (median)</div>
+  <div class="table-wrap"><table>
+    <tr><th>Until</th><th>Median</th><th>People</th></tr>
+    {% for r in d.time_to %}<tr><td>{{ r.step }}</td><td>{{ r.median }}</td><td>{{ r.n }}</td></tr>{% endfor %}
+  </table></div>
+</div>
+</div>
+
+<div class="section">
+  <div class="section-title">Fading — engaged days this week ≤ half their first-two-weeks pace, still texting</div>
+  <div class="table-wrap"><table>
+    <tr><th>Who</th><th>First 2 weeks (per week)</th><th>Last week</th><th>This week</th><th>Last text</th></tr>
+    {% for r in d.fading %}<tr><td><a href="/admin/user/{{ r.id }}">{{ r.name }}</a></td><td>{{ r.baseline }}</td><td>{{ r.prev_wk }}</td><td>{{ r.this_wk }}</td><td>{{ fmt(r.last_in_at) }}</td></tr>
+    {% else %}<tr><td colspan="5" class="empty">Nobody fading.</td></tr>{% endfor %}
+  </table></div>
+  <p style="color:var(--text3);font-size:12px;margin-top:6px">Engaged day = they logged a meal, set or weigh-in, or came to us unprompted (same as Retention). Only people 21+ days in who started at 1.5+ engaged days a week.</p>
+</div>
+
+{% set s = i.speed %}
+<h2 style="font-size:15px;margin:24px 0 12px">Our reply time</h2>
+{% if not s.overall.count %}
+<div class="info-card" style="color:var(--text3)">Nothing recorded yet — reply times are saved from this deploy on (turn_latencies). Until then this only lives in the TURN_LATENCY log line.</div>
+{% else %}
+<div class="grid grid-4" style="margin-bottom:18px">
+  <div class="info-card"><h3>Replies</h3><div style="font-size:26px;font-weight:600">{{ s.overall.count }}</div></div>
+  <div class="info-card"><h3>Median</h3><div style="font-size:26px;font-weight:600">{{ s.overall.p50 }}</div></div>
+  <div class="info-card"><h3>Slowest 10% at or over</h3><div style="font-size:26px;font-weight:600">{{ s.overall.p90 }}</div></div>
+  <div class="info-card"><h3>Over a minute</h3><div style="font-size:26px;font-weight:600">{{ s.over_60s }}</div></div>
+</div>
+<div class="section">
+  <div class="section-title">Where the time goes, by path (medians)</div>
+  <div class="table-wrap"><table>
+    <tr><th>Path</th><th>Replies</th><th>Total</th><th>Slowest 10%</th><th>Waiting for more texts</th><th>Before the model</th><th>Model + tools</th><th>Sending</th></tr>
+    <tr style="font-weight:600"><td>all</td><td>{{ s.overall.count }}</td><td>{{ s.overall.p50 }}</td><td>{{ s.overall.p90 }}</td><td>{{ s.overall.wait }}</td><td>{{ s.overall.prelude }}</td><td>{{ s.overall.loop }}</td><td>{{ s.overall.send }}</td></tr>
+    {% for r in s.by_path %}<tr><td>{{ r.path }}</td><td>{{ r.count }}</td><td>{{ r.p50 }}</td><td>{{ r.p90 }}</td><td>{{ r.wait }}</td><td>{{ r.prelude }}</td><td>{{ r.loop }}</td><td>{{ r.send }}</td></tr>{% endfor %}
+  </table></div>
+</div>
+<div class="grid" style="grid-template-columns:1fr 2fr;gap:16px">
+<div class="section">
+  <div class="section-title">By day (Pacific)</div>
+  <div class="table-wrap"><table>
+    <tr><th>Day</th><th>Replies</th><th>Median</th><th>p90</th></tr>
+    {% for r in s.daily %}<tr><td>{{ r.day }}</td><td>{{ r.count }}</td><td>{{ r.p50 }}</td><td>{{ r.p90 }}</td></tr>{% endfor %}
+  </table></div>
+</div>
+<div class="section">
+  <div class="section-title">Slowest replies</div>
+  <div class="table-wrap"><table>
+    <tr><th>Who</th><th>When</th><th>Path</th><th>Total</th><th>Wait</th><th>Before</th><th>Loop</th><th>Model calls</th><th>Tools</th></tr>
+    {% for r in s.slowest %}<tr><td><a href="/admin/user/{{ r.user_id }}">{{ r.name }}</a></td><td style="white-space:nowrap">{{ fmt(r.at) }}</td><td>{{ r.path }}</td><td><b>{{ r.total }}</b></td><td>{{ r.wait }}</td><td>{{ r.prelude }}</td><td>{{ r.loop }}</td><td>{{ r.calls if r.calls is not none else '—' }} · {{ r.model }}</td><td>{{ r.tools }}</td></tr>{% endfor %}
+  </table></div>
+</div>
+</div>
+<p style="color:var(--text3);font-size:12px">From their first text arriving to our reply leaving. Recorded since {{ fmt(s.since) }}. Turns where we only tapbacked are left out.</p>
+{% endif %}
+
+{% set p = i.pings %}
+<h2 style="font-size:15px;margin:24px 0 12px">Proactive messages — which ones work</h2>
+<div class="section">
+  <div class="table-wrap"><table>
+    <tr><th>Type</th><th>Sent</th><th>Answered ≤ 1 h</th><th>Answered ≤ 1 day</th><th>Their reply time</th><th>STOP after</th><th>Last thing before a {{ quiet_days }}d silence</th></tr>
+    <tr style="font-weight:600"><td>all</td><td>{{ p.total }}</td><td>{{ p.hour }}</td><td>—</td><td>{{ p.median }}</td><td></td><td></td></tr>
+    {% for r in p.rows %}<tr><td>{{ r.type }}</td><td>{{ r.sent }}</td><td>{{ r.hour }}</td><td>{{ r.day }}</td><td>{{ r.median }}</td><td>{{ r.stop or '' }}</td><td>{{ r.last_word }} <span style="color:var(--text3)">({{ r.last_word_rate }})</span></td></tr>
+    {% else %}<tr><td colspan="7" class="empty">No proactive messages in the window.</td></tr>{% endfor %}
+  </table></div>
+  <p style="color:var(--text3);font-size:12px;margin-top:6px">Proactive = we wrote first (no text from them in the 30 min before). Type = the message's message_type. "Last thing before a silence" = no text back for {{ quiet_days }}+ days after it, out of those old enough to tell.</p>
+</div>
+
+<div class="grid" style="grid-template-columns:1fr 1fr;gap:16px">
+<div class="section">
+  <div class="section-title">Meal logs corrected after logging</div>
+  <div class="table-wrap"><table>
+    <tr><th>Source</th><th>Logged</th><th>Edited</th><th>Deleted</th></tr>
+    {% for r in i.meals %}<tr {% if r.source == 'all' %}style="font-weight:600"{% endif %}><td>{{ r.source }}</td><td>{{ r.logged }}</td><td>{{ r.edited }} <span style="color:var(--text3)">({{ r.edited_rate }})</span></td><td>{{ r.deleted }} <span style="color:var(--text3)">({{ r.deleted_rate }})</span></td></tr>
+    {% else %}<tr><td colspan="4" class="empty">No meals in the window.</td></tr>{% endfor %}
+  </table></div>
+  <p style="color:var(--text3);font-size:12px;margin-top:6px">A stand-in for estimate accuracy: edited = a number or detail changed after the log; deleted = removed (wrong item, duplicate).</p>
+</div>
+<div class="section">
+  <div class="section-title">Delivery — our messages that failed to send</div>
+  <div class="table-wrap"><table>
+    <tr><th>Channel</th><th>Sent</th><th>Failed</th></tr>
+    {% for r in i.delivery %}<tr><td>{{ r.channel }}</td><td>{{ r.sent }}</td><td>{{ r.failed }} <span style="color:var(--text3)">({{ r.rate }})</span></td></tr>
+    {% else %}<tr><td colspan="3" class="empty">Nothing sent.</td></tr>{% endfor %}
+  </table></div>
+</div>
+</div>
+
+{% set c = i.cost %}
+<h2 style="font-size:15px;margin:24px 0 12px">Cost</h2>
+<div class="grid grid-4" style="margin-bottom:18px">
+  <div class="info-card"><h3>Model spend ({{ w }}d)</h3><div style="font-size:26px;font-weight:600">{{ c.total }}</div><div style="font-size:11px;color:var(--text3)">{{ c.system }} not tied to a person</div></div>
+  <div class="info-card"><h3>Per day</h3><div style="font-size:26px;font-weight:600">{{ c.per_day }}</div></div>
+  <div class="info-card"><h3>Engaged user-days</h3><div style="font-size:26px;font-weight:600">{{ c.engaged_user_days }}</div></div>
+  <div class="info-card"><h3>Per engaged user-day</h3><div style="font-size:26px;font-weight:600">{{ c.per_engaged_user_day }}</div></div>
+</div>
+<div class="section">
+  <div class="section-title">Most expensive people</div>
+  <div class="table-wrap"><table>
+    <tr><th>Who</th><th>Spend</th><th>Per day</th><th>Engaged days</th><th>Per engaged day</th></tr>
+    {% for r in c.top %}<tr><td><a href="/admin/user/{{ r.id }}">{{ r.name }}</a></td><td>{{ r.cost }}</td><td>{{ r.per_day }}</td><td>{{ r.engaged_days }}</td><td>{{ r.per_engaged_day }}</td></tr>{% endfor %}
+  </table></div>
+</div>
+
+{% set f = i.features %}
+<h2 style="font-size:15px;margin:24px 0 12px">What people use — {{ f.active }} people active in the last {{ w }} days</h2>
+<div class="section">
+  <div class="table-wrap"><table>
+    <tr><th>Who</th><th>Engaged days</th><th>Texts</th><th>Meals (text)</th><th>Meals (photo)</th><th>Workout days</th><th>Card opens</th><th>Stat cards</th><th>Weigh-ins</th><th>Reminders set</th><th>Calendar</th><th>Wearable</th></tr>
+    <tr style="font-weight:600;color:var(--text3)"><td>share using it</td><td></td><td></td><td>{{ f.share.meals }}</td><td>{{ f.share.photos }}</td><td>{{ f.share.workouts }}</td><td>{{ f.share.card_opens }}</td><td>{{ f.share.stat_cards }}</td><td>{{ f.share.weigh_ins }}</td><td>{{ f.share.reminders }}</td><td>{{ f.share.calendar }}</td><td>{{ f.share.wearable }}</td></tr>
+    {% for r in f.rows %}<tr><td><a href="/admin/user/{{ r.id }}">{{ r.name }}</a></td><td>{{ r.engaged_days }}</td><td>{{ r.texts }}</td><td>{{ r.meals or '' }}</td><td>{{ r.photos or '' }}</td><td>{{ r.workouts or '' }}</td><td>{{ r.card_opens or '' }}</td><td>{{ r.stat_cards or '' }}</td><td>{{ r.weigh_ins or '' }}</td><td>{{ r.reminders or '' }}</td><td>{{ '✓' if r.calendar else '' }}</td><td>{{ '✓' if r.wearable else '' }}</td></tr>{% endfor %}
+  </table></div>
+  <p style="color:var(--text3);font-size:12px;margin-top:6px">Counts inside the window. Photo meals include diary screenshots from other apps. Calendar / wearable = connected now.</p>
+</div>
+{% endif %}
+"""
+
+
+@admin_system_bp.route("/admin/insights")
+def insights_page():
+    from admin_insights import QUIET_DAYS, insights
+    try:
+        days = max(1, min(365, int(request.args.get("days", 30))))
+    except ValueError:
+        days = 30
+    session = get_session()
+    try:
+        i = insights(session, days=days)
+    finally:
+        session.close()
+    return _render("insights", "Insights",
+                   "Drop-off, reply time, which messages work, and what people use.",
+                   _INSIGHTS_BODY, i=i, fmt=_fmt, quiet_days=QUIET_DAYS)
 
 
 # ─── /admin/referrals ───────────────────────────────────────────────────────

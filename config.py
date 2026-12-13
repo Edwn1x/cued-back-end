@@ -408,6 +408,11 @@ PHOTO_BUFFER_S = _band("PHOTO_BUFFER_S", "45,60")
 # "replies to a poll should be near instant… i wasn't gonna send a follow up"). The buffer
 # machinery still runs (a tap + an immediate text still merge) but the wait is ~1s.
 POLL_VOTE_BUFFER_S = _band("POLL_VOTE_BUFFER_S", "1,1")
+# Keep every turn's reply time in turn_latencies (turn_latency.py, 2026-12-13) so the admin
+# console can show how fast we reply, overall and per person. Telemetry only — written after
+# the reply is sent. false = log line only, as before.
+TURN_LATENCY_RECORD_ENABLED = os.getenv("TURN_LATENCY_RECORD_ENABLED", "true").lower() == "true"
+
 # Reply latency (founder 2026-11-20: "takes forever to reply… but we don't want to miss
 # texts"; prod p50 text→reply was 36s against the 10–15s band). Four knobs, none drops a text:
 #   REPLY_BUFFER_COMPLETE_S — a post-onboarding text that READS COMPLETE (a question, a
@@ -1125,6 +1130,9 @@ HANDOFFS_BASE_URL = os.getenv("HANDOFFS_BASE_URL", "")
 STAT_CARDS_LIVE = os.getenv("STAT_CARDS_LIVE", "true").lower() == "true"
 # Default image: the founder's pick after testing all three on the phone (2026-10-05).
 STAT_CARDS_MODE = (os.getenv("STAT_CARDS_MODE", "") or ("image" if STAT_CARDS_LIVE else "static")).strip().lower()
+# A deadline the coach left out of a morning briefing gets a second look by the coach (briefing_second_look.py),
+# in place of code appending "heads up: X due Tuesday". Founder 2026-12-12. Off: code's lines as before.
+BRIEFING_SECOND_LOOK_ENABLED = os.getenv("BRIEFING_SECOND_LOOK_ENABLED", "false").lower() == "true"
 # The plan beside what they actually eat, their floors, and one principle for when the two stay apart: stop
 # restating the target, hold the floors, put the effort where it moves their goal (off_plan.py; founder
 # 2026-12-12 on user 128: "we cant force feed her ... make sure she's staying relatively healthy").
