@@ -252,8 +252,6 @@ def _imessage_body(body: str) -> str:
 
 
 BUBBLE_CAP = 3
-BUBBLE_MIN_DELAY = 1.0
-BUBBLE_MAX_DELAY = 3.5
 
 
 def split_bubbles(body: str, cap: int = BUBBLE_CAP) -> list[str]:
@@ -266,8 +264,12 @@ def split_bubbles(body: str, cap: int = BUBBLE_CAP) -> list[str]:
 
 
 def bubble_delay(part: str) -> float:
-    """Roughly typing speed: short bubble follows fast, longer one takes a beat."""
-    return max(BUBBLE_MIN_DELAY, min(BUBBLE_MAX_DELAY, len(part) / 25.0))
+    """The pause after sending `part`, before the next bubble: a short bubble follows fast, a
+    longer one takes a beat (config.BUBBLE_PAUSE_*)."""
+    lo = float(config.BUBBLE_PAUSE_MIN_S)
+    hi = max(lo, float(config.BUBBLE_PAUSE_MAX_S))
+    rate = float(config.BUBBLE_PAUSE_CHARS_PER_S) or 50.0
+    return max(lo, min(hi, len(part) / rate))
 
 
 def split_message(body: str) -> list[str]:

@@ -466,6 +466,14 @@ NO_WAIT_START_DELAY_S = float(os.getenv("NO_WAIT_START_DELAY_S", "0.5"))
 NO_WAIT_ACT_FLOOR_S = float(os.getenv("NO_WAIT_ACT_FLOOR_S", "6"))
 NO_WAIT_UNFINISHED_FLOOR_S = float(os.getenv("NO_WAIT_UNFINISHED_FLOOR_S", "10"))
 NO_WAIT_PHOTO_FLOOR_S = float(os.getenv("NO_WAIT_PHOTO_FLOOR_S", "12"))
+
+# The pause between the bubbles of one reply (sms.bubble_delay): CHARS_PER_S characters of the
+# bubble just sent per second, clamped to [MIN, MAX]. Was 25 chars/s in [1.0, 3.5] — measured
+# 2026-12-13 (founder: "do the next steps to optimize"), bubbles of one reply landed 5.2s apart
+# (a 3.3s pause + ~1.9s to send), so a three-bubble reply took 12s from first bubble to last.
+BUBBLE_PAUSE_MIN_S = float(os.getenv("BUBBLE_PAUSE_MIN_S", "0.5"))
+BUBBLE_PAUSE_MAX_S = float(os.getenv("BUBBLE_PAUSE_MAX_S", "1.75"))
+BUBBLE_PAUSE_CHARS_PER_S = float(os.getenv("BUBBLE_PAUSE_CHARS_PER_S", "50"))
 AGENT_LOOP_MAX_TOOL_ITERS = int(os.getenv("AGENT_LOOP_MAX_TOOL_ITERS", "8"))
 # NARRATION_SALVAGE_ENABLED (2026-10-02, live incident founder msg 5656): the model sent
 # two paragraphs of planning notes ("They're angry and venting… Best move: brief…") and
