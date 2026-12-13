@@ -1125,6 +1125,9 @@ HANDOFFS_BASE_URL = os.getenv("HANDOFFS_BASE_URL", "")
 STAT_CARDS_LIVE = os.getenv("STAT_CARDS_LIVE", "true").lower() == "true"
 # Default image: the founder's pick after testing all three on the phone (2026-10-05).
 STAT_CARDS_MODE = (os.getenv("STAT_CARDS_MODE", "") or ("image" if STAT_CARDS_LIVE else "static")).strip().lower()
+# A deadline the coach left out of a morning briefing gets a second look by the coach (briefing_second_look.py),
+# in place of code appending "heads up: X due Tuesday". Founder 2026-12-12. Off: code's lines as before.
+BRIEFING_SECOND_LOOK_ENABLED = os.getenv("BRIEFING_SECOND_LOOK_ENABLED", "false").lower() == "true"
 # The day's totals go as the macros card, with the list as text under it (founder 2026-12-12: "a stat card
 # followed by the text would have been great"). On: the coach is told so right under the layout pointer
 # (data_layout.CLOSING_DAY_CARD). The tool's `first` option (card before the text) works either way.

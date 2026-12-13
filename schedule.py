@@ -171,6 +171,7 @@ class Deadline:
     when: datetime
     all_day: bool
     is_exam: bool
+    repeats: bool = False        # one of a repeating calendar series (a weekly "HW due" entry), not a one-time item
 
     def days_until(self, now: datetime) -> float:
         return (self.when - now).total_seconds() / 86400
@@ -447,7 +448,8 @@ def deadline_items(user_id: int, session=None, *, days: int = None, now=None) ->
             if when < now_utc:
                 continue                      # a timed row fetched from day-start that already passed
             title = (getattr(e, "title", None) or getattr(e, "raw_text", None) or "deadline").strip()
-            out.append(Deadline(id=e.id, title=title[:120], when=when, all_day=all_day, is_exam=is_exam))
+            out.append(Deadline(id=e.id, title=title[:120], when=when, all_day=all_day, is_exam=is_exam,
+                                repeats=bool(getattr(e, "series_id", None))))
         out.sort(key=lambda d: d.when)
         return out
     except Exception as e:  # noqa: BLE001
