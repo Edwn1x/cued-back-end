@@ -535,6 +535,19 @@ def build_loop_context(user, session) -> str:
         _cb = None
     if _cb:
         parts.append(_cb)
+    # WHAT THEY ASKED YOU TO LEAVE OUT (coaching_scope.py), then what the coach left unasked when it closed setup
+    # at their ask (setup_close.py).
+    try:
+        import coaching_scope as _coaching_scope
+        _scope = _coaching_scope.context_block(user)
+        if _scope:
+            parts.append(_scope)
+        import setup_close as _setup_close
+        _sc = _setup_close.context_block(user)
+        if _sc:
+            parts.append(_sc)
+    except Exception as _e:  # noqa: BLE001
+        logger.warning("SETUP_CLOSE_BLOCK_FAILED user=%s err=%s", user.id, _e)
 
     # WHEN THEY ARE UP (wake_varies.py): for someone whose wake time varies, what the coach needs to reason
     # about whether they are awake before it starts their day.
@@ -1020,10 +1033,20 @@ def build_loop_context(user, session) -> str:
     tot_carb = sum(m.carbs_g or 0 for m in meals)
     tot_fat = sum(m.fat_g or 0 for m in meals)
     lines = [f"calories: {tot_cal} | protein: {tot_pro}g | carbs: {tot_carb}g | fat: {tot_fat}g"]
-    if user.calorie_target:
+    try:
+        import goals as _goals_focus
+        _food_in_focus = _goals_focus.food_now(user)
+    except Exception:  # noqa: BLE001
+        _food_in_focus = True
+    if not _food_in_focus:
+        # They asked for food to be left out (coaching_scope.py): the totals are here so a log can be confirmed,
+        # and nothing about targets or what is left is.
+        lines.append("they asked you to leave food out: these are only so you can confirm a log. No targets, "
+                     "nothing about what is left or short, no ask for what they ate")
+    if user.calorie_target and _food_in_focus:
         lines.append(f"calories remaining vs target: {user.calorie_target - tot_cal} "
                      f"({tot_cal}/{user.calorie_target})")
-    if user.protein_target:
+    if user.protein_target and _food_in_focus:
         lines.append(f"protein remaining vs target: {user.protein_target - tot_pro}g "
                      f"({tot_pro}/{user.protein_target}g)")
     if getattr(user, "reported_intake", None):
@@ -2777,6 +2800,10 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         tools.extend(_sunday_review_tools.tools())
         import handoffs as _handoffs_tools
         tools.extend(_handoffs_tools.tools())
+        import setup_close as _setup_close_tools
+        tools.extend(_setup_close_tools.tools(user))      # finish_setup on a setup turn, send_card_setup after
+        import coaching_scope as _coaching_scope_tools
+        tools.extend(_coaching_scope_tools.tools())       # what they asked to be left out, in their words
     except Exception as e:  # noqa: BLE001 — never cost a turn
         logger.warning("GOAL_TOOLS_FAILED user=%s err=%s", user.id, e)
 
