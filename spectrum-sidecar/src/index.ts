@@ -45,6 +45,18 @@ const json = (status: number, body: unknown) =>
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Clear "typing…" after a send WITHOUT waiting for it. iMessage clears the bubble itself when
+ *  a message lands, so this is only the belt — and awaiting it put a second Photon round trip in
+ *  front of every bubble: measured 2026-12-13, each bubble took ~1.85s to send and the bubbles
+ *  of one reply landed ~5.2s apart. Never throws, never rejects unhandled. */
+export function clearTypingInBackground(dm: { stopTyping: () => Promise<unknown> }): void {
+  try {
+    void dm.stopTyping().catch(() => undefined);
+  } catch {
+    // a synchronous throw from the SDK: the bubble already went, nothing to undo
+  }
+}
+
 // ─── HTTP handler (Flask → sidecar) ──────────────────────────────────────────
 
 export type Deps = {
@@ -54,7 +66,7 @@ export type Deps = {
   /** Open (or reuse) the DM with `phone` and send one text — as a threaded iMessage
    *  reply to `replyTo` (a Photon message id we stored on the inbound row) when given.
    *  Throws on failure, including an unknown `replyTo`. */
-  send: (phone: string, body: string, replyTo?: string) => Promise<{ provider_message_id: string | null }>;
+  send: (phone: string, body: string, replyTo?: string) => Promise<{ provider_message_id: string | null; send_ms?: number }>;
   /** Tapback / emoji reaction on the message `messageId` in the DM with `phone`.
    *  `emoji` is a tapback key (love|like|dislike|laugh|emphasize|question) or a raw
    *  emoji. Throws on failure, including an unknown message id. */
@@ -208,8 +220,12 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
       if (!deps.connected()) return json(503, { ok: false, error: "spectrum stream not connected" });
       try {
         const replyTo = isNonEmptyString(body.reply_to) ? body.reply_to : undefined;
-        const { provider_message_id } = await deps.send(body.phone, body.text, replyTo);
-        log("info", "send ok", { to: last4(body.phone), provider_message_id, chars: body.text.length, ...(replyTo ? { reply_to: replyTo } : {}) });
+        const t0 = performance.now();
+        const { provider_message_id, send_ms } = await deps.send(body.phone, body.text, replyTo);
+        // ms = the whole handler (open the DM, the reply target, the send); send_ms = Photon's send alone.
+        const ms = Math.round(performance.now() - t0);
+        log("info", "send ok", { to: last4(body.phone), provider_message_id, chars: body.text.length, ms,
+                                 ...(send_ms !== undefined ? { send_ms } : {}), ...(replyTo ? { reply_to: replyTo } : {}) });
         return json(200, { ok: true, provider_message_id });
       } catch (err) {
         log("error", "send failed", { to: last4(body.phone), error: String(err) });
@@ -816,11 +832,13 @@ async function main() {
         if (!target) throw new Error(`reply_to message not found: ${replyTo}`);
         content = reply(content, target);
       }
+      const t0 = performance.now();
       const sent = await dm.send(content);
+      const send_ms = Math.round(performance.now() - t0);
       // iMessage clears the typing bubble when a message lands; this is the belt
       // to that suspenders — never let a stale "typing…" outlive the reply.
-      await dm.stopTyping().catch(() => undefined);
-      return { provider_message_id: (Array.isArray(sent) ? sent[0]?.id : sent?.id) ?? null };
+      clearTypingInBackground(dm);
+      return { provider_message_id: (Array.isArray(sent) ? sent[0]?.id : sent?.id) ?? null, send_ms };
     },
     react: async (phone, messageId, emoji) => {
       const app = current;
@@ -885,7 +903,7 @@ async function main() {
       if (!app) throw new Error("spectrum stream not connected");
       const dm = await dmFor(app, phone);
       const sent = await dm.send(attachment(Buffer.from(bytes), { name, mimeType }));
-      await dm.stopTyping().catch(() => undefined);
+      clearTypingInBackground(dm);
       return { provider_message_id: (Array.isArray(sent) ? sent[0]?.id : sent?.id) ?? null };
     },
     sendPoll: async (phone, title, options) => {
@@ -895,7 +913,7 @@ async function main() {
       // The provider's `case "poll"` → remote.polls.create(chat, title, options); the
       // returned record's id is the poll message guid every later vote id starts with.
       const sent = await dm.send(poll(title, options));
-      await dm.stopTyping().catch(() => undefined);
+      clearTypingInBackground(dm);
       return { provider_message_id: (Array.isArray(sent) ? sent[0]?.id : sent?.id) ?? null };
     },
   };
