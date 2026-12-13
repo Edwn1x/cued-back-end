@@ -23,7 +23,7 @@ import pytest
 import config
 
 from tests.factories import make_user
-from tests.tier1.test_berkeley_friend_onboarding import INTAKE, _is_extract, _new_signup
+from tests.tier1.test_berkeley_friend_onboarding import INTAKE, _is_extract, _new_signup, _reads
 
 
 @pytest.fixture
@@ -91,25 +91,42 @@ def test_parse_stats(msg, want):
     assert parse_stats(msg) == want
 
 
-def test_code_stats_are_stored_before_the_extractor_runs(db, anthropic_stub, sms_capture):
-    """Her second message, replayed: code stores 5'6 / 110 and the extractor is asked
-    only about what's still unknown; the friend reply follows as before."""
+def test_the_model_reads_the_stats_and_code_converts_the_units(db, anthropic_stub, sms_capture):
+    """Her second message, replayed. Until 2026-12-12 code's patterns stored 5'6 / 110 before the model ran. Now
+    the model reads the sentence (metric stays metric) and code does the arithmetic; the friend reply follows."""
     import onboarding_agent as oa
     user = _new_signup(db, onboarding_step=2)
-    prompts = []
 
     def _handler(kw):
         if _is_extract(kw):
-            prompts.append(kw["messages"][0]["content"])
-            return "{}"
+            return json.dumps({"height_cm": 168, "weight_kg": 50})
         return "ok so pretty lean, eating's gonna matter as much as the lifting. u cooking or dining hall"
     anthropic_stub.reply_with(_handler)
     assert oa.handle_onboarding_reply(user, "I weight 50 kg and 168 cm for height") is False
     row = _row(db, user.id)
     assert (row.height_ft, row.height_in, row.weight_lbs) == (5, 6, 110.0)
-    assert prompts and "height_weight" not in prompts[0].split("Fields we still need:")[1].split("\n")[0]
     assert len(sms_capture) == 1 and sms_capture[0][1].startswith("ok so pretty lean")
 
+
+def test_when_the_model_cannot_be_reached_code_fills_what_is_empty_and_replaces_nothing(db, anthropic_stub, sms_capture, caplog):
+    import logging
+    import onboarding_agent as oa
+    caplog.set_level(logging.INFO)
+
+    def _down(kw):
+        if _is_extract(kw):
+            raise RuntimeError("api down")
+        return "got it. u cooking or dining hall"
+    anthropic_stub.reply_with(_down)
+    user = _new_signup(db, onboarding_step=2)
+    oa.handle_onboarding_reply(user, "I weight 50 kg and 168 cm for height")
+    row = _row(db, user.id)
+    assert (row.height_ft, row.height_in, row.weight_lbs) == (5, 6, 110.0)
+    assert "reason=model_unreachable" in caplog.text
+    # a weight already on file is never replaced by a pattern, model or no model
+    other = _new_signup(db, onboarding_step=2, phone="+15550000078", height_ft=5, height_in=10, weight_lbs=170)
+    oa.handle_onboarding_reply(other, "What if my homie does 80lbs dumbbells incline for 6 reps 2 sets")
+    assert _row(db, other.id).weight_lbs == 170
 
 def test_extractor_metric_fields_are_converted_in_code(db, anthropic_stub):
     import onboarding_agent as oa
@@ -140,7 +157,7 @@ def test_celestias_messages_now_end_in_a_workout(db, anthropic_stub, sms_capture
         if _is_extract(kw):
             if "work out for my back" in content:
                 return json.dumps({"goal": "muscle_building", "injuries": "back"})
-            return "{}"
+            return _reads(kw)
         gen.append(content)
         # genuinely distinct bodies — the outbound near-dedup drops anything ~85% similar
         return ["back's a good reason to start, we'll build around it", "ok so pretty lean, eating's gonna matter",
@@ -188,7 +205,7 @@ def test_bare_last_answer_gets_only_the_summary(db, anthropic_stub, sms_capture,
                        occupation="student", activity_level="active", avg_steps=7000, workout_time="18:00",
                        current_split="none", cooking_situation="cook_myself", diet="omnivore",
                        wake_time="09:30", sleep_time="00:00", existing_tools="none")
-    anthropic_stub.reply_with(lambda kw: "{}" if _is_extract(kw) else (_ for _ in ()).throw(AssertionError("no bubble")))
+    anthropic_stub.reply_with(lambda kw: _reads(kw) if _is_extract(kw) else (_ for _ in ()).throw(AssertionError("no bubble")))
     assert oa.handle_onboarding_reply(user, "no injuries") is True
     b = _bodies(sms_capture)
     assert len(b) == 2 and b[0] == ("ok so far this is what i have: ur 5'6 120, training 3 days a week in the evenings, "

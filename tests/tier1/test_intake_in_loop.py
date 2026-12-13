@@ -15,6 +15,7 @@ import pytest
 import config
 from tests.factories import make_user
 from tests._fake_anthropic import ToolUse
+from tests.tier1.test_berkeley_friend_onboarding import _reads
 
 MID = dict(onboarding_step=2, preferred_channel="imessage", user_timezone="America/Los_Angeles", name="Maddy",
            age=21, gender="female", goal="muscle_building", experience="advanced", equipment="full_gym",
@@ -151,7 +152,9 @@ def test_stats_land_and_the_unknowns_the_block_lists_are_the_ones_after_this_tur
     seen = {}
 
     def script(kw):
-        if _is_extract(kw) or not _is_loop(kw):
+        if _is_extract(kw):
+            return _reads(kw)
+        if not _is_loop(kw):
             return "{}"
         seen["system"] = _system_text(kw)
         return "5'10 170 noted. roughly how many steps u get in a day"
@@ -176,7 +179,7 @@ def test_completion_closes_from_the_loop_path_without_a_loop_call(db, sms_captur
 
     def script(kw):
         if _is_extract(kw):
-            return "{}"
+            return _reads(kw)
         if _is_loop(kw):
             loop_calls["n"] += 1
             return "nope"

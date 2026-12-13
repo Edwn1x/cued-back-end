@@ -12,6 +12,7 @@ import pytest
 import config
 from tests.factories import make_user
 from tests._fake_anthropic import ToolUse
+from tests.tier1.test_berkeley_friend_onboarding import _is_extract, _reads
 
 MID = dict(onboarding_step=2, preferred_channel="imessage", user_timezone="America/Los_Angeles", name="Karol",
            goal="muscle_building", occupation="cs student", activity_level=None, avg_steps=None,
@@ -116,6 +117,8 @@ def test_stats_riding_with_the_meal_land_and_the_ask_moves_on(db, sms_capture, a
     def script(kw):
         if _is_gate(kw):
             return "yes"
+        if _is_extract(kw):                       # the model reads whose stats they are (absorb_stats)
+            return _reads(kw)
         state["n"] += 1
         return ToolUse("log_meal", {"description": "burrito", "calories": 600, "protein_g": 30, "carbs_g": 60, "fat_g": 20}) if state["n"] == 1 else "burrito, ~600 cal / 30g. logged."
     anthropic_stub.reply_with(script)
