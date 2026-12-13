@@ -36,6 +36,7 @@ MIN_DAYS = 3                 # logged days needed before "apart" can be said at 
 UNDER_SHARE = 0.85           # a day under this share of the calorie target is a day apart from the plan
 APART_SHARE = 0.6            # ... on at least this share of the logged days
 MIN_DAY_CAL = 300            # a day with less than this logged is a day of not logging, not a day of not eating
+FLOOR_RUN_DAYS = 3           # logged days in a row under the calorie floor before that is said on its own
 
 
 def enabled() -> bool:
@@ -49,7 +50,15 @@ def floors(user, session=None) -> dict | None:
         if not (getattr(user, "weight_lbs", None) and getattr(user, "height_ft", None)):
             return None
         t = mc.calculate_targets(user, session)
-        cal = max(mc.CALORIE_FLOOR, int(round(float(t["bmr"]) * mc.CUT_INTAKE_FLOOR_X_BMR / 50.0) * 50))
+        resting = float(t["bmr"])
+        if t.get("bmr_formula") == "ten_haaf":
+            # The athlete formula is chosen off the training days they LISTED, and charges more at rest. A floor
+            # has to be the conservative number: live 2026-12-13 (user 132, seven days ticked on the form) it
+            # put the floor at 2,200 against a 2,300 target. The plain resting formula gives 1,950.
+            kg = float(user.weight_lbs) * 0.45359237
+            cm = (int(user.height_ft) * 12 + int(getattr(user, "height_in", 0) or 0)) * 2.54
+            resting = 10 * kg + 6.25 * cm - 5 * int(getattr(user, "age", None) or 25) - 161 + 166 * mc.male_share(getattr(user, "gender", None))
+        cal = max(mc.CALORIE_FLOOR, int(round(resting * mc.CUT_INTAKE_FLOOR_X_BMR / 50.0) * 50))
         pro, _hi = mc.protein_pick_bounds(user, t)
         return {"calories": int(cal), "protein": int(pro)}
     except Exception as e:  # noqa: BLE001 — a fact must never break a turn
@@ -153,6 +162,14 @@ def context_block(user, session, now: datetime | None = None) -> str | None:
             f"your word, never said to them (a day above them is \"a good day\", not \"above your floors\"). Under the calorie "
             f"floor on {f['under_calorie_floor']} of {n} days ({f['floor_run']} in a row up to yesterday); under the "
             f"protein floor on {f['under_protein_floor']} of {n}.")
+    if fl and f.get("floor_run", 0) >= FLOOR_RUN_DAYS and not f["apart"]:
+        # Said even when the days are not "apart" from the target by the count above (a target that sits close
+        # to the floor): live 2026-12-13 (user 110, travelling) five logged days in a row under 1,400.
+        lines.append(
+            f"- {f['floor_run']} logged days in a row under the calorie floor. First make sure it is what they ate "
+            "and not only what they logged (a missed dinner in the log is not a missed dinner): ask once, plainly. "
+            "If it is real, say directly that it is too little for their body and help them add one thing to a "
+            "meal they already eat. Do not help them go lower. That outranks the goal.")
     if f["apart"]:
         lines.append(PRINCIPLE)
     return "\n".join(lines)
