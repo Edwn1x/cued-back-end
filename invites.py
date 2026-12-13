@@ -144,13 +144,14 @@ def inviter_first_name(user) -> str | None:
 
 
 def opening_text(referral: dict | None, source: str | None) -> str | None:
-    """What Messages opens pre-filled with on the invite page's last screen: "hey, kate sent me".
+    """What Messages opens pre-filled with on the invite page's last screen: "hey kate sent me".
     Only for a sign-up that came through the invite page AND was credited to someone with a
-    name; everyone else keeps the default opener (None)."""
+    name; everyone else keeps the default opener (None). No comma: Photon's link rejects one
+    (photon.imessage_link)."""
     if not enabled() or (source or "") != SIGNUP_SOURCE or not (referral or {}).get("credited"):
         return None
     name = first_name((referral or {}).get("referrer"))
-    return f"hey, {name.lower()} sent me" if name else None
+    return f"hey {name.lower()} sent me" if name else None
 
 
 _OPENING_RE = re.compile(r"^hey,? [a-z][a-z'\-]{0,19} sent me[.!]?$")
