@@ -139,6 +139,7 @@ def _sync_row(user_id: int, integration_id: int) -> dict:
         integ = session.get(Integration, integration_id)
         sync_state = dict((integ.meta or {}).get("gcal_sync", {})) if integ else {}
         use_overrides = dict((integ.meta or {}).get("gcal_use", {})) if integ else {}
+        known_cals = dict((integ.meta or {}).get("gcal_calendars", {})) if integ else {}
     finally:
         session.close()
     shown_only = bool(getattr(config, "GCAL_SHOWN_CALENDARS_ONLY_ENABLED", False))
@@ -180,6 +181,16 @@ def _sync_row(user_id: int, integration_id: int) -> dict:
                 if n_gone:
                     logger.info("GCAL_CALENDAR_NOT_USED user=%s cal=%r removed=%s", user_id, cal_facts[cid]["name"], n_gone)
                 pruned += n_gone
+                # How much is on it, so they can be asked about it once (calendar_use.send_ask). Looked up one
+                # time while nobody has decided; a calendar they or the coach ruled on is not looked at again.
+                seen = (known_cals.get(cid) or {}).get("events")
+                if cid not in use_overrides and seen is None:
+                    try:
+                        peek, _ = gcal.list_events(token, cid, time_min=time_min, time_max=time_max)
+                        seen = sum(1 for g in peek if g.get("status") != "cancelled")
+                    except Exception as e:  # noqa: BLE001 — unknown stays unknown; no ask is made on a guess
+                        logger.warning("GCAL_CALENDAR_PEEK_FAILED user=%s cal=%s err=%s", user_id, cid, e)
+                cal_facts[cid]["events"] = max(seen or 0, n_gone) if (seen is not None or n_gone) else None
                 continue
         token_for_cal = sync_state.get(cid)
         full_pull = not token_for_cal

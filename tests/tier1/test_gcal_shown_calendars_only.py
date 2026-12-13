@@ -70,9 +70,11 @@ def test_a_calendar_they_keep_switched_off_is_not_read_and_what_it_brought_in_is
         upsert_external_event(u.id, source="gcal", external_id=f"{FRAT}:old{i}", title=f"[OWEN LUDWIG] class {i}",
                               occurred_at=start + timedelta(hours=i), ends_at=start + timedelta(hours=i + 1))
     res = gcal_sync.sync_user(u.id)
-    assert pulled == [MAIN, CLUB]                                   # the switched-off one is not even asked for
+    assert pulled == [MAIN, FRAT, CLUB]                             # looked at once, to know how much is on it; nothing kept
     assert _titles(u.id) == ["Board meeting", "Dental appointment"]
     assert res["pruned"] == 3
+    gcal_sync.sync_user(u.id)
+    assert pulled[3:] == [MAIN, CLUB]                               # after that it is not even asked for
 
 
 def test_owning_a_calendar_is_not_the_test_and_their_main_one_is_always_read():
@@ -133,3 +135,111 @@ def test_switched_off_every_calendar_is_read_as_before(google, monkeypatch):
     gcal_sync.sync_user(u.id)
     assert pulled == [MAIN, FRAT, CLUB] and "[SASHA BAUHS] BEPP 2500" in _titles(u.id)
     assert calendar_use.tools() == []
+
+
+# ── they know, and they decide (founder 2026-12-13: "this requires his knowledge and then he can decide") ─────
+
+COMMIT = "c_commitments@group.calendar.google.com"
+THREE = CALS + [{"id": COMMIT, "summary": "Alpha Upsilon Commitments", "accessRole": "owner"}]
+
+
+@pytest.fixture
+def asked(google, monkeypatch):
+    """The account with two switched-off calendars that hold events, synced once; sends are recorded."""
+    import calendar_use
+    import polls
+    import sms
+    from integrations import gcal, gcal_sync
+    from models import get_session, Message
+    u, pulled, soon = google
+    monkeypatch.setattr(gcal, "list_calendars", lambda tok: [dict(c) for c in THREE])
+    real = gcal.list_events
+
+    def _events(tok, cid, **kw):
+        if cid == COMMIT:
+            return ([{"id": f"c{i}", "status": "confirmed", "summary": f"[HAILEY VAN] practice {i}",
+                      "start": {"dateTime": _iso(soon)}, "end": {"dateTime": _iso(soon + timedelta(hours=1))}} for i in range(2)], None)
+        return real(tok, cid, **kw)
+    monkeypatch.setattr(gcal, "list_events", _events)
+    sent = []
+    monkeypatch.setattr(sms, "send_sms", lambda phone, body, **k: sent.append(("text", k.get("message_type"), body)) or {"ok": True})
+
+    def _poll(user_id, title, options, *, topic=None, source="coach"):
+        sent.append(("poll", topic, title, list(options)))
+        s = get_session()
+        try:
+            s.add(Message(user_id=user_id, direction="out", message_type="poll", provider_sid="POLL1",
+                          body=polls.numbered_list(title, options) if False else f'[poll "{title}" ({topic}): {" / ".join(options)}]'))
+            s.commit()
+        finally:
+            s.close()
+        return "ok: sent"
+    monkeypatch.setattr(polls, "send_poll_to_user", _poll)
+    monkeypatch.setattr(calendar_use.threading, "Thread", lambda target, daemon=None: type("T", (), {"start": lambda self: target()})())
+    gcal_sync.sync_user(u.id)
+    return u, sent
+
+
+def test_switched_off_calendars_that_hold_events_are_asked_about_once_by_name(asked, db):
+    import calendar_use
+    u, sent = asked
+    due = calendar_use.pending(u.id, db)
+    assert sorted((c["name"], c["events"]) for c in due) == [("Alpha Upsilon Classes", 1), ("Alpha Upsilon Commitments", 2)]
+    assert calendar_use.ask_if_due(u.id) is True
+    kind, mtype, body = sent[0]
+    assert (kind, mtype) == ("text", calendar_use.ASK_TYPE)
+    assert body == ("Hey btw, one thing about your calendar. Your Google account also has two other calendars on it: Alpha Upsilon "
+                    "Classes and Alpha Upsilon Commitments. You keep them switched off in Google Calendar, so I'm assuming I should "
+                    "leave them out of your schedule for now. Just confirm for me rq:")
+    assert sent[1] == ("poll", "which calendars", "Want me to plan around those two calendars?",
+                       ["No, leave them out", "Yes, use both", "Just one of them"])
+    db.expire_all()
+    assert calendar_use.pending(u.id, db) == [] and calendar_use.ask_if_due(u.id) is False and len(sent) == 2
+
+
+def test_the_exact_words_can_be_given_and_they_are_what_goes(asked):
+    import calendar_use
+    u, sent = asked
+    words = "Hey btw, one thing about your calendar. Just confirm for me rq:"
+    assert calendar_use.send_ask(u.id, text=words, message_type="admin")
+    assert sent[0] == ("text", "admin", words) and sent[1][0] == "poll"
+
+
+@pytest.mark.parametrize("option,want_use,titles", [
+    ("No, leave them out", False, ["Board meeting", "Dental appointment"]),
+    ("Yes, use both", True, ["Board meeting", "Dental appointment", "[HAILEY VAN] practice 0", "[HAILEY VAN] practice 1", "[SASHA BAUHS] BEPP 2500"]),
+])
+def test_their_tap_is_their_decision(asked, db, option, want_use, titles):
+    import calendar_use
+    from models import Integration, User
+    u, sent = asked
+    calendar_use.send_ask(u.id)
+    out = calendar_use.on_vote(db, db.get(User, u.id), {"poll_id": "POLL1", "option": option, "selected": True})
+    assert out == ("use" if want_use else "leave_out")
+    db.expire_all()
+    m = db.query(Integration).filter(Integration.user_id == u.id).one().meta
+    assert m["gcal_use"] == {FRAT: want_use, COMMIT: want_use}
+    assert _titles(u.id) == sorted(titles)
+    assert calendar_use.pending(u.id, db) == []                           # decided: never asked again
+
+
+def test_just_one_of_them_changes_nothing_and_goes_to_the_coach(asked, db):
+    import calendar_use
+    from models import Integration, User
+    u, sent = asked
+    calendar_use.send_ask(u.id)
+    assert calendar_use.on_vote(db, db.get(User, u.id), {"poll_id": "POLL1", "option": "Just one of them", "selected": True}) == "ask_which"
+    db.expire_all()
+    assert not (db.query(Integration).filter(Integration.user_id == u.id).one().meta.get("gcal_use"))
+    assert calendar_use.on_vote(db, db.get(User, u.id), {"poll_id": "OTHER", "option": "Yes", "selected": True}) is None
+    assert calendar_use.on_vote(db, db.get(User, u.id), {"poll_id": "POLL1", "option": "Yes, use both", "selected": False}) is None
+
+
+def test_the_wording_fits_one_two_or_many():
+    import calendar_use
+    one = [{"name": "Club Events"}]
+    assert "one other calendar on it: Club Events. You keep it switched off" in calendar_use.ask_text(one)
+    assert calendar_use.poll(one) == ("Want me to plan around that calendar?", ["No, leave it out", "Yes, use it"])
+    three = [{"name": "A"}, {"name": "B"}, {"name": "C"}]
+    assert "three other calendars on it: A, B and C. You keep them" in calendar_use.ask_text(three)
+    assert calendar_use.poll(three) == ("Want me to plan around those calendars?", ["No, leave them out", "Yes, use them all", "Just some of them"])

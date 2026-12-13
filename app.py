@@ -2174,6 +2174,12 @@ def internal_inbound():
                 _intake_from_logs.on_vote(session, user, poll_vote)
             except Exception as _e:  # noqa: BLE001 — the vote still reaches the coach as text
                 logger.warning("INTAKE_POLL_HOOK_FAILED user=%s err=%s", user.id, _e)
+            try:
+                # A tap on the "plan around those calendars?" poll is their decision, applied by code (calendar_use.py).
+                import calendar_use as _calendar_use
+                _calendar_use.on_vote(session, user, poll_vote)
+            except Exception as _e:  # noqa: BLE001 — the vote still reaches the coach as text
+                logger.warning("CALENDAR_POLL_HOOK_FAILED user=%s err=%s", user.id, _e)
             from polls import vote_body
             body = vote_body(session, user.id, poll_vote, fallback=body)
             logger.info("POLL_VOTE_IN user=%s poll=%s option=%r", user.id,
