@@ -97,7 +97,15 @@ def facts(session, user, now: datetime | None = None, bounds: tuple[datetime, da
             food_in_focus = goals.food_now(user)
         except Exception:  # noqa: BLE001
             food_in_focus = True
-        if not food_in_focus:
+        try:
+            import day_one
+            watching = day_one.is_open(user)
+        except Exception:  # noqa: BLE001
+            watching = False
+        if watching and food_in_focus:
+            t += (". Their numbers have not been shared yet (day one is for watching): list what they logged and the "
+                  "totals, with no targets and nothing about what was short")
+        elif not food_in_focus:
             t += (". They asked for food to be left out: list what they logged and stop there. No targets, "
                   "nothing about what was short, no advice about eating")
         elif ct and pt:

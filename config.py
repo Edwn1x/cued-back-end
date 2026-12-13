@@ -1155,6 +1155,9 @@ FOCUS_HONOURED_ENABLED = os.getenv("FOCUS_HONOURED_ENABLED", "false").lower() ==
 # one, plus any the coach was told to use: calendar_use.py). Off: every calendar on the account that is not
 # hidden, as before. Live 2026-12-13 (user 133): 1,235 of 1,247 imported events were other people's.
 GCAL_SHOWN_CALENDARS_ONLY_ENABLED = os.getenv("GCAL_SHOWN_CALENDARS_ONLY_ENABLED", "false").lower() == "true"
+# Day one is for watching (day_one.py): setup closes by asking to see a normal day of eating, in the founder's own
+# words, and gives no number; the coach shares the numbers once it has seen a day. Founder 2026-12-13.
+DAY_ONE_OBSERVE_ENABLED = os.getenv("DAY_ONE_OBSERVE_ENABLED", "false").lower() == "true"
 # The last 7 days side by side and how much the coach actually knows (weigh-ins, logged days, said vs seen), plus
 # what is not known about their goal yet (week_review.py). Founder 2026-12-13 on user 108.
 WEEK_REVIEW_FACTS_ENABLED = os.getenv("WEEK_REVIEW_FACTS_ENABLED", "false").lower() == "true"

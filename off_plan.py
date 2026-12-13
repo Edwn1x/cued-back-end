@@ -101,6 +101,9 @@ def facts(user, session, now: datetime | None = None) -> dict | None:
         import goals
         if not goals.food_now(user):
             return None
+        import day_one
+        if day_one.is_open(user):          # nobody is "off the plan" before they have been told what it is
+            return None
     except Exception:  # noqa: BLE001
         pass
     ds = days(user, session, now)
