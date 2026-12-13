@@ -5728,10 +5728,12 @@ SEND_STAT_CARD_TOOL = {
         "  rsf: the RSF weight room right now (% full, a bar, 'basically empty. go.'). Use it when "
         "they ask how packed the gym is, or they're deciding whether to go.\n"
         "  macros: today's calories and protein against their targets (with a 'low'/'hit' badge). "
-        "It is the answer whenever the answer is the day's numbers: how today is going, what's left, whether "
-        "what they've eaten so far is good, balanced or on track, in whatever words they ask it. If you are about "
-        "to type two or more of today's totals or percentages, send this instead and put your judgment in the "
-        "one line (what is fine, the one thing to fix). Also right after a log when the day total is the point. "
+        "It is the answer whenever the answer is the day's numbers: what they ate today, how today is going, "
+        "what's left, whether what they've eaten so far is good, balanced or on track, in whatever words they ask "
+        "it. The card is where the day's totals go: send it with first=true and your text under it carries what "
+        "the card does not show (the list of what they ate, your judgment: what is fine, the one thing to fix) "
+        "and never repeats the totals, so no 'today' group in that text. Also right after a log when the day "
+        "total is the point. After an ordinary log or a correction, the 'today' line in your text is enough. "
         "With nothing logged yet today it shows zeros against their targets: that does not answer a question "
         "about a single food or about whether their targets are right, but it can be a nudge when your line "
         "invites the first log of the day.\n"
@@ -5741,15 +5743,19 @@ SEND_STAT_CARD_TOOL = {
         "  progress: their week against its target (one cell a day, sessions and days of food logged). "
         "Use it when they ask how they're doing or how the week's going, and when the Sunday sit-down "
         "block tells you to.\n"
-        "The card shows the numbers, so your reply is ONE short line around it ('i know. saw the "
-        "ochem midterm tues.'), never a re-list of what's on it. Only send one when seeing it beats "
+        "The card shows the numbers, so your reply never re-lists what's on it: ONE short line around it ('i "
+        "know. saw the ochem midterm tues.'), or, for the macros card, the list it does not show. `first`: true "
+        "puts the card BEFORE your text (the picture, then the detail); leave it out and the card follows your "
+        "line. Only send one when seeing it beats "
         "reading it: not every turn, not the same card twice in a row. The result tells you what "
         "the card says; match it. An error (meter offline, gym closed, sent a few minutes ago) "
         "means NO card goes out, so just answer in text and never say 'here's the card'."
     ),
     "input_schema": {
         "type": "object",
-        "properties": {"kind": {"type": "string", "enum": ["rsf", "macros", "week", "progress"]}},
+        "properties": {"kind": {"type": "string", "enum": ["rsf", "macros", "week", "progress"]},
+                       "first": {"type": "boolean",
+                                 "description": "true: the card lands before your text. Default false: after it."}},
         "required": ["kind"],
     },
 }
@@ -5783,19 +5789,29 @@ def handle_send_stat_card(user_id: int, tool_input: dict, *, message_id=None) ->
     if not state.get("available"):
         return f"error: no {kind} card right now ({state.get('subcaption')}); answer in text, no numbers invented"
     queued.append(kind)
+    first = tool_input.get("first") is True
+    if first:
+        st.setdefault("stat_cards_first", []).append(kind)
     says = " · ".join(x for x in (state.get("headline"), state.get("subline")) if x) or state.get("subcaption") or ""
     if kind == "week" and state.get("empty_note"):
         says = f"empty grid — '{state['empty_note']}'"
-    logger.info("STAT_CARD_QUEUED user=%s kind=%s says=%r", user_id, kind, says[:80])
+    logger.info("STAT_CARD_QUEUED user=%s kind=%s first=%s says=%r", user_id, kind, first, says[:80])
+    if first:
+        return (f"ok: the {state['label']} card goes out BEFORE your text. It shows: {says or state['subcaption']}. "
+                "Don't repeat those numbers under it: write what it does not show.")
     return (f"ok: the {state['label']} card goes out right after your reply. It shows: {says or state['subcaption']}. "
             "Don't repeat those numbers; one short line around it.")
 
 
-def flush_stat_cards(user_id: int, turn: dict) -> int:
-    """Send the cards this turn queued (called by app.py after the reply text). Never
-    raises: a card that fails is logged and skipped; the reply already went."""
+def flush_stat_cards(user_id: int, turn: dict, *, before_reply: bool = False) -> int:
+    """Send the cards this turn queued. app.py calls it twice: before the reply text for the ones the coach
+    asked to land first (send_stat_card first=true), and after it for the rest. Never raises: a card that
+    fails is logged and skipped."""
     sent = 0
+    first = set((turn or {}).get("stat_cards_first") or [])
     for kind in (turn or {}).get("stat_cards") or []:
+        if (kind in first) != before_reply:
+            continue
         try:
             import stat_cards
             stat_cards.send_stat_card(user_id, kind)

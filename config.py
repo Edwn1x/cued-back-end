@@ -1124,6 +1124,10 @@ HANDOFFS_BASE_URL = os.getenv("HANDOFFS_BASE_URL", "")
 STAT_CARDS_LIVE = os.getenv("STAT_CARDS_LIVE", "true").lower() == "true"
 # Default image: the founder's pick after testing all three on the phone (2026-10-05).
 STAT_CARDS_MODE = (os.getenv("STAT_CARDS_MODE", "") or ("image" if STAT_CARDS_LIVE else "static")).strip().lower()
+# The day's totals go as the macros card, with the list as text under it (founder 2026-12-12: "a stat card
+# followed by the text would have been great"). On: the coach is told so right under the layout pointer
+# (data_layout.CLOSING_DAY_CARD). The tool's `first` option (card before the text) works either way.
+DAY_CARD_FIRST_ENABLED = os.getenv("DAY_CARD_FIRST_ENABLED", "false").lower() == "true"
 # The coach's send_stat_card tool: queues a card that goes out right after its reply.
 STAT_CARD_TOOL_ENABLED = os.getenv("STAT_CARD_TOOL_ENABLED", "true").lower() == "true"
 # An outright ask for a card ("send me my macros", "how packed is rsf", "what's my week

@@ -1145,6 +1145,11 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
         _marks["loop_s"] = _monotonic() - _marks["loop_start"]
         _marks["loop_timing"] = turn.get("timing")
         _t_send = _monotonic()
+        # A card the coach asked to land first (send_stat_card first=true: the day's picture, then the list
+        # under it) goes before its text. Never on a glitch reply (the turn that queued it didn't finish).
+        if turn.get("stat_cards_first") and response_text and not loop_raised:
+            from agent_tools import flush_stat_cards
+            flush_stat_cards(user.id, turn, before_reply=True)
         if response_text:
             send_sms(user.phone, response_text, user_id=user.id, message_type=message_type,
                      reply_to_sid=turn.get("reply_to"))
@@ -1153,10 +1158,12 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
             typing_stop(user.id)
         _marks["send_s"] = _monotonic() - _t_send
         _log_turn_latency(user.id, timing, _t_flush, _marks)
-        # Stat cards the coach queued (send_stat_card) land AFTER its line, never on a
-        # glitch reply (the turn that queued them didn't finish).
+        # Stat cards the coach queued (send_stat_card) land AFTER its line unless it asked for them first,
+        # never on a glitch reply. With no text at all, every queued card goes here.
         if turn.get("stat_cards") and not loop_raised:
             from agent_tools import flush_stat_cards
+            if not response_text:
+                turn.pop("stat_cards_first", None)
             flush_stat_cards(user.id, turn)
         # What a tool queued to follow the reply as its own bubble (send_invite_link: the line,
         # then the link card). Sent even after a glitch reply: they asked for it and the tool ran.
