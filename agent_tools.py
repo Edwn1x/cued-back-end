@@ -7834,6 +7834,10 @@ def dispatch_tool(name: str, tool_input: dict, user_id: int, *, message_id=None)
     missing = _not_available_here(name, tool_input, user_id)
     if missing:
         return missing
+    # No-wait replies (turn_gate.py): no tool runs on a turn that has not passed its gate.
+    # The loop asks after its first call, so this is a no-op there — it is the backstop.
+    import turn_gate
+    turn_gate.pass_()
     try:
         out = handler(user_id, tool_input, message_id=message_id)
     except Exception as e:  # a tool failure must be reported, never claimed as success

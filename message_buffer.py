@@ -40,6 +40,52 @@ _waiting_on_prior: set = set()
 # in-flight turn to finish so history is in order when the model sees it.
 _in_flight: dict = {}
 
+# phone -> Turn for the flushed turn being processed. Parallel to _in_flight (whose value is
+# the same turn's `done` event, which older callers and tests read as a bare Event).
+_turns: dict = {}
+
+
+class Turn:
+    """A flushed turn while it is being answered.
+
+    No-wait replies (config.NO_WAIT_REPLY_ENABLED, turn_gate.py): a `speculative` turn starts
+    its model call right away but has not ACTED yet — no tool has run, nothing was sent. Until
+    it commits, a newer text supersedes it: buffer_message folds this turn's texts into the
+    new buffer and the turn stops at its gate (commit() returns False). Once committed it is
+    an ordinary in-flight turn and a newer text is a continuation. A turn that is not
+    speculative is committed from the start."""
+
+    def __init__(self, messages: list, *, first_arrived: float, last_arrived: float,
+                 speculative: bool = False, continuation: bool = False):
+        self.messages = messages
+        self.first_arrived = first_arrived
+        self.last_arrived = last_arrived
+        self.speculative = bool(speculative)
+        self.continuation = bool(continuation)
+        self.done = threading.Event()
+        self.committed = not self.speculative
+        self.superseded = False      # a newer text folded this turn's texts into its buffer
+        self.aborted = False         # the turn stopped at its gate; nothing was acted on
+        self._newer = threading.Event()
+
+    def commit(self, floor_s: float = 0.0) -> bool:
+        """The turn is about to act. True = go ahead (and from now on a newer text is a
+        continuation). False = a newer text arrived first: stop, the buffer re-runs the
+        turn with it. `floor_s` holds the answer until that long after the newest text,
+        waking early if one more arrives."""
+        if self.committed:
+            return True
+        remaining = float(floor_s or 0.0) - (_monotonic() - self.last_arrived)
+        if remaining > 0 and not self.superseded:
+            self._newer.wait(remaining)
+        with _lock:
+            if self.superseded:
+                self.aborted = True
+                return False
+            self.committed = True
+            return True
+
+
 # Delay range in seconds (randomized to feel human)
 MIN_DELAY = 90
 MAX_DELAY = 150
@@ -101,7 +147,7 @@ def _clear_pending(phone: str) -> None:
 
 def buffer_message(phone: str, body: str, user_id: int, message_type: str,
                    image_url: str = None, process_callback=None, delay_override: tuple = None,
-                   images: list = None, arrived_at: float = None):
+                   images: list = None, arrived_at: float = None, speculative: bool = False):
     """
     Add a message to the buffer for this phone number.
     If a timer is already running, cancel it and restart.
@@ -114,13 +160,44 @@ def buffer_message(phone: str, body: str, user_id: int, message_type: str,
         is ~3s with the DB a region away (measured 2026-11-20) and used to ADD to the wait.
         The timer is the band minus what's already elapsed, floored at
         config.BUFFER_MIN_REMAINING_S.
+    speculative: no-wait replies apply to this person (config.NO_WAIT_REPLY_ENABLED). The turn
+        this text opens may be thrown away and re-run if another text lands before it acts,
+        and a text landing on such a turn that has not acted yet JOINS it (see Turn).
     """
     has_image = bool(images or image_url)
     now = _monotonic()
+    new_message = {
+        "body": body,
+        "message_type": message_type,
+        "image_url": image_url,
+        "images": images if images else ([image_url] if image_url else []),
+        "received_at": datetime.now(timezone.utc).isoformat(),
+    }
     with _lock:
+        # A text landing on a turn that started early and has not acted yet: that turn is
+        # thrown away and its texts open this buffer, so the append path below makes ONE
+        # turn of all of them. The flush waits for the old turn to stop (see _flush_buffer).
+        prior_turn = _turns.get(phone)
+        if (phone not in _buffers and prior_turn is not None and prior_turn.speculative
+                and not prior_turn.committed and not prior_turn.done.is_set()):
+            prior_turn.superseded = True
+            prior_turn._newer.set()
+            carried = [dict(m) for m in prior_turn.messages]
+            _buffers[phone] = {
+                "messages": carried,
+                "user_id": user_id,
+                "continuation": prior_turn.continuation,
+                "first_arrived": prior_turn.first_arrived,
+                "merge_of": prior_turn,
+                "merged_n": len(carried),
+                "merged_at": arrived_at if arrived_at is not None else now,
+            }
+            logger.info("BUFFER_MERGE phone=%s carried=%d after=%.1fs — the turn had not acted yet; "
+                        "one turn for all of it", phone, len(carried), now - prior_turn.first_arrived)
         if phone in _buffers:
-            # Cancel existing timer
-            _buffers[phone]["timer"].cancel()
+            # Cancel existing timer (a buffer just opened from a superseded turn has none yet)
+            if _buffers[phone].get("timer") is not None:
+                _buffers[phone]["timer"].cancel()
             pending = _buffers[phone]["messages"]
             pending_has_image = any(m.get("images") or m.get("image_url") for m in pending)
             # FOLD (live 2026-10-02 13:16 ×3/24h): a photo landing while a text turn is
@@ -133,20 +210,17 @@ def buffer_message(phone: str, body: str, user_id: int, message_type: str,
             # is untouched: a flush that has already started keeps its turn.
             fold = None
             if has_image and not pending_has_image and config.INBOUND_FOLD_PHOTO_INTO_PENDING_TEXT:
-                base = delay_override or (MIN_DELAY, MAX_DELAY)
-                delay_override = (max(base[0], config.PHOTO_BUFFER_S[0]),
-                                  max(base[1], config.PHOTO_BUFFER_S[1]))
+                if not speculative:
+                    # No-wait replies have no photo band: the turn starts now and the hold
+                    # for a bare photo is at its gate (config.NO_WAIT_PHOTO_FLOOR_S).
+                    base = delay_override or (MIN_DELAY, MAX_DELAY)
+                    delay_override = (max(base[0], config.PHOTO_BUFFER_S[0]),
+                                      max(base[1], config.PHOTO_BUFFER_S[1]))
                 fold = "photo_into_text"
             elif not has_image and pending_has_image:
                 fold = "text_into_photo"
             # Append new message
-            pending.append({
-                "body": body,
-                "message_type": message_type,
-                "image_url": image_url,
-                "images": images if images else ([image_url] if image_url else []),
-                "received_at": datetime.now(timezone.utc).isoformat(),
-            })
+            pending.append(new_message)
             if fold:
                 logger.info("BUFFER_FOLD phone=%s kind=%s messages=%d band=%s",
                             phone, fold, len(pending), delay_override)
@@ -169,13 +243,7 @@ def buffer_message(phone: str, body: str, user_id: int, message_type: str,
             continuation = bool(getattr(config, "ONBOARDING_CONTINUATION_FOLD_ENABLED", True)
                                 and not has_image and (late or in_flight))
             _buffers[phone] = {
-                "messages": [{
-                    "body": body,
-                    "message_type": message_type,
-                    "image_url": image_url,
-                    "images": images if images else ([image_url] if image_url else []),
-                    "received_at": datetime.now(timezone.utc).isoformat(),
-                }],
+                "messages": [new_message],
                 "user_id": user_id,
                 "continuation": continuation,
                 # TURN_LATENCY: when the turn's first text reached the webhook.
@@ -200,11 +268,17 @@ def buffer_message(phone: str, body: str, user_id: int, message_type: str,
         token = object()
         _buffers[phone]["token"] = token
         _buffers[phone]["callback"] = process_callback      # drain_all needs it without the timer
+        _buffers[phone]["speculative"] = bool(speculative)
+        _buffers[phone]["last_arrived"] = arrived_at if arrived_at is not None else now
         drawn = random.randint(delay_override[0], delay_override[1]) if delay_override else _get_delay()
         _buffers[phone]["band"] = delay_override or (MIN_DELAY, MAX_DELAY)
         # The band counts from the moment THIS text reached the webhook.
         elapsed = max(0.0, now - arrived_at) if arrived_at is not None else 0.0
-        delay = max(float(getattr(config, "BUFFER_MIN_REMAINING_S", 1.0)), drawn - elapsed)
+        min_remaining = float(getattr(config, "BUFFER_MIN_REMAINING_S", 1.0))
+        if speculative and delay_override and delay_override[1] <= 0:
+            # No band at all: the turn starts as soon as the parts of this message are in.
+            min_remaining = float(getattr(config, "NO_WAIT_START_DELAY_S", 0.5))
+        delay = max(min_remaining, drawn - elapsed)
         timer = threading.Timer(delay, _flush_buffer, args=[phone, process_callback, token])
         timer.daemon = True
         _buffers[phone]["timer"] = timer
@@ -248,7 +322,12 @@ def _flush_buffer(phone: str, process_callback, token=None):
 
         prior = _in_flight.get(phone)
         continuation = bool(_buffers[phone].get("continuation"))
-        must_wait = continuation and prior is not None and not prior.is_set()
+        merge_of = _buffers[phone].get("merge_of")
+        if merge_of is not None and not merge_of.done.is_set():
+            prior = merge_of.done            # the turn these texts were folded out of must stop first
+            must_wait = True
+        else:
+            must_wait = continuation and prior is not None and not prior.is_set()
         if must_wait:
             _waiting_on_prior.add(phone)
 
@@ -272,10 +351,33 @@ def _flush_buffer(phone: str, process_callback, token=None):
             logger.info("Flush skipped for %s — a text joined while waiting on the in-flight turn", phone)
             return
         buffer_data = _buffers.pop(phone)
+        merge_of = buffer_data.get("merge_of")
+        if merge_of is not None and not merge_of.aborted:
+            # The turn these texts were folded out of acted after all (a reply answered in
+            # code, a path with no gate, or it was already past its gate): its texts are
+            # answered. Only what arrived since is this turn, and it is a continuation.
+            n = int(buffer_data.get("merged_n") or 0)
+            buffer_data["messages"] = buffer_data["messages"][n:]
+            # Still running (the wait above gave up on a slow call): it keeps its texts and
+            # may act on them — it is no longer superseded, or they would be answered by nobody.
+            merge_of.superseded = False
+            buffer_data["first_arrived"] = buffer_data.get("merged_at", buffer_data.get("first_arrived"))
+            rest_has_image = any(m.get("images") or m.get("image_url") for m in buffer_data["messages"])
+            buffer_data["continuation"] = bool(getattr(config, "ONBOARDING_CONTINUATION_FOLD_ENABLED", True)
+                                               and not rest_has_image)
+            logger.info("BUFFER_MERGE_UNDONE phone=%s kept=%d — the earlier turn had already acted",
+                        phone, len(buffer_data["messages"]))
+        continuation = bool(buffer_data.get("continuation"))
         flushed_at = _monotonic()
         _last_flush[phone] = time.monotonic()
-        done = threading.Event()
+        turn = Turn(buffer_data["messages"],
+                    first_arrived=buffer_data.get("first_arrived", flushed_at),
+                    last_arrived=buffer_data.get("last_arrived", flushed_at),
+                    speculative=bool(buffer_data.get("speculative")),
+                    continuation=continuation)
+        done = turn.done
         _in_flight[phone] = done
+        _turns[phone] = turn
 
     messages = buffer_data["messages"]
     user_id = buffer_data["user_id"]
@@ -315,12 +417,19 @@ def _flush_buffer(phone: str, process_callback, token=None):
             extra = {"continuation": True} if (continuation and _takes_continuation(process_callback)) else {}
             if _takes_kwarg(process_callback, "timing"):
                 extra["timing"] = timing
+            if turn.speculative and _takes_kwarg(process_callback, "buffer_turn"):
+                extra["buffer_turn"] = turn
             process_callback(user_id, combined_body, message_type, image_url, images=images, **extra)
             # The inbound_pending marker is cleared only once the turn COMPLETED. Live
             # 2026-10-09 20:30 PT: the SIGTERM drain flushed "What do you think", the marker
             # was cleared at pop, the process was killed mid-reply — and the next boot had
             # nothing to replay. A turn that dies in the callback stays marked for it.
-            _clear_pending(phone)
+            # A turn thrown away at its gate did not complete either: its texts are in the
+            # buffer that superseded it, and the marker stays for that turn.
+            with _lock:
+                handed_on = turn.aborted and phone in _buffers
+            if not handed_on:
+                _clear_pending(phone)
         except Exception as e:
             logger.error(f"Error processing buffered messages for {phone}: {e}", exc_info=True)
         finally:
@@ -328,12 +437,16 @@ def _flush_buffer(phone: str, process_callback, token=None):
             with _lock:
                 if _in_flight.get(phone) is done:
                     _in_flight.pop(phone, None)
+                if _turns.get(phone) is turn:
+                    _turns.pop(phone, None)
     else:
         _clear_pending(phone)        # nothing to run: the turn is consumed
         done.set()
         with _lock:
             if _in_flight.get(phone) is done:
                 _in_flight.pop(phone, None)
+            if _turns.get(phone) is turn:
+                _turns.pop(phone, None)
 
 
 def cancel_buffer(phone: str):
