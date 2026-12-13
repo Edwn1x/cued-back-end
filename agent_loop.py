@@ -1055,8 +1055,8 @@ def build_loop_context(user, session) -> str:
         _watching = False
     if _watching and _food_in_focus:
         # Day one is for watching (day_one.py): the running total, and no target beside it yet.
-        lines.append("their numbers have not been shared yet (DAY ONE IS FOR WATCHING, below): give the running total "
-                     "when you log, nothing about targets or what is left")
+        lines.append("their numbers have not been shared yet (the block right below says where that stands): give "
+                     "the running total when you log, nothing about what is left")
         _food_in_focus = False
     elif not _food_in_focus:
         # They asked for food to be left out (coaching_scope.py): the totals are here so a log can be confirmed,

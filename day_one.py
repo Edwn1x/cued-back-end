@@ -126,17 +126,23 @@ def settle(user, session, now: datetime | None = None) -> bool:
     return True
 
 
-def _seen(user, session, since: datetime) -> tuple[int, int]:
-    """(items logged, full local days that have ended with something logged) since the close."""
+def _seen(user, session, since: datetime) -> tuple[int, list[tuple[int, int]]]:
+    """(items logged since the close, [(calories, protein)] for each full local day that has ended with food on it)."""
     from models import Meal, active
     from timefmt import local_day_bounds
     rows = active(session, Meal, user_id=user.id).filter(Meal.eaten_at >= since).all()
     start_today, _ = local_day_bounds(user)
-    return len(rows), len({(start_today - m.eaten_at).days for m in rows if m.eaten_at is not None and m.eaten_at < start_today})
+    by: dict[int, list] = {}
+    for m in rows:
+        if m.eaten_at is not None and m.eaten_at < start_today:
+            by.setdefault((start_today - m.eaten_at).days, []).append(m)
+    done = [(sum(x.calories or 0 for x in ms), sum(x.protein_g or 0 for x in ms)) for _d, ms in sorted(by.items(), reverse=True)]
+    return len(rows), done
 
 
 def context_block(user, session, now: datetime | None = None) -> str | None:
-    """What the coach is told while the numbers are still unshared."""
+    """What the coach is told while the numbers are still unshared: keep watching, or, once a full day is in,
+    share them now."""
     if not is_open(user):
         return None
     try:
@@ -144,20 +150,30 @@ def context_block(user, session, now: datetime | None = None) -> str | None:
             return None
         st = _state(user)
         since = datetime.fromisoformat(str(st["at"]))
-        items, days_done = _seen(user, session, since)
+        items, done = _seen(user, session, since)
     except Exception as e:  # noqa: BLE001 — a fact must never break the context
         logger.warning("DAY_ONE_BLOCK_FAILED user=%s err=%s", getattr(user, "id", None), e)
         return None
     cal, pro = getattr(user, "calorie_target", None), getattr(user, "protein_target", None)
     numbers = f"{cal:,} cal and {pro}g protein a day" if cal and pro else "not worked out yet"
-    seen = ("nothing logged yet" if not items else
-            f"{items} item{'s' if items != 1 else ''} logged so far" + (f", {days_done} full day{'s' if days_done != 1 else ''} behind them" if days_done else ", the first day still going"))
+    if done and cal and pro:
+        day_cal, day_pro = done[-1]
+        return ("## YOU HAVE SEEN A DAY OF THEIR EATING: SHARE THEIR NUMBERS NOW (they have not heard them)\n"
+                "Setup closed by asking to see a normal day before giving any number. That day is in: "
+                f"{day_cal:,} cal and {day_pro}g protein logged"
+                + (f" (and {len(done) - 1} more day{'s' if len(done) > 2 else ''} since)" if len(done) > 1 else "") + ". "
+                f"Their starting numbers are {numbers}.\n"
+                "In THIS text, unless they are in the middle of something that cannot wait, tell them: what their day "
+                "came to, then the numbers you are starting them at, both of them, in one or two sentences, as a "
+                "starting point that comes from what you saw (\"Yesterday came to about 2,070 cal and 148g protein. "
+                "From that I'd start you at 2,300 and 164g.\"). Say the one thing you would change first, if "
+                "anything. This is said once; after it you coach from the numbers as usual.")
+    seen = "nothing logged yet" if not items else f"{items} item{'s' if items != 1 else ''} logged so far, the first day still going"
     return ("## DAY ONE IS FOR WATCHING (their numbers have NOT been shared yet)\n"
             "Setup closed by asking for one thing: pictures of everything they eat for a day, so you can see what a "
             f"normal day looks like. No number was given. Their starting numbers are {numbers}; that is the "
             f"formula's estimate and they have not heard it. Since then: {seen}.\n"
             "- While you are still watching: log what they send and give the running total for the day. Nothing "
             "about targets, what is left or what is short, and no changes to how they eat. You are learning them.\n"
-            "- When you have seen a full day (or they ask for their numbers), tell them once, in one or two "
-            "sentences, as a starting point tied to what you saw (\"From what you ate yesterday, I'd start you "
-            "at ...\"), saying both numbers. After that you coach from them as usual.")
+            "- If they ask for their numbers, tell them, both, as a starting estimate. Otherwise they come once a "
+            "full day is in.")

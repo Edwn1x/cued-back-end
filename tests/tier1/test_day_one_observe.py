@@ -116,6 +116,26 @@ def test_once_both_numbers_have_been_said_everything_reads_targets_again(db, sms
     assert not day_one.is_open(_row(db, u.id))
 
 
+def test_once_a_full_day_is_in_the_coach_is_told_to_share_the_numbers_now(db, sms_capture, card, sequence, monkeypatch):
+    import day_one
+    from agent_loop import build_loop_context
+    from models import Meal
+    from timefmt import local_day_bounds
+    _at_noon(monkeypatch)
+    u = _ready(db, onboarding_step=3, calorie_target=2300, protein_target=164)
+    day_one.start(u.id, now=datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=2))
+    u = _row(db, u.id)
+    start_today, _ = local_day_bounds(u)
+    for hrs, cal, pro in ((14, 630, 54), (9, 560, 34), (4, 880, 60)):
+        at = start_today - timedelta(hours=hrs)
+        db.add(Meal(user_id=u.id, description="a meal", calories=cal, protein_g=pro, eaten_at=at, logged_at=at, source="photo"))
+    db.commit()
+    ctx = build_loop_context(_row(db, u.id), db)
+    assert "## YOU HAVE SEEN A DAY OF THEIR EATING: SHARE THEIR NUMBERS NOW" in ctx and "DAY ONE IS FOR WATCHING" not in ctx
+    assert "2,070 cal and 148g protein logged" in ctx and "2,300 cal and 164g protein a day" in ctx
+    assert "remaining vs target" not in ctx                                                      # still unshared
+
+
 def test_someone_who_asked_for_food_to_be_left_out_is_not_asked_for_a_day_of_it(db, sms_capture, card, sequence, monkeypatch):
     import coaching_scope
     import day_one

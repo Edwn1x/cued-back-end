@@ -85,8 +85,8 @@ def test_after_a_full_day_has_been_seen_the_numbers_are_shared_once_and_tied_to_
     import day_one
     from models import get_session, Message, User
     u = _person(db, closed_hours_ago=22, yesterday=(("Greek yogurt, berries, 2 bananas, protein shake with whole milk", 630, 54),
-                                                    ("2 chicken thighs and roasted potatoes", 820, 58),
-                                                    ("2 chicken thighs and roasted potatoes", 820, 58)))
+                                                    ("turkey sandwich and an apple", 560, 34),
+                                                    ("2 chicken thighs, roasted potatoes and a side salad", 880, 60)))
     reply = _say(db, u, "morning")
     print(f"\n[SHARED run {run}] {reply!r}")
     text = reply.replace(",", "")
