@@ -535,6 +535,14 @@ def build_loop_context(user, session) -> str:
         _cb = None
     if _cb:
         parts.append(_cb)
+    # WHICH OF THEIR GOOGLE CALENDARS YOU ARE READING (calendar_use.py): only when some are not being read.
+    try:
+        import calendar_use as _calendar_use
+        _cu = _calendar_use.context_block(user, session)
+        if _cu:
+            parts.append(_cu)
+    except Exception as _e:  # noqa: BLE001
+        logger.warning("CALENDAR_USE_BLOCK_FAILED user=%s err=%s", user.id, _e)
     # WHAT THEY ASKED YOU TO LEAVE OUT (coaching_scope.py), then what the coach left unasked when it closed setup
     # at their ask (setup_close.py).
     try:
@@ -2804,6 +2812,8 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         tools.extend(_setup_close_tools.tools(user))      # finish_setup on a setup turn, send_card_setup after
         import coaching_scope as _coaching_scope_tools
         tools.extend(_coaching_scope_tools.tools())       # what they asked to be left out, in their words
+        import calendar_use as _calendar_use_tools
+        tools.extend(_calendar_use_tools.tools())         # which of their Google calendars are read
     except Exception as e:  # noqa: BLE001 — never cost a turn
         logger.warning("GOAL_TOOLS_FAILED user=%s err=%s", user.id, e)
 

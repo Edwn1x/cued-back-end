@@ -87,6 +87,19 @@ def event_row(calendar_id: str, gevent: dict, tz) -> dict | None:
             "guests": sum(1 for a in (gevent.get("attendees") or []) if not a.get("self") and not a.get("resource"))}
 
 
+def uses(cal: dict, overrides: dict | None = None) -> bool:
+    """Is this calendar part of their schedule. What the coach was told to do with it comes first
+    (meta['gcal_use'], calendar_use.set_calendar_use); else their main calendar always is, and any other is when
+    THEY keep it switched on in Google Calendar (`selected`). Owning a calendar is not the test: people own
+    calendars they run for a group."""
+    cid = cal.get("id")
+    if overrides and cid in overrides:
+        return bool(overrides[cid])
+    if cal.get("primary") or cid == "primary":
+        return True
+    return cal.get("selected") is True
+
+
 def sync_user(user_id: int) -> dict:
     """Sync one user's calendars into the event store — every connected Google account
     (primary + any second login), each with its own token and sync state. Returns a
@@ -125,8 +138,11 @@ def _sync_row(user_id: int, integration_id: int) -> dict:
         tz = ZoneInfo((user.user_timezone if user else None) or "America/Los_Angeles")
         integ = session.get(Integration, integration_id)
         sync_state = dict((integ.meta or {}).get("gcal_sync", {})) if integ else {}
+        use_overrides = dict((integ.meta or {}).get("gcal_use", {})) if integ else {}
     finally:
         session.close()
+    shown_only = bool(getattr(config, "GCAL_SHOWN_CALENDARS_ONLY_ENABLED", False))
+    cal_facts: dict = {}
 
     try:
         cals = gcal.list_calendars(token)
@@ -149,6 +165,22 @@ def _sync_row(user_id: int, integration_id: int) -> dict:
         cid = cal.get("id")
         if not cid or cal.get("hidden"):
             continue
+        if shown_only:
+            # Only the calendars they keep switched on in their own Google Calendar are their schedule (or one
+            # the coach was told to use). Live 2026-12-13 (user 133): two calendars he owns but keeps unticked,
+            # a fraternity's class and commitment schedules, brought in 1,235 events belonging to ten other
+            # people beside his own 12, and all of it read as his day.
+            use = uses(cal, use_overrides)
+            cal_facts[cid] = {"name": str(cal.get("summary") or cid)[:80], "primary": bool(cal.get("primary")) or cid == "primary",
+                              "shown": cal.get("selected") is True, "use": use}
+            if not use:
+                n_gone = prune_external_events(user_id, source=SOURCE, keep=set(), lo=win_lo - timedelta(days=2), hi=win_hi,
+                                               external_prefix=f"{cid}:")
+                sync_state.pop(cid, None)
+                if n_gone:
+                    logger.info("GCAL_CALENDAR_NOT_USED user=%s cal=%r removed=%s", user_id, cal_facts[cid]["name"], n_gone)
+                pruned += n_gone
+                continue
         token_for_cal = sync_state.get(cid)
         full_pull = not token_for_cal
         try:
@@ -203,6 +235,8 @@ def _sync_row(user_id: int, integration_id: int) -> dict:
         if integ:
             m = dict(integ.meta or {})
             m["gcal_sync"] = sync_state
+            if shown_only:
+                m["gcal_calendars"] = cal_facts          # what the coach is told about (calendar_use.py)
             m["last_sync_at"] = now.replace(tzinfo=None).isoformat()
             integ.meta = m
             session.commit()
