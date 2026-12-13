@@ -1155,6 +1155,9 @@ FOCUS_HONOURED_ENABLED = os.getenv("FOCUS_HONOURED_ENABLED", "false").lower() ==
 # one, plus any the coach was told to use: calendar_use.py). Off: every calendar on the account that is not
 # hidden, as before. Live 2026-12-13 (user 133): 1,235 of 1,247 imported events were other people's.
 GCAL_SHOWN_CALENDARS_ONLY_ENABLED = os.getenv("GCAL_SHOWN_CALENDARS_ONLY_ENABLED", "false").lower() == "true"
+# The last 7 days side by side and how much the coach actually knows (weigh-ins, logged days, said vs seen), plus
+# what is not known about their goal yet (week_review.py). Founder 2026-12-13 on user 108.
+WEEK_REVIEW_FACTS_ENABLED = os.getenv("WEEK_REVIEW_FACTS_ENABLED", "false").lower() == "true"
 # The day's totals go as the macros card, with the list as text under it (founder 2026-12-12: "a stat card
 # followed by the text would have been great"). On: the coach is told so right under the layout pointer
 # (data_layout.CLOSING_DAY_CARD). The tool's `first` option (card before the text) works either way.
