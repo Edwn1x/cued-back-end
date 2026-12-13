@@ -565,12 +565,22 @@ def handle_receipt_image(user_id: int, image_data: dict, caption: str | None = N
     if kind == "ask":
         if not _food_items(data):
             return "got the receipt but nothing on it looked like food to me. send me what you actually bought?"
+        _no_wait_gate()
         _set_pending(user_id, data)
         return _ask_kind_line(data)
+    _no_wait_gate()
     return _ingest_by_kind(user_id, data, kind)
 
 
 # ─── read for the coach (RECEIPT_TO_COACH_ENABLED) ──────────────────────────
+
+def _no_wait_gate() -> None:
+    """About to write from a receipt in code (stock a pantry, park it pending a question). On a
+    no-wait turn that has not acted yet this is the point of no return (turn_gate.py): a newer
+    text raises TurnSuperseded here and the turn re-runs with it. Otherwise nothing happens."""
+    import turn_gate
+    turn_gate.pass_()
+
 
 def to_coach_enabled() -> bool:
     return bool(getattr(config, "RECEIPT_TO_COACH_ENABLED", False))
@@ -637,6 +647,7 @@ def read_for_coach(user_id: int, image_data: dict, caption: str | None = None) -
     grocery = str(data.get("kind") or "").strip().lower() == "grocery"
     if grocery and not said_something:
         logger.info("RECEIPT_KIND user=%s kind=grocery (in code) merchant=%r", user_id, merchant)
+        _no_wait_gate()
         return _ingest_by_kind(user_id, data, "grocery"), None
     logger.info("RECEIPT_TO_COACH user=%s merchant=%r model_kind=%s lines=%d caption=%s", user_id, merchant,
                 data.get("kind"), len(_food_items(data)), said_something)

@@ -42,6 +42,17 @@ def _is_extract(kwargs) -> bool:
     return "Extract any fitness coaching profile data" in str(kwargs["messages"][0]["content"])
 
 
+def _reads(kwargs) -> str:
+    """The extractor's answer for the plain stats in this message, standing in for the live model. Since
+    2026-12-12 the model is the one that reads them (tier-2: test_setup_stats_read_by_model_live); code's
+    patterns store nothing unless the model cannot be reached."""
+    import json
+    import re
+    from onboarding_agent import parse_stats
+    m = re.search(r'User said: "(.*?)"\n', str(kwargs["messages"][0]["content"]), re.S)
+    return json.dumps(parse_stats(m.group(1)) if m else {})
+
+
 def _new_signup(db, **over):
     """A user right after the hook: signup fields only, onboarding_step=1."""
     kw = dict(INTAKE, name="Nau", age=20, goal="muscle_building", experience="beginner",
@@ -273,7 +284,7 @@ def test_last_field_landing_completes_with_the_summary_in_the_same_message(db, a
                        workout_days="4", workout_time="17:00", current_split="none",
                        cooking_situation="dining_hall", diet="omnivore", wake_time="08:00",
                        sleep_time="00:00", existing_tools="none")  # injuries still unknown
-    anthropic_stub.reply_with(lambda kw: "{}" if _is_extract(kw) else (_ for _ in ()).throw(AssertionError("bare answer → no model bubble")))
+    anthropic_stub.reply_with(lambda kw: _reads(kw) if _is_extract(kw) else (_ for _ in ()).throw(AssertionError("bare answer → no model bubble")))
 
     done = onboarding_agent.handle_onboarding_reply(user, "ok so no injuries")
 

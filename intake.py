@@ -305,11 +305,20 @@ def context_block(user) -> str | None:
 
 # ─── the turn ──────────────────────────────────────────────────────────────────
 
+# A setup turn thrown away at its gate (no-wait replies) had already told the reply "that
+# sleep time is my guess" — the note comes from the first read of their answer and is not
+# produced again once the guess is on file. It is kept here for the turn that replaces it.
+_CARRIED_NOTE: dict = {}
+
+
 def handle_turn(user, combined_body: str, message_type: str, *, image_url=None, images=None,
-                continuation: bool = False, inbound_id=None) -> bool:
+                continuation: bool = False, inbound_id=None, commit_gate=None) -> bool:
     """One mid-setup turn through the loop. True = handled (reply sent or deliberately
     silent, or setup closed); False = the loop failed before anything went out → the
-    caller falls through to the intake agent for this turn."""
+    caller falls through to the intake agent for this turn.
+    commit_gate — no-wait replies (turn_gate.py): what they said is stored at once, as it
+    always was before any reply; the REPLY is what waits for the gate. A newer text before
+    it raises TurnSuperseded (never the fall-through) and the turn re-runs with both texts."""
     import onboarding_agent as oa
     from sms import send_sms
     from typing_indicator import typing_stop
@@ -320,6 +329,9 @@ def handle_turn(user, combined_body: str, message_type: str, *, image_url=None, 
     if absorbed is None:
         return False
     user_row = absorbed.user_row
+    carried_note = _CARRIED_NOTE.pop(user_row.id, None)
+    if carried_note and not absorbed.assumption_note:
+        absorbed.assumption_note = carried_note
     missing_after = absorbed.missing_after
     prev_coach = absorbed.prev_coach
     remaining = [f[0] for f in missing_after]
@@ -350,10 +362,19 @@ def handle_turn(user, combined_body: str, message_type: str, *, image_url=None, 
              "assumption_note": absorbed.assumption_note, "prev_coach": prev_coach, "user_row": user_row}
     from agent_loop import run_agent_loop
     from agent_tools import pop_turn_state, REACTION_ONLY_SENTINEL
+    from turn_gate import TurnSuperseded
     begin_turn(user_row.id, state)
     try:
         text = run_agent_loop(user, combined_body, message_type, image_data=image_url,
-                              image_data_list=images, continuation=continuation, message_id=inbound_id)
+                              image_data_list=images, continuation=continuation, message_id=inbound_id,
+                              **({"commit_gate": commit_gate} if commit_gate is not None else {}))
+    except TurnSuperseded:
+        # A newer text arrived before this reply acted: nothing was sent. The caller stops
+        # here (no fall-through to the intake agent) and the buffer re-runs with both texts.
+        pop_turn_state(user_row.id)
+        if absorbed.assumption_note:
+            _CARRIED_NOTE[user_row.id] = absorbed.assumption_note
+        raise
     except Exception as e:  # noqa: BLE001 — the intake agent answers this one, as before
         logger.error("INTAKE_LOOP_FAILED user=%s err=%s", user_row.id, e, exc_info=True)
         pop_turn_state(user_row.id)

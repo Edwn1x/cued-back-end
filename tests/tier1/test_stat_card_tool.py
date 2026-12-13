@@ -105,3 +105,66 @@ def test_tool_is_offered_only_behind_its_flag(monkeypatch):
     src = open(agent_loop.__file__).read()
     assert "if config.STAT_CARD_TOOL_ENABLED:" in src and "SEND_STAT_CARD_TOOL" in src
     assert config.STAT_CARD_TOOL_ENABLED is True
+
+
+# ── the card before the text (2026-12-12) ─────────────────────────────────────
+# Live 2026-12-12 (user 132): "What did I eat today" was answered with three text sections and no card. The layout
+# rule, the last thing the coach reads, told it to write the day's totals as a `today` group; the tool told it to
+# send the card instead. Founder: "a stat card followed by the text would have been great in this scenerio".
+
+def test_first_puts_the_card_on_the_before_list_and_says_so(db, turn):
+    from agent_tools import dispatch_tool, peek_turn_state
+    u = make_user(db, calorie_target=2300, protein_target=164)
+    turn(u.id)
+    out = dispatch_tool("send_stat_card", {"kind": "macros", "first": True}, u.id)
+    assert out.startswith("ok: the today card goes out BEFORE your text") and "does not show" in out
+    st = peek_turn_state(u.id)
+    assert st["stat_cards"] == ["macros"] and st["stat_cards_first"] == ["macros"]
+    assert dispatch_tool("send_stat_card", {"kind": "week"}, u.id).startswith("ok: the")
+    assert peek_turn_state(u.id)["stat_cards_first"] == ["macros"]          # the second one follows the text
+
+
+def test_a_card_asked_for_first_lands_before_the_reply_and_only_once(driver, db, anthropic_stub, monkeypatch):
+    import config
+    monkeypatch.setattr(config, "STAT_CARD_BASE_URL", "https://web.test")
+    monkeypatch.setattr(config, "SINGLE_AGENT_LOOP_ENABLED", True)
+    monkeypatch.setattr(config, "STAT_CARD_ASK_IN_CODE_ENABLED", False)
+    u = make_user(db, calorie_target=2300, protein_target=164)
+    loop_calls = []
+
+    def handler(kw):
+        if not kw.get("tools"):
+            return "freeform"
+        loop_calls.append(1)
+        return (ToolUse("send_stat_card", {"kind": "macros", "first": True}) if len(loop_calls) == 1
+                else "lunch: 2 chicken thighs · potatoes\ndinner: 2 chicken thighs · potatoes")
+    anthropic_stub.reply_with(handler)
+    out = driver.send(u, "What did I eat today")
+    assert out[0].startswith("today: https://web.test/card/stat/macros?t=")
+    assert "chicken thighs" in out[1] and len(out) == 2
+    from models import Message
+    db.expire_all()
+    rows = [m.message_type for m in db.query(Message).filter(Message.user_id == u.id, Message.direction == "out").order_by(Message.id)]
+    assert rows[0] == "stat_card_macros" and rows.count("stat_card_macros") == 1
+
+
+def test_the_coach_is_told_only_on_a_reply_turn_and_only_when_switched_on(db, monkeypatch):
+    import config
+    import data_layout
+    from agent_loop import build_loop_context
+    from models import get_session, User
+    u = make_user(db, onboarding_step=3, calorie_target=2300, protein_target=164)
+    monkeypatch.setattr(config, "DATA_TEXT_LAYOUT_ENABLED", True)
+    monkeypatch.setattr(config, "STAT_CARD_TOOL_ENABLED", True)
+    monkeypatch.setattr(config, "DAY_CARD_FIRST_ENABLED", False)
+    assert data_layout.day_card_line() is None
+    monkeypatch.setattr(config, "DAY_CARD_FIRST_ENABLED", True)
+    assert "first=true" in data_layout.day_card_line()
+    s = get_session()
+    try:
+        shared = build_loop_context(s.get(User, u.id), s)      # what check-ins, follow-ups and tasks are built on
+    finally:
+        s.close()
+    assert "first=true" not in shared and "THE SHAPE OF WHAT YOU SEND" in shared
+    monkeypatch.setattr(config, "STAT_CARD_TOOL_ENABLED", False)
+    assert data_layout.day_card_line() is None

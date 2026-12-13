@@ -113,9 +113,9 @@ def test_one_offs_fresh_accounts_and_the_flag(db, sent, monkeypatch):
     vid = create_reminder(v.id, "gym", "18:00", days="mon,tue,wed,thu,fri,sat,sun", source="program")["id"]
     _due(db, vid)
     assert _fire_one(vid, _now()) is True and sent[-1][1] == "reminder"
-    # inside the limit → no ask
+    # inside the limit (3 days since 2026-12-12; it was 5) → no ask
     w = make_user(db, user_timezone="America/Los_Angeles", phone="+15550005002")
-    _inbound(db, w.id, days_ago=4)
+    _inbound(db, w.id, days_ago=2)
     wid = create_reminder(w.id, "gym", "18:00", days="mon,tue,wed,thu,fri,sat,sun", source="program")["id"]
     _due(db, wid)
     assert _fire_one(wid, _now()) is True and sent[-1][1] == "reminder"

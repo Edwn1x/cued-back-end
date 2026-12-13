@@ -1306,6 +1306,17 @@ def _daily_briefing_parts(user, session, *, now=None) -> dict:
                 loc = to_local(d.when, user)
                 day = loc.strftime("%a").lower()
                 parts["due_soon_when"][t] = day if d.all_day else f"{day} by {_clock(loc)}"
+            # What each one IS, for the coach and for its second look (briefing_second_look): an exam is sat, not
+            # "due"; an entry from a repeating series may be left over from a class schedule that has ended.
+            parts["due_facts"] = {}
+            for d in items:
+                t = display_title(d.title)
+                loc = to_local(d.when, user)
+                when = "today" if d.id in today_ids else loc.strftime("%A")
+                if not d.all_day:
+                    when += f" at {_clock(loc)}" if d.is_exam else f" by {_clock(loc)}"
+                kind = "an exam" if d.is_exam else ("repeats every week on their calendar" if d.repeats else "one-time")
+                parts["due_facts"][t] = f"{kind}, {when}"
     except Exception as e:  # noqa: BLE001
         logger.warning("BRIEFING_DEADLINES_FAILED user=%s err=%s", user.id, e)
     try:
@@ -1349,6 +1360,10 @@ def _render_briefing_extras(parts: dict) -> str:
     if parts.get("due_soon"):
         due = "; ".join(f"{t} ({'today' if days < 1 else f'{days:.0f}d'})" for t, days in parts["due_soon"])
         lines.append(f"Due soon: {due}.")
+    if parts.get("due_facts") and getattr(config, "BRIEFING_SECOND_LOOK_ENABLED", False):
+        # What each one is, so the first text is already right: an exam is taken at a time, not "due"; an entry
+        # that repeats every week may be left over from a class schedule that has ended.
+        lines.append("What each of those is: " + "; ".join(f"{t}: {f}" for t, f in parts["due_facts"].items()) + ".")
     if parts.get("gym_window"):
         a, b = parts["gym_window"]
         lines.append(f"Suggested gym window: {a}–{b}.")
@@ -1611,13 +1626,30 @@ def _enforce_briefing(msg: str, parts: dict | None, user_id: int) -> str:
         if any(i == "water" for i, _ in drops) and getattr(config, "BRIEFING_WATER_ENABLED", True):
             logger.info("BRIEFING_WATER_APPENDED user=%s", user_id)
             out = _append_to_first_bubble(out, WATER_FALLBACK_LINE)
+        # A deadline the coach left out gets a second look BY THE COACH, not a line written by code (founder
+        # 2026-12-12, on "data c104 final exam due Tuesday by 7:00pm + cs 70 homework due Wednesday by 4:00pm"
+        # tacked onto a finals-week briefing: an exam worded as "due", and a weekly homework entry left over from
+        # classes that had ended). The coach is shown what it left out and what each one is, and either works
+        # it in, in its own words, or leaves the text as it was. Code's lines below remain only as the net for
+        # something due TODAY when that second look cannot be had.
+        if getattr(config, "BRIEFING_SECOND_LOOK_ENABLED", False):
+            left_out = [d for i, d in drops if i in ("due_today", "due_soon")]
+            if left_out:
+                import briefing_second_look
+                looked = briefing_second_look.look(user_id, out, parts, left_out)
+                if looked is not None:
+                    return looked
+                drops = [(i, d) for i, d in drops if i != "due_soon"]      # no second look: only today's is guaranteed
         dropped_due = [d for i, d in drops if i == "due_today"]
         if dropped_due and getattr(config, "BRIEFING_DUE_TODAY_GUARANTEE_ENABLED", True):
             times = parts.get("due_today_times") or {}
             bits = []
             for t in dropped_due:
                 name = _spoken_title(re.sub(r"\s+due\s*$", "", t.strip(), flags=re.IGNORECASE))
-                bits.append(f"{name} due today by {times[t]}" if t in times else f"{name} due today")
+                if "an exam" in ((parts.get("due_facts") or {}).get(t) or ""):
+                    bits.append(f"{name} is today at {times[t]}" if t in times else f"{name} is today")
+                else:
+                    bits.append(f"{name} due today by {times[t]}" if t in times else f"{name} due today")
             line = "also: " + " + ".join(bits)
             logger.info("BRIEFING_DUE_TODAY_APPENDED user=%s items=%r", user_id, dropped_due)
             out = f"{out.rstrip()}\n---\n{line}"

@@ -299,7 +299,7 @@ def test_messages_opens_with_the_inviters_name_only_off_an_invite(db, monkeypatc
     import invites
     import photon
     credited = {"credited": True, "referrer": "Kate Smith"}
-    assert invites.opening_text(credited, "invite") == "hey, kate sent me"
+    assert invites.opening_text(credited, "invite") == "hey kate sent me"
     assert invites.opening_text(credited, "hero") is None, "a typed code keeps the usual opener"
     assert invites.opening_text({"credited": False, "referrer": None}, "invite") is None
     assert invites.opening_text(None, "invite") is None
@@ -308,8 +308,11 @@ def test_messages_opens_with_the_inviters_name_only_off_an_invite(db, monkeypatc
     monkeypatch.setattr(config, "SPECTRUM_API_URL", "https://spectrum.test")
     jake = make_user(db, name="Jake", photon_user_id="pu_1")
     assert photon.imessage_link_for_user(jake.id) == "https://spectrum.test/users/pu_1/redirect?msg=hey%20cued"
+    assert (photon.imessage_link_for_user(jake.id, msg="hey kate sent me")
+            == "https://spectrum.test/users/pu_1/redirect?msg=hey%20kate%20sent%20me")
+    # Photon's redirect answers 422 to a comma in ?msg= (production 2026-12-12, user 131): none reaches the link.
     assert (photon.imessage_link_for_user(jake.id, msg="hey, kate sent me")
-            == "https://spectrum.test/users/pu_1/redirect?msg=hey%2C%20kate%20sent%20me")
+            == "https://spectrum.test/users/pu_1/redirect?msg=hey%20kate%20sent%20me")
     monkeypatch.setattr(config, "INVITE_FLOW_ENABLED", False)
     assert invites.opening_text(credited, "invite") is None
 

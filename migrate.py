@@ -681,6 +681,25 @@ MIGRATIONS = [
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS occupation_kind VARCHAR(20)",
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS job VARCHAR(200)",
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS place_id VARCHAR(40)",
+    # Reply time on the admin console (turn_latency.py, 2026-12-13): the TURN_LATENCY log
+    # line, kept — Railway log retention can't answer "how fast do we reply, per person".
+    """CREATE TABLE IF NOT EXISTS turn_latencies (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at TIMESTAMP DEFAULT NOW(),
+        path VARCHAR(20),
+        messages INTEGER,
+        wait_s DOUBLE PRECISION,
+        prelude_s DOUBLE PRECISION,
+        loop_s DOUBLE PRECISION,
+        send_s DOUBLE PRECISION,
+        total_s DOUBLE PRECISION,
+        model_calls INTEGER,
+        model_s DOUBLE PRECISION,
+        tool_s DOUBLE PRECISION
+    )""",
+    "CREATE INDEX IF NOT EXISTS ix_turn_latencies_user_id ON turn_latencies (user_id)",
+    "CREATE INDEX IF NOT EXISTS ix_turn_latencies_created_at ON turn_latencies (created_at)",
 ]
 
 def wait_for_db(retries=10, delay=3):
