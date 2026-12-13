@@ -103,6 +103,15 @@ def facts(session, user, now: datetime | None = None, bounds: tuple[datetime, da
         elif ct and pt:
             t += f"; their targets are {ct} cal and {pt}g protein ({ct - cal:+d} cal, {pt - pro:+d}g protein to target)"
         out["totals"] = t
+    # Someone who has eaten well under the target for days has heard the target (off_plan.py): the recap was where
+    # the shortfall got restated every night.
+    try:
+        import off_plan
+        note = off_plan.recap_note(user, session, now)
+        if note:
+            out["off_plan"] = note
+    except Exception as e:  # noqa: BLE001
+        logger.warning("DAY_RECAP_OFF_PLAN_FAILED user=%s err=%s", user.id, e)
 
     for ws in (session.query(WorkoutSession)
                .filter(WorkoutSession.user_id == user.id, WorkoutSession.status == "done",
@@ -171,6 +180,8 @@ def render(f: dict) -> str:
     lines += [f"- {x}" for x in f["food"]] or ["- nothing logged today (unknown, not zero)"]
     if f["totals"]:
         lines.append(f"TOTALS: {f['totals']}")
+    if f.get("off_plan"):
+        lines.append(f"HOW TO TREAT THOSE TOTALS TONIGHT (this outranks the example about coming up short): {f['off_plan']}")
     lines.append("TRAINING AND MOVEMENT (everything on file for today):")
     lines += [f"- {x}" for x in f["training"]] or ["- nothing on file"]
     if f["on_their_day"]:

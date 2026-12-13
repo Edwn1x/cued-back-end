@@ -1133,6 +1133,10 @@ STAT_CARDS_MODE = (os.getenv("STAT_CARDS_MODE", "") or ("image" if STAT_CARDS_LI
 # A deadline the coach left out of a morning briefing gets a second look by the coach (briefing_second_look.py),
 # in place of code appending "heads up: X due Tuesday". Founder 2026-12-12. Off: code's lines as before.
 BRIEFING_SECOND_LOOK_ENABLED = os.getenv("BRIEFING_SECOND_LOOK_ENABLED", "false").lower() == "true"
+# The plan beside what they actually eat, their floors, and one principle for when the two stay apart: stop
+# restating the target, hold the floors, put the effort where it moves their goal (off_plan.py; founder
+# 2026-12-12 on user 128: "we cant force feed her ... make sure she's staying relatively healthy").
+OFF_PLAN_FLOORS_ENABLED = os.getenv("OFF_PLAN_FLOORS_ENABLED", "false").lower() == "true"
 # What someone is working on (the focus on their goal) is honoured by everything code writes or prompts about
 # food, as it already is for training: the setup close, the recap, the intake poll, meal check-ins, the card
 # setup line. With it, the coach can finish setup itself (finish_setup) and send the card setup step
