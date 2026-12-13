@@ -1133,6 +1133,10 @@ STAT_CARDS_MODE = (os.getenv("STAT_CARDS_MODE", "") or ("image" if STAT_CARDS_LI
 # A deadline the coach left out of a morning briefing gets a second look by the coach (briefing_second_look.py),
 # in place of code appending "heads up: X due Tuesday". Founder 2026-12-12. Off: code's lines as before.
 BRIEFING_SECOND_LOOK_ENABLED = os.getenv("BRIEFING_SECOND_LOOK_ENABLED", "false").lower() == "true"
+# The plan beside what they actually eat, their floors, and one principle for when the two stay apart: stop
+# restating the target, hold the floors, put the effort where it moves their goal (off_plan.py; founder
+# 2026-12-12 on user 128: "we cant force feed her ... make sure she's staying relatively healthy").
+OFF_PLAN_FLOORS_ENABLED = os.getenv("OFF_PLAN_FLOORS_ENABLED", "false").lower() == "true"
 # The day's totals go as the macros card, with the list as text under it (founder 2026-12-12: "a stat card
 # followed by the text would have been great"). On: the coach is told so right under the layout pointer
 # (data_layout.CLOSING_DAY_CARD). The tool's `first` option (card before the text) works either way.
