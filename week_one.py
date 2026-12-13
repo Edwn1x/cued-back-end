@@ -204,7 +204,15 @@ def send_close(user_id: int, targets: dict, *, clamp_note: str | None, reaction:
     finally:
         session.close()
     phone = user.phone
-    b1 = numbers_bubble(user, targets, clamp_note, reaction)
+    import goals as _goals
+    food = _goals.food_now(user)
+    # Food outside their focus: no numbers, no "text me what you eat". What is left of the first bubble is the
+    # coach's own line answering what they said (on the loop path it has already gone, so nothing is sent).
+    b1 = numbers_bubble(user, targets, clamp_note, reaction) if food else (reaction or "").strip()
+
+    def _send_b1():
+        if b1:
+            send_sms(phone, b1, user_id=user_id, message_type="onboarding")
     wants_program = bool(user.workout_days) and not _is_nutrition_only(user) \
         and (getattr(user, "coaching_branch", None) or "") != "nutrition_only"
     # What week one starts with (goals.py). Training not in it: no week of sessions is recited and no
@@ -230,19 +238,22 @@ def send_close(user_id: int, targets: dict, *, clamp_note: str | None, reaction:
         # shown; the PROGRAM block tells the coach so (ask="later").
         if prog:
             _mark(user_id, ask="later", list_offered=False)
-        send_sms(phone, b1, user_id=user_id, message_type="onboarding")
+        _send_b1()
         result = _send_owed_workout(user_id)
         logger.info("WEEK_ONE_CLOSE user=%s kind=card card=%s", user_id, result)
         return "card"
 
     if not wants_program:
-        send_sms(phone, f"{b1}. {FOOD_QUESTION}", user_id=user_id, message_type="onboarding")
-        logger.info("WEEK_ONE_CLOSE user=%s kind=food", user_id)
-        return "food"
+        if food:
+            send_sms(phone, f"{b1}. {FOOD_QUESTION}", user_id=user_id, message_type="onboarding")
+        else:
+            _send_b1()
+        logger.info("WEEK_ONE_CLOSE user=%s kind=%s", user_id, "food" if food else "quiet")
+        return "food" if food else "quiet"
 
     if not prog:
-        send_sms(phone, b1, user_id=user_id, message_type="onboarding")
-        logger.info("WEEK_ONE_CLOSE user=%s kind=numbers", user_id)
+        _send_b1()
+        logger.info("WEEK_ONE_CLOSE user=%s kind=numbers food=%s", user_id, food)
         return "numbers"
 
     local_now = _local_now(user)
@@ -252,7 +263,7 @@ def send_close(user_id: int, targets: dict, *, clamp_note: str | None, reaction:
                           done_today=done_today, first_label=first_label)
     _mark(user_id, ask=ask, list_offered=(channel != "imessage"))
     from workouts.program import BRIEF_TYPE
-    send_sms(phone, b1, user_id=user_id, message_type="onboarding")
+    _send_b1()
     send_sms(phone, b2, user_id=user_id, message_type=BRIEF_TYPE)
     logger.info("WEEK_ONE_CLOSE user=%s kind=week ask=%s channel=%s", user_id, ask or "days", channel)
     return "week"

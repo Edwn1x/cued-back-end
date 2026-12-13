@@ -197,6 +197,12 @@ def _get_missing_fields(user, *, include_optional: bool = False) -> list:
 
     include_optional=True also lists what setup has stopped waiting for (a step count after two
     asks): the extractor reads with it, so a number that arrives late is still stored."""
+    try:
+        import setup_close
+        if setup_close.finished(user):
+            return []                      # the coach closed setup (finish_setup): nothing more is required
+    except Exception:  # noqa: BLE001
+        pass
     missing = []
     nutrition_only = _is_nutrition_only(user)
 

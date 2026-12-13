@@ -932,6 +932,15 @@ def _waking_bounds(user, local) -> tuple[datetime, datetime]:
     return w, s
 
 
+def _food_now(user) -> bool:
+    """goals.food_now, fail-open: food is part of what they are working on (or nothing has been chosen)."""
+    try:
+        import goals
+        return goals.food_now(user)
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def _meal_gap_signal(user, session, *, now=None) -> str | None:
     """§1 MEAL GAP, code-computed. Renders when (a) nothing is logged by wake+5h, (b) ≥6h
     have passed since the last logged meal during waking hours, or (c) it's the last 2h
@@ -941,6 +950,8 @@ def _meal_gap_signal(user, session, *, now=None) -> str | None:
     logs in their own app (food_logger_status == 'coexist'). None outside waking hours,
     with the flag off, or for a 'less' check-in level."""
     if not config.HEARTBEAT_MEAL_GAP_ENABLED or _checkin_level(user) == "less":
+        return None
+    if not _food_now(user):                    # food outside their focus: no "you haven't eaten" prompt
         return None
     local = _ref(now).astimezone(_user_tz(user))
     wake_dt, sleep_dt = _waking_bounds(user, local)
@@ -1319,6 +1330,8 @@ def _daily_briefing_parts(user, session, *, now=None) -> dict:
     except Exception as e:  # noqa: BLE001
         logger.warning("BRIEFING_GYM_FAILED user=%s err=%s", user.id, e)
     try:
+        if not _food_now(user):
+            return parts                       # food is outside their focus: no totals line in the briefing
         from timefmt import local_day_bounds
         d0, d1 = local_day_bounds(user, now=_ref(now))
         meals = (active(session, Meal, user_id=user.id)
@@ -1742,9 +1755,12 @@ def _evening_close_signal(user, session, *, now=None) -> str | None:
     n_w = (active(session, Workout, user_id=user.id)
            .filter(Workout.completed.is_(True), Workout.date >= d0, Workout.date < d1).count())
     mins = int((bed - local).total_seconds() // 60)
+    food_today = f"{cal} cal / {pro}g protein logged across {len(meals)} meal(s){targets}; "
+    if not _food_now(user):
+        food_today = ""                        # food is outside their focus: the evening line is not about it
     return ("## EVENING CLOSE (standing condition — code-computed)\n"
             f"It's {_clock(local)}, ~{mins} min before their {_clock_hm(sleep)} bedtime, and you haven't "
-            f"texted since 5pm. Today: {cal} cal / {pro}g protein logged across {len(meals)} meal(s){targets}; "
+            f"texted since 5pm. Today: {food_today}"
             f"{n_w} workout{'s' if n_w != 1 else ''} completed.\n"
             "One short line — a friend's evening check, not a briefing: no totals recap unless it's the "
             "one thing worth saying, no tomorrow's plan, no question stack. Once — if TICK HISTORY / "

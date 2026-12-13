@@ -277,6 +277,11 @@ def next_step(session, user, now: datetime | None = None, *, require_settled: bo
         if active_session_id(user.id) is not None:
             logger.info("SETUP_STEP_HELD user=%s reason=open_session", user.id)
             return None
+        # Workouts are what they came for (focus: training, not food): the card step, with its extension line,
+        # comes before the connect menu (setup_close.card_first; founder 2026-12-12 on user 120).
+        import setup_close
+        if setup_close.card_first(user) and _card_due(session, user):
+            return "card"
         if not _menu_sent(session, user) and menu_items(session, user):
             return "menu"
         return "intake" if _intake_due(session, user, now) else None
