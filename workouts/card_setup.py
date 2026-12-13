@@ -51,8 +51,8 @@ EXTENSION_REMINDER = "heads up, the card needs that imessage extension (like gam
 # (context_line hands it over). At setup a second line says what happens next, because
 # "So what now" ×2 is what the founder's own run ended on.
 TOUR_OFFER = "lmk if the layout's confusing or u want me to walk u through it"
-SETUP_NEXT = ("nothing to do rn — when ur heading to the gym just say so and this card's ready. "
-              "til then, text me what u eat")
+SETUP_NEXT_TRAINING = "nothing to do rn — when ur heading to the gym just say so and this card's ready"
+SETUP_NEXT = SETUP_NEXT_TRAINING + ". til then, text me what u eat"
 BREAKDOWN = (TOUR_OFFER,)                       # after a first card at gym time
 BREAKDOWN_SETUP = (TOUR_OFFER, SETUP_NEXT)      # after the setup card, at home
 TOUR = (
@@ -128,6 +128,13 @@ def send_breakdown_if_due(user_id: int, phone: str, *, setup: bool = False) -> l
         return []
     from sms import send_sms
     lines = BREAKDOWN_SETUP if setup else BREAKDOWN
+    try:
+        import goals
+        if setup and not goals.food_now(u):
+            # "til then, text me what u eat" to someone who is here for their workouts only
+            lines = (TOUR_OFFER, SETUP_NEXT_TRAINING)
+    except Exception:  # noqa: BLE001
+        pass
     for line in lines:
         send_sms(phone, line, user_id=user_id, message_type=MESSAGE_TYPE)
     _stamp(user_id, "card_explained_at")

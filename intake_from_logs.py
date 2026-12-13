@@ -121,6 +121,12 @@ def ask_due(session, user, now: datetime | None = None) -> bool:
         return False
     if getattr(user, "reported_intake", None) is not None:        # a number, or 0 = already said they don't know
         return False
+    try:
+        import goals
+        if not goals.food_now(user):          # they asked for food to be left out: nobody asks how much they eat
+            return False
+    except Exception:  # noqa: BLE001
+        pass
     done = getattr(user, "onboarding_completed_at", None)
     now = now or datetime.now(timezone.utc).replace(tzinfo=None)
     if done is None or now - done < timedelta(hours=ASK_AFTER_HOURS):

@@ -117,3 +117,27 @@ def test_no_targets_nothing_logged_or_switched_off_says_nothing(db, monkeypatch)
     monkeypatch.setattr(config, "OFF_PLAN_FLOORS_ENABLED", False)
     assert off_plan.context_block(u, db) is None and off_plan.recap_note(u, db) is None
     assert "THE PLAN AND WHAT THEY ACTUALLY EAT" not in build_loop_context(u, db)
+
+
+def test_the_floor_uses_the_plain_resting_formula_not_the_athlete_one(db, on):
+    """Live 2026-12-13 (user 132): seven training days ticked on the form chose the athlete formula, and the floor
+    came out at 2,200 against a 2,300 target."""
+    import macro_calculator as mc
+    import off_plan
+    u = make_user(db, name="fernando", onboarding_step=3, age=21, gender="male", height_ft=5, height_in=8, weight_lbs=170,
+                  goal="fat_loss,strength", experience="intermediate", workout_days="mon,tue,wed,thu,fri,sat,sun",
+                  calorie_target=2300, protein_target=164, user_timezone="America/Los_Angeles")
+    assert mc.calculate_targets(u, db)["bmr_formula"] == "ten_haaf"
+    assert off_plan.floors(u, db)["calories"] == 1950
+
+
+def test_days_in_a_row_under_the_floor_are_said_even_when_the_target_sits_close_to_it(db, on):
+    import off_plan
+    u = make_user(db, **dict(KATE, calorie_target=1500, protein_target=118))      # a target near her 1,500 floor
+    for d, cal in ((6, 2100), (5, 1600), (4, 1550), (3, 1290), (2, 1293), (1, 1300)):
+        _eat(db, u, d, cal, 90)
+    f = off_plan.facts(u, db)
+    assert f["apart"] is False and f["floor_run"] == 3
+    block = off_plan.context_block(u, db)
+    assert "3 logged days in a row under the calorie floor" in block and "not only what they logged" in block
+    assert "Stop restating the calorie target" not in block
