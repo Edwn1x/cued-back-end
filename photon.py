@@ -201,13 +201,17 @@ def imessage_link(photon_user_id: str | None, msg: str = DEFAULT_INVITE_MSG) -> 
     """Public opt-in link for a provisioned user, or None if they aren't one."""
     if not photon_user_id:
         return None
+    # No comma reaches the link: Photon's redirect reads one in ?msg= as a list separator, even
+    # percent-encoded, and answers 422 instead of opening Messages. Production 2026-12-12 (user 131,
+    # the first sign-up off the invite page): "hey, ed sent me" made the page's button a dead link.
+    msg = " ".join((msg or DEFAULT_INVITE_MSG).replace(",", " ").split())
     return (f"{config.SPECTRUM_API_URL.rstrip('/')}/users/{photon_user_id}/redirect"
             f"?msg={quote(msg, safe='')}")
 
 
 def imessage_link_for_user(user_id: int, msg: str | None = None) -> str | None:
     """`msg`: the text Messages opens pre-filled with, when it isn't the default "hey cued"
-    (invites.opening_text: "hey, kate sent me" for someone who came in off an invite)."""
+    (invites.opening_text: "hey kate sent me" for someone who came in off an invite)."""
     session = get_session()
     try:
         row = session.query(User.photon_user_id).filter(User.id == user_id).first()

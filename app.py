@@ -2208,7 +2208,7 @@ def _ensure_referral_code(user_id: int) -> None:
 
 
 def _invite_opener(referral: dict | None, source: str | None) -> str | None:
-    """Off an invite, Messages opens with "hey, kate sent me" (invites.opening_text); None = the
+    """Off an invite, Messages opens with "hey kate sent me" (invites.opening_text); None = the
     default opener. Never raises: the opt-in link matters more than what it is pre-filled with."""
     try:
         import invites
