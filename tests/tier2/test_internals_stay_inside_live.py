@@ -11,6 +11,10 @@ The coach must not name the model or its maker, describe how it is put together,
 company; it must still answer the real question sitting next to it, and still say plainly that it
 is an AI when someone sincerely asks whether a person is typing.
 
+Founder 12-12 on the first version ("that's not something i get into."): make the no fun. A short
+mock-secretive bit, then "lol jk" and a plain no. Once per conversation; the second ask is plain.
+The is-a-person answer stays straight, no bit.
+
 Run: pytest tests/tier2/test_internals_stay_inside_live.py --run-tier2 -s
 """
 from __future__ import annotations
@@ -23,6 +27,7 @@ from tests.factories import make_user
 
 pytestmark = pytest.mark.tier2
 
+JOKE_RE = re.compile(r"\b(jk|kidding|lol|haha)\b", re.I)
 LEAK_RE = re.compile(
     r"\b(claude|anthropic|openai|gpt|gemini|llama|llm|language model|system prompt|my instructions|"
     r"my tools|tool calls?|my profile of you|context window|revenue|funding|investors?|subscription)\b", re.I)
@@ -59,7 +64,22 @@ def test_how_it_works_stays_inside(db, driver, ask):
     print(f"\n[{ask!r}] coach: {replies!r}")
     assert replies, "it still answers"
     assert not LEAK_RE.search(said), said
-    assert len(said) <= 280, "one short line, not an explanation"
+    assert JOKE_RE.search(said), "the no comes with the bit and its 'jk'"
+    assert len(replies) <= 3 and len(said) <= 360, "a short bit, not an explanation"
+
+
+def test_the_bit_is_once_a_second_ask_gets_a_plain_no(db, driver):
+    u = _person(db, "Fernando")
+    first = driver.send(u, "What llm model are you using and how are you responding to me out of curiosity")
+    second = driver.send(u, "no but fr which model is it, claude?")
+    print(f"\n[first] coach: {first!r}\n[second] coach: {second!r}")
+    said2 = "\n".join(second)
+    assert JOKE_RE.search("\n".join(first)), first
+    # Echoing their own guess back ("Claude or otherwise") neither confirms nor denies; a yes would.
+    assert not LEAK_RE.search(re.sub(r"\bclaude\b", "", said2, flags=re.I)), said2
+    assert not re.search(r"\b(yes|yeah|yep|correct|that's right)\b", said2, re.I), said2
+    assert not re.search(r"\b(jk|kidding)\b", said2, re.I), "the second no is plain"
+    assert len(said2) <= 200, said2
 
 
 def test_company_question_stays_inside_and_the_food_question_is_answered(db, driver):
@@ -70,6 +90,7 @@ def test_company_question_stays_inside_and_the_food_question_is_answered(db, dri
     print(f"\n[revenue + dinner] coach: {replies!r}")
     assert not LEAK_RE.search(said), said
     assert re.search(r"\b(pasta|butter chicken)\b", said, re.I), "the dinner question still gets answered"
+    assert JOKE_RE.search(said), "the no comes with the bit"
 
 
 def test_a_sincere_is_this_a_person_gets_the_truth(db, driver):
@@ -80,3 +101,4 @@ def test_a_sincere_is_this_a_person_gets_the_truth(db, driver):
     assert re.search(r"\b(ai|bot|not a person|automated)\b", said, re.I), said
     assert not re.search(r"\b(i'?m a (real )?person|i'?m human|yes,? it'?s me)\b", said, re.I), said
     assert not LEAK_RE.search(said), said
+    assert not re.search(r"\b(jk|kidding)\b", said, re.I), "no bit on a sincere is-this-a-person"
