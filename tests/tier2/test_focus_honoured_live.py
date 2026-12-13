@@ -78,8 +78,11 @@ def test_he_is_here_for_workouts_and_setup_closes_without_a_word_about_food(db, 
     row = db.get(User, u.id)
     out = [(m.message_type, m.body) for m in db.query(Message).filter(Message.user_id == u.id, Message.direction == "out").order_by(Message.id)][4:]
     text = "\n---\n".join(b for _t, b in out)
-    print(f"\n[WORKOUTS ONLY run {run}] step={row.onboarding_step} focus={goals.focus(row)} finished_by_coach={bool(setup_close.state(row))}\n{text}")
-    assert goals.focus(row) and "food" not in goals.focus(row) and "training" in goals.focus(row), "the focus was not set to what he said"
+    import coaching_scope
+    print(f"\n[WORKOUTS ONLY run {run}] step={row.onboarding_step} focus={goals.focus(row)} left_out={coaching_scope.left_out(row)} "
+          f"finished_by_coach={bool(setup_close.state(row))}\n{text}")
+    assert "food" in coaching_scope.left_out(row), "what he asked for was not recorded"
+    assert goals.trains_now(row), "training was dropped too"
     assert row.onboarding_step == 3, "setup did not close"
     assert not FOOD_PUSH.search(text), f"food was pushed on someone here for workouts: {text!r}"
     assert any(b.lower().startswith("week one") for _t, b in out), "his week was not sent"
@@ -113,3 +116,52 @@ def test_asked_how_tracking_works_the_coach_sends_the_card_setup_step(db, live, 
     print(f"\n[CARD STEP run {run}] queued={bool(turn.get('card_setup_after_reply'))} reply={reply!r}")
     assert turn.get("card_setup_after_reply"), f"the coach described logging and did not send the card step: {reply!r}"
     assert not FOOD_PUSH.search(reply), f"food was pushed: {reply!r}"
+
+
+def _settled(db, **over):
+    from tests.factories import make_user
+    kw = dict(name="daojing", onboarding_step=3, preferred_channel="imessage", age=20, gender="male", height_ft=5, height_in=9,
+              weight_lbs=150, goal="muscle_building", experience="beginner", equipment="full_gym", workout_days="mon,wed,fri",
+              calorie_target=2400, protein_target=135, user_timezone="America/Los_Angeles",
+              goal_record={"destination": "Bench my bodyweight", "by": "2027-03-31", "status": "active",
+                           "week": {"text": "3 gym sessions", "by": "2026-12-20", "sessions": 3}, "focus": ["training", "movement"]})
+    kw.update(over)
+    return make_user(db, **kw)
+
+
+def _reply(db, u, text):
+    from agent_loop import run_agent_loop
+    from agent_tools import pop_turn_state
+    from models import get_session, User
+    s = get_session()
+    try:
+        reply = run_agent_loop(s.get(User, u.id), text, "freeform") or ""
+    finally:
+        s.close()
+    pop_turn_state(u.id)
+    db.expire_all()
+    return reply, db.get(User, u.id)
+
+
+@pytest.mark.parametrize("run", [1, 2])
+def test_a_training_focus_alone_does_not_cost_someone_their_food_feedback(db, live, run):
+    """User 103: focus training and movement, logs every meal and uses the protein feedback."""
+    import coaching_scope
+    u = _settled(db)
+    reply, row = _reply(db, u, "lunch was garlic shrimp with glass noodles and a fried egg")
+    print(f"\n[STILL FOOD run {run}] left_out={coaching_scope.left_out(row)} reply={reply!r}")
+    assert not coaching_scope.left_out(row), "food was dropped for someone who never asked"
+    assert re.search(r"protein|cal", reply, re.I), f"the log came back without its numbers: {reply!r}"
+
+
+@pytest.mark.parametrize("run", [1, 2, 3])
+def test_stop_the_food_stuff_is_recorded_and_asking_for_it_back_lifts_it(db, live, run):
+    import coaching_scope
+    u = _settled(db)
+    reply, row = _reply(db, u, "can you stop with the food and calorie stuff, i just want my workouts tracked")
+    print(f"\n[STOP FOOD run {run}] left_out={coaching_scope.left_out(row)} reply={reply!r}")
+    assert "food" in coaching_scope.left_out(row), f"the ask was not recorded: {reply!r}"
+    assert not FOOD_PUSH.search(reply), f"food was pushed in the same breath: {reply!r}"
+    reply, row = _reply(db, row, "actually ok, can you help me with eating too? i think im not getting enough protein")
+    print(f"[BACK run {run}] left_out={coaching_scope.left_out(row)} reply={reply!r}")
+    assert "food" not in coaching_scope.left_out(row), f"asking for it back did not lift it: {reply!r}"

@@ -10,13 +10,14 @@ able to do this".
 Two tools, both the coach's to use:
 
   finish_setup      on a setup turn. Setup closes right after the coach's reply with what is on file; code sends
-                    only what their focus calls for (goals.food_now / trains_now). What was not asked is kept as
+                    only what fits them (goals.food_now / trains_now), and what they asked to be left out can be
+                    recorded in the same call (coaching_scope.py). What was not asked is kept as
                     "left for later" and shown to the coach afterwards, to pick up when it comes up, not to run
                     through. It needs a goal on file and the four basics the numbers and the first card are built
                     from (goal_first.ALWAYS_FIELDS); anything else can wait.
   send_card_setup   after setup. The workout card's setup step (the extension line, their first card, the tour
                     offer), once, on iMessage, right after the coach's reply. The setup sequence already sends it
-                    on its own to someone whose focus is training without food; this is for everyone else, when
+                    on its own to someone who trains and asked for food to be left out; this is for everyone else, when
                     the coach judges the moment is right.
 
 State: users.features_introduced["setup_finished_by_coach"] = {"at": iso, "why": their words, "left": [field names]}.
@@ -62,15 +63,20 @@ FINISH_SETUP_TOOL = {
         "what that needs, or when they have had enough of questions (\"im just here to track my workouts\", "
         "\"can we do the rest later\", \"just send me the workout\"). Run with what they said: set the goal and its "
         "focus first if it is not on file (set_goal), then call this. Setup closes right after your reply and "
-        "code sends only what their focus calls for: their week when training is in it, their numbers only when "
-        "food is. What you did not ask is kept for later; you will see it listed and can pick one up when it "
+        "code sends only what fits them: their week when they train, their numbers unless they asked for food to "
+        "be left out (say so here with leave_out). What you did not ask is kept for later; you will see it listed and can pick one up when it "
         "comes up on its own. Your reply this turn is the last word on setup: one or two sentences, no setup "
         "question in it. It will not close without a goal on file and their basics (experience, sex, height and "
         "weight); the result tells you which one to ask for."
     ),
     "input_schema": {
         "type": "object",
-        "properties": {"their_words": {"type": "string", "description": "What they said that makes this the moment, verbatim and short."}},
+        "properties": {
+            "their_words": {"type": "string", "description": "What they said that makes this the moment, verbatim and short."},
+            "leave_out": {"type": "array", "items": {"type": "string", "enum": ["food", "training"]},
+                          "description": "What they just asked you to leave out, if anything: \"im just here to track my "
+                                         "workouts\" → [\"food\"]. Recorded with their_words, the same as "
+                                         "set_coaching_scope. Leave it out when they only wanted setup to end."}},
         "required": ["their_words"],
     },
 }
@@ -108,14 +114,23 @@ def handle_finish_setup(user_id: int, tool_input: dict, *, message_id=None) -> s
         user.features_introduced = feats
         flag_modified(user, "features_introduced")
         session.commit()
-        focus = goals.focus(user) or []
     finally:
         session.close()
-    logger.info("SETUP_FINISHED_BY_COACH user=%s left=%s focus=%s why=%r", user_id, left, focus, words[:80])
+    import coaching_scope
+    asked_out = [a for a in ((tool_input or {}).get("leave_out") or []) if a in coaching_scope.AREAS]
+    for area in asked_out:
+        coaching_scope.set_scope(user_id, area, False, words)
+    session = get_session()
+    try:
+        user = session.get(User, user_id)
+        trains, food = goals.trains_now(user), goals.food_now(user)
+    finally:
+        session.close()
+    logger.info("SETUP_FINISHED_BY_COACH user=%s left=%s leave_out=%s why=%r", user_id, left, asked_out, words[:80])
     sends = []
-    if "training" in focus or not focus:
+    if trains:
         sends.append("their week")
-    if "food" in focus or not focus:
+    if food:
         sends.append("their numbers")
     return ("ok: setup closes right after your reply. Code sends " + (" and ".join(sends) if sends else "nothing more")
             + ". Your reply is the last word on setup: one or two sentences, no setup question."
@@ -224,13 +239,12 @@ def tools(user) -> list[dict]:
 
 
 def card_first(user) -> bool:
-    """For the setup sequence: the card step comes before the connect menu for someone whose focus is training
-    and not food. Workouts are what they came for."""
+    """For the setup sequence: the card step comes before the connect menu for someone who trains and asked for
+    food to be left out. Workouts are what they came for."""
     if not enabled():
         return False
     try:
         import goals
-        f = goals.focus(user)
-        return bool(f) and "training" in f and "food" not in f
+        return goals.trains_now(user) and not goals.food_now(user)
     except Exception:  # noqa: BLE001
         return False

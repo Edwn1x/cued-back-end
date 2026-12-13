@@ -59,25 +59,30 @@ def focus(user) -> list[str] | None:
 
 
 def food_now(user) -> bool:
-    """Food is part of what they are working on right now: it is in the focus, or no focus has been chosen
-    (everyone without a goal on file, as before). The mirror of trains_now.
+    """Food is something code may raise with them: they have not asked for it to be left out (coaching_scope.py).
 
-    Production 2026-12-12 (user 120): "im just here to track my workouts". The coach put training alone in the
-    focus and said "Got it, I'll stop asking about food", and the next bubble, written by code, was "2950 cal and
-    80g protein a day to start ... Text me what you eat or send a pic". Training outside the focus has always kept
-    code from pushing sessions; food outside the focus kept nothing from pushing food. With FOCUS_HONOURED_ENABLED
-    every text code writes or prompts about food reads this first."""
-    if not bool(getattr(config, "FOCUS_HONOURED_ENABLED", False)):
+    NOT read off the focus. The focus is where the coach chose to start; someone whose focus is training may log
+    every meal and want the feedback (production 2026-12-13, user 103). Only their own ask turns this off:
+    "im just here to track my workouts" (user 120, 2026-12-12), after which code still sent "2950 cal and 80g
+    protein a day to start ... Text me what you eat or send a pic"."""
+    try:
+        import coaching_scope
+        return coaching_scope.wants(user, "food")
+    except Exception:  # noqa: BLE001
         return True
-    f = focus(user)
-    return f is None or "food" in f
 
 
 def trains_now(user) -> bool:
     """Training is part of what they are doing right now: it is in the focus, or no focus has
     been chosen (everyone without a goal on file, as before)."""
     f = focus(user)
-    return f is None or "training" in f
+    if not (f is None or "training" in f):
+        return False
+    try:
+        import coaching_scope
+        return coaching_scope.wants(user, "training")       # and they have not asked for it to be left out
+    except Exception:  # noqa: BLE001
+        return True
 
 
 def _focus(value) -> list[str] | None:
@@ -349,18 +354,6 @@ def context_block(user, *, today: date | None = None, session=None, now: datetim
                             "they train anyway, help when they bring it up (their card comes when they say they're heading "
                             "in). Add training to the focus when it becomes the next thing to change"
                             if "training" not in g["focus"] else ""))
-            if bool(getattr(config, "FOCUS_HONOURED_ENABLED", False)):
-                if "food" not in g["focus"]:
-                    lines.append(
-                        "- food is NOT part of what they are working on. Do not ask what they ate, do not bring up "
-                        "calories, protein, targets or what is left, and do not push logging: nothing code sends "
-                        "will either. If they send food, log it and say what it was, and that is all. Add food to "
-                        "the focus when they ask for help with eating, or when it becomes the next thing to change")
-                lines.append(
-                    "- the focus is also where what they WANT from you is kept. When they tell you (\"im just here "
-                    "to track my workouts\", \"stop the food stuff\", \"can you help me eat better too\"), run "
-                    "with it: change the focus in that same turn (update_goal, with their words in the note), and "
-                    "everything that goes out on its own follows it from then on")
         m = g.get("month") or {}
         if m.get("text"):
             lines.append(f"- one month in (by {_day(m['by'])}): {m['text']}")

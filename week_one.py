@@ -206,7 +206,7 @@ def send_close(user_id: int, targets: dict, *, clamp_note: str | None, reaction:
     phone = user.phone
     import goals as _goals
     food = _goals.food_now(user)
-    # Food outside their focus: no numbers, no "text me what you eat". What is left of the first bubble is the
+    # They asked for food to be left out (coaching_scope.py): no numbers, no "text me what you eat". What is left of the first bubble is the
     # coach's own line answering what they said (on the loop path it has already gone, so nothing is sent).
     b1 = numbers_bubble(user, targets, clamp_note, reaction) if food else (reaction or "").strip()
 

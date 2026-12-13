@@ -1137,10 +1137,11 @@ BRIEFING_SECOND_LOOK_ENABLED = os.getenv("BRIEFING_SECOND_LOOK_ENABLED", "false"
 # restating the target, hold the floors, put the effort where it moves their goal (off_plan.py; founder
 # 2026-12-12 on user 128: "we cant force feed her ... make sure she's staying relatively healthy").
 OFF_PLAN_FLOORS_ENABLED = os.getenv("OFF_PLAN_FLOORS_ENABLED", "false").lower() == "true"
-# What someone is working on (the focus on their goal) is honoured by everything code writes or prompts about
-# food, as it already is for training: the setup close, the recap, the intake poll, meal check-ins, the card
-# setup line. With it, the coach can finish setup itself (finish_setup) and send the card setup step
-# (send_card_setup), and a training-only person gets the card step before the connect menu. Founder 2026-12-12.
+# What someone asks to be left out ("im just here to track my workouts") is recorded in their words
+# (coaching_scope.py, set_coaching_scope) and honoured by everything code writes or prompts about it: the setup
+# close, the recap, the intake poll, meal check-ins, the card setup line. With it, the coach can finish setup
+# itself (finish_setup) and send the card setup step (send_card_setup), and someone here for their workouts
+# gets the card step before the connect menu. Founder 2026-12-12.
 FOCUS_HONOURED_ENABLED = os.getenv("FOCUS_HONOURED_ENABLED", "false").lower() == "true"
 # The day's totals go as the macros card, with the list as text under it (founder 2026-12-12: "a stat card
 # followed by the text would have been great"). On: the coach is told so right under the layout pointer

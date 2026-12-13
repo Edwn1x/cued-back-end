@@ -933,7 +933,7 @@ def _waking_bounds(user, local) -> tuple[datetime, datetime]:
 
 
 def _food_now(user) -> bool:
-    """goals.food_now, fail-open: food is part of what they are working on (or nothing has been chosen)."""
+    """goals.food_now, fail-open: they have not asked for food to be left out (coaching_scope.py)."""
     try:
         import goals
         return goals.food_now(user)
@@ -951,7 +951,7 @@ def _meal_gap_signal(user, session, *, now=None) -> str | None:
     with the flag off, or for a 'less' check-in level."""
     if not config.HEARTBEAT_MEAL_GAP_ENABLED or _checkin_level(user) == "less":
         return None
-    if not _food_now(user):                    # food outside their focus: no "you haven't eaten" prompt
+    if not _food_now(user):                    # they asked for food to be left out: no "you haven't eaten" prompt
         return None
     local = _ref(now).astimezone(_user_tz(user))
     wake_dt, sleep_dt = _waking_bounds(user, local)
@@ -1342,7 +1342,7 @@ def _daily_briefing_parts(user, session, *, now=None) -> dict:
         logger.warning("BRIEFING_GYM_FAILED user=%s err=%s", user.id, e)
     try:
         if not _food_now(user):
-            return parts                       # food is outside their focus: no totals line in the briefing
+            return parts                       # they asked for food to be left out: no totals line in the briefing
         from timefmt import local_day_bounds
         d0, d1 = local_day_bounds(user, now=_ref(now))
         meals = (active(session, Meal, user_id=user.id)
@@ -1789,7 +1789,7 @@ def _evening_close_signal(user, session, *, now=None) -> str | None:
     mins = int((bed - local).total_seconds() // 60)
     food_today = f"{cal} cal / {pro}g protein logged across {len(meals)} meal(s){targets}; "
     if not _food_now(user):
-        food_today = ""                        # food is outside their focus: the evening line is not about it
+        food_today = ""                        # they asked for food to be left out: the evening line is not about it
     return ("## EVENING CLOSE (standing condition — code-computed)\n"
             f"It's {_clock(local)}, ~{mins} min before their {_clock_hm(sleep)} bedtime, and you haven't "
             f"texted since 5pm. Today: {food_today}"

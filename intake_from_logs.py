@@ -123,7 +123,7 @@ def ask_due(session, user, now: datetime | None = None) -> bool:
         return False
     try:
         import goals
-        if not goals.food_now(user):          # food is not what they are working on: nobody asks how much they eat
+        if not goals.food_now(user):          # they asked for food to be left out: nobody asks how much they eat
             return False
     except Exception:  # noqa: BLE001
         pass

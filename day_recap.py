@@ -98,8 +98,8 @@ def facts(session, user, now: datetime | None = None, bounds: tuple[datetime, da
         except Exception:  # noqa: BLE001
             food_in_focus = True
         if not food_in_focus:
-            t += (". Food is not what they are working on right now: list what they logged and stop there. No "
-                  "targets, nothing about what was short, no advice about eating")
+            t += (". They asked for food to be left out: list what they logged and stop there. No targets, "
+                  "nothing about what was short, no advice about eating")
         elif ct and pt:
             t += f"; their targets are {ct} cal and {pt}g protein ({ct - cal:+d} cal, {pt - pro:+d}g protein to target)"
         out["totals"] = t

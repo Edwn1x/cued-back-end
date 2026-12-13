@@ -535,8 +535,13 @@ def build_loop_context(user, session) -> str:
         _cb = None
     if _cb:
         parts.append(_cb)
-    # SETUP WAS CLOSED EARLY (setup_close.py): what the coach left unasked when it closed setup at their ask.
+    # WHAT THEY ASKED YOU TO LEAVE OUT (coaching_scope.py), then what the coach left unasked when it closed setup
+    # at their ask (setup_close.py).
     try:
+        import coaching_scope as _coaching_scope
+        _scope = _coaching_scope.context_block(user)
+        if _scope:
+            parts.append(_scope)
         import setup_close as _setup_close
         _sc = _setup_close.context_block(user)
         if _sc:
@@ -1034,10 +1039,10 @@ def build_loop_context(user, session) -> str:
     except Exception:  # noqa: BLE001
         _food_in_focus = True
     if not _food_in_focus:
-        # Food is outside what they are working on (the focus on their goal): the totals are here so a log can be
-        # confirmed, and nothing about targets or what is left is.
-        lines.append("food is not what they are working on right now: these are only so you can confirm a log. No "
-                     "targets, nothing about what is left or short, no ask for what they ate")
+        # They asked for food to be left out (coaching_scope.py): the totals are here so a log can be confirmed,
+        # and nothing about targets or what is left is.
+        lines.append("they asked you to leave food out: these are only so you can confirm a log. No targets, "
+                     "nothing about what is left or short, no ask for what they ate")
     if user.calorie_target and _food_in_focus:
         lines.append(f"calories remaining vs target: {user.calorie_target - tot_cal} "
                      f"({tot_cal}/{user.calorie_target})")
@@ -2797,6 +2802,8 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         tools.extend(_handoffs_tools.tools())
         import setup_close as _setup_close_tools
         tools.extend(_setup_close_tools.tools(user))      # finish_setup on a setup turn, send_card_setup after
+        import coaching_scope as _coaching_scope_tools
+        tools.extend(_coaching_scope_tools.tools())       # what they asked to be left out, in their words
     except Exception as e:  # noqa: BLE001 — never cost a turn
         logger.warning("GOAL_TOOLS_FAILED user=%s err=%s", user.id, e)
 

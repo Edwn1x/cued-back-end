@@ -84,7 +84,7 @@ def days(user, session, now: datetime | None = None) -> list[dict]:
 
 def facts(user, session, now: datetime | None = None) -> dict | None:
     """Everything the block says, as data. None when there are no targets or nothing logged, or when food is
-    not what they are working on (goals.food_now): targets are not held against someone here for their workouts."""
+    something they asked to be left out (goals.food_now): targets are not held against someone here for their workouts."""
     ct, pt = getattr(user, "calorie_target", None), getattr(user, "protein_target", None)
     if not ct or not pt:
         return None
