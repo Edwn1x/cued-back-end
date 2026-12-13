@@ -721,6 +721,10 @@ def _log_turn_latency(user_id: int, timing: dict, t_flush: float, marks: dict) -
                     user_id, wait_s, prelude_s, loop_s, send_s, total_s,
                     marks.get("path", "model"), (timing or {}).get("messages", "?"))
         lt = marks.get("loop_timing")
+        import turn_latency
+        turn_latency.record(user_id, path=marks.get("path", "model"), messages=(timing or {}).get("messages"),
+                            wait_s=wait_s, prelude_s=prelude_s, loop_s=loop_s, send_s=send_s,
+                            total_s=total_s, loop_timing=lt)
         if lt:
             # gate_ms (no-wait replies): time the turn was held at its gate after the first call.
             gate = f" gate_ms={lt.get('gate_ms')}" if lt.get("gate_ms") is not None else ""
@@ -1156,6 +1160,7 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
         else:
             logger.info("REACTION_ONLY_TURN user=%s — no text sent", user.id)
             typing_stop(user.id)
+            _marks["path"] = "reaction_only"     # no reply text: kept apart from reply time
         _marks["send_s"] = _monotonic() - _t_send
         _log_turn_latency(user.id, timing, _t_flush, _marks)
         # Stat cards the coach queued (send_stat_card) land AFTER its line unless it asked for them first,
@@ -3786,7 +3791,16 @@ def admin_user(user_id):
         from connect_offers import allowlist_state
         google_state = allowlist_state(user, session) if config.GOOGLE_OAUTH_TESTING_MODE else "published"
 
+        # Their last-28-day numbers beside the typical user's (admin_insights, 2026-12-13).
+        try:
+            from admin_insights import person_averages
+            averages = person_averages(session, user_id)
+        except Exception as e:  # noqa: BLE001 — a metrics bug never takes the page down
+            logger.warning("ADMIN_PERSON_AVERAGES_FAILED user=%s err=%s", user_id, e)
+            averages = None
+
         return render_template_string(USER_DETAIL_HTML,
+            averages=averages,
             user=user,
             messages=msgs_data,
             total_sent=total_sent,
@@ -4045,6 +4059,27 @@ tr:hover td{background:rgba(255,255,255,.02)}
       </div>
       {% endif %}
     </div>
+
+    {% if averages and averages.rows %}
+    <div class="table-wrap">
+      <div class="table-header"><span>Averages — last {{ averages.days }} days vs the typical user</span>
+        <span class="count">typical = median of {{ averages.peers }} active people (setup done, 7+ days in, did something in the window) · <a href="/admin/insights">all insights</a></span></div>
+      {% if averages.short %}<div style="padding:10px 16px;font-size:12px;color:var(--yellow)">Under a week of history — these will move a lot.</div>{% endif %}
+      <table>
+        <tr><th>Metric</th><th>{{ user.name }}</th><th>Typical</th><th></th><th>What it is</th></tr>
+        {% for r in averages.rows %}
+        <tr>
+          <td>{{ r.label }}</td>
+          <td style="font-weight:600">{{ r.value }}</td>
+          <td style="color:var(--text2)">{{ r.median }}</td>
+          <td style="color:{% if r.tone == 'good' %}var(--green){% elif r.tone == 'bad' %}var(--red){% else %}var(--text3){% endif %};white-space:nowrap">
+            {% if r.direction == 'up' %}▲ above{% elif r.direction == 'down' %}▼ below{% elif r.direction == 'same' %}≈ typical{% endif %}</td>
+          <td style="font-size:12px;color:var(--text3)">{{ r.note }}</td>
+        </tr>
+        {% endfor %}
+      </table>
+    </div>
+    {% endif %}
 
     <div class="heatmap-wrap">
       <div class="heatmap-title">30-Day Activity</div>

@@ -1246,6 +1246,28 @@ class ActivityDay(Base):
     count = Column(Integer, default=1)
 
 
+class TurnLatency(Base):
+    """One row per answered turn: where the wall time went, from the first text's arrival to
+    our reply leaving (founder 2026-12-13: reply time on the admin console). The same numbers
+    as the TURN_LATENCY log line, which deploys rotate away. Written by turn_latency.record
+    after the reply is sent; read by admin_insights."""
+    __tablename__ = "turn_latencies"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None), index=True)
+    path = Column(String(20))          # model | onboarding | intake_loop
+    messages = Column(Integer)         # texts folded into the turn
+    wait_s = Column(Float)             # first text's arrival → buffer flush
+    prelude_s = Column(Float)          # flush → model loop start
+    loop_s = Column(Float)             # the model loop (context + model calls + tools)
+    send_s = Column(Float)             # send_sms
+    total_s = Column(Float)            # arrival → sent
+    model_calls = Column(Integer)
+    model_s = Column(Float)            # summed model call time inside the loop
+    tool_s = Column(Float)             # summed tool time inside the loop
+
+
 class Reminder(Base):
     """An explicit "remind me" the coach promised. fire_at is naive UTC, code-computed
     from local_time in the user's timezone; recurring rows (recur_days 'tue,thu') re-arm
