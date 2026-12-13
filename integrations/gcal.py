@@ -159,7 +159,13 @@ class GCalProvider(Provider):
         """Immediate first pull on connect — otherwise the user waits up to the 30-min
         sync_all tick before any event shows (they ask 'what's on it?' right away)."""
         from integrations import gcal_sync
-        return gcal_sync.sync_user(user_id)
+        result = gcal_sync.sync_user(user_id)
+        try:
+            import calendar_use
+            calendar_use.ask_if_due(user_id)      # calendars they keep switched off that hold events: ask, once
+        except Exception:  # noqa: BLE001 — the connect itself is done
+            logger.warning("GCAL_CALENDAR_ASK_FAILED user=%s", user_id, exc_info=True)
+        return result
 
 
 # ─── Calendar API client (read) — used by the §1.2 sync layer ─────────────────

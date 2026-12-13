@@ -70,6 +70,8 @@ ROWS: list[dict] = [
        flag="FOCUS_HONOURED_ENABLED"),
     _r("coaching_scope", "talk", "what they asked to be left out", tools=("set_coaching_scope",),
        flag="FOCUS_HONOURED_ENABLED"),
+    _r("calendar_use", "week", "which Google calendars are read", tools=("set_calendar_use",),
+       flag="GCAL_SHOWN_CALENDARS_ONLY_ENABLED"),
     _r("day_recap", "progress", "a full recap of their day", tools=("recap_day",), flag="DAY_RECAP_ENABLED"),
     _r("calendar", "week", "their events and deadlines"),
     _r("schedule_rundown", "week", "run down their week"),

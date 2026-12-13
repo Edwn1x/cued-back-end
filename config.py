@@ -1143,6 +1143,10 @@ OFF_PLAN_FLOORS_ENABLED = os.getenv("OFF_PLAN_FLOORS_ENABLED", "false").lower() 
 # itself (finish_setup) and send the card setup step (send_card_setup), and someone here for their workouts
 # gets the card step before the connect menu. Founder 2026-12-12.
 FOCUS_HONOURED_ENABLED = os.getenv("FOCUS_HONOURED_ENABLED", "false").lower() == "true"
+# Google Calendar: read only the calendars they keep switched on in their own Google Calendar (plus their main
+# one, plus any the coach was told to use: calendar_use.py). Off: every calendar on the account that is not
+# hidden, as before. Live 2026-12-13 (user 133): 1,235 of 1,247 imported events were other people's.
+GCAL_SHOWN_CALENDARS_ONLY_ENABLED = os.getenv("GCAL_SHOWN_CALENDARS_ONLY_ENABLED", "false").lower() == "true"
 # The day's totals go as the macros card, with the list as text under it (founder 2026-12-12: "a stat card
 # followed by the text would have been great"). On: the coach is told so right under the layout pointer
 # (data_layout.CLOSING_DAY_CARD). The tool's `first` option (card before the text) works either way.
