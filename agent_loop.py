@@ -1051,6 +1051,16 @@ def build_loop_context(user, session) -> str:
         "your own knowledge; NEVER say \"quote from context\", \"per the totals\", or "
         "otherwise announce that you're reading it — that narration is a bug, not a reply.")
 
+    # 7a1. The plan beside what they actually eat, their floors, and what to do when the two stay apart
+    # (off_plan.py). Right under the totals, because the totals are what drove "you're 63g short" every day.
+    try:
+        import off_plan
+        _off_plan = off_plan.context_block(user, session)
+        if _off_plan:
+            parts.append(_off_plan)
+    except Exception as _e:  # noqa: BLE001 — a fact must never break the context
+        logger.warning("OFF_PLAN_BLOCK_FAILED user=%s err=%s", user.id, _e)
+
     # 7a2. Late-hour / near-sleep priority flip (LATE_HOUR_SLEEP_FIRST). Live 2026-09-28
     # ~4am: with an unmet protein target the coach kept pushing "eat some actual protein"
     # toward the daily number at 4am. The reasoning to say "go to sleep, protein can wait"
