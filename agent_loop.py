@@ -1046,7 +1046,19 @@ def build_loop_context(user, session) -> str:
         _food_in_focus = _goals_focus.food_now(user)
     except Exception:  # noqa: BLE001
         _food_in_focus = True
-    if not _food_in_focus:
+    try:
+        import day_one as _day_one
+        if _day_one.is_open(user):
+            _day_one.settle(user, session)        # have the numbers been said since? then targets read as usual
+        _watching = _day_one.is_open(user)
+    except Exception:  # noqa: BLE001
+        _watching = False
+    if _watching and _food_in_focus:
+        # Day one is for watching (day_one.py): the running total, and no target beside it yet.
+        lines.append("their numbers have not been shared yet (the block right below says where that stands): give "
+                     "the running total when you log, nothing about what is left")
+        _food_in_focus = False
+    elif not _food_in_focus:
         # They asked for food to be left out (coaching_scope.py): the totals are here so a log can be confirmed,
         # and nothing about targets or what is left is.
         lines.append("they asked you to leave food out: these are only so you can confirm a log. No targets, "
@@ -1082,6 +1094,15 @@ def build_loop_context(user, session) -> str:
         "your own knowledge; NEVER say \"quote from context\", \"per the totals\", or "
         "otherwise announce that you're reading it — that narration is a bug, not a reply.")
 
+    # 7a0. Day one is for watching: their numbers have not been shared yet (day_one.py).
+    try:
+        import day_one as _day_one_block
+        _d1 = _day_one_block.context_block(user, session)
+        if _d1:
+            parts.append(_d1)
+    except Exception as _e:  # noqa: BLE001 — a fact must never break the context
+        logger.warning("DAY_ONE_BLOCK_FAILED user=%s err=%s", user.id, _e)
+
     # 7a1. The plan beside what they actually eat, their floors, and what to do when the two stay apart
     # (off_plan.py). Right under the totals, because the totals are what drove "you're 63g short" every day.
     try:
@@ -1091,6 +1112,15 @@ def build_loop_context(user, session) -> str:
             parts.append(_off_plan)
     except Exception as _e:  # noqa: BLE001 — a fact must never break the context
         logger.warning("OFF_PLAN_BLOCK_FAILED user=%s err=%s", user.id, _e)
+
+    # 7a1b. The last 7 days side by side, and how much the coach actually knows (week_review.py).
+    try:
+        import week_review
+        _wr = week_review.context_block(user, session)
+        if _wr:
+            parts.append(_wr)
+    except Exception as _e:  # noqa: BLE001 — a fact must never break the context
+        logger.warning("WEEK_REVIEW_BLOCK_FAILED user=%s err=%s", user.id, _e)
 
     # 7a2. Late-hour / near-sleep priority flip (LATE_HOUR_SLEEP_FIRST). Live 2026-09-28
     # ~4am: with an unmet protein target the coach kept pushing "eat some actual protein"

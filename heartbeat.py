@@ -932,6 +932,15 @@ def _waking_bounds(user, local) -> tuple[datetime, datetime]:
     return w, s
 
 
+def _watching_day_one(user) -> bool:
+    """day_one.is_open, fail-closed to False: their numbers have not been shared yet, so none goes beside a total."""
+    try:
+        import day_one
+        return day_one.is_open(user)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _food_now(user) -> bool:
     """goals.food_now, fail-open: they have not asked for food to be left out (coaching_scope.py)."""
     try:
@@ -1350,7 +1359,7 @@ def _daily_briefing_parts(user, session, *, now=None) -> dict:
         cal = sum(m.calories or 0 for m in meals)
         pro = sum(m.protein_g or 0 for m in meals)
         tgt = ""
-        if user.calorie_target or user.protein_target:
+        if (user.calorie_target or user.protein_target) and not _watching_day_one(user):
             tgt = f" (target {user.calorie_target or '?'} cal / {user.protein_target or '?'}g)"
         parts["nutrition"] = {"cal": cal, "pro": pro, "meals": len(meals), "tgt": tgt}
     except Exception as e:  # noqa: BLE001
@@ -1782,7 +1791,7 @@ def _evening_close_signal(user, session, *, now=None) -> str | None:
     cal = sum(m.calories or 0 for m in meals)
     pro = sum(m.protein_g or 0 for m in meals)
     targets = ""
-    if user.calorie_target or user.protein_target:
+    if (user.calorie_target or user.protein_target) and not _watching_day_one(user):
         targets = f" vs targets {user.calorie_target or '?'} cal / {user.protein_target or '?'}g"
     n_w = (active(session, Workout, user_id=user.id)
            .filter(Workout.completed.is_(True), Workout.date >= d0, Workout.date < d1).count())
