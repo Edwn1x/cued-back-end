@@ -1158,6 +1158,9 @@ GCAL_SHOWN_CALENDARS_ONLY_ENABLED = os.getenv("GCAL_SHOWN_CALENDARS_ONLY_ENABLED
 # Day one is for watching (day_one.py): setup closes by asking to see a normal day of eating, in the founder's own
 # words, and gives no number; the coach shares the numbers once it has seen a day. Founder 2026-12-13.
 DAY_ONE_OBSERVE_ENABLED = os.getenv("DAY_ONE_OBSERVE_ENABLED", "false").lower() == "true"
+# The last 7 days side by side and how much the coach actually knows (weigh-ins, logged days, said vs seen), plus
+# what is not known about their goal yet (week_review.py). Founder 2026-12-13 on user 108.
+WEEK_REVIEW_FACTS_ENABLED = os.getenv("WEEK_REVIEW_FACTS_ENABLED", "false").lower() == "true"
 # The day's totals go as the macros card, with the list as text under it (founder 2026-12-12: "a stat card
 # followed by the text would have been great"). On: the coach is told so right under the layout pointer
 # (data_layout.CLOSING_DAY_CARD). The tool's `first` option (card before the text) works either way.

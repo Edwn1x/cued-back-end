@@ -348,6 +348,14 @@ def context_block(user, *, today: date | None = None, session=None, now: datetim
             lines.append(f"- why: {g['why']}")
         if g.get("tried_before"):
             lines.append(f"- tried before: {g['tried_before']}")
+        if bool(getattr(config, "WEEK_REVIEW_FACTS_ENABLED", False)):
+            # What is not known about this goal yet (week_review.py has the story: user 108's "lose 15 pounds" went
+            # on file in one minute on a starting weight that was a typo).
+            gaps = [x for x, have in (("why it matters to them", g.get("why")),
+                                      ("what they have tried before and how it went", g.get("tried_before"))) if not have]
+            if gaps:
+                lines.append("- not known yet: " + "; ".join(gaps) + ". Ask, one at a time, when it fits; before you change "
+                             "the plan around a number, know where that number comes from and their history with it")
         if g.get("focus"):
             lines.append(f"- starting with: {' and '.join(g['focus'])}" + (f" ({g['approach']})" if g.get("approach") else "")
                          + (". the first change is NOT about training: don't push gym sessions or a program on them. If "

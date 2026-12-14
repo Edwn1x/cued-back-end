@@ -1113,6 +1113,15 @@ def build_loop_context(user, session) -> str:
     except Exception as _e:  # noqa: BLE001 — a fact must never break the context
         logger.warning("OFF_PLAN_BLOCK_FAILED user=%s err=%s", user.id, _e)
 
+    # 7a1b. The last 7 days side by side, and how much the coach actually knows (week_review.py).
+    try:
+        import week_review
+        _wr = week_review.context_block(user, session)
+        if _wr:
+            parts.append(_wr)
+    except Exception as _e:  # noqa: BLE001 — a fact must never break the context
+        logger.warning("WEEK_REVIEW_BLOCK_FAILED user=%s err=%s", user.id, _e)
+
     # 7a2. Late-hour / near-sleep priority flip (LATE_HOUR_SLEEP_FIRST). Live 2026-09-28
     # ~4am: with an unmet protein target the coach kept pushing "eat some actual protein"
     # toward the daily number at 4am. The reasoning to say "go to sleep, protein can wait"
