@@ -287,6 +287,14 @@ def due(session, user, now: datetime) -> tuple[bool, str]:
 
 # ── the line ──────────────────────────────────────────────────────────────────
 
+def _left_out(user) -> str:
+    try:
+        import coaching_scope
+        return coaching_scope.note(user)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def write_line(user, progress: dict, today_note: str) -> str | None:
     """The coach's one line for tonight's card. None when the model gives nothing usable."""
     import goals
@@ -298,7 +306,8 @@ def write_line(user, progress: dict, today_note: str) -> str | None:
         "its target and it follows your line, so do not re-list what's on it.\n\n"
         f"Their goal: \"{g.get('destination')}\". This week's target: {((g.get('week') or {}).get('text')) or 'none set'}.\n"
         f"So far this week: {week_progress.line(progress)}.\n"
-        f"Today: {today_note}.\n\n"
+        f"Today: {today_note}.\n"
+        + _left_out(user) + "\n"
         "The food list is one item per thing logged, not one per meal: items eaten at about the same time are one "
         "meal, so count meals yourself if you mention how many.\n"
         "One short line, at most two short sentences, about TODAY in the light of the week: what went right, or the "
@@ -345,7 +354,8 @@ def write_recap(user, progress: dict, today_note: str) -> str | None:
         "WEEK against its target, so do not list the week's numbers.\n\n"
         f"Their goal: \"{g.get('destination')}\". This week's target: {((g.get('week') or {}).get('text')) or 'none set'}.\n"
         f"So far this week: {week_progress.line(progress)}.\n\n"
-        f"Their day, from the log:\n{today_note}\n\n"
+        f"Their day, from the log:\n{today_note}\n"
+        + _left_out(user) + "\n"
         + day_recap.how_text(totals="text") + "\n"
         "A day with no food logged is unknown, not a miss: leave the food line out, never tell them off for it, never "
         "say they ate nothing. A line with nothing to say is left out. No greeting, no sign-off, no '---', nothing "

@@ -716,9 +716,9 @@ class Event(Base):
     source = Column(String(20), default="regex")      # regex | model | gcal | bcourses | canvas
     raw_text = Column(Text)                            # the message snippet that triggered detection
     title = Column(String(300))                        # display title (calendar events); regex/model use raw_text
-    external_id = Column(String(200))                  # provider id: "<calendar_id>:<event_id>" for gcal; NULL otherwise
+    external_id = Column(String(512))                  # provider id: "<calendar_id>:<event_id>" for gcal; NULL otherwise
     guests = Column(Integer, default=None)             # other people on a calendar event (gcal sync); None = not known
-    series_id = Column(String(200))                    # gcal recurringEventId (the master) for an instance of a repeating event; NULL otherwise
+    series_id = Column(String(512))                    # gcal recurringEventId (the master) for an instance of a repeating event; NULL otherwise
     all_day = Column(Boolean, default=False)           # a calendar all-day event (date, no time)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
     deleted_at = Column(DateTime, default=None)        # soft delete — filter via models.active()

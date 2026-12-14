@@ -53,6 +53,9 @@ def _parse_dt(node, tz) -> tuple[datetime | None, bool]:
     return None, False
 
 
+MAX_EXTERNAL_ID = 512         # events.external_id / series_id (migrate.py); a longer id is skipped, not the calendar
+
+
 def _should_skip(gevent) -> bool:
     """Declined / free-transparent / birthday events are noise (spec §1.2)."""
     if gevent.get("transparency") == "transparent":
@@ -218,6 +221,10 @@ def _sync_row(user_id: int, integration_id: int) -> dict:
                 continue
             row = event_row(cid, ge, tz)
             if row is not None:
+                if len(row["external_id"]) > MAX_EXTERNAL_ID or len(row.get("series_id") or "") > MAX_EXTERNAL_ID:
+                    logger.warning("GCAL_EVENT_ID_TOO_LONG user=%s cal=%s len=%s — skipped", user_id, cid, len(row["external_id"]))
+                    continue
+                row["title"] = (row.get("title") or "")[:300] or "(busy)"
                 batch.append(row)
         # One session + one commit per calendar; rows that didn't change aren't rewritten.
         c = upsert_external_events(user_id, source=SOURCE, rows=batch)

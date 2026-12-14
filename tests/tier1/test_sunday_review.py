@@ -25,7 +25,10 @@ import config
 from tests.factories import make_user
 
 TZ = ZoneInfo("America/Los_Angeles")
-SUN = date(2026, 12, 13)
+# The coming Sunday, not a fixed date: answer(..., when_utc=...) refuses a time that has passed, so a hard-coded
+# 2026-12-13 started failing on 2026-12-14.
+_today = datetime.now(timezone.utc).date()
+SUN = _today + timedelta(days=(6 - _today.weekday()) % 7 or 7)
 
 
 def _at(day: date, hour, minute=0) -> datetime:
@@ -144,7 +147,7 @@ def test_yes_ends_with_next_weeks_target_and_the_review_date(db, out):
                                 note="hit 2 of 3, friday was the miss", today=SUN)
     assert r["ok"]
     g = goals.get(_row(db, u))
-    assert g["week"]["by"] == "2026-12-20" and g["week"]["text"].startswith("3 sessions again")     # NEXT week's target
+    assert g["week"]["by"] == (SUN + timedelta(days=7)).isoformat() and g["week"]["text"].startswith("3 sessions again")     # NEXT week's target
     assert g["reviewed_at"]
     # the test's Sunday is not today: stamp the review at the time it would have happened
     row = _row(db, u)

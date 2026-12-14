@@ -598,6 +598,13 @@ def _compose(user, row: Reminder) -> str:
         day = _day_context(user, row)
         if day:
             system.append({"type": "text", "text": "## THEIR DAY SO FAR (from the log and the thread)\n" + day})
+        try:
+            import coaching_scope
+            _scope = coaching_scope.note(user).strip()
+            if _scope:
+                system.append({"type": "text", "text": _scope})
+        except Exception:  # noqa: BLE001
+            pass
         instruction = (
             f"Earlier they asked you to remind them: \"{row.text}\". It's time. Send that reminder "
             f"now — ONE short line in your voice that does exactly that. No preamble, no "
