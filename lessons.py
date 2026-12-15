@@ -148,13 +148,14 @@ def _neutralize_subject_pronouns(text: str) -> str:
 
 _PROMPT = """You are reviewing one exchange between a text-message coach and a user, looking for a LESSON the coach should carry forward about how to coach THIS user.
 
-A lesson exists only when the user CORRECTED the coach — on a fact the coach got wrong, a thing it did that annoyed them, something it repeated, forgot, dropped, or misread — AND the correction generalizes to future turns.
+A lesson exists only when the user CORRECTED the coach — on a fact the coach got wrong, a thing it did that annoyed them, something it repeated, forgot, dropped, or misread (including how they meant something: a joke, sarcasm, venting taken literally) — AND the correction generalizes to future turns. Most exchanges have no correction at all: then return lesson = null.
 
-Write the lesson as a short INSTRUCTION TO THE COACH (imperative, under {max_len} characters, no names, no gendered pronouns — use "they/them"). Generalize past the single incident:
+Write the lesson as a short INSTRUCTION TO THE COACH (imperative, STRICTLY under {max_len} characters — one sentence, a longer one is thrown away — no names, no gendered pronouns — use "they/them"). Generalize past the single incident:
   "no that was pork not chicken"           → "Verify the meat type in a food photo before logging it; ask when it's ambiguous."
   "you already said that five times"       → "Don't restate the same nudge more than once a day; vary the angle or let it rest."
   "you dropped friday, there's a deadline" → "When they ask for the rest of the week, list every day through Friday, deadlines first."
   "stop asking what i ate, you logged it"  → "Check the log before asking what they ate; never ask about something already logged."
+  "i was being sarcastic" (a joke taken literally) → "They joke with sarcasm about school; read a cheerful line about something hard as a joke."
 
 NOT a lesson (return lesson = null):
   - a one-off data fix with nothing to generalize ("it was 2 eggs not 3" with no pattern claimed)
@@ -172,7 +173,8 @@ The coach's reply to it:
 \"\"\"{coach_response}\"\"\"
 
 Return ONLY valid JSON:
-{{"lesson": "<instruction or null>", "generalizable": true|false, "confidence": "high"|"low"}}
+{{"correction": "<the exact words in the user's message that correct the coach, copied verbatim, or null>", "lesson": "<instruction or null>", "generalizable": true|false, "confidence": "high"|"low"}}
+No correction words in their message means no lesson: a hard day, a joke, venting or news is not a correction.
 Use "high" only when the correction is explicit and the generalization is obvious."""
 
 
@@ -199,13 +201,28 @@ def extract_lesson(user_message: str, coach_prior: str, coach_response: str, *,
         data = json.loads(raw)
         if not isinstance(data, dict):
             return None
+        quote = " ".join(str(data.get("correction") or "").lower().split())
+        if getattr(config, "LESSONS_MODEL_GATE_ENABLED", False) and (
+                len(quote) < 3 or quote not in " ".join((user_message or "").lower().split())):
+            # Read on every exchange, the model must point at the words that correct it (live check 2026-12-14:
+            # "lol that final was rough" came back once as a lesson about humour). Code checks they are there.
+            logger.info("LESSON_SKIPPED user=%s reason=no_correction_quote quote=%r", user_id, quote[:60])
+            return None
         if str(data.get("confidence", "")).lower() != "high" or not data.get("generalizable"):
             logger.info("LESSON_SKIPPED user=%s reason=gate confidence=%r generalizable=%r",
                         user_id, data.get("confidence"), data.get("generalizable"))
             return None
-        lesson = sanitize_lesson(data.get("lesson"))
+        raw_lesson = str(data.get("lesson") or "")
+        lesson = sanitize_lesson(raw_lesson)
+        if not lesson and len(raw_lesson) > config.LESSONS_MAX_LEN and "; " in raw_lesson:
+            # Over the cap: keep its first whole clause rather than lose it (live check 2026-12-14, 1 in 3 sarcasm
+            # lessons ran ~10 characters long). A whole clause, never a cut mid-sentence.
+            first = raw_lesson.split("; ")[0].strip().rstrip(".,") + "."
+            lesson = sanitize_lesson(first)
+            if lesson:
+                logger.info("LESSON_FIRST_CLAUSE user=%s raw=%r", user_id, raw_lesson[:200])
         if not lesson:
-            logger.info("LESSON_SKIPPED user=%s reason=sanitize raw=%r", user_id, str(data.get("lesson"))[:120])
+            logger.info("LESSON_SKIPPED user=%s reason=sanitize raw=%r", user_id, raw_lesson[:120])
         return lesson
     except Exception as e:  # noqa: BLE001 — a background learner must never raise
         logger.warning("LESSON_EXTRACT_FAILED user=%s err=%s", user_id, e.__class__.__name__)
@@ -284,7 +301,9 @@ def extract_and_store_lesson_task(user_id: int, user_message: str, coach_respons
     try:
         if not (config.LESSONS_ENABLED and config.LESSONS_EXTRACT_ENABLED):
             return
-        if not looks_like_correction(user_message):
+        # LESSONS_MODEL_GATE_ENABLED: every exchange is read and the model decides (live 2026-12-14, user 51: "I was
+        # being sarcastic dumbass" matched no phrase on the list and nothing was learned).
+        if not getattr(config, "LESSONS_MODEL_GATE_ENABLED", False) and not looks_like_correction(user_message):
             return
         if _lesson_written_recently(user_id):
             # The reactive model already saved a lesson this turn (remember tool). Two

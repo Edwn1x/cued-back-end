@@ -543,6 +543,18 @@ def build_loop_context(user, session) -> str:
             parts.append(_cu)
     except Exception as _e:  # noqa: BLE001
         logger.warning("CALENDAR_USE_BLOCK_FAILED user=%s err=%s", user.id, _e)
+    # ON THEIR CALENDAR BUT NOT THEIRS (calendar_not_theirs.py) and HOW THEY TALK (how_they_talk.py).
+    try:
+        import calendar_not_theirs as _cnt
+        _nt = _cnt.context_block(user)
+        if _nt:
+            parts.append(_nt)
+        import how_they_talk as _htt
+        _ht = _htt.context_block(user)
+        if _ht:
+            parts.append(_ht)
+    except Exception as _e:  # noqa: BLE001
+        logger.warning("LEARNED_BLOCKS_FAILED user=%s err=%s", user.id, _e)
     # WHAT THEY ASKED YOU TO LEAVE OUT (coaching_scope.py), then what the coach left unasked when it closed setup
     # at their ask (setup_close.py).
     try:
@@ -724,8 +736,15 @@ def build_loop_context(user, session) -> str:
                     when += f"–{_t(e.ends_at, relative=False)}"
             rep = " (repeats)" if getattr(e, "series_id", None) else ""
             return f"[id {e.id}] {label} — {when}{rep}"
+        _ask_first = ""
+        try:
+            import calendar_not_theirs as _cnt_ask
+            if _cnt_ask.enabled() and any(e.source in ("gcal", "bcourses", "canvas") for e in ups):
+                _ask_first = _cnt_ask.ASK_FIRST + "\n"
+        except Exception:  # noqa: BLE001
+            pass
         parts.append("## UPCOMING EVENTS (next 7 days — logged ahead of time; you may "
-                     "reference or prep them)\n"
+                     "reference or prep them)\n" + _ask_first
                      + "\n".join(_fmt_upcoming(e) for e in ups))
 
     # 3c. Bounded follow-up window (48h), then the event retires. Once-ness comes
@@ -2864,6 +2883,8 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         tools.extend(_coaching_scope_tools.tools())       # what they asked to be left out, in their words
         import calendar_use as _calendar_use_tools
         tools.extend(_calendar_use_tools.tools())         # which of their Google calendars are read
+        import calendar_not_theirs as _calendar_not_theirs_tools
+        tools.extend(_calendar_not_theirs_tools.tools())  # calendar entries they say are not theirs, in their words
     except Exception as e:  # noqa: BLE001 — never cost a turn
         logger.warning("GOAL_TOOLS_FAILED user=%s err=%s", user.id, e)
 
