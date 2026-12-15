@@ -1932,6 +1932,14 @@ TRAINING_DAY_FACTORS_LOWER_ENABLED = os.getenv("TRAINING_DAY_FACTORS_LOWER_ENABL
 # knows (leave-out, day one, the last 7 days, named training days, the time); a reply whose tool results say
 # something was NOT done is shown its draft against those results once (agent_loop).
 SECOND_LOOK_ENABLED = os.getenv("SECOND_LOOK_ENABLED", "false").lower() == "true"
+# Learned, not assumed (2026-12-14, users 128 and 51). CALENDAR_NOT_THEIRS_ENABLED: mark_calendar_entry records an
+# entry they say is not theirs (hidden locally, kept out by the sync, their calendar untouched) and the coach phrases
+# never-mentioned entries as what the calendar shows. HOW_THEY_TALK_ENABLED: until the coach has learned how someone
+# talks, it is told so and given the cautious default. LESSONS_MODEL_GATE_ENABLED: the lesson writer runs after
+# every reply and the model decides whether it was a correction (no phrase list).
+CALENDAR_NOT_THEIRS_ENABLED = os.getenv("CALENDAR_NOT_THEIRS_ENABLED", "false").lower() == "true"
+HOW_THEY_TALK_ENABLED = os.getenv("HOW_THEY_TALK_ENABLED", "false").lower() == "true"
+LESSONS_MODEL_GATE_ENABLED = os.getenv("LESSONS_MODEL_GATE_ENABLED", "false").lower() == "true"
 INTAKE_ASK_ENABLED = os.getenv("INTAKE_ASK_ENABLED", "true").lower() == "true"   # the setup ask itself
 # What they eat, read off their log instead of asked (intake_from_logs.py). Founder 2026-12-10: "do we really need
 # to keep asking the 'do you know how many cals you normally eat?' i feel like no one has known and we can find a

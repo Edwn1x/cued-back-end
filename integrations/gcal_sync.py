@@ -143,6 +143,9 @@ def _sync_row(user_id: int, integration_id: int) -> dict:
         sync_state = dict((integ.meta or {}).get("gcal_sync", {})) if integ else {}
         use_overrides = dict((integ.meta or {}).get("gcal_use", {})) if integ else {}
         known_cals = dict((integ.meta or {}).get("gcal_calendars", {})) if integ else {}
+        # Entries they said are not theirs stay out (calendar_not_theirs.py).
+        from types import SimpleNamespace
+        not_theirs_of = SimpleNamespace(id=user_id, features_introduced=dict(getattr(user, "features_introduced", None) or {}))
     finally:
         session.close()
     shown_only = bool(getattr(config, "GCAL_SHOWN_CALENDARS_ONLY_ENABLED", False))
@@ -226,6 +229,11 @@ def _sync_row(user_id: int, integration_id: int) -> dict:
                     continue
                 row["title"] = (row.get("title") or "")[:300] or "(busy)"
                 batch.append(row)
+        try:
+            import calendar_not_theirs
+            batch = calendar_not_theirs.filter_rows(not_theirs_of, batch)
+        except Exception as e:  # noqa: BLE001 — a failed filter syncs everything, as before
+            logger.warning("GCAL_NOT_THEIRS_FILTER_FAILED user=%s err=%s", user_id, e)
         # One session + one commit per calendar; rows that didn't change aren't rewritten.
         c = upsert_external_events(user_id, source=SOURCE, rows=batch)
         upserted += c["inserted"] + c["updated"]
