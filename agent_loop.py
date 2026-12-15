@@ -543,6 +543,18 @@ def build_loop_context(user, session) -> str:
             parts.append(_cu)
     except Exception as _e:  # noqa: BLE001
         logger.warning("CALENDAR_USE_BLOCK_FAILED user=%s err=%s", user.id, _e)
+    # ON THEIR CALENDAR BUT NOT THEIRS (calendar_not_theirs.py) and HOW THEY TALK (how_they_talk.py).
+    try:
+        import calendar_not_theirs as _cnt
+        _nt = _cnt.context_block(user)
+        if _nt:
+            parts.append(_nt)
+        import how_they_talk as _htt
+        _ht = _htt.context_block(user)
+        if _ht:
+            parts.append(_ht)
+    except Exception as _e:  # noqa: BLE001
+        logger.warning("LEARNED_BLOCKS_FAILED user=%s err=%s", user.id, _e)
     # WHAT THEY ASKED YOU TO LEAVE OUT (coaching_scope.py), then what the coach left unasked when it closed setup
     # at their ask (setup_close.py).
     try:
@@ -724,8 +736,15 @@ def build_loop_context(user, session) -> str:
                     when += f"–{_t(e.ends_at, relative=False)}"
             rep = " (repeats)" if getattr(e, "series_id", None) else ""
             return f"[id {e.id}] {label} — {when}{rep}"
+        _ask_first = ""
+        try:
+            import calendar_not_theirs as _cnt_ask
+            if _cnt_ask.enabled() and any(e.source in ("gcal", "bcourses", "canvas") for e in ups):
+                _ask_first = _cnt_ask.ASK_FIRST + "\n"
+        except Exception:  # noqa: BLE001
+            pass
         parts.append("## UPCOMING EVENTS (next 7 days — logged ahead of time; you may "
-                     "reference or prep them)\n"
+                     "reference or prep them)\n" + _ask_first
                      + "\n".join(_fmt_upcoming(e) for e in ups))
 
     # 3c. Bounded follow-up window (48h), then the event retires. Once-ness comes
@@ -2391,6 +2410,26 @@ _IMAGE_REGISTER_REMINDER = (
 )
 
 
+
+def _tool_results_not_done(messages: list) -> list[str]:
+    """Tool results in this turn that say something was not done: an 'error' result, or one that names what it
+    did NOT do. Each as its tool's words, short. The tools' own contract ("Returns 'ok: …' or 'error: …' — only
+    claim a change after 'ok'") is what this reads."""
+    out = []
+    for m in messages:
+        if m.get("role") != "user" or not isinstance(m.get("content"), list):
+            continue
+        for b in m["content"]:
+            if not isinstance(b, dict) or b.get("type") != "tool_result":
+                continue
+            c = b.get("content")
+            c = c if isinstance(c, str) else " ".join(x.get("text", "") for x in (c or []) if isinstance(x, dict))
+            c = " ".join(str(c or "").split())
+            if c.lower().startswith("error") or re.search(r"\bNOT (?:saved|done|set|logged|sent|changed)\b", c):
+                out.append(c[:220])
+    return out
+
+
 def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict = None,
                    message_id: str = None, image_data_list: list = None,
                    continuation: bool = False, commit_gate=None) -> str:
@@ -2844,6 +2883,8 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         tools.extend(_coaching_scope_tools.tools())       # what they asked to be left out, in their words
         import calendar_use as _calendar_use_tools
         tools.extend(_calendar_use_tools.tools())         # which of their Google calendars are read
+        import calendar_not_theirs as _calendar_not_theirs_tools
+        tools.extend(_calendar_not_theirs_tools.tools())  # calendar entries they say are not theirs, in their words
     except Exception as e:  # noqa: BLE001 — never cost a turn
         logger.warning("GOAL_TOOLS_FAILED user=%s err=%s", user.id, e)
 
@@ -3145,6 +3186,25 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
             if sid and react_to_message(user.id, sid, text.strip()):
                 logger.info("AGENT_LOOP_EMOJI_TEXT_AS_REACTION user=%s emoji=%r", user.id, text.strip())
                 return ""
+        if text and not state.get("tool_check_nudged") and getattr(config, "SECOND_LOOK_ENABLED", False):
+            # A tool said this turn that something was NOT done (an error, or part of what was asked refused): the
+            # coach reads its draft against those results once before it goes (second_look.py). Live 2026-12-13
+            # (user 108): set_lift_anchors returned "couldn't place: hip abduction machine, cable kickback" and the
+            # reply said "I've saved those as your starting numbers: squat 60, leg press 160, abduction 100 and
+            # cable kickbacks 20". Founder: "why is it just saying things without even actually verifying them".
+            _not_done = _tool_results_not_done(messages)
+            if _not_done:
+                state["tool_check_nudged"] = True
+                logger.info("AGENT_LOOP_TOOL_CHECK user=%s iter=%d not_done=%s", user.id, i, _not_done[:3])
+                messages.append({"role": "assistant", "content": resp.content})
+                messages.append({"role": "user", "content": (
+                    "[code check — NOT from the user, do not answer it: before your reply goes, read it against what "
+                    "your tools returned this turn. These results say something was not done: "
+                    + "; ".join(_not_done[:4]) + ". If your reply says anything was saved, set, logged, changed or "
+                    "sent that a result did not confirm, rewrite it to say only what was actually done (and, in a "
+                    "few words, what was not, if they would expect it). If it already matches, send it unchanged. "
+                    "Reply with the text to send, nothing about this check.]")})
+                continue
         if text:
             # A card went out this turn: a weight the card doesn't show never reaches the thread. The coach gets ONE
             # chance to fix it first (change the card, or say what the card says) instead of being cut silently.

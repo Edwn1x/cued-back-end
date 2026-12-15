@@ -194,7 +194,6 @@ Return ONLY valid JSON with these fields (use null for anything not mentioned or
   "protein_target": number or null,
   "training_split": "ppl" or "upper_lower" or "full_body" or "bro_split" or null,
   "workout_time": "HH:MM" or null,
-  "training_days": "mon,tue,wed..." or null,
   "height_ft": number or null,
   "height_in": number or null,
   "weight_lbs": number or null,
@@ -253,9 +252,10 @@ If nothing can be extracted, return all null."""
             if data.get("workout_time") and not user.confirmed_workout_time:
                 user.confirmed_workout_time = data["workout_time"]
                 changed = True
-            if data.get("training_days") and not user.confirmed_training_days:
-                user.confirmed_training_days = data["training_days"]
-                changed = True
+            # training_days is no longer read from here: twice a passing mention went on file as
+            # their schedule ("I can't go till Wednesday", 10-19, user 40; "Ok, Sundays it is" about a
+            # weekly check-in, 12-13, user 108). Their days come from setup, the program brief and the
+            # coach's own tools (adjust_program, set_profile_fact).
             if data.get("height_ft") and not user.height_ft:
                 user.height_ft = data["height_ft"]
                 changed = True

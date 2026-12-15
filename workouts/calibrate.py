@@ -390,13 +390,60 @@ def anchor_slug(name: str) -> str | None:
         return None
     if n in _LIFTS:
         return n
+    # A variant is not the base lift (live 2026-12-13, user 108: "bulgarian split squat 40" went on file as her
+    # squat, over the 60 she had just said). Same blocker words routine capture uses for its aliases.
+    from workouts.routine import _ALIAS_BLOCKERS
+    words = set(re.findall(r"[a-z]+", n))
+    words |= {w[:-1] for w in words if w.endswith("s")}
+
+    def _variant_of(slug: str) -> bool:
+        return bool((words & _ALIAS_BLOCKERS) - set(slug.split("_")))
     s = slug_for_name(n)
-    if s in _LIFTS:
+    if s in _LIFTS and not _variant_of(s):
         return s
     for hint, slug in sorted(_ANCHOR_ALIASES, key=lambda h: -len(h[0])):
-        if hint in n:
+        if hint in n and not _variant_of(slug):
             return slug
     return None
+
+
+def _own_slugs(user_id: int) -> dict[str, str]:
+    """{slug: label} for every exercise on their own saved routine (users.custom_templates)."""
+    try:
+        from models import get_session, User
+        from workouts.templates import custom_templates_for
+        session = get_session()
+        try:
+            u = session.get(User, user_id)
+            days = custom_templates_for(u) if u else {}
+        finally:
+            session.close()
+        return {e.slug: e.label for rows in (days or {}).values() for e in rows}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _own_slug(name: str, own: dict[str, str], *, exact: bool = False) -> str | None:
+    """A lift on their own routine (2026-12-13, user 108: hip abduction and cable kickbacks were on her leg day
+    and her stated weights for them were dropped). exact: the same slug, singular or plural; else word overlap
+    that points at one exercise only."""
+    if not own or not name.strip():
+        return None
+    from workouts.routine import _slugify
+
+    def _sing(slug: str) -> str:
+        return "_".join(w[:-1] if w.endswith("s") and len(w) > 3 else w for w in slug.split("_"))
+    slug = _slugify(name)
+    by_sing = {_sing(k): k for k in own}
+    if slug in own or _sing(slug) in by_sing:
+        return slug if slug in own else by_sing[_sing(slug)]
+    if exact:
+        return None
+    from workouts.routine import _ALIAS_BLOCKERS
+    words = set(_sing(slug).split("_"))
+    hits = [k for k in own if words and (words <= set(_sing(k).split("_")) or set(_sing(k).split("_")) <= words)
+            and not ((words & _ALIAS_BLOCKERS) - set(_sing(k).split("_")))]      # a front squat is not their squat
+    return hits[0] if len(hits) == 1 else None
 
 
 def set_anchors(user_id: int, items: list[dict], *, source: str) -> dict:
@@ -407,10 +454,12 @@ def set_anchors(user_id: int, items: list[dict], *, source: str) -> dict:
     saved: dict[str, str] = {}
     rejected: list[str] = []
     clean: dict[str, dict] = {}
+    own = _own_slugs(user_id)
     for it in items or []:
         if not isinstance(it, dict):
             continue
-        slug = anchor_slug(str(it.get("exercise") or ""))
+        name = str(it.get("exercise") or "")
+        slug = _own_slug(name, own, exact=True) or anchor_slug(name) or _own_slug(name, own)
         try:
             w = float(it.get("weight") or 0)
             r = int(it.get("reps") or 5)

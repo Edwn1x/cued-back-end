@@ -755,13 +755,12 @@ _DAY_ABBR = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 def _committed_per_week(user) -> int:
     """Their stated training frequency, as an int: named days ("mon/wed/fri" → 3), a
     number or range ("3-4" → the LOW end: the commitment they'd defend), default 3."""
-    raw = (user.confirmed_training_days or user.workout_days or "").strip().lower()
-    if not raw:
-        return 3
-    tokens = re.split(r"[\s,/&+]+", raw)
-    named = {t[:3] for t in tokens if t[:3] in _DAY_ABBR}
+    named = _training_days(user)        # a stray one-day mention is not their week (user 108, 12-14)
     if named:
         return max(1, min(7, len(named)))
+    raw = (user.workout_days or "").strip().lower()
+    if not raw:
+        return 3
     nums = [int(n) for n in re.findall(r"\d+", raw)]
     if nums:
         return max(1, min(7, min(nums)))
@@ -1027,8 +1026,15 @@ def _meal_gap_signal(user, session, *, now=None) -> str | None:
 
 
 def _training_days(user) -> set:
-    raw = (getattr(user, "confirmed_training_days", None) or getattr(user, "workout_days", None) or "").lower()
-    return {t[:3] for t in re.split(r"[\s,/&+]+", raw) if t} & set(_DAY_ABBR)
+    """Weekdays they actually named, through the one reader the program builder uses
+    (workouts.program.named_days): a list shorter than the count they stated is a mention,
+    not a schedule. Live 2026-12-14 (user 108): "Ok, Sundays it is" about a weekly check-in
+    went on file as her training days, and the briefing told her Monday was "a rest day"."""
+    try:
+        from workouts.program import named_days
+        return set(named_days(user) or [])
+    except Exception:  # noqa: BLE001
+        return set()
 
 
 def _morning_anchor_hhmm(user, session, local, *, now=None, info=None) -> tuple[int, int] | None:
@@ -1145,7 +1151,10 @@ def _morning_open_signal(user, session, *, now=None, state: dict | None = None,
         plan = ("a workout day" if today_abbr in days else "a rest day") + \
                f" (they train {'/'.join(d for d in _DAY_ABBR if d in days)})"
     else:
-        plan = "no fixed training days on file"
+        from macro_calculator import training_days_per_week
+        n = training_days_per_week(getattr(user, "workout_days", None), default=0)
+        plan = ("no training days named" + (f" (they said {n} a week)" if n else "")
+                + ": do not call today a workout day or a rest day; that is theirs to say")
     from timefmt import local_day_bounds, to_local
     d0, d1 = local_day_bounds(user, now=_ref(now))
     evs = (active(session, Event, user_id=user.id)

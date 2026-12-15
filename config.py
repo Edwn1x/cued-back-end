@@ -1512,13 +1512,6 @@ WATER_GIF_BASE_URL = os.getenv("WATER_GIF_BASE_URL", "")
 # nothing else: the sketch loops and the polished set's 3D ball are the OLD mascot. Names join
 # with "+": "clay+polished" = the clay four plus the polished six that are not a mascot.
 WATER_STICKER_SET = os.getenv("WATER_STICKER_SET", "sketch").strip().lower()
-# One line under the FIRST polished sticker each user gets, then never again
-# (water_gif.announce_new_stickers_once; founder 2026-11-05: "next time the water stickers go
-# out send out an accompanying message that reads 'new sticker update!'", then "actually make it
-# read 'new sticker drop!'"). Typed as the water
-# ping, so their 👍 still closes it. An empty text turns it off too.
-WATER_STICKER_NOTE_ENABLED = os.getenv("WATER_STICKER_NOTE_ENABLED", "true").lower() == "true"
-WATER_STICKER_NOTE_TEXT = os.getenv("WATER_STICKER_NOTE_TEXT", "new sticker drop!")
 # Card setup step at onboarding completion (workouts/card_setup.py): the extension
 # framing (an iMessage extension like GamePigeon, not an app), their first card sent
 # right then so the install happens at home, and a one-time tour of the card. When ON,
@@ -1930,6 +1923,23 @@ TARGET_RAMP_ENABLED = os.getenv("TARGET_RAMP_ENABLED", "true").lower() == "true"
 # The step-up from reported intake is for people gaining (founder, 2026-12-05). On a cut the first
 # target is the computed deficit, never "what you eat now plus a step". Off = stepped up on a cut too.
 TARGET_RAMP_GAIN_ONLY_ENABLED = os.getenv("TARGET_RAMP_GAIN_ONLY_ENABLED", "true").lower() == "true"
+
+# Lower activity factors for training days listed on the form (macro_calculator.training_day_factor):
+# 1.3 / 1.35 / 1.4 / 1.45 / 1.5 instead of 1.375 / 1.55 / 1.65 / 1.75. New targets only; stored
+# targets are not recomputed by this switch. Steps, when known, still decide.
+TRAINING_DAY_FACTORS_LOWER_ENABLED = os.getenv("TRAINING_DAY_FACTORS_LOWER_ENABLED", "false").lower() == "true"
+# A second look before a text goes out (second_look.py): the nightly recap is read once more against what the coach
+# knows (leave-out, day one, the last 7 days, named training days, the time); a reply whose tool results say
+# something was NOT done is shown its draft against those results once (agent_loop).
+SECOND_LOOK_ENABLED = os.getenv("SECOND_LOOK_ENABLED", "false").lower() == "true"
+# Learned, not assumed (2026-12-14, users 128 and 51). CALENDAR_NOT_THEIRS_ENABLED: mark_calendar_entry records an
+# entry they say is not theirs (hidden locally, kept out by the sync, their calendar untouched) and the coach phrases
+# never-mentioned entries as what the calendar shows. HOW_THEY_TALK_ENABLED: until the coach has learned how someone
+# talks, it is told so and given the cautious default. LESSONS_MODEL_GATE_ENABLED: the lesson writer runs after
+# every reply and the model decides whether it was a correction (no phrase list).
+CALENDAR_NOT_THEIRS_ENABLED = os.getenv("CALENDAR_NOT_THEIRS_ENABLED", "false").lower() == "true"
+HOW_THEY_TALK_ENABLED = os.getenv("HOW_THEY_TALK_ENABLED", "false").lower() == "true"
+LESSONS_MODEL_GATE_ENABLED = os.getenv("LESSONS_MODEL_GATE_ENABLED", "false").lower() == "true"
 INTAKE_ASK_ENABLED = os.getenv("INTAKE_ASK_ENABLED", "true").lower() == "true"   # the setup ask itself
 # What they eat, read off their log instead of asked (intake_from_logs.py). Founder 2026-12-10: "do we really need
 # to keep asking the 'do you know how many cals you normally eat?' i feel like no one has known and we can find a

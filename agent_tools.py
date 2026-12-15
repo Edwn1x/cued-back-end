@@ -795,8 +795,10 @@ SET_LIFT_ANCHORS_TOOL = {
         "for a main lift, and after asking on their first card — for a beginner that can be 'just the "
         "bar' (45) or 'the 20s' on a press. Weight is what they SAID; reps as stated, else omit (code "
         "assumes a ~5-rep working weight). Never a goal ('wanna bench 225'), never a number you "
-        "inferred. Returns 'ok: …' with what was saved; if a first-card ask was pending, the card has "
-        "already gone out and the result says so — reply [silent]."
+        "inferred. It takes the main lifts plus anything on their saved routine; when they list what they do on "
+        "a day (machines, accessories), save_routine with that day first so those are on their card, then this "
+        "with the weights. Returns 'ok: …' with what was saved and what was NOT; say only what was saved. If a "
+        "first-card ask was pending, the card has already gone out and the result says so — reply [silent]."
     ),
     "input_schema": {
         "type": "object",
@@ -830,7 +832,12 @@ def handle_set_lift_anchors(user_id: int, tool_input: dict, *, message_id=None) 
                 "leg press, incline, pulldown, curl) with a weight above 0")
     logger.info("LIFT_ANCHORS_SET user=%s saved=%s rejected=%s", user_id, r["saved"], r["rejected"])
     saved = ", ".join(f"{label_for_slug(s)} {v}" for s, v in r["saved"].items())
-    rej = f" (couldn't place: {', '.join(r['rejected'])})" if r["rejected"] else ""
+    # Live 2026-12-13 (user 108): this result said "(couldn't place: hip abduction machine, cable kickback)" and
+    # the reply told her "I've saved those as your starting numbers: squat 60, leg press 160, abduction 100 and
+    # cable kickbacks 20". Two of the four were never saved, and her next card had none of her own exercises.
+    rej = (f". NOT saved: {', '.join(r['rejected'])}. Those are not lifts this tool knows and not on their saved "
+           "routine: do not tell them you saved them. If they are what they usually do on a day, save_routine with "
+           "that day's exercises first (it puts them on their card), then call this again with the weights") if r["rejected"] else ""
     # The answer to a first-card ask: code sends the parked day's card right here.
     # Live 2026-09-23 (3/3): told "call start_workout_session now", the model replied
     # "got it" and never did.
@@ -7770,6 +7777,7 @@ _HANDLERS = {
     "set_goal": lambda user_id, tool_input, **kw: __import__("goals").handle_set_goal(user_id, tool_input, **kw),
     "finish_setup": lambda user_id, tool_input, **kw: __import__("setup_close").handle_finish_setup(user_id, tool_input, **kw),
     "set_coaching_scope": lambda user_id, tool_input, **kw: __import__("coaching_scope").handle_set_coaching_scope(user_id, tool_input, **kw),
+    "mark_calendar_entry": lambda user_id, tool_input, **kw: __import__("calendar_not_theirs").handle_mark(user_id, tool_input, **kw),
     "set_calendar_use": lambda user_id, tool_input, **kw: __import__("calendar_use").handle_set_calendar_use(user_id, tool_input, **kw),
     "send_card_setup": lambda user_id, tool_input, **kw: __import__("setup_close").handle_send_card_setup(user_id, tool_input, **kw),
     "update_goal_milestones": lambda user_id, tool_input, **kw: __import__("goals").handle_update_goal_milestones(user_id, tool_input, **kw),
