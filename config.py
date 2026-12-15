@@ -1923,6 +1923,11 @@ TARGET_RAMP_ENABLED = os.getenv("TARGET_RAMP_ENABLED", "true").lower() == "true"
 # The step-up from reported intake is for people gaining (founder, 2026-12-05). On a cut the first
 # target is the computed deficit, never "what you eat now plus a step". Off = stepped up on a cut too.
 TARGET_RAMP_GAIN_ONLY_ENABLED = os.getenv("TARGET_RAMP_GAIN_ONLY_ENABLED", "true").lower() == "true"
+
+# A second look before a text goes out (second_look.py): the nightly recap is read once more against what the coach
+# knows (leave-out, day one, the last 7 days, named training days, the time); a reply whose tool results say
+# something was NOT done is shown its draft against those results once (agent_loop).
+SECOND_LOOK_ENABLED = os.getenv("SECOND_LOOK_ENABLED", "false").lower() == "true"
 INTAKE_ASK_ENABLED = os.getenv("INTAKE_ASK_ENABLED", "true").lower() == "true"   # the setup ask itself
 # What they eat, read off their log instead of asked (intake_from_logs.py). Founder 2026-12-10: "do we really need
 # to keep asking the 'do you know how many cals you normally eat?' i feel like no one has known and we can find a

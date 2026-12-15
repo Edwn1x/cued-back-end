@@ -421,6 +421,11 @@ def send(user_id: int, today_note: str, now: datetime) -> bool:
     if not line:
         logger.info("NIGHTLY_RECAP_SKIPPED user=%s reason=no_line", user_id)
         return False
+    try:
+        import second_look                     # read once more against what the coach knows (second_look.py)
+        line = second_look.check(user_id, line, "nightly recap") or line
+    except Exception as e:  # noqa: BLE001 — the recap goes as written
+        logger.warning("NIGHTLY_RECAP_SECOND_LOOK_FAILED user=%s err=%s", user_id, e)
     if first and laid_out:
         line = f"{line}\n\n{FIRST_NOTE}"            # its own line under the recap
     elif first:
