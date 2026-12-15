@@ -2789,6 +2789,10 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         # Deferred work ("find out and text me tonight") kept by code — agent_tasks.py.
         from agent_tools import SCHEDULE_TASK_TOOL, CANCEL_TASK_TOOL
         tools.extend([SCHEDULE_TASK_TOOL, CANCEL_TASK_TOOL])
+        import computer
+        if computer.enabled_for(user):
+            # Its own machine and browser for work that is more than reading a page (computer.py).
+            tools.append(computer.USE_COMPUTER_TOOL)
     if config.FETCH_PAGE_TOOL_ENABLED:
         # Client-side page READ (web_search only finds). Course sites, syllabi, hours,
         # a link the user texted. Envelope in webfetch.py; per-turn cap on the turn state.

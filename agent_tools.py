@@ -7736,6 +7736,7 @@ _HANDLERS = {
     "send_image": handle_send_image,
     "send_poll": handle_send_poll,
     "schedule_task": handle_schedule_task,
+    "use_computer": lambda user_id, tool_input, **kw: __import__("computer").handle_use_computer(user_id, tool_input, **kw),
     "save_source": handle_save_source,
     "cancel_task": handle_cancel_task,
     "set_weather_location": handle_set_weather_location,

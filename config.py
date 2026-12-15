@@ -224,6 +224,26 @@ SOURCES_MAX_PER_USER = int(os.getenv("SOURCES_MAX_PER_USER", "12"))
 ROUTINE_RUN_AT_LOCAL = os.getenv("ROUTINE_RUN_AT_LOCAL", "09:30")          # default local check time
 ROUTINE_RETRY_HOURS = float(os.getenv("ROUTINE_RETRY_HOURS", "6"))          # re-look when nothing new yet
 ROUTINE_CYCLE_WINDOW_HOURS = float(os.getenv("ROUTINE_CYCLE_WINDOW_HOURS", "30"))  # keep re-looking this long
+# The coach's own computer (computer.py): `use_computer` hands a written job to a worker with its own
+# cloud machine and browser (Anthropic Managed Agents hosts the worker and the sandbox). First version
+# is public web + files only: no sign-ins, no payments, nothing sent as the person. Rides the tasks
+# sweep (needs TASKS_ENABLED). COMPUTER_USER_IDS = optional allowlist (empty = everyone once enabled).
+# COMPUTER_AGENT_ID / COMPUTER_ENVIRONMENT_ID are printed by scripts/computer_setup.py (run once).
+COMPUTER_ENABLED = os.getenv("COMPUTER_ENABLED", "false").lower() == "true"
+COMPUTER_USER_IDS = frozenset(
+    int(x) for x in os.getenv("COMPUTER_USER_IDS", "").replace(" ", "").split(",") if x.isdigit())
+COMPUTER_AGENT_ID = os.getenv("COMPUTER_AGENT_ID", "").strip()
+COMPUTER_ENVIRONMENT_ID = os.getenv("COMPUTER_ENVIRONMENT_ID", "").strip()
+COMPUTER_MODEL = os.getenv("COMPUTER_MODEL", "claude-opus-5-5")
+COMPUTER_JOB_BUDGET_CENTS = int(os.getenv("COMPUTER_JOB_BUDGET_CENTS", "150"))     # hard cap per job, platform-enforced
+COMPUTER_MAX_JOBS_PER_DAY = int(os.getenv("COMPUTER_MAX_JOBS_PER_DAY", "5"))       # per person, rolling 24h
+COMPUTER_MAX_ACTIVE_PER_USER = int(os.getenv("COMPUTER_MAX_ACTIVE_PER_USER", "1"))
+COMPUTER_MAX_MINUTES = int(os.getenv("COMPUTER_MAX_MINUTES", "15"))                 # then it is stopped and we read what it has
+COMPUTER_POLL_SECONDS = int(os.getenv("COMPUTER_POLL_SECONDS", "20"))
+COMPUTER_MAX_FILES = int(os.getenv("COMPUTER_MAX_FILES", "3"))
+COMPUTER_MAX_FILE_BYTES = int(os.getenv("COMPUTER_MAX_FILE_BYTES", str(8 * 1024 * 1024)))
+COMPUTER_FILE_TTL_DAYS = int(os.getenv("COMPUTER_FILE_TTL_DAYS", "30"))
+COMPUTER_CONTINUE_HOURS = int(os.getenv("COMPUTER_CONTINUE_HOURS", "48"))           # how long a finished job can be picked up
 # Feature flag — when false, build_memory_block returns legacy user.memory blob for every agent_type.
 # Extractions still WRITE to user_profile_memory so flipping back to true preserves data.
 USER_PROFILE_MEMORY_ENABLED = os.getenv("USER_PROFILE_MEMORY_ENABLED", "true").lower() == "true"
