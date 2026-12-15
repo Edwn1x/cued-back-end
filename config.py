@@ -1923,6 +1923,11 @@ TARGET_RAMP_ENABLED = os.getenv("TARGET_RAMP_ENABLED", "true").lower() == "true"
 # The step-up from reported intake is for people gaining (founder, 2026-12-05). On a cut the first
 # target is the computed deficit, never "what you eat now plus a step". Off = stepped up on a cut too.
 TARGET_RAMP_GAIN_ONLY_ENABLED = os.getenv("TARGET_RAMP_GAIN_ONLY_ENABLED", "true").lower() == "true"
+
+# Lower activity factors for training days listed on the form (macro_calculator.training_day_factor):
+# 1.3 / 1.35 / 1.4 / 1.45 / 1.5 instead of 1.375 / 1.55 / 1.65 / 1.75. New targets only; stored
+# targets are not recomputed by this switch. Steps, when known, still decide.
+TRAINING_DAY_FACTORS_LOWER_ENABLED = os.getenv("TRAINING_DAY_FACTORS_LOWER_ENABLED", "false").lower() == "true"
 INTAKE_ASK_ENABLED = os.getenv("INTAKE_ASK_ENABLED", "true").lower() == "true"   # the setup ask itself
 # What they eat, read off their log instead of asked (intake_from_logs.py). Founder 2026-12-10: "do we really need
 # to keep asking the 'do you know how many cals you normally eat?' i feel like no one has known and we can find a

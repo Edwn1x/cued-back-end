@@ -178,6 +178,27 @@ _RANGE_RE = re.compile(r"^\s*(\d+)\s*(?:-|–|to)\s*(\d+)\s*$")
 _PLUS_RE = re.compile(r"^\s*(\d+)\s*\+\s*$")
 
 
+# Training days listed on the form → activity factor, when there are no real steps
+# (TRAINING_DAY_FACTORS_LOWER_ENABLED). The old table (1.375 / 1.55 / 1.65 / 1.75) is the textbook
+# one, and it bills a listed training day as if the whole day were active. Live 2026-12-12 to
+# 12-14: Gabriel (5'10"/170, 4 days) 3,050 to gain; Aadish (5'4"/125, 4 days) 2,850, and the coach
+# told him he was "700 under"; Kate and Fernando the same way. An hour of lifting burns roughly
+# 250 to 350 kcal; four of those a week is about 150 to 200 a day on top of a student's daily life
+# (resting x ~1.3), not the 600+ that x1.55 adds. Each weekly session is worth about +0.02 to +0.025
+# on the factor (net ~4 kcal per kg per hour of lifting, spread over 7 days), so even 6 or 7 days
+# lands near x1.45 to x1.5. The founder, 2026-12-14: "calories are too high
+# for everyone, lets do the lower factor thing". Steps, when known, still decide (objective).
+TRAINING_DAY_FACTORS = ((1, 1.3), (2, 1.35), (4, 1.4), (5, 1.45))     # (up to n days, factor)
+TRAINING_DAY_FACTOR_TOP = 1.5                                         # 6 or 7 days
+
+
+def training_day_factor(days_count: int) -> float:
+    for upto, factor in TRAINING_DAY_FACTORS:
+        if days_count <= upto:
+            return factor
+    return TRAINING_DAY_FACTOR_TOP
+
+
 def training_days_per_week(workout_days, default: int = 3) -> int:
     """Count from the free-form workout_days column: "5", "4-5" (→ 4, the lower
     bound), "5+" (→ 5), "mon,wed,fri" (→ 3), "3 days" (→ 3). Unparseable → default."""
@@ -450,6 +471,8 @@ def calculate_targets(user, session=None) -> dict:
         # Adult activity multiplier — steps when known (objective), else training days.
         if eff_steps:
             multiplier = (1.2, 1.375, 1.55, 1.725)[level]
+        elif getattr(config, "TRAINING_DAY_FACTORS_LOWER_ENABLED", False):
+            multiplier = training_day_factor(days_count)
         else:
             if days_count <= 2:
                 multiplier = 1.375
