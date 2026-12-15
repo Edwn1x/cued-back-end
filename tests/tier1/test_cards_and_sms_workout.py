@@ -26,7 +26,11 @@ def test_the_coach_is_told_the_card_is_the_answer_when_the_answer_is_the_days_nu
     from agent_tools import SEND_STAT_CARD_TOOL
     d = SEND_STAT_CARD_TOOL["description"]
     assert "whenever the answer is the day's numbers" in d and "in whatever words they ask it" in d
-    assert "two or more of today's totals or percentages, send this instead" in d
+    # Until 2026-12-12 it said "two or more of today's totals or percentages, send this instead", which the layout
+    # rule's `today` group contradicted on every log. Now: asked about the day, the card goes first and the text
+    # carries what it does not show; an ordinary log keeps its today line.
+    assert "send it with first=true" in d and "never repeats the totals" in d
+    assert "After an ordinary log or a correction, the 'today' line in your text is enough" in d
     assert "With nothing logged yet today it shows zeros" in d and "can be a nudge" in d
 
 

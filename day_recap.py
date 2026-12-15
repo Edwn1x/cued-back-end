@@ -92,9 +92,34 @@ def facts(session, user, now: datetime | None = None, bounds: tuple[datetime, da
         cal, pro = sum(m.calories or 0 for m in meals), sum(m.protein_g or 0 for m in meals)
         t = f"{cal} cal and {pro}g protein eaten"
         ct, pt = getattr(user, "calorie_target", None), getattr(user, "protein_target", None)
-        if ct and pt:
+        try:
+            import goals
+            food_in_focus = goals.food_now(user)
+        except Exception:  # noqa: BLE001
+            food_in_focus = True
+        try:
+            import day_one
+            watching = day_one.is_open(user)
+        except Exception:  # noqa: BLE001
+            watching = False
+        if watching and food_in_focus:
+            t += (". Their numbers have not been shared yet (day one is for watching): list what they logged and the "
+                  "totals, with no targets and nothing about what was short")
+        elif not food_in_focus:
+            t += (". They asked for food to be left out: list what they logged and stop there. No targets, "
+                  "nothing about what was short, no advice about eating")
+        elif ct and pt:
             t += f"; their targets are {ct} cal and {pt}g protein ({ct - cal:+d} cal, {pt - pro:+d}g protein to target)"
         out["totals"] = t
+    # Someone who has eaten well under the target for days has heard the target (off_plan.py): the recap was where
+    # the shortfall got restated every night.
+    try:
+        import off_plan
+        note = off_plan.recap_note(user, session, now)
+        if note:
+            out["off_plan"] = note
+    except Exception as e:  # noqa: BLE001
+        logger.warning("DAY_RECAP_OFF_PLAN_FAILED user=%s err=%s", user.id, e)
 
     for ws in (session.query(WorkoutSession)
                .filter(WorkoutSession.user_id == user.id, WorkoutSession.status == "done",
@@ -163,6 +188,8 @@ def render(f: dict) -> str:
     lines += [f"- {x}" for x in f["food"]] or ["- nothing logged today (unknown, not zero)"]
     if f["totals"]:
         lines.append(f"TOTALS: {f['totals']}")
+    if f.get("off_plan"):
+        lines.append(f"HOW TO TREAT THOSE TOTALS TONIGHT (this outranks the example about coming up short): {f['off_plan']}")
     lines.append("TRAINING AND MOVEMENT (everything on file for today):")
     lines += [f"- {x}" for x in f["training"]] or ["- nothing on file"]
     if f["on_their_day"]:

@@ -197,6 +197,12 @@ def _get_missing_fields(user, *, include_optional: bool = False) -> list:
 
     include_optional=True also lists what setup has stopped waiting for (a step count after two
     asks): the extractor reads with it, so a number that arrives late is still stored."""
+    try:
+        import setup_close
+        if setup_close.finished(user):
+            return []                      # the coach closed setup (finish_setup): nothing more is required
+    except Exception:  # noqa: BLE001
+        pass
     missing = []
     nutrition_only = _is_nutrition_only(user)
 
@@ -661,10 +667,11 @@ def _unanswered_burst(user_id: int, limit: int = 6) -> str:
 
 
 def _extract_data_from_message(user_message: str, user, last_asked_field: str = None,
-                               last_coach_message: str = None) -> dict:
+                               last_coach_message: str = None, strict: bool = False) -> dict:
     """
     Use a lightweight AI call to extract any data points from the user's message.
-    Returns a dict of field names to values.
+    Returns a dict of field names to values. `strict`: a failed call raises instead of
+    returning {} — the caller needs to tell "the model read nothing" from "no reading".
     """
     missing = _get_missing_fields(user, include_optional=True)
     if not missing:
@@ -708,12 +715,12 @@ Return ONLY valid JSON. Use null for anything NOT found in this message.
 {{
   "height_ft": number or null (e.g. 5 from "5'7"),
   "height_in": number or null (e.g. 7 from "5'7"),
-  "weight_lbs": number or null,
+  "weight_lbs": number or null (THEIR OWN BODY WEIGHT, and only that. A weight they lift or a rep count ("185 x 5", "bench 225 lbs", "80lbs dumbbells"), a friend's numbers, a weight they want to reach, pounds lost or gained ("down 10 lbs"), the weight of food: all null),
   "height_cm": number or null (ONLY when they gave height in cm or metres — "168 cm" → 168, "1.68m" → 168; never convert to feet yourself),
-  "weight_kg": number or null (ONLY when they gave weight in kg — "50 kg" → 50; never convert to lbs yourself),
+  "weight_kg": number or null (ONLY when they gave THEIR BODY weight in kg — "50 kg" → 50; never convert to lbs yourself; a lift in kg is null, same as above),
   "occupation": "student, desk job, retail, construction, etc." or null,
   "activity_level": "short phrase describing their activity, e.g. 'sedentary', 'lightly active', 'active — walks 8-10k steps, mix of sitting and moving', 'very active — physical job'" or null,
-  "workout_days": "comma separated days like mon,tue,wed,thu,fri" or number like "4" or null,
+  "workout_days": "comma separated days like mon,tue,wed,thu,fri" or number like "4" or null (the days THEY train or can train. "weekdays" means Monday to Friday and "weekends" Saturday and Sunday, so "weekdays except wednesday" → "mon,tue,thu,fri". Days they were sick, away or busy, and someone else's schedule, are null),
   "workout_time": "HH:MM in 24h format" or "description like afternoon, morning" or null,
   "diet": "omnivore, vegetarian, vegan, pescatarian, keto, halal, kosher" or null,
   "food_dislikes": "comma-separated foods they say they don't/won't eat (mushrooms, tofu, raw fish)" or null,
@@ -865,6 +872,8 @@ Activity level — always extract something if the user described their daily mo
         return json.loads(text)
     except Exception as e:
         logger.error(f"Onboarding data extraction failed: {e}")
+        if strict:
+            raise
         return {}
 
 
@@ -1735,9 +1744,14 @@ _INJURY_CAVEAT_RE = re.compile(
 def parse_stats(message: str) -> dict:
     """Deterministic read of the basics: height (cm / m / ft-in), weight (kg / lbs, or
     a bare number next to a height), training days ("3 days", "3x a week", "mon tue
-    thu"), and an explicit no-injury statement. Code beats the model on anything
-    here; what it doesn't find is left to the extractor (which now knows cm/kg too).
-    Live 2026-09-30 (user 47): "50 kg and 168 cm" twice, height never stored."""
+    thu"), and an explicit no-injury statement.
+
+    Since 2026-12-12 this decides NOTHING about the profile. A pattern cannot tell whose number it is ("my homie
+    does 80lbs dumbbells", "sick for 3 days"), so the extractor reads the message and its reading is what is
+    stored. This is used for the shape of the reply (was that a bare stats answer), to notice that a meal text
+    might carry stats, and as the stand-in when the model cannot be reached (it fills what is empty, replaces
+    nothing). It was written 2026-09-30 (user 47: "50 kg and 168 cm" twice, height never stored), when the
+    extractor had no metric fields; it has had them since."""
     from signup_stats import cm_to_ft_in, kg_to_lbs
     text = (message or "").strip()
     out: dict = {}
@@ -2464,6 +2478,21 @@ def workout_owed(user_id) -> bool:
         session.close()
 
 
+_STAT_FAMILIES = {"height_ft": ("height_ft", "height_cm"), "height_in": ("height_ft", "height_cm"),
+                  "weight_lbs": ("weight_lbs", "weight_kg"), "workout_days": ("workout_days",),
+                  "injuries": ("injuries",)}
+
+
+def _stats_the_model_also_read(looked_like: dict, extracted: dict) -> dict:
+    """The stats a short reply looked like it carried, kept only where the model read the same kind of fact in
+    it. Used for the reply's shape (_is_bare_answer); nothing is stored from here."""
+    out = {}
+    for k, v in (looked_like or {}).items():
+        if any((extracted or {}).get(f) not in (None, "") for f in _STAT_FAMILIES.get(k, (k,))):
+            out[k] = v
+    return out
+
+
 def _is_bare_answer(message: str, code_found: dict) -> bool:
     """A short stats-only reply ("168cm and 50kg", "no injuries") at the moment onboarding
     closes needs no reaction bubble — the summary is the reply. Only CODE-parsed stats
@@ -2759,29 +2788,31 @@ def absorb_turn(user, incoming_message: str, *, capture_reminder: bool = True):
         finally:
             session.close()
 
-    # Stats in code first — metric or imperial, deterministic (live 2026-09-30,
-    # user 47: "50 kg and 168 cm" twice, height never stored). Then the extractor
-    # for anything else, given the coach's previous message (not a "last asked
-    # field" — the question is woven, not scheduled) so a bare number or yes/no
-    # maps to what was asked.
-    code_found = parse_stats(incoming_message)
-    if code_found:
-        _store_extracted_data(user_row.id, code_found)
-        logger.info("ONBOARDING_STATS_IN_CODE user=%s found=%s", user_row.id, sorted(code_found))
-        session = get_session()
-        try:
-            user_row = session.get(UserModel, user.id)
-        finally:
-            session.close()
+    # What a message MEANS is the model's to read, with the coach's previous message beside it (not a "last asked
+    # field": the question is woven, not scheduled) so a bare number or yes/no maps to what was asked. Code's
+    # patterns (parse_stats) used to run first, store what they matched and beat the model. A pattern cannot tell
+    # whose number it is: live 2026-12-09 (user 120), "What if my homie does 80lbs dumbbells incline" replaced the
+    # 170 lb he gave on the sign-up form with 80, and his targets were worked out for an 80 lb man. The same
+    # patterns would take "sick for 3 days" as training days. Now the patterns store nothing. They only say
+    # whether a short reply looked like bare stats (the reply's shape), and they stand in when the model cannot
+    # be reached, where they fill what is still EMPTY and never replace a fact on file.
+    # Units are still code's: the model gives cm / kg as it heard them and _store_extracted_data converts.
+    looked_like = parse_stats(incoming_message)
     prev_coach = _last_coach_message(user_row.id)
-    extracted = _extract_data_from_message(incoming_message, user_row,
-                                           last_coach_message=prev_coach)
-    for k in code_found:                      # code beats the model on what it parsed
-        extracted.pop(k, None)
-    if code_found.get("height_ft"):
-        extracted.pop("height_cm", None)
-    if code_found.get("weight_lbs"):
-        extracted.pop("weight_kg", None)
+    try:
+        extracted = _extract_data_from_message(incoming_message, user_row, last_coach_message=prev_coach, strict=True)
+        code_found = _stats_the_model_also_read(looked_like, extracted)
+    except Exception:  # noqa: BLE001 — logged in the extractor
+        extracted = {}
+        code_found = {k: v for k, v in looked_like.items() if getattr(user_row, k, None) in (None, "")}
+        if code_found:
+            _store_extracted_data(user_row.id, code_found)
+            logger.info("ONBOARDING_STATS_IN_CODE user=%s found=%s reason=model_unreachable", user_row.id, sorted(code_found))
+            session = get_session()
+            try:
+                user_row = session.get(UserModel, user.id)
+            finally:
+                session.close()
     # A VAGUE sleep answer ("I sleep late and wake up late") is code's to pin — as an
     # ESTIMATE (sleep_estimated=True, the summary says "my guess"). Live 2026-10-11 19:08
     # (user 50): the extractor turned that sentence into wake 12:00 / sleep 02:00 as fact,

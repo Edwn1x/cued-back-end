@@ -196,7 +196,6 @@ Return ONLY valid JSON with these fields (use null for anything not mentioned or
   "protein_target": number or null,
   "training_split": "ppl" or "upper_lower" or "full_body" or "bro_split" or null,
   "workout_time": "HH:MM" or null,
-  "training_days": "mon,tue,wed..." or null,
   "height_ft": number or null,
   "height_in": number or null,
   "weight_lbs": number or null,
@@ -255,9 +254,10 @@ If nothing can be extracted, return all null."""
             if data.get("workout_time") and not user.confirmed_workout_time:
                 user.confirmed_workout_time = data["workout_time"]
                 changed = True
-            if data.get("training_days") and not user.confirmed_training_days:
-                user.confirmed_training_days = data["training_days"]
-                changed = True
+            # training_days is no longer read from here: twice a passing mention went on file as
+            # their schedule ("I can't go till Wednesday", 10-19, user 40; "Ok, Sundays it is" about a
+            # weekly check-in, 12-13, user 108). Their days come from setup, the program brief and the
+            # coach's own tools (adjust_program, set_profile_fact).
             if data.get("height_ft") and not user.height_ft:
                 user.height_ft = data["height_ft"]
                 changed = True
@@ -723,27 +723,50 @@ def _log_turn_latency(user_id: int, timing: dict, t_flush: float, marks: dict) -
                     user_id, wait_s, prelude_s, loop_s, send_s, total_s,
                     marks.get("path", "model"), (timing or {}).get("messages", "?"))
         lt = marks.get("loop_timing")
+        import turn_latency
+        turn_latency.record(user_id, path=marks.get("path", "model"), messages=(timing or {}).get("messages"),
+                            wait_s=wait_s, prelude_s=prelude_s, loop_s=loop_s, send_s=send_s,
+                            total_s=total_s, loop_timing=lt)
         if lt:
-            logger.info("AGENT_LOOP_TIMING user=%s context_ms=%s model_ms=%s calls=%d tool_ms=%s",
+            # gate_ms (no-wait replies): time the turn was held at its gate after the first call.
+            gate = f" gate_ms={lt.get('gate_ms')}" if lt.get("gate_ms") is not None else ""
+            logger.info("AGENT_LOOP_TIMING user=%s context_ms=%s model_ms=%s calls=%d tool_ms=%s%s",
                         user_id, lt.get("context_ms"), lt.get("model_ms"), len(lt.get("model_ms") or []),
-                        lt.get("tool_ms"))
+                        lt.get("tool_ms"), gate)
     except Exception:  # noqa: BLE001 — telemetry never touches the turn
         pass
 
 
 def process_buffered_message(user_id: int, combined_body: str, message_type: str, image_url: dict = None,
-                             images: list = None, continuation: bool = False, timing: dict = None):
+                             images: list = None, continuation: bool = False, timing: dict = None,
+                             buffer_turn=None):
     """Called by the message buffer after the delay expires. Processes the combined message and sends a response.
     `continuation`: this text landed while the previous turn was still being answered (or seconds after) —
     the onboarding path treats it as more of the same thought, not a fresh prompt.
-    `timing`: message_buffer's stamps for the TURN_LATENCY line (wait_s, flushed_at)."""
+    `timing`: message_buffer's stamps for the TURN_LATENCY line (wait_s, flushed_at).
+    `buffer_turn`: no-wait replies (message_buffer.Turn) — this turn started without a wait and may be
+    thrown away at the loop's gate if another text lands before it acts (TurnSuperseded, caught at the
+    bottom: nothing is sent and the buffer runs the turn again with every text). Every path that runs the
+    loop asks the gate — setup or not; a path that answers in code acts at once, as before."""
     _t_flush = _monotonic()
     _marks: dict = {}
+    from turn_gate import TurnSuperseded as _TurnSuperseded
     session = get_session()
     try:
         user = session.query(User).filter(User.id == user_id).first()
         if not user:
             return
+        # No-wait replies: the gate every loop call below is handed. It holds the answer until
+        # the floor has passed since the newest text (longer for a plainly unfinished text or
+        # a photo with no words), and says no when another text arrived meanwhile.
+        _gate_kwargs = {}
+        if buffer_turn is not None:
+            from inbound_band import act_floor
+            _last = (buffer_turn.messages or [{}])[-1]
+            _floor = act_floor(combined_body, bare_photo_last=bool(
+                (_last.get("images") or _last.get("image_url")) and not (_last.get("body") or "").strip()))
+            _gate_kwargs["commit_gate"] = lambda: buffer_turn.commit(_floor)
+        from turn_gate import TurnSuperseded
         if user.id in config.REPLY_HOLD_USER_IDS:
             # A turn buffered before the hold went on, or replayed by inbound recovery after a
             # deploy: the hold wins, nothing is sent.
@@ -959,7 +982,7 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
                 _marks["loop_start"] = _monotonic()
                 _marks["path"] = "intake_loop"
                 handled = intake.handle_turn(user, combined_body, message_type, image_url=image_url, images=images,
-                                             continuation=continuation, inbound_id=inbound_id)
+                                             continuation=continuation, inbound_id=inbound_id, **_gate_kwargs)
                 if handled:
                     _marks["loop_s"] = _monotonic() - _marks["loop_start"]
                     _log_turn_latency(user.id, timing, _t_flush, _marks)
@@ -982,7 +1005,9 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
                 try:
                     response_text = run_agent_loop(user, combined_body, message_type, image_data=image_url,
                                                    image_data_list=images, continuation=continuation,
-                                                   message_id=inbound_id)
+                                                   message_id=inbound_id, **_gate_kwargs)
+                except TurnSuperseded:
+                    raise
                 except Exception as e:  # noqa: BLE001
                     logger.error("REENGAGE_FOOD_FIRST_LOOP_FAILED user=%s err=%s", user.id, e, exc_info=True)
                     response_text = None
@@ -1021,7 +1046,9 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
                 try:
                     response_text = run_agent_loop(user, combined_body, message_type, image_data=image_url,
                                                    image_data_list=images, continuation=continuation,
-                                                   message_id=inbound_id)
+                                                   message_id=inbound_id, **_gate_kwargs)
+                except TurnSuperseded:
+                    raise
                 except Exception as e:  # noqa: BLE001
                     logger.error("ONBOARDING_MEAL_LOOP_FAILED user=%s err=%s", user.id, e, exc_info=True)
                     response_text = None
@@ -1086,7 +1113,9 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
             try:
                 response_text = run_agent_loop(user, combined_body, message_type, image_data=image_url,
                                                image_data_list=images, continuation=continuation,
-                                               message_id=inbound_id)
+                                               message_id=inbound_id, **_gate_kwargs)
+            except TurnSuperseded:
+                raise
             except Exception as e:
                 loop_raised = True
                 logger.error("AGENT_LOOP_FAILED user=%s text=%r err=%s",
@@ -1122,24 +1151,36 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
         _marks["loop_s"] = _monotonic() - _marks["loop_start"]
         _marks["loop_timing"] = turn.get("timing")
         _t_send = _monotonic()
+        # A card the coach asked to land first (send_stat_card first=true: the day's picture, then the list
+        # under it) goes before its text. Never on a glitch reply (the turn that queued it didn't finish).
+        if turn.get("stat_cards_first") and response_text and not loop_raised:
+            from agent_tools import flush_stat_cards
+            flush_stat_cards(user.id, turn, before_reply=True)
         if response_text:
             send_sms(user.phone, response_text, user_id=user.id, message_type=message_type,
                      reply_to_sid=turn.get("reply_to"))
         else:
             logger.info("REACTION_ONLY_TURN user=%s — no text sent", user.id)
             typing_stop(user.id)
+            _marks["path"] = "reaction_only"     # no reply text: kept apart from reply time
         _marks["send_s"] = _monotonic() - _t_send
         _log_turn_latency(user.id, timing, _t_flush, _marks)
-        # Stat cards the coach queued (send_stat_card) land AFTER its line, never on a
-        # glitch reply (the turn that queued them didn't finish).
+        # Stat cards the coach queued (send_stat_card) land AFTER its line unless it asked for them first,
+        # never on a glitch reply. With no text at all, every queued card goes here.
         if turn.get("stat_cards") and not loop_raised:
             from agent_tools import flush_stat_cards
+            if not response_text:
+                turn.pop("stat_cards_first", None)
             flush_stat_cards(user.id, turn)
         # What a tool queued to follow the reply as its own bubble (send_invite_link: the line,
         # then the link card). Sent even after a glitch reply: they asked for it and the tool ran.
         if turn.get("after_reply"):
             from agent_tools import flush_after_reply
             flush_after_reply(user.id, turn)
+        # The workout card's setup step the coach asked for (setup_close.send_card_setup): after its line.
+        if turn.get("card_setup_after_reply") and not loop_raised:
+            import setup_close
+            setup_close.flush_card_setup(user.id, turn)
 
         # Setup sequence (setup_sequence.py): while they're engaged in the hours after
         # onboarding, the next owed setup step (a connect offer, then the first card)
@@ -1228,6 +1269,19 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
             daemon=True,
         ).start()
 
+    except _TurnSuperseded:
+        # No-wait replies: a newer text arrived before this turn acted. Nothing was written
+        # or sent; the buffer runs the turn again with every text. The dots stay up — a
+        # reply is still coming.
+        try:
+            from agent_tools import pop_turn_state as _drop_turn_state
+            _drop_turn_state(user_id)
+        except Exception:  # noqa: BLE001
+            pass
+        logger.info("TURN_SUPERSEDED user=%s after_s=%.1f messages=%s — a newer text arrived before "
+                    "this turn acted; re-running with it", user_id,
+                    float((timing or {}).get("wait_s") or 0.0) + (_monotonic() - _t_flush),
+                    (timing or {}).get("messages", "?"))
     except Exception as e:
         logger.error(f"Error processing buffered message for user {user_id}: {e}", exc_info=True)
         try:
@@ -1514,6 +1568,12 @@ def _process_inbound(session, user, from_number, body, message_sid, image_url, i
         gone_quiet.lift(user, session)
     except Exception as e:  # noqa: BLE001
         logger.warning("GONE_QUIET_LIFT_FAILED user=%s err=%s", user.id, e)
+    # Same for repeating pings that were stopped because they went quiet (quiet_pings.py).
+    try:
+        import quiet_pings
+        quiet_pings.lift(user, session)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("QUIET_PINGS_LIFT_FAILED user=%s err=%s", user.id, e)
 
     # Photon migration: breaker reset. An iMessage arriving FROM this user is
     # proof the pipe works for them — clear channel_failed_over so the next
@@ -1787,7 +1847,14 @@ def _process_inbound(session, user, from_number, body, message_sid, image_url, i
     # old "momentum" logic (20–30 active / 90–150 fresh thread) was dead code: the
     # inbound is logged above, so "time since last inbound" was always seconds and the
     # 90–150 band never fired. Founder 2026-09-23: delete it, and shorter overall.
-    if (user.onboarding_step or 0) < 3:
+    # No-wait replies (config.NO_WAIT_REPLY_ENABLED; turn_gate.py): nothing is held — in
+    # setup or after it, words or a photo. The turn starts at once and what the bands
+    # protected is kept at the loop's gate instead — see message_buffer.Turn.
+    from inbound_band import no_wait_for
+    no_wait = no_wait_for(user.id)
+    if no_wait:
+        buffer_delay = (0, 0)
+    elif (user.onboarding_step or 0) < 3:
         # Onboarding — one short answer at a time; just long enough to catch an
         # immediate double-text; the model turn adds the rest.
         buffer_delay = config.ONBOARDING_BUFFER_S
@@ -1803,13 +1870,15 @@ def _process_inbound(session, user, from_number, body, message_sid, image_url, i
     # send the pic, then the words). Live 2026-09-15: the image flushed at 20s, the
     # caption landed the same second → two turns, two replies, two questions.
     # Hold a bare image longer so the words join it.
-    if image_data and not (body or "").strip():
+    # (No-wait: no hold here — the model reads the photo meanwhile, and the turn waits for
+    # the caption at its gate, config.NO_WAIT_PHOTO_FLOOR_S.)
+    if image_data and not (body or "").strip() and not no_wait:
         buffer_delay = (max(buffer_delay[0], config.PHOTO_BUFFER_S[0]),
                         max(buffer_delay[1], config.PHOTO_BUFFER_S[1]))
 
     # A poll vote (inbound kinds step 7) is a complete answer: a tap, not the first of two
     # texts. Near-instant band — the reply is the whole point of having asked with a poll.
-    if instant:
+    if instant and not no_wait:
         buffer_delay = config.POLL_VOTE_BUFFER_S
 
     # Dots right after "Read": a reply IS coming from this point (every no-reply
@@ -1839,6 +1908,7 @@ def _process_inbound(session, user, from_number, body, message_sid, image_url, i
         process_callback=process_buffered_message,
         delay_override=buffer_delay,
         arrived_at=arrived_at,
+        speculative=no_wait,
     )
 
     # Return empty TwiML immediately — response comes later via the buffer
@@ -2106,6 +2176,12 @@ def internal_inbound():
                 _intake_from_logs.on_vote(session, user, poll_vote)
             except Exception as _e:  # noqa: BLE001 — the vote still reaches the coach as text
                 logger.warning("INTAKE_POLL_HOOK_FAILED user=%s err=%s", user.id, _e)
+            try:
+                # A tap on the "plan around those calendars?" poll is their decision, applied by code (calendar_use.py).
+                import calendar_use as _calendar_use
+                _calendar_use.on_vote(session, user, poll_vote)
+            except Exception as _e:  # noqa: BLE001 — the vote still reaches the coach as text
+                logger.warning("CALENDAR_POLL_HOOK_FAILED user=%s err=%s", user.id, _e)
             from polls import vote_body
             body = vote_body(session, user.id, poll_vote, fallback=body)
             logger.info("POLL_VOTE_IN user=%s poll=%s option=%r", user.id,
@@ -2210,7 +2286,7 @@ def _ensure_referral_code(user_id: int) -> None:
 
 
 def _invite_opener(referral: dict | None, source: str | None) -> str | None:
-    """Off an invite, Messages opens with "hey, kate sent me" (invites.opening_text); None = the
+    """Off an invite, Messages opens with "hey kate sent me" (invites.opening_text); None = the
     default opener. Never raises: the opt-in link matters more than what it is pre-filled with."""
     try:
         import invites
@@ -3723,7 +3799,16 @@ def admin_user(user_id):
         from connect_offers import allowlist_state
         google_state = allowlist_state(user, session) if config.GOOGLE_OAUTH_TESTING_MODE else "published"
 
+        # Their last-28-day numbers beside the typical user's (admin_insights, 2026-12-13).
+        try:
+            from admin_insights import person_averages
+            averages = person_averages(session, user_id)
+        except Exception as e:  # noqa: BLE001 — a metrics bug never takes the page down
+            logger.warning("ADMIN_PERSON_AVERAGES_FAILED user=%s err=%s", user_id, e)
+            averages = None
+
         return render_template_string(USER_DETAIL_HTML,
+            averages=averages,
             user=user,
             messages=msgs_data,
             total_sent=total_sent,
@@ -3982,6 +4067,27 @@ tr:hover td{background:rgba(255,255,255,.02)}
       </div>
       {% endif %}
     </div>
+
+    {% if averages and averages.rows %}
+    <div class="table-wrap">
+      <div class="table-header"><span>Averages — last {{ averages.days }} days vs the typical user</span>
+        <span class="count">typical = median of {{ averages.peers }} active people (setup done, 7+ days in, did something in the window) · <a href="/admin/insights">all insights</a></span></div>
+      {% if averages.short %}<div style="padding:10px 16px;font-size:12px;color:var(--yellow)">Under a week of history — these will move a lot.</div>{% endif %}
+      <table>
+        <tr><th>Metric</th><th>{{ user.name }}</th><th>Typical</th><th></th><th>What it is</th></tr>
+        {% for r in averages.rows %}
+        <tr>
+          <td>{{ r.label }}</td>
+          <td style="font-weight:600">{{ r.value }}</td>
+          <td style="color:var(--text2)">{{ r.median }}</td>
+          <td style="color:{% if r.tone == 'good' %}var(--green){% elif r.tone == 'bad' %}var(--red){% else %}var(--text3){% endif %};white-space:nowrap">
+            {% if r.direction == 'up' %}▲ above{% elif r.direction == 'down' %}▼ below{% elif r.direction == 'same' %}≈ typical{% endif %}</td>
+          <td style="font-size:12px;color:var(--text3)">{{ r.note }}</td>
+        </tr>
+        {% endfor %}
+      </table>
+    </div>
+    {% endif %}
 
     <div class="heatmap-wrap">
       <div class="heatmap-title">30-Day Activity</div>

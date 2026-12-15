@@ -25,6 +25,10 @@ So it is still asked, once, as a one-tap poll, after setup is done. With INTAKE_
     (fact_line, in TODAY'S TOTALS). What to do about a gap is the coach's call: it already has set_targets
     (current_intake=...) to re-base a target on what someone eats.
   - before that, the coach is told the target is the formula's estimate and nobody has said what they eat.
+  - the poll is not sent when their log is already answering it (log_answers): day one is open (setup closed by
+    asking to see a day of their eating, day_one.py), or they have logged a full day. Live 2026-12-14 (user 133):
+    the poll went out the morning after he had sent a whole day of food photos. Founder: "yeah we need to fix
+    this as well".
 
 A day counts as full only when it has at least MEALS_FOR_A_FULL_DAY eating occasions. A day with one logged snack
 says nothing about what someone eats, and an average built from such days would read as "they eat 600".
@@ -115,18 +119,58 @@ def _poll_can_land(session, user) -> bool:
         return False
 
 
+def _full_days(session, user, since: datetime) -> int:
+    """Local days since `since` (today included) with MEALS_FOR_A_FULL_DAY eating occasions or more."""
+    from models import Meal, active
+    from timefmt import local_day_bounds
+    start_today, _ = local_day_bounds(user)
+    rows = active(session, Meal, user_id=user.id).filter(Meal.eaten_at >= since).all()
+    days: dict[int, list] = {}
+    for m in rows:
+        if m.eaten_at is not None:
+            days.setdefault(int((m.eaten_at - start_today).total_seconds() // 86400), []).append(m.eaten_at)
+    return sum(1 for ts in days.values() if _occasions(ts) >= MEALS_FOR_A_FULL_DAY)
+
+
+def log_answers(session, user, now: datetime | None = None) -> bool:
+    """Their log is already answering "how much do you eat": day one is open (they were asked to send a day of
+    food, and the coach is watching it), or a full day is logged. Asking them on top of that reads as not
+    having looked."""
+    try:
+        import day_one
+        if day_one.is_open(user):
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        now = now or datetime.now(timezone.utc).replace(tzinfo=None)
+        return _full_days(session, user, now - timedelta(days=LOOKBACK_DAYS)) >= 1
+    except Exception as e:  # noqa: BLE001 — a fact must never break a sweep
+        logger.warning("INTAKE_LOG_ANSWERS_FAILED user=%s err=%s", getattr(user, "id", None), e)
+        return False
+
+
 def ask_due(session, user, now: datetime | None = None) -> bool:
     """The setup sequence's question: is this the moment to send the poll?"""
     if not enabled() or (getattr(user, "onboarding_step", 0) or 0) < 3:
         return False
     if getattr(user, "reported_intake", None) is not None:        # a number, or 0 = already said they don't know
         return False
+    try:
+        import goals
+        if not goals.food_now(user):          # they asked for food to be left out: nobody asks how much they eat
+            return False
+    except Exception:  # noqa: BLE001
+        pass
     done = getattr(user, "onboarding_completed_at", None)
     now = now or datetime.now(timezone.utc).replace(tzinfo=None)
     if done is None or now - done < timedelta(hours=ASK_AFTER_HOURS):
         return False
     if asked(session, user):
         settle_unanswered(session, user, now)       # the sweep that would have sent it is where no-tap gets saved
+        return False
+    if log_answers(session, user, now):
+        logger.info("INTAKE_POLL_SKIPPED user=%s reason=log_answers", user.id)
         return False
     return _poll_can_land(session, user)
 
@@ -237,6 +281,9 @@ def fact_line(user, session, *, now: datetime | None = None) -> str | None:
                      "again, the log will show it")
         elif asked(session, user):
             line += ". A poll asking it is in their thread right now: leave it, do not ask in words"
+        elif log_answers(session, user, now):
+            line += (". They are logging their days, so their log will answer it: do not ask them how much they eat, "
+                     "in words or by poll")
         elif _poll_can_land(session, user):
             line += ". A one-tap poll asking it goes out on its own about a day in: do not ask it yourself"
         else:

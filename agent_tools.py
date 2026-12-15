@@ -795,8 +795,10 @@ SET_LIFT_ANCHORS_TOOL = {
         "for a main lift, and after asking on their first card — for a beginner that can be 'just the "
         "bar' (45) or 'the 20s' on a press. Weight is what they SAID; reps as stated, else omit (code "
         "assumes a ~5-rep working weight). Never a goal ('wanna bench 225'), never a number you "
-        "inferred. Returns 'ok: …' with what was saved; if a first-card ask was pending, the card has "
-        "already gone out and the result says so — reply [silent]."
+        "inferred. It takes the main lifts plus anything on their saved routine; when they list what they do on "
+        "a day (machines, accessories), save_routine with that day first so those are on their card, then this "
+        "with the weights. Returns 'ok: …' with what was saved and what was NOT; say only what was saved. If a "
+        "first-card ask was pending, the card has already gone out and the result says so — reply [silent]."
     ),
     "input_schema": {
         "type": "object",
@@ -830,7 +832,12 @@ def handle_set_lift_anchors(user_id: int, tool_input: dict, *, message_id=None) 
                 "leg press, incline, pulldown, curl) with a weight above 0")
     logger.info("LIFT_ANCHORS_SET user=%s saved=%s rejected=%s", user_id, r["saved"], r["rejected"])
     saved = ", ".join(f"{label_for_slug(s)} {v}" for s, v in r["saved"].items())
-    rej = f" (couldn't place: {', '.join(r['rejected'])})" if r["rejected"] else ""
+    # Live 2026-12-13 (user 108): this result said "(couldn't place: hip abduction machine, cable kickback)" and
+    # the reply told her "I've saved those as your starting numbers: squat 60, leg press 160, abduction 100 and
+    # cable kickbacks 20". Two of the four were never saved, and her next card had none of her own exercises.
+    rej = (f". NOT saved: {', '.join(r['rejected'])}. Those are not lifts this tool knows and not on their saved "
+           "routine: do not tell them you saved them. If they are what they usually do on a day, save_routine with "
+           "that day's exercises first (it puts them on their card), then call this again with the weights") if r["rejected"] else ""
     # The answer to a first-card ask: code sends the parked day's card right here.
     # Live 2026-09-23 (3/3): told "call start_workout_session now", the model replied
     # "got it" and never did.
@@ -5728,10 +5735,12 @@ SEND_STAT_CARD_TOOL = {
         "  rsf: the RSF weight room right now (% full, a bar, 'basically empty. go.'). Use it when "
         "they ask how packed the gym is, or they're deciding whether to go.\n"
         "  macros: today's calories and protein against their targets (with a 'low'/'hit' badge). "
-        "It is the answer whenever the answer is the day's numbers: how today is going, what's left, whether "
-        "what they've eaten so far is good, balanced or on track, in whatever words they ask it. If you are about "
-        "to type two or more of today's totals or percentages, send this instead and put your judgment in the "
-        "one line (what is fine, the one thing to fix). Also right after a log when the day total is the point. "
+        "It is the answer whenever the answer is the day's numbers: what they ate today, how today is going, "
+        "what's left, whether what they've eaten so far is good, balanced or on track, in whatever words they ask "
+        "it. The card is where the day's totals go: send it with first=true and your text under it carries what "
+        "the card does not show (the list of what they ate, your judgment: what is fine, the one thing to fix) "
+        "and never repeats the totals, so no 'today' group in that text. Also right after a log when the day "
+        "total is the point. After an ordinary log or a correction, the 'today' line in your text is enough. "
         "With nothing logged yet today it shows zeros against their targets: that does not answer a question "
         "about a single food or about whether their targets are right, but it can be a nudge when your line "
         "invites the first log of the day.\n"
@@ -5741,15 +5750,19 @@ SEND_STAT_CARD_TOOL = {
         "  progress: their week against its target (one cell a day, sessions and days of food logged). "
         "Use it when they ask how they're doing or how the week's going, and when the Sunday sit-down "
         "block tells you to.\n"
-        "The card shows the numbers, so your reply is ONE short line around it ('i know. saw the "
-        "ochem midterm tues.'), never a re-list of what's on it. Only send one when seeing it beats "
+        "The card shows the numbers, so your reply never re-lists what's on it: ONE short line around it ('i "
+        "know. saw the ochem midterm tues.'), or, for the macros card, the list it does not show. `first`: true "
+        "puts the card BEFORE your text (the picture, then the detail); leave it out and the card follows your "
+        "line. Only send one when seeing it beats "
         "reading it: not every turn, not the same card twice in a row. The result tells you what "
         "the card says; match it. An error (meter offline, gym closed, sent a few minutes ago) "
         "means NO card goes out, so just answer in text and never say 'here's the card'."
     ),
     "input_schema": {
         "type": "object",
-        "properties": {"kind": {"type": "string", "enum": ["rsf", "macros", "week", "progress"]}},
+        "properties": {"kind": {"type": "string", "enum": ["rsf", "macros", "week", "progress"]},
+                       "first": {"type": "boolean",
+                                 "description": "true: the card lands before your text. Default false: after it."}},
         "required": ["kind"],
     },
 }
@@ -5783,19 +5796,29 @@ def handle_send_stat_card(user_id: int, tool_input: dict, *, message_id=None) ->
     if not state.get("available"):
         return f"error: no {kind} card right now ({state.get('subcaption')}); answer in text, no numbers invented"
     queued.append(kind)
+    first = tool_input.get("first") is True
+    if first:
+        st.setdefault("stat_cards_first", []).append(kind)
     says = " · ".join(x for x in (state.get("headline"), state.get("subline")) if x) or state.get("subcaption") or ""
     if kind == "week" and state.get("empty_note"):
         says = f"empty grid — '{state['empty_note']}'"
-    logger.info("STAT_CARD_QUEUED user=%s kind=%s says=%r", user_id, kind, says[:80])
+    logger.info("STAT_CARD_QUEUED user=%s kind=%s first=%s says=%r", user_id, kind, first, says[:80])
+    if first:
+        return (f"ok: the {state['label']} card goes out BEFORE your text. It shows: {says or state['subcaption']}. "
+                "Don't repeat those numbers under it: write what it does not show.")
     return (f"ok: the {state['label']} card goes out right after your reply. It shows: {says or state['subcaption']}. "
             "Don't repeat those numbers; one short line around it.")
 
 
-def flush_stat_cards(user_id: int, turn: dict) -> int:
-    """Send the cards this turn queued (called by app.py after the reply text). Never
-    raises: a card that fails is logged and skipped; the reply already went."""
+def flush_stat_cards(user_id: int, turn: dict, *, before_reply: bool = False) -> int:
+    """Send the cards this turn queued. app.py calls it twice: before the reply text for the ones the coach
+    asked to land first (send_stat_card first=true), and after it for the rest. Never raises: a card that
+    fails is logged and skipped."""
     sent = 0
+    first = set((turn or {}).get("stat_cards_first") or [])
     for kind in (turn or {}).get("stat_cards") or []:
+        if (kind in first) != before_reply:
+            continue
         try:
             import stat_cards
             stat_cards.send_stat_card(user_id, kind)
@@ -7753,6 +7776,10 @@ _HANDLERS = {
     "save_term_dates": lambda user_id, tool_input, **kw: __import__("school_calendar").handle_save_term_dates(user_id, tool_input, **kw),
     "goal_dates": lambda user_id, tool_input, **kw: __import__("goals").handle_goal_dates(user_id, tool_input, **kw),
     "set_goal": lambda user_id, tool_input, **kw: __import__("goals").handle_set_goal(user_id, tool_input, **kw),
+    "finish_setup": lambda user_id, tool_input, **kw: __import__("setup_close").handle_finish_setup(user_id, tool_input, **kw),
+    "set_coaching_scope": lambda user_id, tool_input, **kw: __import__("coaching_scope").handle_set_coaching_scope(user_id, tool_input, **kw),
+    "set_calendar_use": lambda user_id, tool_input, **kw: __import__("calendar_use").handle_set_calendar_use(user_id, tool_input, **kw),
+    "send_card_setup": lambda user_id, tool_input, **kw: __import__("setup_close").handle_send_card_setup(user_id, tool_input, **kw),
     "update_goal_milestones": lambda user_id, tool_input, **kw: __import__("goals").handle_update_goal_milestones(user_id, tool_input, **kw),
     "set_checkin_level": handle_set_checkin_level,
     "stop_all_texts": handle_stop_all_texts,
@@ -7835,6 +7862,10 @@ def dispatch_tool(name: str, tool_input: dict, user_id: int, *, message_id=None)
     missing = _not_available_here(name, tool_input, user_id)
     if missing:
         return missing
+    # No-wait replies (turn_gate.py): no tool runs on a turn that has not passed its gate.
+    # The loop asks after its first call, so this is a no-op there — it is the backstop.
+    import turn_gate
+    turn_gate.pass_()
     try:
         out = handler(user_id, tool_input, message_id=message_id)
     except Exception as e:  # a tool failure must be reported, never claimed as success

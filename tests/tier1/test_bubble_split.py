@@ -18,11 +18,26 @@ def test_split_bubbles_cap_and_fold():
     assert split_bubbles("  ---  a  ---  ") == ["a"]                                   # empty parts dropped
 
 
-def test_bubble_delay_scales_with_length():
+def test_bubble_delay_scales_with_length(monkeypatch):
+    import config
     from sms import bubble_delay
-    assert bubble_delay("go") == 1.0
-    assert bubble_delay("x" * 500) == 3.5
-    assert 1.0 < bubble_delay("x" * 50) < 3.5
+    monkeypatch.setattr(config, "BUBBLE_PAUSE_MIN_S", 0.5)
+    monkeypatch.setattr(config, "BUBBLE_PAUSE_MAX_S", 1.75)
+    monkeypatch.setattr(config, "BUBBLE_PAUSE_CHARS_PER_S", 50.0)
+    assert bubble_delay("go") == 0.5
+    assert bubble_delay("x" * 500) == 1.75
+    assert bubble_delay("x" * 50) == 1.0
+
+
+def test_bubble_delay_is_tunable_and_never_inverted(monkeypatch):
+    import config
+    from sms import bubble_delay
+    monkeypatch.setattr(config, "BUBBLE_PAUSE_MIN_S", 1.0)
+    monkeypatch.setattr(config, "BUBBLE_PAUSE_MAX_S", 3.5)
+    monkeypatch.setattr(config, "BUBBLE_PAUSE_CHARS_PER_S", 25.0)
+    assert bubble_delay("go") == 1.0 and bubble_delay("x" * 500) == 3.5      # the old pacing, by env
+    monkeypatch.setattr(config, "BUBBLE_PAUSE_MAX_S", 0.2)                   # max under min: min wins
+    assert bubble_delay("x" * 500) == 1.0
 
 
 def test_imessage_sends_each_bubble_separately(db, monkeypatch):

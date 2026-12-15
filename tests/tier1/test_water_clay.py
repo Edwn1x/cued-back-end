@@ -116,7 +116,7 @@ def test_an_imessage_ping_is_a_clay_png_and_carries_no_sticker_drop_line(db, gif
         assert name.startswith("water-clay-") and mime == "image/png" and data[:8] == PNG_SIG
     rows = _out(db, u.id)
     assert [(m.message_type, m.body, m.channel) for m in rows] == [("water_reminder", MARKER, "imessage")] * 4
-    assert sidecar_text_ok == [], "the 'new sticker drop!' line belongs to the polished set's first sticker only"
+    assert sidecar_text_ok == [], "a sticker goes out alone"
     assert is_water_ack(u.id, "👍") is True
 
 

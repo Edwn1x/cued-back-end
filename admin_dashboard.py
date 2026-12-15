@@ -241,6 +241,9 @@ tr.clickable:hover td{background:rgba(124,110,255,.05)}
   </button>
 
   <div class="nav-section">Debug</div>
+  <a class="nav-item" href="/admin/insights" style="text-decoration:none">
+    <span class="icon">◎</span> Insights
+  </a>
   <a class="nav-item" href="/admin/system" style="text-decoration:none">
     <span class="icon">⚙</span> System Health
   </a>

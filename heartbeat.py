@@ -755,13 +755,12 @@ _DAY_ABBR = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 def _committed_per_week(user) -> int:
     """Their stated training frequency, as an int: named days ("mon/wed/fri" → 3), a
     number or range ("3-4" → the LOW end: the commitment they'd defend), default 3."""
-    raw = (user.confirmed_training_days or user.workout_days or "").strip().lower()
-    if not raw:
-        return 3
-    tokens = re.split(r"[\s,/&+]+", raw)
-    named = {t[:3] for t in tokens if t[:3] in _DAY_ABBR}
+    named = _training_days(user)        # a stray one-day mention is not their week (user 108, 12-14)
     if named:
         return max(1, min(7, len(named)))
+    raw = (user.workout_days or "").strip().lower()
+    if not raw:
+        return 3
     nums = [int(n) for n in re.findall(r"\d+", raw)]
     if nums:
         return max(1, min(7, min(nums)))
@@ -932,6 +931,24 @@ def _waking_bounds(user, local) -> tuple[datetime, datetime]:
     return w, s
 
 
+def _watching_day_one(user) -> bool:
+    """day_one.is_open, fail-closed to False: their numbers have not been shared yet, so none goes beside a total."""
+    try:
+        import day_one
+        return day_one.is_open(user)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _food_now(user) -> bool:
+    """goals.food_now, fail-open: they have not asked for food to be left out (coaching_scope.py)."""
+    try:
+        import goals
+        return goals.food_now(user)
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def _meal_gap_signal(user, session, *, now=None) -> str | None:
     """§1 MEAL GAP, code-computed. Renders when (a) nothing is logged by wake+5h, (b) ≥6h
     have passed since the last logged meal during waking hours, or (c) it's the last 2h
@@ -941,6 +958,8 @@ def _meal_gap_signal(user, session, *, now=None) -> str | None:
     logs in their own app (food_logger_status == 'coexist'). None outside waking hours,
     with the flag off, or for a 'less' check-in level."""
     if not config.HEARTBEAT_MEAL_GAP_ENABLED or _checkin_level(user) == "less":
+        return None
+    if not _food_now(user):                    # they asked for food to be left out: no "you haven't eaten" prompt
         return None
     local = _ref(now).astimezone(_user_tz(user))
     wake_dt, sleep_dt = _waking_bounds(user, local)
@@ -1007,8 +1026,15 @@ def _meal_gap_signal(user, session, *, now=None) -> str | None:
 
 
 def _training_days(user) -> set:
-    raw = (getattr(user, "confirmed_training_days", None) or getattr(user, "workout_days", None) or "").lower()
-    return {t[:3] for t in re.split(r"[\s,/&+]+", raw) if t} & set(_DAY_ABBR)
+    """Weekdays they actually named, through the one reader the program builder uses
+    (workouts.program.named_days): a list shorter than the count they stated is a mention,
+    not a schedule. Live 2026-12-14 (user 108): "Ok, Sundays it is" about a weekly check-in
+    went on file as her training days, and the briefing told her Monday was "a rest day"."""
+    try:
+        from workouts.program import named_days
+        return set(named_days(user) or [])
+    except Exception:  # noqa: BLE001
+        return set()
 
 
 def _morning_anchor_hhmm(user, session, local, *, now=None, info=None) -> tuple[int, int] | None:
@@ -1125,7 +1151,10 @@ def _morning_open_signal(user, session, *, now=None, state: dict | None = None,
         plan = ("a workout day" if today_abbr in days else "a rest day") + \
                f" (they train {'/'.join(d for d in _DAY_ABBR if d in days)})"
     else:
-        plan = "no fixed training days on file"
+        from macro_calculator import training_days_per_week
+        n = training_days_per_week(getattr(user, "workout_days", None), default=0)
+        plan = ("no training days named" + (f" (they said {n} a week)" if n else "")
+                + ": do not call today a workout day or a rest day; that is theirs to say")
     from timefmt import local_day_bounds, to_local
     d0, d1 = local_day_bounds(user, now=_ref(now))
     evs = (active(session, Event, user_id=user.id)
@@ -1306,6 +1335,17 @@ def _daily_briefing_parts(user, session, *, now=None) -> dict:
                 loc = to_local(d.when, user)
                 day = loc.strftime("%a").lower()
                 parts["due_soon_when"][t] = day if d.all_day else f"{day} by {_clock(loc)}"
+            # What each one IS, for the coach and for its second look (briefing_second_look): an exam is sat, not
+            # "due"; an entry from a repeating series may be left over from a class schedule that has ended.
+            parts["due_facts"] = {}
+            for d in items:
+                t = display_title(d.title)
+                loc = to_local(d.when, user)
+                when = "today" if d.id in today_ids else loc.strftime("%A")
+                if not d.all_day:
+                    when += f" at {_clock(loc)}" if d.is_exam else f" by {_clock(loc)}"
+                kind = "an exam" if d.is_exam else ("repeats every week on their calendar" if d.repeats else "one-time")
+                parts["due_facts"][t] = f"{kind}, {when}"
     except Exception as e:  # noqa: BLE001
         logger.warning("BRIEFING_DEADLINES_FAILED user=%s err=%s", user.id, e)
     try:
@@ -1319,6 +1359,8 @@ def _daily_briefing_parts(user, session, *, now=None) -> dict:
     except Exception as e:  # noqa: BLE001
         logger.warning("BRIEFING_GYM_FAILED user=%s err=%s", user.id, e)
     try:
+        if not _food_now(user):
+            return parts                       # they asked for food to be left out: no totals line in the briefing
         from timefmt import local_day_bounds
         d0, d1 = local_day_bounds(user, now=_ref(now))
         meals = (active(session, Meal, user_id=user.id)
@@ -1326,7 +1368,7 @@ def _daily_briefing_parts(user, session, *, now=None) -> dict:
         cal = sum(m.calories or 0 for m in meals)
         pro = sum(m.protein_g or 0 for m in meals)
         tgt = ""
-        if user.calorie_target or user.protein_target:
+        if (user.calorie_target or user.protein_target) and not _watching_day_one(user):
             tgt = f" (target {user.calorie_target or '?'} cal / {user.protein_target or '?'}g)"
         parts["nutrition"] = {"cal": cal, "pro": pro, "meals": len(meals), "tgt": tgt}
     except Exception as e:  # noqa: BLE001
@@ -1349,6 +1391,10 @@ def _render_briefing_extras(parts: dict) -> str:
     if parts.get("due_soon"):
         due = "; ".join(f"{t} ({'today' if days < 1 else f'{days:.0f}d'})" for t, days in parts["due_soon"])
         lines.append(f"Due soon: {due}.")
+    if parts.get("due_facts") and getattr(config, "BRIEFING_SECOND_LOOK_ENABLED", False):
+        # What each one is, so the first text is already right: an exam is taken at a time, not "due"; an entry
+        # that repeats every week may be left over from a class schedule that has ended.
+        lines.append("What each of those is: " + "; ".join(f"{t}: {f}" for t, f in parts["due_facts"].items()) + ".")
     if parts.get("gym_window"):
         a, b = parts["gym_window"]
         lines.append(f"Suggested gym window: {a}–{b}.")
@@ -1611,13 +1657,30 @@ def _enforce_briefing(msg: str, parts: dict | None, user_id: int) -> str:
         if any(i == "water" for i, _ in drops) and getattr(config, "BRIEFING_WATER_ENABLED", True):
             logger.info("BRIEFING_WATER_APPENDED user=%s", user_id)
             out = _append_to_first_bubble(out, WATER_FALLBACK_LINE)
+        # A deadline the coach left out gets a second look BY THE COACH, not a line written by code (founder
+        # 2026-12-12, on "data c104 final exam due Tuesday by 7:00pm + cs 70 homework due Wednesday by 4:00pm"
+        # tacked onto a finals-week briefing: an exam worded as "due", and a weekly homework entry left over from
+        # classes that had ended). The coach is shown what it left out and what each one is, and either works
+        # it in, in its own words, or leaves the text as it was. Code's lines below remain only as the net for
+        # something due TODAY when that second look cannot be had.
+        if getattr(config, "BRIEFING_SECOND_LOOK_ENABLED", False):
+            left_out = [d for i, d in drops if i in ("due_today", "due_soon")]
+            if left_out:
+                import briefing_second_look
+                looked = briefing_second_look.look(user_id, out, parts, left_out)
+                if looked is not None:
+                    return looked
+                drops = [(i, d) for i, d in drops if i != "due_soon"]      # no second look: only today's is guaranteed
         dropped_due = [d for i, d in drops if i == "due_today"]
         if dropped_due and getattr(config, "BRIEFING_DUE_TODAY_GUARANTEE_ENABLED", True):
             times = parts.get("due_today_times") or {}
             bits = []
             for t in dropped_due:
                 name = _spoken_title(re.sub(r"\s+due\s*$", "", t.strip(), flags=re.IGNORECASE))
-                bits.append(f"{name} due today by {times[t]}" if t in times else f"{name} due today")
+                if "an exam" in ((parts.get("due_facts") or {}).get(t) or ""):
+                    bits.append(f"{name} is today at {times[t]}" if t in times else f"{name} is today")
+                else:
+                    bits.append(f"{name} due today by {times[t]}" if t in times else f"{name} due today")
             line = "also: " + " + ".join(bits)
             logger.info("BRIEFING_DUE_TODAY_APPENDED user=%s items=%r", user_id, dropped_due)
             out = f"{out.rstrip()}\n---\n{line}"
@@ -1737,14 +1800,17 @@ def _evening_close_signal(user, session, *, now=None) -> str | None:
     cal = sum(m.calories or 0 for m in meals)
     pro = sum(m.protein_g or 0 for m in meals)
     targets = ""
-    if user.calorie_target or user.protein_target:
+    if (user.calorie_target or user.protein_target) and not _watching_day_one(user):
         targets = f" vs targets {user.calorie_target or '?'} cal / {user.protein_target or '?'}g"
     n_w = (active(session, Workout, user_id=user.id)
            .filter(Workout.completed.is_(True), Workout.date >= d0, Workout.date < d1).count())
     mins = int((bed - local).total_seconds() // 60)
+    food_today = f"{cal} cal / {pro}g protein logged across {len(meals)} meal(s){targets}; "
+    if not _food_now(user):
+        food_today = ""                        # they asked for food to be left out: the evening line is not about it
     return ("## EVENING CLOSE (standing condition — code-computed)\n"
             f"It's {_clock(local)}, ~{mins} min before their {_clock_hm(sleep)} bedtime, and you haven't "
-            f"texted since 5pm. Today: {cal} cal / {pro}g protein logged across {len(meals)} meal(s){targets}; "
+            f"texted since 5pm. Today: {food_today}"
             f"{n_w} workout{'s' if n_w != 1 else ''} completed.\n"
             "One short line — a friend's evening check, not a briefing: no totals recap unless it's the "
             "one thing worth saying, no tomorrow's plan, no question stack. Once — if TICK HISTORY / "

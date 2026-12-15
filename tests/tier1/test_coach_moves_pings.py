@@ -83,7 +83,10 @@ def test_a_time_already_gone_and_a_one_off_skip_are_refused_in_words(db, on):
     u = _user(db)
     row = _daily(db, u)
     gone = (_local(_now()) - timedelta(minutes=20)).strftime("%H:%M")
-    if _local(_now()).hour >= 1:                                   # not meaningful in the first minutes of a day
+    # Meaningful only when "20 minutes ago" and the reminder's due time (30 minutes from now) fall on the same local
+    # day: not in the first minutes of a day, and not in the last half hour, when the reminder is due after
+    # midnight and that clock time on ITS day is still ahead (the run at 11:40 pm Eastern on 2026-12-12 failed here).
+    if _local(_now()).hour >= 1 and _local(row.fire_at).date() == _local(_now()).date():
         assert "has already passed" in dispatch_tool("update_reminder", {"reminder_id": row.id, "once": {"time": gone}}, u.id)
     once = Reminder(user_id=u.id, text="call mom", local_time="20:00", fire_at=_now() + timedelta(hours=1), active=True)
     db.add(once)

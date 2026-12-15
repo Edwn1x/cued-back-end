@@ -99,6 +99,24 @@ CLOSING = (
     "limit above on sentences, lines or paragraphs is about what you SAY, not about the groups. If it is talk, it is "
     "plain sentences.")
 
+# The day's totals against their targets are a picture the coach can send (the macros stat card). With the layout
+# rule the last thing the coach reads, it wrote them as a `today` group every time and the card stopped going
+# out: 3 macros cards in the ten days before 2026-12-11, none after. Live 2026-12-12 (user 132): "What did I eat
+# today" got three text sections. Founder: "a stat card followed by the text would have been great".
+CLOSING_DAY_CARD = (
+    "One thing above is a picture, not a group: today's totals against their targets. When they ask about their "
+    "day (what they ate, how it is going, what is left), send the macros card with first=true (send_stat_card) "
+    "and write under it only what the card does not show, the list of what they ate and your one sentence, with "
+    "no `today` group. After an ordinary log or a correction the `today` line stays in your text.")
+
+
+def day_card_line() -> str | None:
+    """Added under the pointer on the path that has send_stat_card (a reply turn: agent_loop.run_agent_loop).
+    Not on check-ins, follow-ups or tasks: they have no card to send."""
+    if enabled() and getattr(config, "STAT_CARD_TOOL_ENABLED", False) and getattr(config, "DAY_CARD_FIRST_ENABLED", False):
+        return CLOSING_DAY_CARD
+    return None
+
 
 def closing_line() -> str | None:
     """The pointer every loop-based context ends on (agent_loop.build_loop_context). The rule is long and sits in

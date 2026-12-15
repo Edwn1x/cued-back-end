@@ -535,6 +535,27 @@ def build_loop_context(user, session) -> str:
         _cb = None
     if _cb:
         parts.append(_cb)
+    # WHICH OF THEIR GOOGLE CALENDARS YOU ARE READING (calendar_use.py): only when some are not being read.
+    try:
+        import calendar_use as _calendar_use
+        _cu = _calendar_use.context_block(user, session)
+        if _cu:
+            parts.append(_cu)
+    except Exception as _e:  # noqa: BLE001
+        logger.warning("CALENDAR_USE_BLOCK_FAILED user=%s err=%s", user.id, _e)
+    # WHAT THEY ASKED YOU TO LEAVE OUT (coaching_scope.py), then what the coach left unasked when it closed setup
+    # at their ask (setup_close.py).
+    try:
+        import coaching_scope as _coaching_scope
+        _scope = _coaching_scope.context_block(user)
+        if _scope:
+            parts.append(_scope)
+        import setup_close as _setup_close
+        _sc = _setup_close.context_block(user)
+        if _sc:
+            parts.append(_sc)
+    except Exception as _e:  # noqa: BLE001
+        logger.warning("SETUP_CLOSE_BLOCK_FAILED user=%s err=%s", user.id, _e)
 
     # WHEN THEY ARE UP (wake_varies.py): for someone whose wake time varies, what the coach needs to reason
     # about whether they are awake before it starts their day.
@@ -905,7 +926,9 @@ def build_loop_context(user, session) -> str:
                     "Don't force it, don't list it robotically, and offer it just this once."
                 )
                 _keys = [k for k in (_resolve(ex) for ex in demos) if k]
-                mark_demos_seen(user.id, _keys)
+                # At the turn's gate when this turn can still be thrown away (turn_gate.py).
+                import turn_gate
+                turn_gate.defer(lambda _uid=user.id, _k=_keys: mark_demos_seen(_uid, _k))
         except Exception as e:  # noqa: BLE001 — a form-demo hint must never break a turn
             logger.warning("EXERCISE_DEMOS_CONTEXT_FAILED user=%s err=%s", user.id, e)
 
@@ -1018,10 +1041,32 @@ def build_loop_context(user, session) -> str:
     tot_carb = sum(m.carbs_g or 0 for m in meals)
     tot_fat = sum(m.fat_g or 0 for m in meals)
     lines = [f"calories: {tot_cal} | protein: {tot_pro}g | carbs: {tot_carb}g | fat: {tot_fat}g"]
-    if user.calorie_target:
+    try:
+        import goals as _goals_focus
+        _food_in_focus = _goals_focus.food_now(user)
+    except Exception:  # noqa: BLE001
+        _food_in_focus = True
+    try:
+        import day_one as _day_one
+        if _day_one.is_open(user):
+            _day_one.settle(user, session)        # have the numbers been said since? then targets read as usual
+        _watching = _day_one.is_open(user)
+    except Exception:  # noqa: BLE001
+        _watching = False
+    if _watching and _food_in_focus:
+        # Day one is for watching (day_one.py): the running total, and no target beside it yet.
+        lines.append("their numbers have not been shared yet (the block right below says where that stands): give "
+                     "the running total when you log, nothing about what is left")
+        _food_in_focus = False
+    elif not _food_in_focus:
+        # They asked for food to be left out (coaching_scope.py): the totals are here so a log can be confirmed,
+        # and nothing about targets or what is left is.
+        lines.append("they asked you to leave food out: these are only so you can confirm a log. No targets, "
+                     "nothing about what is left or short, no ask for what they ate")
+    if user.calorie_target and _food_in_focus:
         lines.append(f"calories remaining vs target: {user.calorie_target - tot_cal} "
                      f"({tot_cal}/{user.calorie_target})")
-    if user.protein_target:
+    if user.protein_target and _food_in_focus:
         lines.append(f"protein remaining vs target: {user.protein_target - tot_pro}g "
                      f"({tot_pro}/{user.protein_target}g)")
     if getattr(user, "reported_intake", None):
@@ -1048,6 +1093,34 @@ def build_loop_context(user, session) -> str:
         "instead, since this block was built before the change. State the number plainly, as "
         "your own knowledge; NEVER say \"quote from context\", \"per the totals\", or "
         "otherwise announce that you're reading it — that narration is a bug, not a reply.")
+
+    # 7a0. Day one is for watching: their numbers have not been shared yet (day_one.py).
+    try:
+        import day_one as _day_one_block
+        _d1 = _day_one_block.context_block(user, session)
+        if _d1:
+            parts.append(_d1)
+    except Exception as _e:  # noqa: BLE001 — a fact must never break the context
+        logger.warning("DAY_ONE_BLOCK_FAILED user=%s err=%s", user.id, _e)
+
+    # 7a1. The plan beside what they actually eat, their floors, and what to do when the two stay apart
+    # (off_plan.py). Right under the totals, because the totals are what drove "you're 63g short" every day.
+    try:
+        import off_plan
+        _off_plan = off_plan.context_block(user, session)
+        if _off_plan:
+            parts.append(_off_plan)
+    except Exception as _e:  # noqa: BLE001 — a fact must never break the context
+        logger.warning("OFF_PLAN_BLOCK_FAILED user=%s err=%s", user.id, _e)
+
+    # 7a1b. The last 7 days side by side, and how much the coach actually knows (week_review.py).
+    try:
+        import week_review
+        _wr = week_review.context_block(user, session)
+        if _wr:
+            parts.append(_wr)
+    except Exception as _e:  # noqa: BLE001 — a fact must never break the context
+        logger.warning("WEEK_REVIEW_BLOCK_FAILED user=%s err=%s", user.id, _e)
 
     # 7a2. Late-hour / near-sleep priority flip (LATE_HOUR_SLEEP_FIRST). Live 2026-09-28
     # ~4am: with an unmet protein target the coach kept pushing "eat some actual protein"
@@ -1760,7 +1833,8 @@ def _demo_ask_block(user, combined_body: str, session) -> str | None:
             shows = exercise_demos.DEMO_CLIP_SHOWS.get(k)
             return f"{k.replace('_', ' ')}: {exercise_demos.EXERCISE_DEMO_LINKS[k]}" + (f" (shows: {shows})" if shows else "")
         lines = "\n".join(_line(k) for k in keys)
-        exercise_demos.mark_demos_seen(user.id, keys)
+        import turn_gate
+        turn_gate.defer(lambda _uid=user.id, _k=list(keys): exercise_demos.mark_demos_seen(_uid, _k))
         logger.info("DEMO_ASK_CLIPS user=%s keys=%s", user.id, ",".join(keys))
         return (
             "## DEMO CLIPS ON FILE (they asked for a video — these are verified PT/coach clips, send them as-is)\n"
@@ -2317,14 +2391,53 @@ _IMAGE_REGISTER_REMINDER = (
 )
 
 
+
+def _tool_results_not_done(messages: list) -> list[str]:
+    """Tool results in this turn that say something was not done: an 'error' result, or one that names what it
+    did NOT do. Each as its tool's words, short. The tools' own contract ("Returns 'ok: …' or 'error: …' — only
+    claim a change after 'ok'") is what this reads."""
+    out = []
+    for m in messages:
+        if m.get("role") != "user" or not isinstance(m.get("content"), list):
+            continue
+        for b in m["content"]:
+            if not isinstance(b, dict) or b.get("type") != "tool_result":
+                continue
+            c = b.get("content")
+            c = c if isinstance(c, str) else " ".join(x.get("text", "") for x in (c or []) if isinstance(x, dict))
+            c = " ".join(str(c or "").split())
+            if c.lower().startswith("error") or re.search(r"\bNOT (?:saved|done|set|logged|sent|changed)\b", c):
+                out.append(c[:220])
+    return out
+
+
 def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict = None,
                    message_id: str = None, image_data_list: list = None,
-                   continuation: bool = False) -> str:
+                   continuation: bool = False, commit_gate=None) -> str:
     """One agentic turn → the reply text.
     continuation — this text landed while the previous reply was being written (or seconds
     after it flushed) and the buffer waited for that reply: the CONTINUATION block tells
     the model, and a [silent] answer becomes a 👍 on the text. Raises only on genuine anomalies (caller
-    falls back to legacy); truncation and the iteration bound degrade gracefully."""
+    falls back to legacy); truncation and the iteration bound degrade gracefully.
+    commit_gate — no-wait replies (turn_gate.py): a callable asked ONCE, after the context is
+    built and the first model call is back and before anything is written or sent. False
+    means a newer text arrived: TurnSuperseded is raised and the caller re-runs the turn with
+    it. (The receipt reader asks earlier, the moment it is about to stock a pantry in code.)"""
+    if commit_gate is not None:
+        import turn_gate
+        if not turn_gate.is_open():
+            # A gated turn: open the gate's scope on this thread, run this same function
+            # inside it, and close it whatever happens (the body stays in this function —
+            # the source-pinning tests read it here).
+            turn_gate.begin(commit_gate)
+            try:
+                out = run_agent_loop(user, combined_body, message_type, image_data=image_data,
+                                     message_id=message_id, image_data_list=image_data_list,
+                                     continuation=continuation, commit_gate=commit_gate)
+                turn_gate.pass_()                # a reply that never reached a model call still asks
+                return out
+            finally:
+                turn_gate.end()
     # Multi-image: the user may have sent several photos (product + its label). The
     # model sees ALL of them; image_data stays the PRIMARY (first) for the single-image
     # signals below (estimation prompt, receipt pre-classifier, has_image marker).
@@ -2335,6 +2448,15 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
     session = get_session()
     try:
         context = build_loop_context(user, session)
+        # The day's totals are the macros card's to show (data_layout.CLOSING_DAY_CARD): reply turns only, the
+        # one path that can send a card. It sits right under the shape pointer the context ends on.
+        try:
+            import data_layout as _dl
+            _day_card = _dl.day_card_line()
+            if _day_card:
+                context = f"{context}\n{_day_card}"
+        except Exception as e:  # noqa: BLE001
+            logger.warning("DAY_CARD_LINE_FAILED user=%s err=%s", user.id, e)
         # Their own protein pick, two weeks on (adaptive_targets.protein_pick_note): reply turns only.
         if not continuation and (getattr(user, "onboarding_step", 0) or 0) >= 3:
             try:
@@ -2740,6 +2862,12 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         tools.extend(_sunday_review_tools.tools())
         import handoffs as _handoffs_tools
         tools.extend(_handoffs_tools.tools())
+        import setup_close as _setup_close_tools
+        tools.extend(_setup_close_tools.tools(user))      # finish_setup on a setup turn, send_card_setup after
+        import coaching_scope as _coaching_scope_tools
+        tools.extend(_coaching_scope_tools.tools())       # what they asked to be left out, in their words
+        import calendar_use as _calendar_use_tools
+        tools.extend(_calendar_use_tools.tools())         # which of their Google calendars are read
     except Exception as e:  # noqa: BLE001 — never cost a turn
         logger.warning("GOAL_TOOLS_FAILED user=%s err=%s", user.id, e)
 
@@ -2793,6 +2921,15 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
             track(user.id, "agent_loop.run", config.AGENT_LOOP_MODEL, resp)
         except Exception as e:  # cost telemetry must never break the reply
             logger.warning("AGENT_LOOP_COST_TRACK_FAILED user=%s err=%s", user.id, e)
+
+        if commit_gate is not None and i == 0:
+            # No-wait replies: the first call is back and nothing has been written or sent.
+            # The gate holds the turn to its floor, then says whether a newer text arrived
+            # (TurnSuperseded → the caller re-runs with it). A no-op once passed.
+            import turn_gate
+            _t_gate = time.perf_counter()
+            turn_gate.pass_()
+            _st["timing"]["gate_ms"] = round((time.perf_counter() - _t_gate) * 1000)
 
         stop = getattr(resp, "stop_reason", None)
         block_types = [getattr(b, "type", None) for b in resp.content]
@@ -3032,6 +3169,25 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
             if sid and react_to_message(user.id, sid, text.strip()):
                 logger.info("AGENT_LOOP_EMOJI_TEXT_AS_REACTION user=%s emoji=%r", user.id, text.strip())
                 return ""
+        if text and not state.get("tool_check_nudged") and getattr(config, "SECOND_LOOK_ENABLED", False):
+            # A tool said this turn that something was NOT done (an error, or part of what was asked refused): the
+            # coach reads its draft against those results once before it goes (second_look.py). Live 2026-12-13
+            # (user 108): set_lift_anchors returned "couldn't place: hip abduction machine, cable kickback" and the
+            # reply said "I've saved those as your starting numbers: squat 60, leg press 160, abduction 100 and
+            # cable kickbacks 20". Founder: "why is it just saying things without even actually verifying them".
+            _not_done = _tool_results_not_done(messages)
+            if _not_done:
+                state["tool_check_nudged"] = True
+                logger.info("AGENT_LOOP_TOOL_CHECK user=%s iter=%d not_done=%s", user.id, i, _not_done[:3])
+                messages.append({"role": "assistant", "content": resp.content})
+                messages.append({"role": "user", "content": (
+                    "[code check — NOT from the user, do not answer it: before your reply goes, read it against what "
+                    "your tools returned this turn. These results say something was not done: "
+                    + "; ".join(_not_done[:4]) + ". If your reply says anything was saved, set, logged, changed or "
+                    "sent that a result did not confirm, rewrite it to say only what was actually done (and, in a "
+                    "few words, what was not, if they would expect it). If it already matches, send it unchanged. "
+                    "Reply with the text to send, nothing about this check.]")})
+                continue
         if text:
             # A card went out this turn: a weight the card doesn't show never reaches the thread. The coach gets ONE
             # chance to fix it first (change the card, or say what the card says) instead of being cut silently.

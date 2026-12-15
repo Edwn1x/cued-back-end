@@ -58,11 +58,31 @@ def focus(user) -> list[str] | None:
     return f or None
 
 
+def food_now(user) -> bool:
+    """Food is something code may raise with them: they have not asked for it to be left out (coaching_scope.py).
+
+    NOT read off the focus. The focus is where the coach chose to start; someone whose focus is training may log
+    every meal and want the feedback (production 2026-12-13, user 103). Only their own ask turns this off:
+    "im just here to track my workouts" (user 120, 2026-12-12), after which code still sent "2950 cal and 80g
+    protein a day to start ... Text me what you eat or send a pic"."""
+    try:
+        import coaching_scope
+        return coaching_scope.wants(user, "food")
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def trains_now(user) -> bool:
     """Training is part of what they are doing right now: it is in the focus, or no focus has
     been chosen (everyone without a goal on file, as before)."""
     f = focus(user)
-    return f is None or "training" in f
+    if not (f is None or "training" in f):
+        return False
+    try:
+        import coaching_scope
+        return coaching_scope.wants(user, "training")       # and they have not asked for it to be left out
+    except Exception:  # noqa: BLE001
+        return True
 
 
 def _focus(value) -> list[str] | None:
@@ -328,6 +348,14 @@ def context_block(user, *, today: date | None = None, session=None, now: datetim
             lines.append(f"- why: {g['why']}")
         if g.get("tried_before"):
             lines.append(f"- tried before: {g['tried_before']}")
+        if bool(getattr(config, "WEEK_REVIEW_FACTS_ENABLED", False)):
+            # What is not known about this goal yet (week_review.py has the story: user 108's "lose 15 pounds" went
+            # on file in one minute on a starting weight that was a typo).
+            gaps = [x for x, have in (("why it matters to them", g.get("why")),
+                                      ("what they have tried before and how it went", g.get("tried_before"))) if not have]
+            if gaps:
+                lines.append("- not known yet: " + "; ".join(gaps) + ". Ask, one at a time, when it fits; before you change "
+                             "the plan around a number, know where that number comes from and their history with it")
         if g.get("focus"):
             lines.append(f"- starting with: {' and '.join(g['focus'])}" + (f" ({g['approach']})" if g.get("approach") else "")
                          + (". the first change is NOT about training: don't push gym sessions or a program on them. If "

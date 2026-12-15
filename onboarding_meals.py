@@ -13,7 +13,7 @@ which has no tools: "had a burrito" got a friendly reaction and no log. Now:
   2. app.py runs the normal agent loop for that turn (log_meal, the numbers, menus, receipts —
      everything), with context_block() telling it there are NO targets yet and to keep it to
      one line with no setup questions.
-  3. absorb_stats(): code-parsed stats in the same text ("had a burrito, im 5'10 170") still
+  3. absorb_stats(): stats in the same text ("had a burrito, im 5'10 170"), read by the model, still
      land on the profile.
   4. continue_line(): unless the loop's reply already ends on a question, code asks the next
      intake field, so the setup keeps moving.
@@ -115,11 +115,25 @@ def context_block(user) -> str | None:
             f"- If it turns out not to be food at all, answer it briefly, no question.")
 
 
+_STAT_FIELDS = ("height_ft", "height_in", "height_cm", "weight_lbs", "weight_kg", "workout_days", "injuries")
+
+
 def absorb_stats(user_id: int, text: str) -> dict:
-    """Code-parsed stats riding along with the meal ('had a burrito, im 5'10 170') → profile."""
+    """Stats riding along with the meal ('had a burrito, im 5'10 170') → profile. A pattern only says the text
+    might carry some; the model reads whose they are (onboarding_agent.absorb_turn has the story), so "had 80
+    lbs of fun at the buffet" or a friend's numbers store nothing."""
     try:
-        from onboarding_agent import parse_stats, _store_extracted_data
-        found = parse_stats(text or "")
+        from models import get_session, User
+        from onboarding_agent import parse_stats, _store_extracted_data, _extract_data_from_message, _last_coach_message
+        if not parse_stats(text or ""):
+            return {}
+        session = get_session()
+        try:
+            user = session.get(User, user_id)
+        finally:
+            session.close()
+        read = _extract_data_from_message(text, user, last_coach_message=_last_coach_message(user_id)) or {}
+        found = {k: read[k] for k in _STAT_FIELDS if read.get(k) not in (None, "")}
         if found:
             _store_extracted_data(user_id, found)
             logger.info("ONBOARDING_MEAL_TURN_STATS user=%s found=%s", user_id, sorted(found))

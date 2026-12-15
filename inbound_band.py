@@ -78,3 +78,55 @@ def pick_reply_band(text: str) -> tuple:
     if getattr(config, "ADAPTIVE_REPLY_BAND_ENABLED", True) and looks_complete(text):
         return config.REPLY_BUFFER_COMPLETE_S
     return config.REPLY_BUFFER_S
+
+
+# ── No-wait replies (config.NO_WAIT_REPLY_ENABLED, turn_gate.py) ──────────────────────────
+# With the wait gone, the only texts still held back are the ones that plainly are not
+# finished. Deliberately narrower than _DANGLING: "log it", "i did that", "count me in" end
+# in words _DANGLING lists and are whole thoughts. These endings cannot close a sentence.
+_UNFINISHED_TAIL = re.compile(r"(?:\b(?:and|but|or|because|cuz|bc|plus|with|the|a|an|my|if)|,)$", re.IGNORECASE)
+# A text that is nothing but a lead-in: the point is in the next one.
+_LEAD_IN_ONLY = re.compile(
+    r"^(?:wait|also|oh|ok so|okay so|so|and|one more thing|another thing|quick question|quick q|question|"
+    r"wait one more thing|oh and|oh wait|actually|hold on|hold up)[\s,.!:]*$", re.IGNORECASE)
+
+
+def looks_unfinished(text: str) -> bool:
+    """True when the newest line of the text says more is coming: a trailing conjunction or
+    article, a comma, an ellipsis, or a bare lead-in ("wait", "one more thing")."""
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    if not lines:
+        return False
+    t = lines[-1]
+    if t.endswith("...") or t.endswith("…"):
+        return True
+    if _LEAD_IN_ONLY.match(t):
+        return True
+    return bool(_UNFINISHED_TAIL.search(t))
+
+
+def no_wait_for(user_id) -> bool:
+    """No-wait replies apply to this person: the switch is on and, when a trial list is set,
+    they are on it."""
+    if not getattr(config, "NO_WAIT_REPLY_ENABLED", False):
+        return False
+    ids = getattr(config, "NO_WAIT_USER_IDS", None)
+    return (not ids) or (user_id in ids)
+
+
+def act_floor(text: str, *, bare_photo_last: bool = False) -> float:
+    """Seconds after the newest text before a no-wait turn may act. A poll vote (polls.py:
+    '[picked "…" on the poll "…"]') is a tap, a whole answer by construction: no floor.
+    bare_photo_last — the newest message is a photo with no words: its caption usually
+    follows, so the turn holds at least NO_WAIT_PHOTO_FLOOR_S (the model reads the photo
+    meanwhile)."""
+    if bare_photo_last:
+        return max(float(getattr(config, "NO_WAIT_ACT_FLOOR_S", 0.0)),
+                   float(getattr(config, "NO_WAIT_PHOTO_FLOOR_S", 0.0)))
+    t = (text or "").strip()
+    if t.startswith('[picked "') and t.endswith("]") and "\n" not in t:
+        return 0.0
+    floor = float(getattr(config, "NO_WAIT_ACT_FLOOR_S", 0.0))
+    if looks_unfinished(text):
+        floor = max(floor, float(getattr(config, "NO_WAIT_UNFINISHED_FLOOR_S", floor)))
+    return floor

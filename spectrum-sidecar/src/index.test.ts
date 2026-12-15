@@ -12,6 +12,7 @@ import {
   forwardInbound,
   last4,
   logId,
+  clearTypingInBackground,
   pickLayout,
   resolveEmoji,
   type Deps,
@@ -1117,3 +1118,23 @@ describe("spectrum-ts app() with a supplied layout", () => {
     await expect(built.layout()).rejects.toThrow(/expected object, received function/);
   });
 });
+
+
+describe("clearTypingInBackground", () => {
+  test("returns at once even when Photon never answers the stop-typing call", async () => {
+    let called = 0;
+    const dm = { stopTyping: () => { called++; return new Promise<void>(() => {}); } };
+    const t0 = performance.now();
+    clearTypingInBackground(dm);
+    expect(performance.now() - t0).toBeLessThan(50);
+    expect(called).toBe(1);
+  });
+
+  test("a failed stop-typing call is swallowed, sync or async", async () => {
+    clearTypingInBackground({ stopTyping: () => Promise.reject(new Error("photon down")) });
+    clearTypingInBackground({ stopTyping: () => { throw new Error("sdk threw"); } });
+    await sleepMs(5);   // an unhandled rejection would fail the run here
+  });
+});
+
+const sleepMs = (ms: number) => new Promise((r) => setTimeout(r, ms));

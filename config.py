@@ -428,6 +428,11 @@ PHOTO_BUFFER_S = _band("PHOTO_BUFFER_S", "45,60")
 # "replies to a poll should be near instant… i wasn't gonna send a follow up"). The buffer
 # machinery still runs (a tap + an immediate text still merge) but the wait is ~1s.
 POLL_VOTE_BUFFER_S = _band("POLL_VOTE_BUFFER_S", "1,1")
+# Keep every turn's reply time in turn_latencies (turn_latency.py, 2026-12-13) so the admin
+# console can show how fast we reply, overall and per person. Telemetry only — written after
+# the reply is sent. false = log line only, as before.
+TURN_LATENCY_RECORD_ENABLED = os.getenv("TURN_LATENCY_RECORD_ENABLED", "true").lower() == "true"
+
 # Reply latency (founder 2026-11-20: "takes forever to reply… but we don't want to miss
 # texts"; prod p50 text→reply was 36s against the 10–15s band). Four knobs, none drops a text:
 #   REPLY_BUFFER_COMPLETE_S — a post-onboarding text that READS COMPLETE (a question, a
@@ -449,6 +454,46 @@ BUFFER_MIN_REMAINING_S = float(os.getenv("BUFFER_MIN_REMAINING_S", "1.0"))
 # Typing dots on arrival only when the wait is short; a 45–60s photo hold would leave
 # dots up for a minute, so those get dots at flush (existing behaviour).
 TYPING_ON_ARRIVAL_MAX_S = int(os.getenv("TYPING_ON_ARRIVAL_MAX_S", "20"))
+
+# No-wait replies (turn_gate.py, message_buffer.Turn; founder 2026-12-12). Measured 12-06→12-12 over
+# 293 coach turns: the median reply took 21.8s and 12.0s of that was the wait above, while 88% of
+# turns were a single text. With this on, NO text is held — in setup or after it, words or a
+# photo: the model starts NO_WAIT_START_DELAY_S after it arrives, and what the wait protected is
+# kept another way —
+# nothing is written or sent until the model's first call is back, and a text that lands before
+# then throws that work away and the turn runs again with both texts. A text that lands after it
+# is a continuation, as before.
+#   NO_WAIT_REPLY_ENABLED     — the switch. Off = every band above applies, exactly as before.
+#   NO_WAIT_USER_IDS          — when set, only these user ids get it (a trial on a few people).
+#   NO_WAIT_START_DELAY_S     — how long after arrival the turn starts (parts of one message
+#                               arrive as separate events a fraction of a second apart).
+#   NO_WAIT_ACT_FLOOR_S       — the turn never acts sooner than this after the newest text, even
+#                               when the model is ready earlier. 0 = act the moment it is ready.
+#                               Of 28 follow-ups the old wait caught, 6 came within ~4s (the
+#                               model's own time), 11 within 6s, 15 within 8s.
+#   NO_WAIT_UNFINISHED_FLOOR_S — the floor for a text that plainly is not finished ("did legs
+#                               and", "wait one more thing", a trailing "...").
+#   NO_WAIT_PHOTO_FLOOR_S     — the floor for a photo sent without words (the caption usually
+#                               follows). The model reads the photo DURING this time, so it is
+#                               close to the whole wait, where PHOTO_BUFFER_S (45–60s) was a hold
+#                               before the model even started. Of 13 captions measured after a
+#                               bare photo: 7 came within 10s, 8 within 12s, 11 within 16s; a
+#                               caption that misses is a continuation and corrects the log.
+NO_WAIT_REPLY_ENABLED = os.getenv("NO_WAIT_REPLY_ENABLED", "false").lower() == "true"
+NO_WAIT_USER_IDS = frozenset(
+    int(x) for x in os.getenv("NO_WAIT_USER_IDS", "").replace(" ", "").split(",") if x.isdigit())
+NO_WAIT_START_DELAY_S = float(os.getenv("NO_WAIT_START_DELAY_S", "0.5"))
+NO_WAIT_ACT_FLOOR_S = float(os.getenv("NO_WAIT_ACT_FLOOR_S", "6"))
+NO_WAIT_UNFINISHED_FLOOR_S = float(os.getenv("NO_WAIT_UNFINISHED_FLOOR_S", "10"))
+NO_WAIT_PHOTO_FLOOR_S = float(os.getenv("NO_WAIT_PHOTO_FLOOR_S", "12"))
+
+# The pause between the bubbles of one reply (sms.bubble_delay): CHARS_PER_S characters of the
+# bubble just sent per second, clamped to [MIN, MAX]. Was 25 chars/s in [1.0, 3.5] — measured
+# 2026-12-13 (founder: "do the next steps to optimize"), bubbles of one reply landed 5.2s apart
+# (a 3.3s pause + ~1.9s to send), so a three-bubble reply took 12s from first bubble to last.
+BUBBLE_PAUSE_MIN_S = float(os.getenv("BUBBLE_PAUSE_MIN_S", "0.5"))
+BUBBLE_PAUSE_MAX_S = float(os.getenv("BUBBLE_PAUSE_MAX_S", "1.75"))
+BUBBLE_PAUSE_CHARS_PER_S = float(os.getenv("BUBBLE_PAUSE_CHARS_PER_S", "50"))
 AGENT_LOOP_MAX_TOOL_ITERS = int(os.getenv("AGENT_LOOP_MAX_TOOL_ITERS", "8"))
 # NARRATION_SALVAGE_ENABLED (2026-10-02, live incident founder msg 5656): the model sent
 # two paragraphs of planning notes ("They're angry and venting… Best move: brief…") and
@@ -741,7 +786,8 @@ REMINDER_GYM_REARM_AFTER_H = float(os.getenv("REMINDER_GYM_REARM_AFTER_H", "3"))
 # using the pings without replying (founder 2026-11-04). Past REMINDER_MAX_QUIET_DAYS of silence ONE
 # occurrence becomes an ask ("still want the water pings? 👍 and they stay, say stop…"), repeated
 # only after REMINDER_QUIET_CHECKIN_EVERY_DAYS more silent days; a 'stop' goes through the coach.
-REMINDER_MAX_QUIET_DAYS = float(os.getenv("REMINDER_MAX_QUIET_DAYS", "5"))
+# 3 days since 2026-12-12 (founder: "5 days is too long, make it 3 days"); it was 5.
+REMINDER_MAX_QUIET_DAYS = float(os.getenv("REMINDER_MAX_QUIET_DAYS", "3"))
 REMINDER_QUIET_CHECKIN_ENABLED = os.getenv("REMINDER_QUIET_CHECKIN_ENABLED", "true").lower() == "true"
 # The coach writes each reminder with their day in front of it (reminders._day_context): what they said and logged
 # today. It can name what they told it ("eat the pork and beans you packed") and skip ONE occurrence of a repeating
@@ -1112,6 +1158,33 @@ HANDOFFS_BASE_URL = os.getenv("HANDOFFS_BASE_URL", "")
 STAT_CARDS_LIVE = os.getenv("STAT_CARDS_LIVE", "true").lower() == "true"
 # Default image: the founder's pick after testing all three on the phone (2026-10-05).
 STAT_CARDS_MODE = (os.getenv("STAT_CARDS_MODE", "") or ("image" if STAT_CARDS_LIVE else "static")).strip().lower()
+# A deadline the coach left out of a morning briefing gets a second look by the coach (briefing_second_look.py),
+# in place of code appending "heads up: X due Tuesday". Founder 2026-12-12. Off: code's lines as before.
+BRIEFING_SECOND_LOOK_ENABLED = os.getenv("BRIEFING_SECOND_LOOK_ENABLED", "false").lower() == "true"
+# The plan beside what they actually eat, their floors, and one principle for when the two stay apart: stop
+# restating the target, hold the floors, put the effort where it moves their goal (off_plan.py; founder
+# 2026-12-12 on user 128: "we cant force feed her ... make sure she's staying relatively healthy").
+OFF_PLAN_FLOORS_ENABLED = os.getenv("OFF_PLAN_FLOORS_ENABLED", "false").lower() == "true"
+# What someone asks to be left out ("im just here to track my workouts") is recorded in their words
+# (coaching_scope.py, set_coaching_scope) and honoured by everything code writes or prompts about it: the setup
+# close, the recap, the intake poll, meal check-ins, the card setup line. With it, the coach can finish setup
+# itself (finish_setup) and send the card setup step (send_card_setup), and someone here for their workouts
+# gets the card step before the connect menu. Founder 2026-12-12.
+FOCUS_HONOURED_ENABLED = os.getenv("FOCUS_HONOURED_ENABLED", "false").lower() == "true"
+# Google Calendar: read only the calendars they keep switched on in their own Google Calendar (plus their main
+# one, plus any the coach was told to use: calendar_use.py). Off: every calendar on the account that is not
+# hidden, as before. Live 2026-12-13 (user 133): 1,235 of 1,247 imported events were other people's.
+GCAL_SHOWN_CALENDARS_ONLY_ENABLED = os.getenv("GCAL_SHOWN_CALENDARS_ONLY_ENABLED", "false").lower() == "true"
+# Day one is for watching (day_one.py): setup closes by asking to see a normal day of eating, in the founder's own
+# words, and gives no number; the coach shares the numbers once it has seen a day. Founder 2026-12-13.
+DAY_ONE_OBSERVE_ENABLED = os.getenv("DAY_ONE_OBSERVE_ENABLED", "false").lower() == "true"
+# The last 7 days side by side and how much the coach actually knows (weigh-ins, logged days, said vs seen), plus
+# what is not known about their goal yet (week_review.py). Founder 2026-12-13 on user 108.
+WEEK_REVIEW_FACTS_ENABLED = os.getenv("WEEK_REVIEW_FACTS_ENABLED", "false").lower() == "true"
+# The day's totals go as the macros card, with the list as text under it (founder 2026-12-12: "a stat card
+# followed by the text would have been great"). On: the coach is told so right under the layout pointer
+# (data_layout.CLOSING_DAY_CARD). The tool's `first` option (card before the text) works either way.
+DAY_CARD_FIRST_ENABLED = os.getenv("DAY_CARD_FIRST_ENABLED", "false").lower() == "true"
 # The coach's send_stat_card tool: queues a card that goes out right after its reply.
 STAT_CARD_TOOL_ENABLED = os.getenv("STAT_CARD_TOOL_ENABLED", "true").lower() == "true"
 # An outright ask for a card ("send me my macros", "how packed is rsf", "what's my week
@@ -1459,13 +1532,6 @@ WATER_GIF_BASE_URL = os.getenv("WATER_GIF_BASE_URL", "")
 # nothing else: the sketch loops and the polished set's 3D ball are the OLD mascot. Names join
 # with "+": "clay+polished" = the clay four plus the polished six that are not a mascot.
 WATER_STICKER_SET = os.getenv("WATER_STICKER_SET", "sketch").strip().lower()
-# One line under the FIRST polished sticker each user gets, then never again
-# (water_gif.announce_new_stickers_once; founder 2026-11-05: "next time the water stickers go
-# out send out an accompanying message that reads 'new sticker update!'", then "actually make it
-# read 'new sticker drop!'"). Typed as the water
-# ping, so their 👍 still closes it. An empty text turns it off too.
-WATER_STICKER_NOTE_ENABLED = os.getenv("WATER_STICKER_NOTE_ENABLED", "true").lower() == "true"
-WATER_STICKER_NOTE_TEXT = os.getenv("WATER_STICKER_NOTE_TEXT", "new sticker drop!")
 # Card setup step at onboarding completion (workouts/card_setup.py): the extension
 # framing (an iMessage extension like GamePigeon, not an app), their first card sent
 # right then so the install happens at home, and a one-time tour of the card. When ON,
@@ -1526,6 +1592,14 @@ HEARTBEAT_TICK_HISTORY_DATED_ENABLED = os.getenv("HEARTBEAT_TICK_HISTORY_DATED_E
 LAST_MESSAGE_THEN_SILENCE_ENABLED = os.getenv("LAST_MESSAGE_THEN_SILENCE_ENABLED", "false").lower() == "true"
 GONE_QUIET_AFTER_DAYS = int(os.getenv("GONE_QUIET_AFTER_DAYS", "21"))
 GONE_QUIET_MIN_UNANSWERED = int(os.getenv("GONE_QUIET_MIN_UNANSWERED", "6"))
+# Someone who went quiet and did not answer "still want these?" has their repeating pings stopped, and is told
+# (quiet_pings.py; founder 2026-12-12: "it should stop them and tell them that"). The ask still goes first, past
+# REMINDER_MAX_QUIET_DAYS; QUIET_PINGS_STOP_AFTER_ASK_DAYS later with nothing from them, one text says the pings
+# are stopped and that a text brings them back. QUIET_PINGS_ASK_FIRST off: no ask, stopped and told at the limit.
+QUIET_PINGS_STOP_ENABLED = os.getenv("QUIET_PINGS_STOP_ENABLED", "false").lower() == "true"
+# 1 day (founder 2026-12-12: "waiting 2 days after asking is too long, make it 1 day").
+QUIET_PINGS_STOP_AFTER_ASK_DAYS = float(os.getenv("QUIET_PINGS_STOP_AFTER_ASK_DAYS", "1"))
+QUIET_PINGS_ASK_FIRST = os.getenv("QUIET_PINGS_ASK_FIRST", "true").lower() == "true"
 # The coach can move, skip or hold any text that goes out on a clock (ping_control.py; founder 2026-12-08: "the ai
 # should have control over all pings that are hard set"). update_reminder gains `once` (next occurrence only) and a
 # standing `time` / `days`; hold_texts holds check-ins, briefings, recaps, follow-ups and reminders until a time.
@@ -1869,6 +1943,15 @@ TARGET_RAMP_ENABLED = os.getenv("TARGET_RAMP_ENABLED", "true").lower() == "true"
 # The step-up from reported intake is for people gaining (founder, 2026-12-05). On a cut the first
 # target is the computed deficit, never "what you eat now plus a step". Off = stepped up on a cut too.
 TARGET_RAMP_GAIN_ONLY_ENABLED = os.getenv("TARGET_RAMP_GAIN_ONLY_ENABLED", "true").lower() == "true"
+
+# Lower activity factors for training days listed on the form (macro_calculator.training_day_factor):
+# 1.3 / 1.35 / 1.4 / 1.45 / 1.5 instead of 1.375 / 1.55 / 1.65 / 1.75. New targets only; stored
+# targets are not recomputed by this switch. Steps, when known, still decide.
+TRAINING_DAY_FACTORS_LOWER_ENABLED = os.getenv("TRAINING_DAY_FACTORS_LOWER_ENABLED", "false").lower() == "true"
+# A second look before a text goes out (second_look.py): the nightly recap is read once more against what the coach
+# knows (leave-out, day one, the last 7 days, named training days, the time); a reply whose tool results say
+# something was NOT done is shown its draft against those results once (agent_loop).
+SECOND_LOOK_ENABLED = os.getenv("SECOND_LOOK_ENABLED", "false").lower() == "true"
 INTAKE_ASK_ENABLED = os.getenv("INTAKE_ASK_ENABLED", "true").lower() == "true"   # the setup ask itself
 # What they eat, read off their log instead of asked (intake_from_logs.py). Founder 2026-12-10: "do we really need
 # to keep asking the 'do you know how many cals you normally eat?' i feel like no one has known and we can find a
