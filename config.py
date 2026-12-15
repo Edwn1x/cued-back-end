@@ -1944,6 +1944,10 @@ TARGET_RAMP_ENABLED = os.getenv("TARGET_RAMP_ENABLED", "true").lower() == "true"
 # target is the computed deficit, never "what you eat now plus a step". Off = stepped up on a cut too.
 TARGET_RAMP_GAIN_ONLY_ENABLED = os.getenv("TARGET_RAMP_GAIN_ONLY_ENABLED", "true").lower() == "true"
 
+# A workout card with no set logged on it is not closed by the 6-hour sweep; it waits up to
+# session_ops.UNTOUCHED_KEEP_DAYS for them, and a new card replaces it (live 2026-12-15, user 120).
+UNOPENED_CARD_KEEPS_ENABLED = os.getenv("UNOPENED_CARD_KEEPS_ENABLED", "false").lower() == "true"
+
 # Lower activity factors for training days listed on the form (macro_calculator.training_day_factor):
 # 1.3 / 1.35 / 1.4 / 1.45 / 1.5 instead of 1.375 / 1.55 / 1.65 / 1.75. New targets only; stored
 # targets are not recomputed by this switch. Steps, when known, still decide.
