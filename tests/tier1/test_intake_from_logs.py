@@ -284,3 +284,49 @@ def test_a_tap_after_it_was_saved_as_not_answered_still_counts(db, polls_on):
         assert s.get(User, u.id).reported_intake == 1750 and not il.unanswered(s, s.get(User, u.id))
     finally:
         s.close()
+
+
+# ── the log already answering it (2026-12-14, user 133: the poll went out after a whole day of food photos) ──
+
+def test_no_poll_once_a_full_day_is_logged_and_the_coach_is_told_not_to_ask(db, polls_on):
+    import intake_from_logs as il
+    from models import get_session, User
+    logged, thin = _done(db, 26), _done(db, 26)
+    _day(db, logged, 1, FULL)
+    _day(db, thin, 1, [(13, 500, 20)])                       # one snack is not a day of eating
+    s = get_session()
+    try:
+        assert not il.ask_due(s, s.get(User, logged.id))
+        assert il.ask_due(s, s.get(User, thin.id))
+        line = il.fact_line(s.get(User, logged.id), s)
+        assert "their log will answer it" in line and "do not ask" in line
+    finally:
+        s.close()
+    assert polls_on == []
+
+
+def test_a_full_day_today_counts_too(db, polls_on):
+    import intake_from_logs as il
+    from models import get_session, User
+    u = _done(db, 26)
+    _day(db, u, 0, FULL)                                     # a whole day sent on the day itself (user 133)
+    s = get_session()
+    try:
+        assert il._full_days(s, s.get(User, u.id), _now() - timedelta(days=il.LOOKBACK_DAYS)) == 1
+        assert not il.ask_due(s, s.get(User, u.id))
+    finally:
+        s.close()
+
+
+def test_no_poll_while_day_one_is_open(db, polls_on, monkeypatch):
+    import day_one
+    import intake_from_logs as il
+    from models import get_session, User
+    monkeypatch.setattr(config, "DAY_ONE_OBSERVE_ENABLED", True)
+    u = _done(db, 26, features_introduced={"day_one": {"at": (_now() - timedelta(hours=26)).isoformat(), "told_at": None}})
+    s = get_session()
+    try:
+        assert day_one.is_open(s.get(User, u.id))
+        assert not il.ask_due(s, s.get(User, u.id))
+    finally:
+        s.close()
