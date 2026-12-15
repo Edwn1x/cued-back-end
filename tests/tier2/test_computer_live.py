@@ -116,7 +116,10 @@ def test_a_job_with_a_file_at_the_end_goes_to_the_computer_with_a_real_brief(db,
     assert "oakland" in brief and "san diego" in brief and ("19" in brief) and "200" in brief
     assert any(w in brief for w in ("spreadsheet", "csv", "xlsx", "sheet"))
     low = reply.lower()
-    assert "$" not in low and "southwest" not in low and "alaska" not in low, "guessed a result before the job ran"
+    import re
+    prices = set(re.findall(r"\$\s?\d+", low)) - {"$200", "$ 200"}       # echoing their own budget is fine
+    assert not prices and "southwest" not in low and "alaska" not in low and "united" not in low, \
+        "guessed a result before the job ran"
     assert "password" not in low and "log in" not in low and "login" not in low
 
 
