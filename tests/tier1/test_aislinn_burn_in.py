@@ -167,7 +167,7 @@ def test_training_gap_never_trained_since_joining(db):
         s.close()
     assert sig and "TRAINING GAP" in sig
     assert "5 days" in sig and "3" in sig, sig
-    assert "never" in sig.lower() or "no completed" in sig.lower(), sig
+    assert "no workout logged" in sig.lower(), sig      # what is logged, not "never trained" (2026-12-15)
 
 
 def test_training_gap_names_an_untouched_card(db):

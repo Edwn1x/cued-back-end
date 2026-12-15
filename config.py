@@ -1944,6 +1944,10 @@ TARGET_RAMP_ENABLED = os.getenv("TARGET_RAMP_ENABLED", "true").lower() == "true"
 # target is the computed deficit, never "what you eat now plus a step". Off = stepped up on a cut too.
 TARGET_RAMP_GAIN_ONLY_ENABLED = os.getenv("TARGET_RAMP_GAIN_ONLY_ENABLED", "true").lower() == "true"
 
+# The quiet-gym nudge is decided and written by the coach (gym_beats.coach_decides): code notices the quiet gym, the
+# coach sends nothing (SKIP) or one line naming the session their plan has today (founder 2026-12-15).
+GYM_PING_COACH_DECIDES_ENABLED = os.getenv("GYM_PING_COACH_DECIDES_ENABLED", "false").lower() == "true"
+
 # A workout card with no set logged on it is not closed by the 6-hour sweep; it waits up to
 # session_ops.UNTOUCHED_KEEP_DAYS for them, and a new card replaces it (live 2026-12-15, user 120).
 UNOPENED_CARD_KEEPS_ENABLED = os.getenv("UNOPENED_CARD_KEEPS_ENABLED", "false").lower() == "true"

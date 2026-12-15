@@ -105,9 +105,16 @@ def walk_min_for(user, session) -> int | None:
     return None
 
 
-def _template_for(user) -> str:
+def _template_for(user, now_local: datetime | None = None) -> str:
+    """Today's day on their program when it names one (live 2026-12-15, user 120: Tuesday is pull on his program,
+    the pointer after Saturday's pull said legs, and the ping said "Quick legs?"); else the next day in their cycle."""
+    prog = getattr(user, "program", None)
+    if now_local is not None and isinstance(prog, dict):
+        key = (prog.get("days") or {}).get(DAYS[now_local.weekday()])
+        if key:
+            return str(key).replace("_", " ")
     from workouts.start import infer_template
-    return infer_template(user).replace("_", " ")
+    return (infer_template(user) or "session").replace("_", " ")
 
 
 def d1_text(reading: dict, walk_min: int | None) -> str:
@@ -290,7 +297,7 @@ def propose(user, session, now_utc: datetime | None = None) -> Beat | None:
         return None
     if reading["pct"] < config.GYM_DEAD_MAX_PCT:
         mood = "dead" if reading["label"] == "dead" else "quiet"
-        return Beat("dead", f"gym's {mood} right now. quick {_template_for(user)}?", "gym_dead")
+        return Beat("dead", f"gym's {mood} right now. quick {_template_for(user, now_local)}?", "gym_dead")
     return None
 
 
@@ -312,6 +319,11 @@ def sweep(now_utc: datetime | None = None) -> int:
                 beat = propose(user, session, now_utc)
                 if not beat:
                     continue
+                if beat.kind == "dead" and getattr(config, "GYM_PING_COACH_DECIDES_ENABLED", False):
+                    text = coach_decides(user, session, beat, now_utc)
+                    if not text:
+                        continue
+                    beat = Beat(beat.kind, text, beat.message_type)
                 send_sms(user.phone, beat.text, user_id=user.id, message_type=beat.message_type)
                 sent += 1
                 logger.info("GYM_BEAT_SENT user=%s kind=%s", user.id, beat.kind)
@@ -320,6 +332,59 @@ def sweep(now_utc: datetime | None = None) -> int:
     finally:
         session.close()
     return sent
+
+
+# ─── the coach decides the quiet-gym nudge (GYM_PING_COACH_DECIDES_ENABLED) ───────────────
+# Live 2026-12-14 and 12-15 8am (user 120): "Gym's quiet right now. Quick legs?" twice, to someone who said "im just
+# here to track my workouts", in finals, whose program has his session at 2pm. Founder: "well he shouldnt have gotten
+# that either way" and, from 12-08, "the ai should have control over all pings that are hard set". Code still notices
+# the quiet gym; the coach decides whether anything goes, and writes it.
+
+SKIP = "SKIP"
+
+
+
+def _plan_today(user, now_local: datetime) -> str:
+    prog = getattr(user, "program", None)
+    if isinstance(prog, dict):
+        d = DAYS[now_local.weekday()]
+        key = (prog.get("days") or {}).get(d)
+        at = (prog.get("times") or {}).get(d)
+        if key:
+            return f"their program has {str(key).replace('_', ' ')} today" + (f" at {at}" if at else "")
+    return f"their plan for today: {_template_for(user, now_local)} (from their cycle)"
+
+
+def coach_decides(user, session, beat: Beat, now_utc: datetime | None = None) -> str | None:
+    """The text to send, or None for nothing. Any failure → None: a nudge nobody decided on does not go."""
+    try:
+        import second_look
+        from workouts.review import _call, _system
+        now_local = _local(user, now_utc or datetime.now(timezone.utc))
+        instruction = (
+            "The campus gym is quiet right now. Code noticed it and would send them this, on its own:\n"
+            f"\"{beat.text}\"\n\n"
+            f"It is {now_local.strftime('%A %-I:%M%p').lower()} their time; {_plan_today(user, now_local)}.\n\n"
+            + second_look.facts(user, session, now_utc)
+            + "\n\nYou decide whether anything goes. A quiet gym is a reason to text only when it helps THEM right "
+            "now: it fits a session they planned for about now, they have not asked you to leave training prompts "
+            "out or said they just want to track, they are not in the middle of exams or something that matters "
+            "more, and they have been answering you. If it does not help them, reply with exactly SKIP. If it does, "
+            "write the one short line yourself, in your voice, naming the session their plan actually has today. "
+            "Reply with only SKIP or the line.")
+        out = (_call(user.id, "gym_beat.decide", _system(user.name or "them", getattr(user, "user_timezone", None)),
+                     instruction, max_tokens=800) or "").strip().strip('"')
+        if not out or out.upper().startswith(SKIP):
+            logger.info("GYM_BEAT_COACH_SKIPPED user=%s proposed=%r", user.id, beat.text)
+            return None
+        if len(out) > 220:
+            logger.info("GYM_BEAT_COACH_TOO_LONG user=%s len=%s", user.id, len(out))
+            return None
+        logger.info("GYM_BEAT_COACH_SENT user=%s text=%r", user.id, out[:160])
+        return out
+    except Exception as e:  # noqa: BLE001
+        logger.warning("GYM_BEAT_COACH_FAILED user=%s err=%s", user.id, e)
+        return None
 
 
 # ─── replies to the opt-in ask, 'handle the line', 'not going' ──────────────

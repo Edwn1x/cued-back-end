@@ -679,6 +679,15 @@ def _compose(user, row: Reminder) -> str:
                 return fallback
         if not poll_ok and _POLL_LINE_RE.search(text or ""):
             text = _split_poll(text)[0]
+        if text and not text.startswith(SKIP_PREFIX) and not _POLL_LINE_RE.search(text):
+            # Read once more against what the coach knows (second_look.py). Live 2026-12-15 (user 128): "Gym time:
+            # chicken thighs first, then a 30-minute pull session before English at 3:30", English being 19 entries on
+            # her calendar she has never mentioned.
+            try:
+                import second_look
+                text = second_look.check(user.id, text, "reminder") or text
+            except Exception as e:  # noqa: BLE001
+                logger.warning("REMINDER_SECOND_LOOK_FAILED user=%s id=%s err=%s", user.id, row.id, e)
         return text or fallback
     except Exception as e:  # noqa: BLE001 — never lose the promise to a model error
         logger.warning("REMINDER_COMPOSE_FAILED user=%s id=%s err=%s", user.id, row.id, e)
