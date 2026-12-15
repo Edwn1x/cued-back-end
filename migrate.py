@@ -551,6 +551,10 @@ MIGRATIONS = [
     # ADD CONSTRAINT has no IF NOT EXISTS in Postgres; already_applied() pre-checks the
     # constraint name so a current schema skips it WITHOUT taking a lock (deploy hardening).
     "ALTER TABLE events ADD CONSTRAINT uq_events_user_source_external UNIQUE (user_id, source, external_id)",
+    # 2026-12-14 (user 133): a Google event whose "<calendar_id>:<event_id>" ran to 208 characters failed the
+    # 200 limit, and the whole calendar's sync with it (StringDataRightTruncation, every 30 minutes).
+    "ALTER TABLE events ALTER COLUMN external_id TYPE VARCHAR(512)",
+    "ALTER TABLE events ALTER COLUMN series_id TYPE VARCHAR(512)",
     # Meal grouping (2026-09-27): items logged in one log_meal batch share a group id so a
     # whole meal can be moved/deleted as a unit (manage_log scope='meal'). Legacy rows keep
     # NULL and are treated as ungrouped (operate on just that row). Idempotent.

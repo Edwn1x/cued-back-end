@@ -144,3 +144,14 @@ def context_block(user) -> str | None:
         lines.append(f"- {area}: \"{v.get('words')}\" ({_day(v.get('at'))}). {how}")
     lines.append("When they ask for it back, in any words, set_coaching_scope with wanted=true in that same turn.")
     return "\n".join(lines)
+
+
+def note(user) -> str:
+    """The block, or "" — for model-written texts built outside the coach's normal context (the nightly recap and
+    its line, a reminder's wording). Live 2026-12-13 (user 119, food left out in his own words): the nightly recap
+    ended "Tomorrow, just send me a pic of everything you eat", and the coach had to take it back in the morning."""
+    try:
+        block = context_block(user)
+        return f"\n\n{block}\n" if block else ""
+    except Exception:  # noqa: BLE001
+        return ""
