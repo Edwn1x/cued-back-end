@@ -2376,7 +2376,13 @@ def handle_adjust_program(user_id: int, tool_input: dict, *, message_id=None) ->
                     moved = " Also: " + r.split("recorded ", 1)[-1].split(". ", 1)[-1]
         except Exception as e:  # noqa: BLE001 — the program change stands either way
             logger.warning("ADJUST_PROGRAM_TARGETS_FAILED user=%s err=%s", user_id, e)
-    return f"ok: program is now {describe_week(prog)} ({prog['split'].replace('_', '/')}); tell them the new week in one line.{moved}"
+    # A program is offered, not imposed. Live 2026-12-15 (user 115): "i think almost everyday? but i don't have a
+    # routine" → "I set you up on push/pull/legs, 6 days a week, with Sunday off", no question. The founder: propose,
+    # don't decree; one step, then decide together.
+    return (f"ok: program is now {describe_week(prog)} ({prog['split'].replace('_', '/')}). Unless they asked for "
+            "exactly this, put it to them as what you'd suggest and ask if it works (\"does that week work for "
+            "you?\"), and change it if they say no; if they did ask for it, tell them the new week in one line."
+            f"{moved}")
 
 
 SAVE_ROUTINE_TOOL = {

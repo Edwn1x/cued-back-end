@@ -154,3 +154,40 @@ def test_switched_off_the_close_gives_the_numbers_as_before(db, sms_capture, car
     u = _ready(db)
     _close(u)
     assert "protein a day" in _bodies(sms_capture)[0] and not day_one.is_open(_row(db, u.id))
+
+
+def _seen_day(db, u, meals):
+    from models import Meal
+    from timefmt import local_day_bounds
+    start_today, _ = local_day_bounds(u)
+    for hrs, cal, pro in meals:
+        at = start_today - timedelta(hours=hrs)
+        db.add(Meal(user_id=u.id, description="a meal", calories=cal, protein_g=pro, eaten_at=at, logged_at=at, source="photo"))
+    db.commit()
+
+
+def test_a_formula_far_above_the_day_seen_starts_from_that_day(db, sms_capture, card, sequence, monkeypatch):
+    """Live 2026-12-15 (user 115): "Yesterday came to 2,020 cal and 186g protein. From that, I'd start you at 3,500"."""
+    import day_one
+    from agent_loop import build_loop_context
+    _at_noon(monkeypatch)
+    u = _ready(db, onboarding_step=3, calorie_target=3500, protein_target=143, goal="muscle_building")
+    day_one.start(u.id, now=datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=2))
+    u = _row(db, u.id)
+    _seen_day(db, u, ((14, 545, 55), (9, 1210, 85), (4, 265, 46)))          # 2,020 cal, 186g
+    ctx = build_loop_context(_row(db, u.id), db)
+    assert "2,020 cal and 186g protein logged" in ctx
+    assert "current_intake=2020" in ctx and "about 2,400 cal" in ctx
+    assert "too far to start from" in ctx
+
+
+def test_a_cut_is_never_stepped_up_from_the_day_seen(db, sms_capture, card, sequence, monkeypatch):
+    import day_one
+    from agent_loop import build_loop_context
+    _at_noon(monkeypatch)
+    u = _ready(db, onboarding_step=3, calorie_target=1900, protein_target=125, goal="fat_loss")
+    day_one.start(u.id, now=datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=2))
+    u = _row(db, u.id)
+    _seen_day(db, u, ((14, 400, 20), (9, 500, 25), (4, 300, 10)))           # 1,200 cal
+    ctx = build_loop_context(_row(db, u.id), db)
+    assert "SHARE THEIR NUMBERS NOW" in ctx and "current_intake=" not in ctx
