@@ -224,6 +224,26 @@ SOURCES_MAX_PER_USER = int(os.getenv("SOURCES_MAX_PER_USER", "12"))
 ROUTINE_RUN_AT_LOCAL = os.getenv("ROUTINE_RUN_AT_LOCAL", "09:30")          # default local check time
 ROUTINE_RETRY_HOURS = float(os.getenv("ROUTINE_RETRY_HOURS", "6"))          # re-look when nothing new yet
 ROUTINE_CYCLE_WINDOW_HOURS = float(os.getenv("ROUTINE_CYCLE_WINDOW_HOURS", "30"))  # keep re-looking this long
+# The coach's own computer (computer.py): `use_computer` hands a written job to a worker with its own
+# cloud machine and browser (Anthropic Managed Agents hosts the worker and the sandbox). First version
+# is public web + files only: no sign-ins, no payments, nothing sent as the person. Rides the tasks
+# sweep (needs TASKS_ENABLED). COMPUTER_USER_IDS = optional allowlist (empty = everyone once enabled).
+# COMPUTER_AGENT_ID / COMPUTER_ENVIRONMENT_ID are printed by scripts/computer_setup.py (run once).
+COMPUTER_ENABLED = os.getenv("COMPUTER_ENABLED", "false").lower() == "true"
+COMPUTER_USER_IDS = frozenset(
+    int(x) for x in os.getenv("COMPUTER_USER_IDS", "").replace(" ", "").split(",") if x.isdigit())
+COMPUTER_AGENT_ID = os.getenv("COMPUTER_AGENT_ID", "").strip()
+COMPUTER_ENVIRONMENT_ID = os.getenv("COMPUTER_ENVIRONMENT_ID", "").strip()
+COMPUTER_MODEL = os.getenv("COMPUTER_MODEL", "claude-opus-5-5")
+COMPUTER_JOB_BUDGET_CENTS = int(os.getenv("COMPUTER_JOB_BUDGET_CENTS", "150"))     # hard cap per job, platform-enforced
+COMPUTER_MAX_JOBS_PER_DAY = int(os.getenv("COMPUTER_MAX_JOBS_PER_DAY", "5"))       # per person, rolling 24h
+COMPUTER_MAX_ACTIVE_PER_USER = int(os.getenv("COMPUTER_MAX_ACTIVE_PER_USER", "1"))
+COMPUTER_MAX_MINUTES = int(os.getenv("COMPUTER_MAX_MINUTES", "15"))                 # then it is stopped and we read what it has
+COMPUTER_POLL_SECONDS = int(os.getenv("COMPUTER_POLL_SECONDS", "20"))
+COMPUTER_MAX_FILES = int(os.getenv("COMPUTER_MAX_FILES", "3"))
+COMPUTER_MAX_FILE_BYTES = int(os.getenv("COMPUTER_MAX_FILE_BYTES", str(8 * 1024 * 1024)))
+COMPUTER_FILE_TTL_DAYS = int(os.getenv("COMPUTER_FILE_TTL_DAYS", "30"))
+COMPUTER_CONTINUE_HOURS = int(os.getenv("COMPUTER_CONTINUE_HOURS", "48"))           # how long a finished job can be picked up
 # Feature flag — when false, build_memory_block returns legacy user.memory blob for every agent_type.
 # Extractions still WRITE to user_profile_memory so flipping back to true preserves data.
 USER_PROFILE_MEMORY_ENABLED = os.getenv("USER_PROFILE_MEMORY_ENABLED", "true").lower() == "true"
@@ -1923,6 +1943,23 @@ TARGET_RAMP_ENABLED = os.getenv("TARGET_RAMP_ENABLED", "true").lower() == "true"
 # The step-up from reported intake is for people gaining (founder, 2026-12-05). On a cut the first
 # target is the computed deficit, never "what you eat now plus a step". Off = stepped up on a cut too.
 TARGET_RAMP_GAIN_ONLY_ENABLED = os.getenv("TARGET_RAMP_GAIN_ONLY_ENABLED", "true").lower() == "true"
+
+# The plan, together (day_one.py plan mode; founder 2026-12-15). The setup close gives the formula's number as a starting
+# point to take with a grain of salt; the coach watches (no short/over); after READY_FULL_DAYS full days (or a week with
+# READY_MIN_FULL) it proposes a plan built from what they eat, they talk it over, and set_plan sets it when they agree.
+FIRST_PLAN_ENABLED = os.getenv("FIRST_PLAN_ENABLED", "false").lower() == "true"
+
+# Easy numbers to remember (macro_calculator.easy_calories / easy_protein): computed targets round calories to the
+# nearest 100 and protein up to the next 10. A number they picked themselves is never rounded.
+EASY_NUMBERS_ENABLED = os.getenv("EASY_NUMBERS_ENABLED", "false").lower() == "true"
+
+# The quiet-gym nudge is decided and written by the coach (gym_beats.coach_decides): code notices the quiet gym, the
+# coach sends nothing (SKIP) or one line naming the session their plan has today (founder 2026-12-15).
+GYM_PING_COACH_DECIDES_ENABLED = os.getenv("GYM_PING_COACH_DECIDES_ENABLED", "false").lower() == "true"
+
+# A workout card with no set logged on it is not closed by the 6-hour sweep; it waits up to
+# session_ops.UNTOUCHED_KEEP_DAYS for them, and a new card replaces it (live 2026-12-15, user 120).
+UNOPENED_CARD_KEEPS_ENABLED = os.getenv("UNOPENED_CARD_KEEPS_ENABLED", "false").lower() == "true"
 
 # Lower activity factors for training days listed on the form (macro_calculator.training_day_factor):
 # 1.3 / 1.35 / 1.4 / 1.45 / 1.5 instead of 1.375 / 1.55 / 1.65 / 1.75. New targets only; stored

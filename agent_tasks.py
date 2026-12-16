@@ -51,7 +51,7 @@ from models import AgentTask, User, get_session
 
 logger = logging.getLogger("cued.tasks")
 
-KINDS = ("lookup", "watch", "routine")
+KINDS = ("lookup", "watch", "routine", "computer")
 STATUS_ACTIVE = ("pending", "running")
 
 GOAL_MIN_CHARS = 8
@@ -176,6 +176,9 @@ def cancel_task(user_id: int, task_id) -> bool:
         row.finished_at = _utcnow()
         session.commit()
         logger.info("TASK_CANCELLED user=%s id=%s", user_id, tid)
+        if row.kind == "computer" and (row.computer or {}).get("phase") == "working":
+            import computer
+            computer.interrupt((row.computer or {}).get("session_id") or "")   # stop the machine, not just the row
         return True
     finally:
         session.close()
@@ -316,9 +319,18 @@ def context_block(user, session) -> str | None:
     if not config.TASKS_ENABLED:
         return None
     rows = active_tasks(user.id, session)
-    if not rows:
-        return None
     tz = _tz(user)
+    computer_block = None
+    if config.COMPUTER_ENABLED:
+        import computer
+        comp = computer.context_lines([r for r in rows if r.kind == "computer"],
+                                      computer.recent_jobs(user.id, session),
+                                      lambda dt: _fmt_local(dt, tz) if dt else "earlier")
+        if comp:
+            computer_block = "## YOUR COMPUTER (jobs you sent it on with use_computer)\n" + "\n".join(comp)
+    rows = [r for r in rows if r.kind != "computer"]
+    if not rows:
+        return computer_block
     lines = []
     for r in rows:
         if r.kind == "routine":
@@ -332,9 +344,10 @@ def context_block(user, session) -> str | None:
                          f"until {_fmt_local(r.until, tz) if r.until else '?'}")
         else:
             lines.append(f"- [task {r.id}] {r.goal} — will run {_fmt_local(r.run_at, tz)} and text them")
-    return ("## TASKS YOU'RE WORKING ON (code runs these and texts the result — don't re-promise, "
-            "don't pre-empt, don't claim it's done until it is; cancel_task if they call it off)\n"
-            + "\n".join(lines))
+    block = ("## TASKS YOU'RE WORKING ON (code runs these and texts the result — don't re-promise, "
+             "don't pre-empt, don't claim it's done until it is; cancel_task if they call it off)\n"
+             + "\n".join(lines))
+    return block + ("\n\n" + computer_block if computer_block else "")
 
 
 # ─── the run ────────────────────────────────────────────────────────────────
@@ -427,6 +440,8 @@ def _in_quiet_hours(user, now: datetime) -> bool:
 
 def _tools_for_run(kind: str = "lookup") -> list:
     import agent_tools
+    if kind == "computer":
+        return [REPORT_TOOL]          # the work is done; this turn only writes the one text
     tools = [REPORT_TOOL, NOTHING_TO_REPORT_TOOL]
     for const, flag in _READ_TOOLS:
         if getattr(config, flag, False) and hasattr(agent_tools, const):
@@ -458,6 +473,9 @@ def _run_loop(user, row: AgentTask) -> tuple:
                           else "LAST CHECK: none yet — this is the first look; report only a real change from the goal's baseline.")
         if row.kind == "routine":
             task_prompt = _ROUTINE_PROMPT.format(url=row.source_url, goal=row.goal)
+        elif row.kind == "computer":
+            import computer
+            task_prompt = computer.compose_prompt(row)
         else:
             task_prompt = _TASK_PROMPT.format(kind=row.kind, goal=row.goal, watch_line=watch_line)
         system = [
@@ -586,6 +604,9 @@ def run_task(task_id: int, now: datetime | None = None) -> bool:
             session.commit()
             logger.info("TASK_CANCELLED_GATE user=%s id=%s", row.user_id, task_id)
             return False
+        if row.kind == "computer":
+            session.close()
+            return _run_computer(task_id, now)
         if row.kind == "routine":
             from agent_tools import live_turn_in_progress
             if live_turn_in_progress(row.user_id):
@@ -701,6 +722,108 @@ def run_task(task_id: int, now: datetime | None = None) -> bool:
         session.close()
 
 
+COMPUTER_STEP_FAILS_MAX = 3            # start / check failures in a row before the job is given up
+COMPUTER_COMPOSE_LEASE_MINUTES = 5     # while the coach writes the text, the row is not picked up again
+COMPUTER_AWAKE_MINUTES = 30            # they texted this recently: they are up and waiting, quiet hours or not
+
+
+def _computer_gave_up_line(row: AgentTask) -> str:
+    """Code's own close when the computer job broke on our end. Any file it did make still goes."""
+    import computer
+    links = computer.missing_file_links(row, "")
+    line = "my computer broke partway through that one, so i don't have it yet. want me to send it again?"
+    return line + ("\n" + links if links else "")
+
+
+def _run_computer(task_id: int, now: datetime) -> bool:
+    """One sweep step for a computer job (computer.py does the machine side): start it, look in on
+    it, and once its report is saved have the coach write the one text. Returns True when a text
+    went out."""
+    import computer
+    from agent_tools import live_turn_in_progress
+    got = computer.step(task_id, now)
+    if got in ("working", "skip"):
+        return False
+    session = get_session()
+    try:
+        row = session.get(AgentTask, task_id)
+        if not row or row.status != "pending":
+            return False
+        user = session.get(User, row.user_id)
+        state = dict(row.computer or {})
+        if got == "failed":
+            state["fails"] = int(state.get("fails") or 0) + 1
+            row.computer = state
+            if state["fails"] < COMPUTER_STEP_FAILS_MAX:
+                row.run_at = now + timedelta(seconds=60)
+                session.commit()
+                logger.warning("COMPUTER_RETRY user=%s id=%s fails=%s err=%s", row.user_id, task_id, state["fails"], state.get("error"))
+                return False
+            row.status = "failed"
+            row.result = f"failed: {state.get('error')}"
+            row.finished_at = now
+            session.commit()
+            _send(user, _computer_gave_up_line(row))
+            logger.warning("COMPUTER_FAILED user=%s id=%s err=%s — honest line sent", row.user_id, task_id, state.get("error"))
+            return True
+        # collected: the coach writes the text. Hold it while they are asleep or mid-conversation.
+        awake = bool(user.last_active_at and (now - user.last_active_at) < timedelta(minutes=COMPUTER_AWAKE_MINUTES))
+        if _in_quiet_hours(user, now) and not awake:
+            row.run_at = now + timedelta(minutes=DEFER_MINUTES)
+            session.commit()
+            logger.info("COMPUTER_DEFERRED user=%s id=%s reason=quiet_hours", row.user_id, task_id)
+            return False
+        if live_turn_in_progress(row.user_id):
+            row.run_at = now + timedelta(seconds=30)
+            session.commit()
+            logger.info("COMPUTER_DEFERRED user=%s id=%s reason=live_turn", row.user_id, task_id)
+            return False
+        row.runs = (row.runs or 0) + 1
+        row.run_at = now + timedelta(minutes=COMPUTER_COMPOSE_LEASE_MINUTES)   # a lease, not "running": a deploy
+        session.commit()                                                        # mid-write must not strand the job
+        session.refresh(row)
+        session.refresh(user)
+        session.expunge(row)
+        session.expunge(user)
+    finally:
+        session.close()
+
+    outcome, payload, *rest = _run_loop(user, row)
+    text = payload if outcome == "report" else ((rest[0] if rest else "") if outcome == "nothing" else "")
+
+    session = get_session()
+    try:
+        row = session.get(AgentTask, task_id)
+        if row.status == "cancelled":
+            return False
+        if text:
+            extra = computer.missing_file_links(row, text)
+            if extra:
+                text = text.rstrip() + "\n" + extra
+            _send(user, text)
+            row.status = "done"
+            row.result = text
+            row.finished_at = now
+            session.commit()
+            logger.info("COMPUTER_SENT user=%s id=%s files=%d text=%r", user.id, task_id,
+                        len((row.computer or {}).get("files") or []), text[:80])
+            return True
+        if (row.runs or 0) < MAX_ATTEMPTS:
+            row.run_at = now + timedelta(minutes=2)
+            session.commit()
+            logger.warning("COMPUTER_COMPOSE_RETRY user=%s id=%s why=%r", user.id, task_id, payload)
+            return False
+        row.status = "failed"
+        row.result = f"failed to write the text: {payload}"
+        row.finished_at = now
+        session.commit()
+        _send(user, _computer_gave_up_line(row))
+        logger.warning("COMPUTER_COMPOSE_FAILED user=%s id=%s why=%r — honest line sent", user.id, task_id, payload)
+        return True
+    finally:
+        session.close()
+
+
 def _rearm_routine(row: AgentTask, user, now: datetime, *, reason: str, next_cycle: bool = False) -> None:
     """Re-arm a routine (never 'done'): inside the cycle window, look again in ROUTINE_RETRY_HOURS
     (a Monday menu may post at noon); past it, or when told, the next cycle."""
@@ -773,4 +896,23 @@ def fire_due(now: datetime | None = None) -> int:
                 sent += 1
         except Exception as e:  # noqa: BLE001 — one bad row must not block the rest
             logger.error("TASK_FIRE_FAILED id=%s err=%s", tid, e, exc_info=True)
+    _purge_computer_files(now)
     return sent
+
+
+_last_file_purge: datetime | None = None
+
+
+def _purge_computer_files(now: datetime) -> None:
+    """Once an hour: delete files the computer made that are past their keep time. Never raises."""
+    global _last_file_purge
+    if not config.COMPUTER_ENABLED or (_last_file_purge and (now - _last_file_purge) < timedelta(hours=1)):
+        return
+    _last_file_purge = now
+    try:
+        import computer
+        n = computer.purge_old_files(now)
+        if n:
+            logger.info("COMPUTER_FILES_PURGED n=%d", n)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("COMPUTER_PURGE_FAILED err=%s", e.__class__.__name__)

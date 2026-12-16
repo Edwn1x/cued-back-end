@@ -57,6 +57,30 @@ def _training_days_line(user) -> str:
         return ""
 
 
+def recent_thread(session, user, limit: int = 16) -> str:
+    """The last messages, oldest first, with their local times: what they said lately (a cup still coming, a class
+    they have never mentioned, a request to only track workouts)."""
+    from models import Message
+    from timefmt import resolve_tz
+    tz = resolve_tz(user)
+    rows = (session.query(Message).filter(Message.user_id == user.id)
+            .order_by(Message.id.desc()).limit(limit).all())[::-1]
+    out = []
+    for m in rows:
+        when = m.created_at.replace(tzinfo=timezone.utc).astimezone(tz).strftime("%a %-I:%M%p").lower() if m.created_at else ""
+        out.append(f"{when} {'them' if m.direction == 'in' else 'you'}: {' '.join((m.body or '').split())[:240]}")
+    return "## THE THREAD (most recent last)\n" + "\n".join(out) if out else ""
+
+
+def _memory_block(user) -> str:
+    """What the coach has saved about them (it knew user 108 lifts without logging; the briefing said "8 days since
+    legs" anyway)."""
+    from memory import CATEGORIES, render_categories
+    cats = [c for c in CATEGORIES if c not in ("food_on_hand",)]
+    text, _ids = render_categories(getattr(user, "user_profile_memory", None) or {}, cats)
+    return f"## WHAT YOU HAVE SAVED ABOUT THEM\n{text.strip()}" if (text or "").strip() else ""
+
+
 def facts(user, session, now: datetime | None = None) -> str:
     parts = []
     try:
@@ -65,10 +89,12 @@ def facts(user, session, now: datetime | None = None) -> str:
         parts.append(f"## NOW\nIt is {local.strftime('%A %-I:%M%p').replace('AM', 'am').replace('PM', 'pm')} their time.")
     except Exception:  # noqa: BLE001
         pass
-    for name, fn in (("coaching_scope", lambda: __import__("coaching_scope").context_block(user)),
+    for name, fn in (("memory", lambda: _memory_block(user)),
+                     ("coaching_scope", lambda: __import__("coaching_scope").context_block(user)),
                      ("day_one", lambda: __import__("day_one").context_block(user, session)),
                      ("week_review", lambda: __import__("week_review").context_block(user, session)),
-                     ("training_days", lambda: _training_days_line(user))):
+                     ("training_days", lambda: _training_days_line(user)),
+                     ("thread", lambda: recent_thread(session, user))):
         try:
             block = fn()
             if block:
@@ -90,7 +116,12 @@ def instruction(text: str, kind: str, fact_block: str) -> str:
         "not their day: nothing measured against their target (no \"short\", no \"left\", no \"380 of 1,850\"); "
         "what is in so far as a plain number, or nothing about it;\n"
         "- today or a past day stated to be a rest day or a workout day, or a plan stated as agreed, when the facts "
-        "do not show it (suggesting what to do tomorrow is fine).\n"
+        "do not show it (suggesting what to do tomorrow is fine);\n"
+        "- a count or a gap stated as what they did when it is only what was logged (\"it's been 8 days since legs\" "
+        "when the log shows nothing since then and they train without logging: \"nothing logged since Dec 6\");\n"
+        "- something on their calendar they have never talked about, stated as theirs (\"before English at 3:30\"): "
+        "say it as what the calendar shows, or leave it out;\n"
+        "- a sentence that does not read as plain English (a repeated or garbled phrase): fix the words only.\n"
         "Anything else stays exactly as written: this is a check, not an edit for style.\n"
         "If nothing is wrong, return the text exactly as it is. If something is, return the whole text with only "
         "that fixed: same format, same labelled lines and bullets. To take something out, remove only that bullet or "
@@ -103,6 +134,8 @@ def _same_shape(before: str, after: str) -> bool:
     drop a whole section, it may not turn the recap into prose)."""
     if len(after) > len(before) + MAX_GROWTH:
         return False
+    if "---" in before and "---" not in after:
+        return False                       # its bubbles run together: not a fix
     had, has = len(_LABEL_RE.findall(before)), len(_LABEL_RE.findall(after))
     return has >= 1 if had >= 1 else True
 

@@ -2789,6 +2789,10 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         # Deferred work ("find out and text me tonight") kept by code — agent_tasks.py.
         from agent_tools import SCHEDULE_TASK_TOOL, CANCEL_TASK_TOOL
         tools.extend([SCHEDULE_TASK_TOOL, CANCEL_TASK_TOOL])
+        import computer
+        if computer.enabled_for(user):
+            # Its own machine and browser for work that is more than reading a page (computer.py).
+            tools.append(computer.USE_COMPUTER_TOOL)
     if config.FETCH_PAGE_TOOL_ENABLED:
         # Client-side page READ (web_search only finds). Course sites, syllabi, hours,
         # a link the user texted. Envelope in webfetch.py; per-turn cap on the turn state.
@@ -2885,6 +2889,8 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         tools.extend(_calendar_use_tools.tools())         # which of their Google calendars are read
         import calendar_not_theirs as _calendar_not_theirs_tools
         tools.extend(_calendar_not_theirs_tools.tools())  # calendar entries they say are not theirs, in their words
+        import day_one as _day_one_tools
+        tools.extend(_day_one_tools.tools())              # set_plan: the plan, set together once they agree
     except Exception as e:  # noqa: BLE001 — never cost a turn
         logger.warning("GOAL_TOOLS_FAILED user=%s err=%s", user.id, e)
 

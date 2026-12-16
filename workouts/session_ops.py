@@ -20,6 +20,7 @@ from workouts.parse import parse_set_text, SetUpdate
 logger = logging.getLogger("cued.workouts")
 
 ABANDON_AFTER_H = 6
+UNTOUCHED_KEEP_DAYS = 7      # a card with no set logged stays open this long (UNOPENED_CARD_KEEPS_ENABLED)
 SWAPPED = "swapped it in."
 
 
@@ -547,6 +548,10 @@ def session_in_progress(user_id: int, *, session=None, now: datetime | None = No
             session.close()
 
 
+def _has_done_set(session, session_id: int) -> bool:
+    return session.query(SetLog.id).filter(SetLog.session_id == session_id, SetLog.done.is_(True)).first() is not None
+
+
 def abandon_stale(now: datetime | None = None) -> int:
     """Scheduler: a session still open ABANDON_AFTER_H after it was LAST TOUCHED (a
     done set, else when it started / was sent) → abandoned. No message, ever. Live
@@ -557,8 +562,18 @@ def abandon_stale(now: datetime | None = None) -> int:
     session = get_session()
     try:
         n = 0
+        import config as _cfg
+        keep_untouched = bool(getattr(_cfg, "UNOPENED_CARD_KEEPS_ENABLED", False))
         for ws in session.query(WorkoutSession).filter(WorkoutSession.status.in_(("planned", "active"))).all():
             anchor = last_activity_at(session, ws)
+            if keep_untouched and anchor and not _has_done_set(session, ws.id):
+                # Nothing logged on it yet: it waits for them (live 2026-12-15, user 120: "just open it whenever you
+                # get a lift in", and the card would have closed six hours later). A new card replaces it anyway
+                # (start_workout_session reuses an empty open session); a week on, it goes.
+                if anchor < now - timedelta(days=UNTOUCHED_KEEP_DAYS):
+                    ws.status = "abandoned"; ws.closed_via = "stale"; ws.finished_at = now; n += 1
+                    logger.info("WORKOUT_ABANDONED user=%s session=%s started=%s untouched=1", ws.user_id, ws.id, anchor)
+                continue
             if anchor and anchor < cutoff:
                 ws.status = "abandoned"; ws.closed_via = "stale"; ws.finished_at = now; n += 1
                 logger.info("WORKOUT_ABANDONED user=%s session=%s started=%s", ws.user_id, ws.id, anchor)

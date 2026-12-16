@@ -2376,7 +2376,13 @@ def handle_adjust_program(user_id: int, tool_input: dict, *, message_id=None) ->
                     moved = " Also: " + r.split("recorded ", 1)[-1].split(". ", 1)[-1]
         except Exception as e:  # noqa: BLE001 — the program change stands either way
             logger.warning("ADJUST_PROGRAM_TARGETS_FAILED user=%s err=%s", user_id, e)
-    return f"ok: program is now {describe_week(prog)} ({prog['split'].replace('_', '/')}); tell them the new week in one line.{moved}"
+    # A program is offered, not imposed. Live 2026-12-15 (user 115): "i think almost everyday? but i don't have a
+    # routine" → "I set you up on push/pull/legs, 6 days a week, with Sunday off", no question. The founder: propose,
+    # don't decree; one step, then decide together.
+    return (f"ok: program is now {describe_week(prog)} ({prog['split'].replace('_', '/')}). Unless they asked for "
+            "exactly this, put it to them as what you'd suggest and ask if it works (\"does that week work for "
+            "you?\"), and change it if they say no; if they did ask for it, tell them the new week in one line."
+            f"{moved}")
 
 
 SAVE_ROUTINE_TOOL = {
@@ -7736,6 +7742,7 @@ _HANDLERS = {
     "send_image": handle_send_image,
     "send_poll": handle_send_poll,
     "schedule_task": handle_schedule_task,
+    "use_computer": lambda user_id, tool_input, **kw: __import__("computer").handle_use_computer(user_id, tool_input, **kw),
     "save_source": handle_save_source,
     "cancel_task": handle_cancel_task,
     "set_weather_location": handle_set_weather_location,
@@ -7778,6 +7785,7 @@ _HANDLERS = {
     "finish_setup": lambda user_id, tool_input, **kw: __import__("setup_close").handle_finish_setup(user_id, tool_input, **kw),
     "set_coaching_scope": lambda user_id, tool_input, **kw: __import__("coaching_scope").handle_set_coaching_scope(user_id, tool_input, **kw),
     "mark_calendar_entry": lambda user_id, tool_input, **kw: __import__("calendar_not_theirs").handle_mark(user_id, tool_input, **kw),
+    "set_plan": lambda user_id, tool_input, **kw: __import__("day_one").handle_set_plan(user_id, tool_input, **kw),
     "set_calendar_use": lambda user_id, tool_input, **kw: __import__("calendar_use").handle_set_calendar_use(user_id, tool_input, **kw),
     "send_card_setup": lambda user_id, tool_input, **kw: __import__("setup_close").handle_send_card_setup(user_id, tool_input, **kw),
     "update_goal_milestones": lambda user_id, tool_input, **kw: __import__("goals").handle_update_goal_milestones(user_id, tool_input, **kw),

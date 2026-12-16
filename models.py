@@ -1,6 +1,6 @@
 import logging
 from datetime import datetime, timezone, timedelta
-from sqlalchemy import create_engine, Column, Integer, String, Text, Float, DateTime, Boolean, JSON, ForeignKey, UniqueConstraint
+from sqlalchemy import create_engine, Column, Integer, String, Text, Float, DateTime, Boolean, JSON, ForeignKey, UniqueConstraint, LargeBinary
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import declarative_base, sessionmaker, relationship
 import config
@@ -1342,7 +1342,25 @@ class AgentTask(Base):
     at_local = Column(String(5), default=None)           # "HH:MM" local run time
     weekday = Column(Integer, default=None)              # 0=Mon … 6=Sun for a weekly routine; None = daily
     cycle_at = Column(DateTime, default=None)            # when the current cycle was due (retries hang off it)
+    # kind "computer" (computer.py): {brief, phase queued|working|collected, session_id, started_at, report, files, why}
+    computer = Column(JSON, default=None)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+
+
+class ComputerFile(Base):
+    """A file the coach's computer made for them (computer.py): a spreadsheet, a PDF, a screenshot. Reached by
+    `token` (random, unguessable), never by user id. Deleted after COMPUTER_FILE_TTL_DAYS."""
+    __tablename__ = "computer_files"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(Integer, ForeignKey("agent_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    token = Column(String(40), nullable=False, unique=True, index=True)
+    filename = Column(String(120), nullable=False)
+    mime = Column(String(80), nullable=False)
+    size = Column(Integer, nullable=False)
+    data = Column(LargeBinary, nullable=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    opens = Column(Integer, default=0)
 
 
 class Handoff(Base):

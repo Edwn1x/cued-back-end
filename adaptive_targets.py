@@ -158,6 +158,12 @@ def evaluate(user, session, now: datetime | None = None) -> dict:
     # ── clamp: ±MAX_STEP per cycle, and to a sane band around the base rate ──
     step = max(-MAX_STEP, min(MAX_STEP, proposed - old))
     new = int(round((old + step) / 50.0) * 50)
+    try:
+        import macro_calculator as _mc
+        if _mc.easy_numbers():
+            new = _mc.easy_calories(old + step)          # easy numbers: to the nearest 100
+    except Exception:  # noqa: BLE001
+        pass
     bmr = int(computed["bmr"])
     new = max(FLOOR, max(int(bmr * 1.1), min(int(bmr * 2.2), new)))
     if new == old:

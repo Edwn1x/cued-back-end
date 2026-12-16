@@ -698,6 +698,20 @@ def _recovery_signal(user, session) -> str | None:
         return None
     if not rec or not rec.fresh:
         return None
+    try:
+        # "Last night" is only the sleep that ENDED today. When today's has not synced yet, recovery_read falls back
+        # to the night before, and that is not last night. Live 2026-12-15 12:28pm (user 51): still asleep (5:35am to
+        # 2:02pm, synced at 3:13pm), the newest row was the previous night's 1h48m, and the briefing told him "You
+        # got under 2 hours, so a 60 to 90 minute nap". He answered "Wha". A night that is not last night says
+        # nothing about today.
+        from timefmt import resolve_tz
+        end = rec.sleep_end_local
+        today = datetime.now(timezone.utc).astimezone(resolve_tz(user)).date()
+        if rec.sleep_minutes is not None and end is not None and end.date() != today:
+            logger.info("RECOVERY_NOT_LAST_NIGHT user=%s ended=%s", user.id, end)
+            return None
+    except Exception:  # noqa: BLE001
+        pass
     # The GOOD-recovery positive framing is the new symmetric side — gate it on
     # BETTER_RECOVERY_ENABLED. With that flag off we behave exactly as before it shipped:
     # only the POOR side (soften/hold) speaks. The poor side is never gated here.
@@ -801,13 +815,19 @@ def _training_gap_signal(user, session) -> str | None:
     if stamps:
         since = max(stamps)
         gap_days = (now - since).days
-        basis = f"last completed workout: {gap_days} days ago"
+        kind = ((last_w.workout_type if last_w and last_w.date == since else None) or "").strip()
+        basis = (f"the last workout LOGGED with you{(' (' + kind + ')') if kind else ''} was {gap_days} days ago, "
+                 f"{since.strftime('%b %-d')}. That is what is logged, not necessarily what they did: people train "
+                 "without telling you. Say it as what you have seen logged (\"nothing logged since "
+                 f"{since.strftime('%b %-d')}\"), never as a fact about their training (\"it's been {gap_days} days since "
+                 f"{kind or 'you trained'}\"); if they have told you they train without logging, ask, don't count")
     else:
         since = user.activated_at or user.created_at
         if not since:
             return None
         gap_days = (now - since).days
-        basis = f"no completed workout on record — they joined {gap_days} days ago and have never trained with you"
+        basis = (f"no workout logged with you since they joined {gap_days} days ago (that is what is logged; they may "
+                 "train without telling you, so say \"I haven't seen a session logged yet\", not that they haven't trained)")
     if gap_days < threshold:
         return None
     card = (session.query(WorkoutSession)
@@ -1023,6 +1043,19 @@ def _meal_gap_signal(user, session, *, now=None) -> str | None:
                     "line asking what they've eaten or whether they ate — not a lecture, not a macro rundown.")
     return ("## MEAL GAP (standing condition — code-computed)\n"
             f"It's {_clock(local)} their time. {lead} {counts} {repeat}\n{guidance}")
+
+
+def _second_look(user_id: int, text: str) -> str:
+    """The coach's own check-in, read once more against what it knows before it goes (second_look.py). Live
+    2026-12-15: "It's been 8 days since legs" (user 108, who lifts without logging), "You got under 2 hours" (user
+    51, from the night before), "a gap until English at 3:30" (user 128, never mentioned), "57° & clear in Merced,
+    California — clear one —" (user 42). Founder: "there seems to be a lot of problems with wording and claims"."""
+    try:
+        import second_look
+        return second_look.check(user_id, text, "check-in") or text
+    except Exception as e:  # noqa: BLE001 — the text goes as written
+        logger.warning("HEARTBEAT_SECOND_LOOK_FAILED user=%s err=%s", user_id, e)
+        return text
 
 
 def _training_days(user) -> set:
@@ -1978,6 +2011,15 @@ def _free_window_signal(user, session, *, now=None) -> str | None:
             "Use these to make training/eating fit their real day — suggest a specific window a "
             "friend would ('good gap 2–4, wanna train then?'), or a heads-up to eat before a long "
             "stretch. One short line, only if it's genuinely useful; never a schedule readout.")
+    try:
+        # Never-mentioned entries are what the calendar shows (calendar_not_theirs.ASK_FIRST). Live 2026-12-15 (user
+        # 128): "You've got a gap until English at 3:30", from 19 entries she has never talked about, a day after
+        # the 18 "Calculus" ones turned out not to be hers.
+        import calendar_not_theirs as _cnt
+        if _cnt.enabled():
+            guidance += " " + _cnt.ASK_FIRST
+    except Exception:  # noqa: BLE001
+        pass
     return ("## SCHEDULE (today/tomorrow — code-computed, read-only)\n"
             + " ".join(parts) + "\n" + guidance)
 
@@ -2363,6 +2405,7 @@ def decide(user_id: int, *, allow_skip: bool = True) -> tuple[bool, str, dict]:
                 msg = (spoke_tool.input or {}).get("message", "").strip()
                 if msg:
                     msg = _guard_schedule_claims(_enforce_briefing(msg, briefing, user_id), user_id)
+                    msg = _second_look(user_id, msg)
                     send_sms(phone, msg, user_id=user_id, message_type="heartbeat")
                 inp = poll_tool.input or {}
                 out = send_poll_to_user(user_id, inp.get("title"), inp.get("options"),
@@ -2545,6 +2588,7 @@ def heartbeat_tick(user_id: int):
                         user_id, search.get("stale_detail"), payload[:120])
     if spoke:
         if not search.get("sent_inline"):
+            payload = _second_look(user_id, payload)
             send_sms(phone, payload, user_id=user_id, message_type="heartbeat")
         # sent_inline: the text and/or poll already went out inside decide (text first, then
         # the question bubble, then the poll); the tick still records it as spoken.

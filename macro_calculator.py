@@ -65,6 +65,7 @@ target. Lean users are untouched (the founder's 139 lb / 139 g stays).
 """
 
 import logging
+import math
 from datetime import datetime, timezone
 import re
 
@@ -397,8 +398,25 @@ def reported_intake(user) -> int | None:
 
 
 def ramp_cap(reported: int) -> int:
-    """The highest FIRST target for someone eating `reported` a day: +RAMP_MAX_STEP, to 50."""
+    """The highest FIRST target for someone eating `reported` a day: +RAMP_MAX_STEP, to 50 (to 100 with easy numbers)."""
+    if easy_numbers():
+        return easy_calories(reported * (1 + RAMP_MAX_STEP))
     return int(round(reported * (1 + RAMP_MAX_STEP) / 50.0) * 50)
+
+
+# Easy numbers (EASY_NUMBERS_ENABLED; founder 2026-12-15: "we should give people easy numbers to remember", and for
+# protein "just so its an easy number to remember and it gives him some wiggle room too"). Calories to the nearest
+# 100; protein UP to the next 10. Their own pick (set_targets with a number they asked for) is never rounded.
+def easy_numbers() -> bool:
+    return bool(getattr(config, "EASY_NUMBERS_ENABLED", False))
+
+
+def easy_calories(cal) -> int:
+    return max(CALORIE_FLOOR, int(math.floor(float(cal) / 100.0 + 0.5)) * 100)       # halves go up
+
+
+def easy_protein(pro) -> int:
+    return int(math.ceil(float(pro) / 10.0) * 10)
 
 
 def calculate_targets(user, session=None) -> dict:
@@ -537,6 +555,12 @@ def calculate_targets(user, session=None) -> dict:
         protein = _protein_for(calories, min(g_per_lb, PROTEIN_RAMP_G_PER_LB))
         ramp = {"from_intake": eats, "full_calories": full_cal, "full_protein": full_pro}
 
+    if easy_numbers():
+        calories, protein = easy_calories(calories), easy_protein(protein)
+        for extra in (ramp, cut_from):
+            if extra:
+                extra["full_calories"] = easy_calories(extra["full_calories"])
+                extra["full_protein"] = easy_protein(extra["full_protein"])
     return {
         "calories": calories,
         "protein": protein,
@@ -572,7 +596,7 @@ def recompute_targets(user_id: int) -> dict:
         old = (user.calorie_target, user.protein_target)
         user.calorie_target_computed = t["calories"]
         user.protein_target_computed = t["protein"]
-        if getattr(user, "targets_source", None) != "user":
+        if getattr(user, "targets_source", None) not in ("user", "plan"):
             user.calorie_target = t["calories"]
             user.protein_target = t["protein"]
             user.targets_source = "computed"
@@ -639,7 +663,7 @@ def apply_profile_fact(user_id: int, *, sex=None, training_days=None) -> str:
         old = (user.calorie_target, user.protein_target)
         t = calculate_targets(user, session)
         user.calorie_target_computed, user.protein_target_computed = t["calories"], t["protein"]
-        own = getattr(user, "targets_source", None) == "user"
+        own = getattr(user, "targets_source", None) in ("user", "plan")
         if not own:
             user.calorie_target, user.protein_target, user.targets_source = t["calories"], t["protein"], "computed"
         session.commit()
@@ -650,8 +674,15 @@ def apply_profile_fact(user_id: int, *, sex=None, training_days=None) -> str:
                     f"stay; with this you would set {t['calories']} cal / {t['protein']}g. Say that in one line")
         if (t["calories"], t["protein"]) == old:
             return f"ok: recorded {', '.join(said)}. Their numbers do not change: {old[0]} cal / {old[1]}g"
+        # Why it moved, so the reason said is the real one. Live 2026-12-15 (user 115): "6 training days (already on
+        # file)" and 3,500 → 3,000, because the calculator itself had changed the night before; the coach told him
+        # "Since you train 6 days and not 7, your calories come down to 3,000".
+        new_fact = any("already on file" not in x for x in said)
+        why = (" because of what they just told you" if new_fact else
+               ": nothing they told you changed, the starting numbers were worked out again with the current "
+               "calculator. Do not give a reason about them; if you mention it, say it was recalculated")
         return (f"ok: recorded {', '.join(said)}. Their numbers moved from {old[0]} cal / {old[1]}g to "
-                f"{t['calories']} cal / {t['protein']}g. Tell them the new numbers in one line")
+                f"{t['calories']} cal / {t['protein']}g{why}. Tell them the new numbers in one line")
     finally:
         session.close()
 
@@ -770,7 +801,7 @@ def apply_target_override(user_id: int, *, calories=None, protein=None, note: st
                                  rewritten=False)
             user.calorie_target_computed = computed["calories"]
             user.protein_target_computed = computed["protein"]
-            if getattr(user, "targets_source", None) != "user" and (
+            if getattr(user, "targets_source", None) not in ("user", "plan") and (
                     user.calorie_target != computed["calories"] or user.protein_target != computed["protein"]):
                 intake_result.update(previous=(user.calorie_target, user.protein_target), rewritten=True)
                 user.calorie_target = computed["calories"]
