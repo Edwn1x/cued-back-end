@@ -65,6 +65,7 @@ target. Lean users are untouched (the founder's 139 lb / 139 g stays).
 """
 
 import logging
+import math
 from datetime import datetime, timezone
 import re
 
@@ -397,8 +398,25 @@ def reported_intake(user) -> int | None:
 
 
 def ramp_cap(reported: int) -> int:
-    """The highest FIRST target for someone eating `reported` a day: +RAMP_MAX_STEP, to 50."""
+    """The highest FIRST target for someone eating `reported` a day: +RAMP_MAX_STEP, to 50 (to 100 with easy numbers)."""
+    if easy_numbers():
+        return easy_calories(reported * (1 + RAMP_MAX_STEP))
     return int(round(reported * (1 + RAMP_MAX_STEP) / 50.0) * 50)
+
+
+# Easy numbers (EASY_NUMBERS_ENABLED; founder 2026-12-15: "we should give people easy numbers to remember", and for
+# protein "just so its an easy number to remember and it gives him some wiggle room too"). Calories to the nearest
+# 100; protein UP to the next 10. Their own pick (set_targets with a number they asked for) is never rounded.
+def easy_numbers() -> bool:
+    return bool(getattr(config, "EASY_NUMBERS_ENABLED", False))
+
+
+def easy_calories(cal) -> int:
+    return max(CALORIE_FLOOR, int(math.floor(float(cal) / 100.0 + 0.5)) * 100)       # halves go up
+
+
+def easy_protein(pro) -> int:
+    return int(math.ceil(float(pro) / 10.0) * 10)
 
 
 def calculate_targets(user, session=None) -> dict:
@@ -537,6 +555,12 @@ def calculate_targets(user, session=None) -> dict:
         protein = _protein_for(calories, min(g_per_lb, PROTEIN_RAMP_G_PER_LB))
         ramp = {"from_intake": eats, "full_calories": full_cal, "full_protein": full_pro}
 
+    if easy_numbers():
+        calories, protein = easy_calories(calories), easy_protein(protein)
+        for extra in (ramp, cut_from):
+            if extra:
+                extra["full_calories"] = easy_calories(extra["full_calories"])
+                extra["full_protein"] = easy_protein(extra["full_protein"])
     return {
         "calories": calories,
         "protein": protein,
