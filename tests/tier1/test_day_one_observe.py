@@ -46,7 +46,7 @@ def _row(db, uid):
 
 def _at_noon(monkeypatch):
     import day_one
-    monkeypatch.setattr(day_one, "close_line", lambda user, now=None: day_one.LINE)
+    monkeypatch.setattr(day_one, "close_line", lambda user, now=None, targets=None: day_one.LINE)
 
 
 def test_the_close_asks_for_a_day_of_eating_in_his_words_and_gives_no_number(db, sms_capture, card, sequence, monkeypatch):

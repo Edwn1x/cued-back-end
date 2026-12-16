@@ -217,7 +217,7 @@ def send_close(user_id: int, targets: dict, *, clamp_note: str | None, reaction:
         lead = (reaction or "").strip()
         if lead and lead[-1] not in ".!?":
             lead += "."
-        b1 = f"{lead + ' ' if lead else ''}{day_one.close_line(user)}"
+        b1 = f"{lead + ' ' if lead else ''}{day_one.close_line(user, targets=targets)}"
         day_one.start(user_id)
 
     def _send_b1():

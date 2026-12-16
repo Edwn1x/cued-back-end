@@ -2889,6 +2889,8 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         tools.extend(_calendar_use_tools.tools())         # which of their Google calendars are read
         import calendar_not_theirs as _calendar_not_theirs_tools
         tools.extend(_calendar_not_theirs_tools.tools())  # calendar entries they say are not theirs, in their words
+        import day_one as _day_one_tools
+        tools.extend(_day_one_tools.tools())              # set_plan: the plan, set together once they agree
     except Exception as e:  # noqa: BLE001 — never cost a turn
         logger.warning("GOAL_TOOLS_FAILED user=%s err=%s", user.id, e)
 

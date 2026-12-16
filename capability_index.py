@@ -74,6 +74,8 @@ ROWS: list[dict] = [
        flag="GCAL_SHOWN_CALENDARS_ONLY_ENABLED"),
     _r("calendar_not_theirs", "week", "calendar entries that aren't theirs", tools=("mark_calendar_entry",),
        flag="CALENDAR_NOT_THEIRS_ENABLED"),
+    _r("first_plan", "food", "set their plan together after watching", tier="confirm", tools=("set_plan",),
+       flag="FIRST_PLAN_ENABLED"),
     _r("day_recap", "progress", "a full recap of their day", tools=("recap_day",), flag="DAY_RECAP_ENABLED"),
     _r("calendar", "week", "their events and deadlines"),
     _r("schedule_rundown", "week", "run down their week"),

@@ -596,7 +596,7 @@ def recompute_targets(user_id: int) -> dict:
         old = (user.calorie_target, user.protein_target)
         user.calorie_target_computed = t["calories"]
         user.protein_target_computed = t["protein"]
-        if getattr(user, "targets_source", None) != "user":
+        if getattr(user, "targets_source", None) not in ("user", "plan"):
             user.calorie_target = t["calories"]
             user.protein_target = t["protein"]
             user.targets_source = "computed"
@@ -663,7 +663,7 @@ def apply_profile_fact(user_id: int, *, sex=None, training_days=None) -> str:
         old = (user.calorie_target, user.protein_target)
         t = calculate_targets(user, session)
         user.calorie_target_computed, user.protein_target_computed = t["calories"], t["protein"]
-        own = getattr(user, "targets_source", None) == "user"
+        own = getattr(user, "targets_source", None) in ("user", "plan")
         if not own:
             user.calorie_target, user.protein_target, user.targets_source = t["calories"], t["protein"], "computed"
         session.commit()
@@ -801,7 +801,7 @@ def apply_target_override(user_id: int, *, calories=None, protein=None, note: st
                                  rewritten=False)
             user.calorie_target_computed = computed["calories"]
             user.protein_target_computed = computed["protein"]
-            if getattr(user, "targets_source", None) != "user" and (
+            if getattr(user, "targets_source", None) not in ("user", "plan") and (
                     user.calorie_target != computed["calories"] or user.protein_target != computed["protein"]):
                 intake_result.update(previous=(user.calorie_target, user.protein_target), rewritten=True)
                 user.calorie_target = computed["calories"]
