@@ -650,8 +650,15 @@ def apply_profile_fact(user_id: int, *, sex=None, training_days=None) -> str:
                     f"stay; with this you would set {t['calories']} cal / {t['protein']}g. Say that in one line")
         if (t["calories"], t["protein"]) == old:
             return f"ok: recorded {', '.join(said)}. Their numbers do not change: {old[0]} cal / {old[1]}g"
+        # Why it moved, so the reason said is the real one. Live 2026-12-15 (user 115): "6 training days (already on
+        # file)" and 3,500 → 3,000, because the calculator itself had changed the night before; the coach told him
+        # "Since you train 6 days and not 7, your calories come down to 3,000".
+        new_fact = any("already on file" not in x for x in said)
+        why = (" because of what they just told you" if new_fact else
+               ": nothing they told you changed, the starting numbers were worked out again with the current "
+               "calculator. Do not give a reason about them; if you mention it, say it was recalculated")
         return (f"ok: recorded {', '.join(said)}. Their numbers moved from {old[0]} cal / {old[1]}g to "
-                f"{t['calories']} cal / {t['protein']}g. Tell them the new numbers in one line")
+                f"{t['calories']} cal / {t['protein']}g{why}. Tell them the new numbers in one line")
     finally:
         session.close()
 

@@ -140,6 +140,25 @@ def _seen(user, session, since: datetime) -> tuple[int, list[tuple[int, int]]]:
     return len(rows), done
 
 
+def _start_from_seen(target: int, day_cal: int, user=None) -> int | None:
+    """The start from the day seen when the formula's number is more than macro_calculator.RAMP_MAX_STEP above it,
+    else None. Only for someone gaining, the same rule set_targets(current_intake) steps by
+    (TARGET_RAMP_GAIN_ONLY_ENABLED): a cut is never ramped up, so it is never promised here either."""
+    try:
+        import macro_calculator as mc
+        if user is not None:
+            gp = mc.goal_profile(user)
+            pct, _label = mc.goal_pct(getattr(user, "goal", None) or "", age=gp["age"], bmi=gp["bmi"],
+                                      experience=gp["experience"])
+            if pct < 0:
+                return None
+        if day_cal and day_cal >= 800 and target > mc.ramp_cap(int(day_cal)):
+            return mc.ramp_cap(int(day_cal))
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
 def context_block(user, session, now: datetime | None = None) -> str | None:
     """What the coach is told while the numbers are still unshared: keep watching, or, once a full day is in,
     share them now."""
@@ -158,6 +177,20 @@ def context_block(user, session, now: datetime | None = None) -> str | None:
     numbers = f"{cal:,} cal and {pro}g protein a day" if cal and pro else "not worked out yet"
     if done and cal and pro:
         day_cal, day_pro = done[-1]
+        start = _start_from_seen(cal, day_cal, user)
+        if start:
+            # The formula's number sits far above the day they ate: start from the day seen. Live 2026-12-15 (user
+            # 115): "Yesterday came to 2,020 cal and 186g protein. From that, I'd start you at 3,500" — 1,500 a day
+            # more than he eats, and not from that day at all.
+            return ("## YOU HAVE SEEN A DAY OF THEIR EATING: SHARE THEIR NUMBERS NOW (they have not heard them)\n"
+                    "Setup closed by asking to see a normal day before giving any number. That day is in: "
+                    f"{day_cal:,} cal and {day_pro}g protein logged. The formula's starting number is {cal:,} cal, "
+                    f"{cal - day_cal:,} a day more than they ate: too far to start from. Start from the day you saw: in "
+                    f"THIS turn call set_targets with current_intake={day_cal}; it records what they eat now and "
+                    f"steps the start to about {start:,} cal (and protein to match). Then tell them, in one or two "
+                    "sentences, what their day came to and the numbers the tool gave, as a start that comes from that "
+                    "day and goes up as they settle in (\"Yesterday came to about 2,020. I'd start you at 2,450 and "
+                    "build from there.\"). Say the one thing you would change first, if anything. This is said once.")
         return ("## YOU HAVE SEEN A DAY OF THEIR EATING: SHARE THEIR NUMBERS NOW (they have not heard them)\n"
                 "Setup closed by asking to see a normal day before giving any number. That day is in: "
                 f"{day_cal:,} cal and {day_pro}g protein logged"
