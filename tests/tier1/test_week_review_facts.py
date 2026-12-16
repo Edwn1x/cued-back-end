@@ -47,7 +47,7 @@ def test_the_days_side_by_side_with_when_they_ate_and_what_repeats(db, on):
     days = block.split("- Days: ")[1].split("\n")[0]
     assert days.count("1,820 cal / 116g, 5 items, 9pm–11:40pm") == 6 and days.count("nothing logged") == 1
     assert "popcorn (6 days, about 2 a day)" in block and "nonfat greek yogurt (6 days)" in block and "carrots (6 days)" in block
-    assert "Training on file this week: nothing." in block
+    assert "Training LOGGED with you this week: nothing. That is what is logged, not necessarily what they did" in block
 
 
 def test_it_knows_one_weigh_in_is_not_a_trend_and_a_said_intake_is_not_a_seen_one(db, on):
