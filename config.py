@@ -1944,6 +1944,11 @@ TARGET_RAMP_ENABLED = os.getenv("TARGET_RAMP_ENABLED", "true").lower() == "true"
 # target is the computed deficit, never "what you eat now plus a step". Off = stepped up on a cut too.
 TARGET_RAMP_GAIN_ONLY_ENABLED = os.getenv("TARGET_RAMP_GAIN_ONLY_ENABLED", "true").lower() == "true"
 
+# The plan, together (day_one.py plan mode; founder 2026-12-15). The setup close gives the formula's number as a starting
+# point to take with a grain of salt; the coach watches (no short/over); after READY_FULL_DAYS full days (or a week with
+# READY_MIN_FULL) it proposes a plan built from what they eat, they talk it over, and set_plan sets it when they agree.
+FIRST_PLAN_ENABLED = os.getenv("FIRST_PLAN_ENABLED", "false").lower() == "true"
+
 # Easy numbers to remember (macro_calculator.easy_calories / easy_protein): computed targets round calories to the
 # nearest 100 and protein up to the next 10. A number they picked themselves is never rounded.
 EASY_NUMBERS_ENABLED = os.getenv("EASY_NUMBERS_ENABLED", "false").lower() == "true"
