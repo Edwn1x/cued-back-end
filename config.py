@@ -1969,6 +1969,12 @@ TARGET_RAMP_ENABLED = os.getenv("TARGET_RAMP_ENABLED", "true").lower() == "true"
 # target is the computed deficit, never "what you eat now plus a step". Off = stepped up on a cut too.
 TARGET_RAMP_GAIN_ONLY_ENABLED = os.getenv("TARGET_RAMP_GAIN_ONLY_ENABLED", "true").lower() == "true"
 
+# Facts, not orders, batch 1 (founder 2026-12-17: "yeah go ahead and do 1-5"). Five places where every turn carried an
+# order now carry the fact: a past event says it has ended; the watch connection says it is not live and no date is
+# known; the profile page says what the tool does; the wearable block gives the numbers; a card with no routine saved
+# says its exercises are the app's defaults.
+PLAIN_FACTS_ENABLED = os.getenv("PLAIN_FACTS_ENABLED", "false").lower() == "true"
+
 # One path for a text Cued starts on its own (outreach.py): the person's state, the situation in full, the coach
 # decides and words it, and the decision is recorded. On it so far: the quiet-gym nudge and the pings-paused notice.
 OUTREACH_PATH_ENABLED = os.getenv("OUTREACH_PATH_ENABLED", "false").lower() == "true"

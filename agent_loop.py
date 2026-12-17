@@ -713,8 +713,11 @@ def build_loop_context(user, session) -> str:
             line = f"[id {e.id}] {label}{span}"
             # A same-day 2:15pm event at 6pm must not read like one at 9pm.
             if e.source in _CAL_SRC and e.occurred_at and event_end(e) < _now_utc:
-                line += (" — PASSED (already happened; never treat as upcoming, "
-                         "at most one natural follow-up)")
+                if getattr(config, "PLAIN_FACTS_ENABLED", False):
+                    line += " — already over"                # the fact; it was an order on every past event
+                else:
+                    line += (" — PASSED (already happened; never treat as upcoming, "
+                             "at most one natural follow-up)")
             return line
         ev_txt = "; ".join(_fmt_event(e) for e in evs)
         parts.append(f"## TODAY'S EVENTS\n{ev_txt}")
