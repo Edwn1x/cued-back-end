@@ -300,6 +300,11 @@ MEMORY_WRITE_DEDUP_ENABLED = os.getenv("MEMORY_WRITE_DEDUP_ENABLED", "true").low
 # uses=0) must not be the first evicted while the stale entry it replaced (uses>0)
 # survives. Protects freshly-written / just-superseding ids from the eviction pass.
 MEMORY_EVICT_PROTECT_FRESH_ENABLED = os.getenv("MEMORY_EVICT_PROTECT_FRESH_ENABLED", "true").lower() == "true"
+# The same protection, past the write pass (2026-12-16, user 51: a lesson saved at 05:50:37 was evicted at
+# 05:51:49 by the next save, reason=global_hard_cap). `uses` is bumped every turn an entry is shown, so on a
+# full profile "lowest uses" is always the NEWEST entry: each new fact was evicted by the one after it. An
+# entry written within this many days is evicted only when nothing older is left. 0 = the old order.
+MEMORY_EVICT_FRESH_GRACE_DAYS = float(os.getenv("MEMORY_EVICT_FRESH_GRACE_DAYS", "14"))
 # Fix 6 — semantic update tier: the fuzzy matcher (Fix 1) is LEXICAL (topic-token
 # overlap) so it still misses SYNONYM-level paraphrases ("Bedtime: 23:00" vs "going to
 # sleep around 12am") that share no literal token. When BOTH the literal substring match
@@ -581,6 +586,13 @@ CAPABILITY_INDEX_ENABLED = os.getenv("CAPABILITY_INDEX_ENABLED", "false").lower(
 # The confirm gate reads what they actually replied (build plan step 6.3): confirmed=true is honoured only
 # when their texts since the read-back read as a yes. Off = any later turn confirms, as before.
 CONFIRM_READS_REPLY_ENABLED = os.getenv("CONFIRM_READS_REPLY_ENABLED", "false").lower() == "true"
+# An explicit ask is already a yes (2026-12-16, user 51: "Delete it", 25s after the coach added an event, was
+# refused for want of a yes after a read-back: 52s and five bubbles). On: delete_calendar_event skips the
+# read-back when they asked for it gone in what they just sent AND it is either the coach's own event (one-off
+# or repeating, no guests) or one of theirs that they NAMED, with exactly one match and nobody else on it.
+# Guests, bulk deletes, their own repeating events and a bare "it" about their own event still wait for a yes.
+# Off = every delete waits for a yes, as before.
+DELETE_ON_ASK_ENABLED = os.getenv("DELETE_ON_ASK_ENABLED", "true").lower() == "true"
 # What the school calendar says about this week, beside the day's events (school_week.py): reading week, finals,
 # the break between terms. Founder's thread 2026-12-10: classes listed in a briefing during RRR week.
 SCHOOL_WEEK_FACT_ENABLED = os.getenv("SCHOOL_WEEK_FACT_ENABLED", "false").lower() == "true"

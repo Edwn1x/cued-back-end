@@ -47,7 +47,7 @@ The Haiku prompt explicitly tells the model to skip those classes of fact.
 import logging
 import re
 import uuid
-from datetime import datetime, timezone, date
+from datetime import datetime, timezone, date, timedelta
 
 import config
 from llm_client import make_client
@@ -597,6 +597,11 @@ def _evict_one(profile: dict, *, prefer_category: str = None, user_id=None,
     enforced). Gated by MEMORY_EVICT_PROTECT_FRESH_ENABLED.
     """
     protect = (protected_ids or set()) if config.MEMORY_EVICT_PROTECT_FRESH_ENABLED else set()
+    # …and for MEMORY_EVICT_FRESH_GRACE_DAYS after it was written (2026-12-16): `uses` counts the turns an
+    # entry has been shown, so a new entry is always the lowest and, once its own write pass was over, was
+    # the next one out — on a full profile every new fact was evicted by the one after it.
+    grace = float(getattr(config, "MEMORY_EVICT_FRESH_GRACE_DAYS", 0) or 0) if config.MEMORY_EVICT_PROTECT_FRESH_ENABLED else 0
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=grace)).isoformat() if grace > 0 else None
     primary = []    # (uses, ts, category, idx, entry) — non-protected
     fallback = []   # protected: only touched if nothing else is evictable
     targets = ([prefer_category] if prefer_category
@@ -607,7 +612,8 @@ def _evict_one(profile: dict, *, prefer_category: str = None, user_id=None,
             if e.get("safety"):
                 continue
             row = (e.get("uses", 0), e.get("ts", ""), cat, i, e)
-            (fallback if e.get("id") in protect else primary).append(row)
+            fresh = bool(cutoff) and (e.get("ts") or "") > cutoff
+            (fallback if (e.get("id") in protect or fresh) else primary).append(row)
     candidates = primary or fallback
     if not candidates:
         return False
