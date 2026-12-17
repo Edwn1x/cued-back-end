@@ -122,8 +122,11 @@ def handle_remember(user_id: int, tool_input: dict, *, message_id=None) -> str:
     action = (tool_input.get("action") or "").lower()
     session = get_session()
     try:
+        # FOR NO KEY UPDATE: two writers of this person's memory still take turns, and rows that point at the
+        # person (a cost row, a message) can be written meanwhile. The memory step below can call the model, and
+        # its cost row is written on another connection while this lock is held (cost_tracking.record_usage).
         user = (session.query(User).filter(User.id == user_id)
-                .with_for_update().one_or_none())
+                .with_for_update(key_share=True).one_or_none())
         if not user:
             return "error: user not found"
         profile = dict(user.user_profile_memory or {})

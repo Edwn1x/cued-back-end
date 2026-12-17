@@ -1507,7 +1507,7 @@ def apply_safety_signals_task(user_id: int, user_message: str):
     try:
         user = (session.query(_User)
                 .filter(_User.id == user_id)
-                .with_for_update()
+                .with_for_update(key_share=True)   # see agent_tools.handle_remember
                 .one_or_none())
         if not user:
             return
@@ -1694,7 +1694,7 @@ Rules:
         try:
             user = (session.query(_User)
                     .filter(_User.id == user_id)
-                    .with_for_update()
+                    .with_for_update(key_share=True)   # see agent_tools.handle_remember
                     .one_or_none())
             if not user:
                 return
@@ -1739,7 +1739,7 @@ def update_memory_uses_task(user_id: int, entry_ids):
     try:
         user = (session.query(_User)
                 .filter(_User.id == user_id)
-                .with_for_update()
+                .with_for_update(key_share=True)   # see agent_tools.handle_remember
                 .one_or_none())
         if not user:
             return
