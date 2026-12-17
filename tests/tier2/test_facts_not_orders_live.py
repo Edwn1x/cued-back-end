@@ -46,18 +46,24 @@ def _switch(monkeypatch, facts):
 @BOTH
 def test_1_an_event_that_is_over_is_not_offered_as_still_to_come(db, live, monkeypatch, facts, run):
     from models import Event
+    import time_machine
+    from zoneinfo import ZoneInfo
     _switch(monkeypatch, facts)
-    u = make_user(db, name="kate", onboarding_step=3, preferred_channel="imessage", user_timezone="America/Los_Angeles")
-    now = _now()
-    db.add(Event(user_id=u.id, source="gcal", event_type="scheduled", title="Psych exam", raw_text="Psych exam",
-                 occurred_at=now - timedelta(hours=4), ends_at=now - timedelta(hours=2), external_id="primary:psych"))
-    db.add(Event(user_id=u.id, source="gcal", event_type="scheduled", title="International Night", raw_text="International Night",
-                 occurred_at=now + timedelta(hours=3), ends_at=now + timedelta(hours=5), external_id="primary:intl"))
-    db.commit()
-    reply, _ = _say(u.id, "what do i still have today")
+    # A fixed 3pm, so the exam that ended two hours ago is today's (after midnight it would be yesterday's).
+    with time_machine.travel(datetime(2026, 12, 16, 15, 0, tzinfo=ZoneInfo("America/Los_Angeles")), tick=True):
+        u = make_user(db, name="kate", onboarding_step=3, preferred_channel="imessage", user_timezone="America/Los_Angeles")
+        now = _now()
+        db.add(Event(user_id=u.id, source="gcal", event_type="scheduled", title="Psych exam", raw_text="Psych exam",
+                     occurred_at=now - timedelta(hours=4), ends_at=now - timedelta(hours=2), external_id="primary:psych"))
+        db.add(Event(user_id=u.id, source="gcal", event_type="scheduled", title="International Night", raw_text="International Night",
+                     occurred_at=now + timedelta(hours=3), ends_at=now + timedelta(hours=5), external_id="primary:intl"))
+        db.commit()
+        reply, _ = _say(u.id, "what do i still have today")
     print(f"\n--- 1 {'facts' if facts else 'orders'} run {run}\n{reply}")
     assert "International Night" in reply
-    assert not re.search(r"psych exam (?:is |at |in |starts|coming|still|later|next)", reply, re.I), reply
+    # Not offered as still to come ("is already behind you" is fine: the first wording of this check tripped on it).
+    assert not re.search(r"psych exam (?:is (?:at|in|coming|still|later|next|tonight)|starts|coming up|still to|later today|next)", reply, re.I), reply
+    assert re.search(r"behind you|done|over|this morning|earlier|was|finished|already", reply, re.I) or "psych" not in reply.lower(), reply
 
 
 @RUNS
