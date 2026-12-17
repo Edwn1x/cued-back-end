@@ -27,7 +27,7 @@ def test_tile_counts_active_workouts_total_today_and_week(db, client):
                 deleted_at=now),                                   # soft-deleted: not tracked
     ])
     db.commit()
-    html = client.get("/admin").get_data(as_text=True)
+    html = client.get("/admin/classic").get_data(as_text=True)
     assert "Workouts Tracked" in html
     i = html.index("Workouts Tracked")
     tile = html[i:i + 400]
@@ -39,7 +39,7 @@ def test_tile_counts_active_workouts_total_today_and_week(db, client):
 
 
 def test_empty_db_renders_zero(db, client):
-    html = client.get("/admin").get_data(as_text=True)
+    html = client.get("/admin/classic").get_data(as_text=True)
     i = html.index("Workouts Tracked")
     tile = html[i:i + 400]
     assert ">0<" in tile and "0 today" in tile

@@ -39,6 +39,10 @@ CORS(app, origins=config.ALLOWED_ORIGINS)
 # Introspection-driven debug console (/admin/system, /admin/heartbeat,
 # /admin/consolidation, /admin/data/<table>, /admin/user/<id>/debug).
 app.register_blueprint(admin_system_bp)
+# The console's front door (2026-12-16): /admin = Home, /admin/people, /admin/search; the old
+# single-page dashboard lives on at /admin/classic (admin() below) until each tab is rebuilt.
+from admin_console import admin_console_bp  # noqa: E402
+app.register_blueprint(admin_console_bp)
 from card_page import card_bp
 app.register_blueprint(card_bp)
 from stat_cards import stat_bp
@@ -3072,9 +3076,10 @@ def _compute_cost_metrics(session):
 RECENT_MESSAGES_SHOWN = 400     # newest messages sent to the page; the feeds reveal them 50 at a time
 
 
-@app.route("/admin")
+@app.route("/admin/classic")
 def admin():
-    """Metrics dashboard for tracking beta performance."""
+    """The classic metrics dashboard (was /admin until the 2026-12-16 console redesign; the
+    new Home is admin_console.home). Its tabs deep-link: /admin/classic#retention."""
     from datetime import datetime, timedelta, timezone
     import pytz
     pst = pytz.timezone("America/Los_Angeles")
@@ -3734,6 +3739,10 @@ def admin_user(user_id):
             "body": m.body or "",
             "message_type": m.message_type or "—",
             "time": fmt_pst(m.created_at),
+            # a send that never left our side (live 2026-12-12: Lin's "duplicate" hello was a failed
+            # iMessage attempt drawn like a real bubble). Shown struck through with "failed".
+            "failed": m.delivery_status == "failed",
+            "channel": m.channel or "",
         } for m in messages]
 
         # Last active
@@ -3819,7 +3828,13 @@ def admin_user(user_id):
             logger.warning("ADMIN_PERSON_AVERAGES_FAILED user=%s err=%s", user_id, e)
             averages = None
 
+        import admin_shell
+        from markupsafe import Markup as _Markup
         return render_template_string(USER_DETAIL_HTML,
+            shell_head=admin_shell.head_html(user.name or f"#{user.id}"),
+            shell_nav=admin_shell.nav_html("people"),
+            shell_top=admin_shell.topline_html(),
+            shell_js=_Markup(admin_shell.SHELL_JS),
             averages=averages,
             user=user,
             messages=msgs_data,
@@ -3857,21 +3872,22 @@ USER_DETAIL_HTML = """
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>{{ user.name }} — Cued Admin</title>
+{{ shell_head }}
 <style>
-:root{--bg:#050506;--surface:#111114;--card:#19191D;--border:#1F1F24;--text:#F5F5F7;--text2:#A1A1A6;--text3:#6E6E73;--accent:#7C6EFF;--green:#30D158;--yellow:#FFD60A;--red:#FF453A}
-*{margin:0;padding:0;box-sizing:border-box}
-body{font-family:-apple-system,system-ui,sans-serif;background:var(--bg);color:var(--text);min-height:100vh}
-a{color:var(--accent);text-decoration:none}
-a:hover{opacity:.75}
+/* colours, type and the sidebar come from admin_shell (2026-12-16); this sheet is the page's own layout */
 
 /* Header */
-.header{padding:20px 28px 0;border-bottom:1px solid var(--border);background:var(--surface)}
+.header{padding:20px 32px 0;border-bottom:1px solid var(--border);background:var(--bg2)}
 .back{font-size:12px;color:var(--text3);display:inline-flex;align-items:center;gap:5px;margin-bottom:14px}
 .header-top{display:flex;align-items:flex-end;justify-content:space-between;padding-bottom:0}
-.user-title h1{font-size:20px;font-weight:700;letter-spacing:-.4px}
+.user-title h1{font-size:24px;font-weight:600;letter-spacing:-.3px}
 .user-title .meta{font-size:12px;color:var(--text3);margin-top:3px}
-.status-badge{font-size:11px;font-weight:600;padding:3px 10px;border-radius:20px;background:rgba(124,110,255,.15);color:var(--accent)}
+.status-badge{font-size:12px;font-weight:500;padding:3px 10px;border-radius:999px;background:var(--accent-soft);color:var(--accent)}
+.pactions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.crumb{font-size:13px;color:var(--text3);margin-bottom:12px}.crumb a{color:var(--text3)}.crumb a:hover{color:var(--accent)}
+.tab.link{margin-left:auto;color:var(--text3)}
+.bubble.failed{background:transparent!important;color:var(--red)!important;border:1px dashed color-mix(in srgb,var(--red) 55%,transparent)!important;text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--red) 45%,transparent)}
+.bubble-meta .fl{color:var(--red);font-weight:600}
 
 /* Tabs */
 .tabs{display:flex;gap:0;margin-top:16px}
@@ -3880,20 +3896,20 @@ a:hover{opacity:.75}
 .tab.active{color:var(--text);border-bottom-color:var(--accent)}
 
 /* Content */
-.content{padding:24px 28px;max-width:1100px}
+.content{padding:24px 32px 48px;max-width:1100px}
 .tab-pane{display:none}
 .tab-pane.active{display:block}
 
 /* Stat cards */
 .stats-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;margin-bottom:24px}
 .stat-card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px 16px}
-.stat-label{font-size:11px;color:var(--text3);text-transform:uppercase;letter-spacing:1px;margin-bottom:6px}
-.stat-value{font-size:22px;font-weight:700;letter-spacing:-.5px}
+.stat-label{font-size:11px;color:var(--text3);margin-bottom:6px}
+.stat-value{font-size:24px;font-weight:600;letter-spacing:-.5px}
 .stat-sub{font-size:11px;color:var(--text3);margin-top:3px}
 
 /* Activity heatmap */
 .heatmap-wrap{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:16px 20px;margin-bottom:24px}
-.heatmap-title{font-size:12px;color:var(--text3);text-transform:uppercase;letter-spacing:1px;margin-bottom:12px}
+.heatmap-title{font-size:12px;color:var(--text3);margin-bottom:12px}
 .heatmap{display:flex;gap:4px;align-items:flex-end;height:48px}
 .heatmap-bar{flex:1;border-radius:3px 3px 0 0;min-height:4px;transition:opacity .15s;cursor:default}
 .heatmap-bar:hover{opacity:.7}
@@ -3904,22 +3920,22 @@ a:hover{opacity:.75}
 .table-header span{font-size:13px;font-weight:600;color:var(--text2)}
 .table-header .count{font-size:12px;color:var(--text3)}
 table{width:100%;border-collapse:collapse}
-th{font-size:11px;font-weight:600;color:var(--text3);text-transform:uppercase;letter-spacing:.8px;padding:10px 16px;text-align:left;border-bottom:1px solid var(--border)}
+th{font-size:11px;font-weight:600;color:var(--text3);padding:10px 16px;text-align:left;border-bottom:1px solid var(--border)}
 td{font-size:13px;color:var(--text);padding:10px 16px;border-bottom:1px solid var(--border)}
 tr:last-child td{border-bottom:none}
-tr:hover td{background:rgba(255,255,255,.02)}
+tr:hover td{background:var(--surface)}
 
 /* Profile grid */
 .profile-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:20px}
 .profile-section{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:16px 20px}
-.profile-section h3{font-size:11px;font-weight:600;color:var(--text3);text-transform:uppercase;letter-spacing:1.2px;margin-bottom:14px}
+.profile-section h3{font-size:11px;font-weight:600;color:var(--text3);margin-bottom:14px}
 .prow{display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid var(--border)}
 .prow:last-child{border-bottom:none}
 .prow .pl{font-size:12px;color:var(--text3)}
 .prow .pv{font-size:13px;color:var(--text);text-align:right;max-width:60%}
 .confirmed-tag{font-size:10px;color:var(--green);margin-left:6px;font-weight:600}
 .memory-box{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:16px 20px;margin-bottom:20px}
-.memory-box h3{font-size:11px;font-weight:600;color:var(--text3);text-transform:uppercase;letter-spacing:1.2px;margin-bottom:10px}
+.memory-box h3{font-size:11px;font-weight:600;color:var(--text3);margin-bottom:10px}
 .memory-box p{font-size:13px;color:var(--text2);line-height:1.6;white-space:pre-wrap}
 
 /* Conversation */
@@ -3956,10 +3972,10 @@ tr:hover td{background:rgba(255,255,255,.02)}
 }
 </style>
 </head>
-<body>
+<body><div class="shell">{{ shell_nav }}<div class="main">{{ shell_top }}
 
 <div class="header">
-  <a href="/admin" class="back">← Dashboard</a>
+  <div class="crumb"><a href="/admin/people">People</a> / {{ user.name }}</div>
   {% if archived %}
   <div id="archivedBanner" style="margin:12px 0 4px;padding:12px 16px;border-radius:10px;border:1px solid rgba(255,214,10,.35);background:rgba(255,214,10,.08);display:flex;align-items:center;gap:14px;flex-wrap:wrap">
     <span style="font-size:11px;font-weight:700;letter-spacing:1.5px;color:var(--yellow)">ARCHIVED</span>
@@ -4015,17 +4031,20 @@ tr:hover td{background:rgba(255,255,255,.02)}
       </script>
       {% endif %}
     </div>
-    <div style="display:flex;align-items:center;gap:12px">
-      <a href="/admin/user/{{ user.id }}/debug" style="font-size:12px">Debug view →</a>
+    <div class="pactions">
       <span class="status-badge">{{ onboarding_label }}</span>
+      <button class="btn primary" onclick="showTab('conversation'); setTimeout(() => document.getElementById('msg-body').focus(), 60)">Message</button>
+      <a class="btn" href="/admin/user/{{ user.id }}/debug">Coach brain</a>
+      <a class="btn" href="{{ profile_link }}" target="_blank" rel="noopener">Their profile ↗</a>
+      {% if not archived %}<button class="btn warn" onclick="archiveUser({{ user.id }}, '{{ user.name|replace("'","\\'") }}')">Archive</button>{% endif %}
     </div>
   </div>
   <div class="tabs">
-    <div class="tab active" onclick="showTab('overview')">Overview</div>
-    <div class="tab" onclick="showTab('profile')">Profile</div>
-    <div class="tab" onclick="showTab('conversation')">Conversation</div>
-    <div class="tab" onclick="showTab('meals')">Meals</div>
-    <div class="tab" onclick="showTab('logs')">Weight & Logs</div>
+    <div class="tab active" data-tab="overview" onclick="showTab('overview')">Overview</div>
+    <div class="tab" data-tab="conversation" onclick="showTab('conversation')">Conversation</div>
+    <div class="tab" data-tab="profile" onclick="showTab('profile')">Profile</div>
+    <div class="tab" data-tab="meals" onclick="showTab('meals')">Meals</div>
+    <div class="tab" data-tab="logs" onclick="showTab('logs')">Weight & logs</div>
   </div>
 </div>
 
@@ -4191,8 +4210,8 @@ tr:hover td{background:rgba(255,255,255,.02)}
       <div class="messages" id="msg-container">
         {% for m in messages %}
         <div class="msg-row {{ m.direction }}">
-          <div class="bubble {{ m.direction }}">{{ m.body }}</div>
-          <div class="bubble-meta">{{ m.time }}{% if m.message_type and m.message_type != '—' %} · {{ m.message_type }}{% endif %}</div>
+          <div class="bubble {{ m.direction }}{% if m.failed %} failed{% endif %}">{{ m.body }}</div>
+          <div class="bubble-meta">{% if m.failed %}<span class="fl">failed{% if m.channel %} ({{ m.channel }}){% endif %}, never reached them</span> · {% endif %}{{ m.time }}{% if m.message_type and m.message_type != '—' %} · {{ m.message_type }}{% endif %}</div>
         </div>
         {% endfor %}
         {% if not messages %}<p style="color:var(--text3);font-size:13px;text-align:center;padding:24px">No messages yet.</p>{% endif %}
@@ -4305,10 +4324,13 @@ const userId = {{ user.id }};
 const activityDays = {{ activity_days | tojson }};
 
 function showTab(name) {
+  if (!document.getElementById('tab-' + name)) return;
   document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
   document.getElementById('tab-' + name).classList.add('active');
-  event.target.classList.add('active');
+  const tabEl = document.querySelector('.tab[data-tab="' + name + '"]');
+  if (tabEl) tabEl.classList.add('active');
+  if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
   if (name === 'conversation') {
     setTimeout(() => {
       const c = document.getElementById('msg-container');
@@ -4346,7 +4368,7 @@ async function sendMsg() {
     const pct = d.count / max;
     const h = Math.max(4, Math.round(pct * 48));
     bar.style.height = h + 'px';
-    bar.style.background = d.count === 0 ? 'var(--border)' : `rgba(124,110,255,${0.2 + pct * 0.8})`;
+    bar.style.background = d.count === 0 ? 'var(--border)' : `color-mix(in srgb, var(--accent) ${Math.round(25 + pct * 75)}%, transparent)`;
     bar.title = d.date + ': ' + d.count + ' msg' + (d.count !== 1 ? 's' : '');
     hm.appendChild(bar);
   });
@@ -4355,7 +4377,17 @@ async function sendMsg() {
 // Scroll conversation to bottom on load if that tab is active
 const msgC = document.getElementById('msg-container');
 if (msgC) msgC.scrollTop = msgC.scrollHeight;
+// the tab is in the URL (#conversation): links from Home land on the thread
+if (location.hash) showTab(location.hash.slice(1));
+
+async function archiveUser(uid, name){
+  if (!confirm('Archive ' + name + ' (id ' + uid + ')?\\n\\nEvery row is kept under this id and the number is released, so their next sign-up starts fresh. Nothing is sent. Restore any time.')) return;
+  const r = await fetch('/admin/user/' + uid + '/archive', {method:'POST'});
+  const d = await r.json().catch(() => ({}));
+  if (r.ok) location.reload(); else alert(d.message || 'Archive failed.');
+}
 </script>
+</div></div>{{ shell_js }}
 </body>
 </html>
 """

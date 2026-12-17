@@ -20,6 +20,7 @@ Pages:
 
 import json
 import logging
+from markupsafe import Markup
 from datetime import datetime, timedelta, timezone
 
 import pytz
@@ -160,95 +161,35 @@ def _cell(val, limit=240):
 
 # ─── shared page shell ─────────────────────────────────────────────────────
 
-_SHELL = """
-<!DOCTYPE html>
+_SHELL = """<!DOCTYPE html>
 <html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>{{ title }} — Cued Admin</title>
-<style>
-:root{--bg:#050506;--bg2:#0A0A0C;--surface:#111114;--card:#19191D;--border:#1F1F24;
---text:#F5F5F7;--text2:#A1A1A6;--text3:#6E6E73;--accent:#7C6EFF;--green:#30D158;
---yellow:#FFD60A;--red:#FF453A;--blue:#0A84FF}
-*{margin:0;padding:0;box-sizing:border-box}
-body{font-family:-apple-system,system-ui,sans-serif;background:var(--bg);color:var(--text);min-height:100vh}
-a{color:var(--accent);text-decoration:none}a:hover{opacity:.8}
-.topbar{display:flex;gap:18px;align-items:center;padding:14px 28px;border-bottom:1px solid var(--border);background:var(--bg2);position:sticky;top:0;z-index:10}
-.topbar .wordmark{font-weight:700;font-size:15px;letter-spacing:-.4px;color:var(--text)}
-.topbar a.nav{font-size:13px;color:var(--text2)}
-.topbar a.nav.here{color:var(--accent);font-weight:600}
-.content{padding:28px;max-width:1280px}
-h1{font-size:20px;font-weight:700;letter-spacing:-.4px}
-.sub{color:var(--text3);font-size:13px;margin:4px 0 24px}
-.section{margin-bottom:32px}
-.section-title{font-size:13px;font-weight:600;color:var(--text2);margin-bottom:12px;display:flex;align-items:center;gap:8px}
-.section-title::after{content:'';flex:1;height:1px;background:var(--border)}
-.grid{display:grid;gap:12px;margin-bottom:20px}
-.grid-4{grid-template-columns:repeat(4,1fr)}.grid-3{grid-template-columns:repeat(3,1fr)}
-.stat-card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:18px}
-.stat-label{font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:1.5px;margin-bottom:8px}
-.stat-val{font-size:26px;font-weight:700;letter-spacing:-1px;line-height:1}
-.stat-sub{font-size:11px;color:var(--text3);margin-top:5px}
-.green{color:var(--green)}.yellow{color:var(--yellow)}.red{color:var(--red)}.blue{color:var(--blue)}.accent{color:var(--accent)}
-.table-wrap{background:var(--card);border:1px solid var(--border);border-radius:12px;overflow-x:auto}
-table{width:100%;border-collapse:collapse;font-size:12.5px}
-th{text-align:left;color:var(--text3);font-size:10px;text-transform:uppercase;letter-spacing:1px;padding:9px 14px;border-bottom:1px solid var(--border);white-space:nowrap}
-td{padding:8px 14px;border-bottom:1px solid var(--border);color:var(--text2);vertical-align:top}
-tr:last-child td{border-bottom:none}
-tr.clickable{cursor:pointer}tr.clickable:hover td{background:rgba(124,110,255,.05)}
-.badge{display:inline-block;padding:2px 7px;border-radius:4px;font-size:10px;font-weight:600;white-space:nowrap}
-.badge-green{background:rgba(48,209,88,.12);color:var(--green)}
-.badge-yellow{background:rgba(255,214,10,.12);color:var(--yellow)}
-.badge-red{background:rgba(255,69,58,.12);color:var(--red)}
-.badge-gray{background:rgba(110,110,115,.12);color:var(--text3)}
-.badge-blue{background:rgba(10,132,255,.12);color:var(--blue)}
-.badge-accent{background:rgba(124,110,255,.12);color:var(--accent)}
-.empty{color:var(--text3);font-size:13px;padding:28px;text-align:center}
-.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px}
-.prewrap{white-space:pre-wrap;word-break:break-word}
-.flag-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:8px}
-.flag{display:flex;justify-content:space-between;align-items:center;background:var(--card);border:1px solid var(--border);border-radius:8px;padding:9px 14px;font-size:12px}
-.flag .fname{font-family:ui-monospace,Menlo,monospace;font-size:11.5px;color:var(--text2)}
-.info-card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px 20px;margin-bottom:12px}
-.info-card h3{font-size:11px;font-weight:600;color:var(--text3);text-transform:uppercase;letter-spacing:1.2px;margin-bottom:10px}
-.btn{background:var(--card);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:8px 14px;font-size:12px;font-weight:600;cursor:pointer;transition:border-color .15s}
-.btn:hover{border-color:var(--accent)}
-.btn:disabled{opacity:.5;cursor:default}
-.btn.warn{color:var(--red);border-color:rgba(255,69,58,.4)}
-.btn-mini{padding:2px 8px;font-size:10px;border-radius:5px;font-weight:500}
-.notice{background:rgba(255,69,58,.08);border:1px solid rgba(255,69,58,.3);border-radius:8px;padding:12px 16px;font-size:12.5px;color:var(--red);margin-bottom:20px}
-</style>
-</head>
-<body>
-<div class="topbar">
-  <span class="wordmark">cued <span style="color:var(--text3);font-weight:400">/ debug</span></span>
-  <a class="nav {{ 'here' if active_nav == 'dashboard' }}" href="/admin">Dashboard</a>
-  <a class="nav {{ 'here' if active_nav == 'system' }}" href="/admin/system">System</a>
-  <a class="nav {{ 'here' if active_nav == 'heartbeat' }}" href="/admin/heartbeat">Heartbeat</a>
-  <a class="nav {{ 'here' if active_nav == 'consolidation' }}" href="/admin/consolidation">Memory Jobs</a>
-  <a class="nav {{ 'here' if active_nav == 'adoption' }}" href="/admin/adoption">Adoption</a>
-  <a class="nav {{ 'here' if active_nav == 'insights' }}" href="/admin/insights">Insights</a>
-  <a class="nav {{ 'here' if active_nav == 'referrals' }}" href="/admin/referrals">Referrals</a>
-  <span style="margin-left:auto;font-size:11px;color:var(--text3)">{{ rendered_at }}</span>
-</div>
+<head>{{ shell_head }}</head>
+<body><div class="shell">{{ shell_nav }}<div class="main">{{ shell_top }}
 <div class="content">
 <h1>{{ title }}</h1>
 <p class="sub">{{ subtitle }}</p>
 __BODY__
-</div>
+</div></div></div>{{ shell_js }}
 </body>
 </html>
 """
+# The look and the navigation are admin_shell's (2026-12-16): every page here shares the
+# console's sidebar, person search and light/dark tokens with Home and People.
 
 
 def _render(active_nav, title, subtitle, body_tpl, **ctx):
+    import admin_shell
+    rendered_at = datetime.now(PST).strftime("%b %d, %I:%M:%S %p PST")
     return render_template_string(
         _SHELL.replace("__BODY__", body_tpl),
         active_nav=active_nav,
         title=title,
         subtitle=subtitle,
-        rendered_at=datetime.now(PST).strftime("%b %d, %I:%M:%S %p PST"),
+        rendered_at=rendered_at,
+        shell_head=admin_shell.head_html(title),
+        shell_nav=admin_shell.nav_html(active_nav),
+        shell_top=admin_shell.topline_html(rendered_at),
+        shell_js=Markup(admin_shell.SHELL_JS),
         **ctx,
     )
 

@@ -43,7 +43,7 @@ def test_active_today_names_who_texted_on_the_pacific_day_newest_first(db, clien
         Message(user_id=quiet.id, direction="out", body="morning", message_type="heartbeat", created_at=_utc(datetime.now(_LA)) - timedelta(seconds=1)),
     ])
     db.commit()
-    card = _card(client.get("/admin").get_data(as_text=True), "Active Today")
+    card = _card(client.get("/admin/classic").get_data(as_text=True), "Active Today")
     assert ">2<" in card                                          # the count is the same two people
     names = re.findall(r'<a href="/admin/user/(\d+)"[^>]*>\s*([^<]+?)\s*<span>', card)
     assert names == [(str(late.id), "Late"), (str(early.id), "Early")]      # newest first, first names
@@ -91,7 +91,7 @@ def test_engaged_today_card_lists_only_the_engaged(db, client):
         Message(user_id=rae.id, direction="in", body="ya", message_type="freeform", created_at=now),
     ])
     db.commit()
-    card = _card(client.get("/admin").get_data(as_text=True), "Engaged Today")
+    card = _card(client.get("/admin/classic").get_data(as_text=True), "Engaged Today")
     assert f'/admin/user/{lou.id}' in card and "logged ·" in card
     assert f'/admin/user/{rae.id}' not in card                             # texted only: under Active Today, not here
 
@@ -103,7 +103,7 @@ def test_the_feeds_go_back_past_fifty_and_can_show_only_what_users_sent(db, clie
     db.add_all([Message(user_id=u.id, direction="in" if i % 3 == 0 else "out", body=f"line {i}", message_type="freeform",
                         created_at=t0 + timedelta(seconds=i)) for i in range(130)])
     db.commit()
-    html = client.get("/admin").get_data(as_text=True)
+    html = client.get("/admin/classic").get_data(as_text=True)
     feed = html[html.index('data-feed="activity"'):]
     feed = feed[:feed.index("</div>\n  </div>\n</div>")] if "</div>\n  </div>\n</div>" in feed else feed
     assert feed.count('class="msg-item"') >= 130                            # every row is on the page (was 50)
@@ -113,5 +113,5 @@ def test_the_feeds_go_back_past_fifty_and_can_show_only_what_users_sent(db, clie
 
 
 def test_empty_page_still_renders(db, client):
-    html = client.get("/admin").get_data(as_text=True)
+    html = client.get("/admin/classic").get_data(as_text=True)
     assert "Active Today" in html and "Engaged Today" in html and "No messages yet." in html
