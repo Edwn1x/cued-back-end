@@ -36,6 +36,17 @@ def enabled() -> bool:
     return bool(getattr(config, "OUTREACH_PATH_ENABLED", False))
 
 
+# When a text nobody asked for is welcome. Said once, here, for every job on this path (the first version of the path
+# left it out, and the release check caught the quiet-gym nudge going to someone who only wanted his workouts
+# tracked, in finals, with a text of ours unanswered: 5 of 6, where the job's own older instruction skipped 6 of 6).
+WELCOME = (
+    "You decide whether anything goes. A text nobody asked for is welcome when all of this holds: it is about "
+    "something they are doing about now, not hours from now; they have not asked for less of this kind of thing "
+    "(someone who said they only want one thing from you did); nothing bigger is going on for them right now "
+    "(exams, being ill, travelling); and they have been answering you. After a text of yours they left unanswered, "
+    "another one needs a real reason.")
+
+
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
@@ -124,9 +135,8 @@ def decide(user, session, kind: str, situation: str, *, must_send: bool = False,
             ask = ("Write the one text that tells them, in your voice: one or two short sentences, no question, no "
                    "pitch. Reply with only the text.")
         else:
-            ask = ("You decide whether anything goes. Text them only if it helps THEM right now, given their state and "
-                   f"what you know about them. If it does not, reply with exactly {SKIP}: and the reason in a few "
-                   "words. If it does, write the one short text yourself, in your voice. Reply with only that.")
+            ask = WELCOME + (f" If it would not be welcome, reply with exactly {SKIP}: and the reason in a few words. If "
+                             "it would, write the one short text yourself, in your voice. Reply with only that.")
         out = (_call(user.id, f"outreach.{kind}", _system(user.name or "them", getattr(user, "user_timezone", None)),
                      f"{situation}\n\n{facts}\n\n{ask}", max_tokens=900) or "").strip().strip('"')
         if not out:
