@@ -37,6 +37,7 @@ logger = logging.getLogger("cued.handoffs")
 handoff_bp = Blueprint("handoffs", __name__)
 
 KINDS = ("page", "email", "event")
+PAGE_MESSAGE_TYPE = "handoff_page"
 TITLE_MAX = 120
 CONTENT_MAX = 12000             # a long study plan fits; a book does not
 PER_DAY_MAX = 12                # per person: a runaway loop cannot fill the table
@@ -159,6 +160,22 @@ def handle_make_page(user_id: int, tool_input: dict, **_kw) -> str:
     r = create(user_id, "page", ti.get("title"), {"content": content})
     if "error" in r:
         return f"error: {r['error']}"
+    # With the extension on iMessage the page goes as a card right after the reply and opens IN the
+    # thread (in_thread.py); otherwise the coach pastes the link, as before.
+    if config.PAGE_CARDS_ENABLED:
+        import in_thread
+        session = get_session()
+        try:
+            user = session.get(User, user_id)
+            ready = bool(user) and (user.onboarding_step or 0) >= 3 and in_thread.extension_ready(user)
+            title = " ".join((ti.get("title") or "").split())[:TITLE_MAX]
+        finally:
+            session.close()
+        if ready and in_thread.queue_page(user_id, r["url"], caption=title or "your page", subcaption="tap to open",
+                                          message_type=PAGE_MESSAGE_TYPE):
+            logger.info("HANDOFF_PAGE_QUEUED_AS_CARD user=%s", user_id)
+            return ("ok: the page is ready and goes out as its own bubble right after your reply, a card that opens "
+                    "it right inside the thread. ONE short line saying what it is; no link, and don't paste the content.")
     return f"ok: the page is ready at {r['url']} . {_SEND_IT}"
 
 

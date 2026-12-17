@@ -158,6 +158,10 @@ PROFILE_BASE_URL = os.getenv("PROFILE_BASE_URL", "https://cued.fit/profile.html"
 # over Messages, like the workout card) when the extension is confirmed (card_opened_at) on
 # iMessage, else the plain link as before. Off: the coach pastes the URL from its context, as before.
 PROFILE_CARD_ENABLED = os.getenv("PROFILE_CARD_ENABLED", "true").lower() == "true"
+# The same for the pages the coach writes for them (handoffs.make_page: a study plan, a grocery list):
+# with the extension confirmed on iMessage the page goes as a card after the reply and opens in the
+# thread; everyone else keeps the link the coach pastes, as before (in_thread.py).
+PAGE_CARDS_ENABLED = os.getenv("PAGE_CARDS_ENABLED", "true").lower() == "true"
 # Signs the per-user profile link (see profile_page.py). Falls back to
 # FLASK_SECRET_KEY so a deploy without the var still mints valid links; set a
 # dedicated random value in prod so rotating one secret never touches the other.

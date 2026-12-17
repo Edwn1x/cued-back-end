@@ -5618,9 +5618,13 @@ def flush_after_reply(user_id: int, turn: dict) -> int:
             return 0
         from sms import send_sms
         import profile_page
+        import in_thread
         for body, message_type in items:
             if message_type == profile_page.PROFILE_MESSAGE_TYPE:
                 profile_page.send_profile(user_id)        # a card or the link, decided at send time
+            elif isinstance(body, dict):                  # in_thread.queue_page: one of our pages
+                in_thread.send_page(user_id, body["url"], caption=body.get("caption") or "open",
+                                    subcaption=body.get("subcaption"), message_type=message_type)
             else:
                 send_sms(phone, body, user_id=user_id, message_type=message_type)
             sent += 1

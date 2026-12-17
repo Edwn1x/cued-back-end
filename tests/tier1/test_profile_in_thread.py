@@ -114,7 +114,7 @@ def test_extension_user_on_imessage_gets_the_profile_as_a_card(db, monkeypatch, 
     assert card["url"] == profile_page.profile_url(u) and card["live"] is False
     assert card["layout"]["caption"] == "your profile"
     assert card["layout"]["subcaption"], "a second line under the caption"
-    assert _out(db, u.id) == [("profile_link", "[profile card: your profile]", "imessage")]
+    assert _out(db, u.id) == [("profile_link", "[page card: your profile]", "imessage")]
 
 
 @pytest.mark.parametrize("why, over, channel", [
@@ -216,3 +216,59 @@ def test_with_the_card_off_the_coach_still_has_the_url(db, monkeypatch, anthropi
     names = [t.get("name") for t in (kw.get("tools") or []) if isinstance(t, dict)]
     assert "send_profile_link" not in names
     assert profile_page.profile_url(u) in json.dumps(kw.get("system")), "the old behaviour, unchanged"
+
+
+# ── generalized: the pages the coach writes (handoffs.make_page) ─────────────
+
+PLAN = "# monday\n- legs after class\n- meal prep 6pm\n# tuesday\n- push day\n- library 8-10pm"
+
+
+@pytest.fixture
+def pages(monkeypatch):
+    monkeypatch.setattr(config, "HANDOFFS_ENABLED", True)
+    monkeypatch.setattr(config, "HANDOFFS_BASE_URL", "https://app.test")
+    monkeypatch.setattr(config, "PAGE_CARDS_ENABLED", True)
+
+
+def test_a_page_the_coach_wrote_opens_in_the_thread_for_an_extension_user(db, monkeypatch, cards, sms_capture, pages):
+    from agent_tools import begin_turn, flush_after_reply, pop_turn_state
+    import handoffs
+    _channel(monkeypatch, "imessage")
+    u = _user(db)
+    begin_turn(u.id)
+    out = handoffs.handle_make_page(u.id, {"title": "Finals week plan", "content": PLAN})
+    assert out.startswith("ok:") and "inside the thread" in out
+    assert "https://app.test/h/" not in out, "no link to paste: the card carries it"
+    assert cards == [] and _links(sms_capture, cards) == [], "nothing before the coach's line"
+    assert flush_after_reply(u.id, pop_turn_state(u.id)) == 1
+    assert len(cards) == 1 and _links(sms_capture, cards) == []
+    assert cards[0]["url"].startswith("https://app.test/h/") and cards[0]["layout"]["caption"] == "Finals week plan"
+    assert [(t, b) for t, b, _c in _out(db, u.id)] == [("handoff_page", "[page card: Finals week plan]")]
+
+
+@pytest.mark.parametrize("why, over, channel, flag", [
+    ("no extension yet", {"card_opened_at": None}, "imessage", True),
+    ("green bubbles / Android", {}, "sms", True),
+    ("the page-card switch is off", {}, "imessage", False),
+])
+def test_everyone_else_keeps_the_link_the_coach_pastes(db, monkeypatch, cards, sms_capture, pages, why, over, channel, flag):
+    from agent_tools import begin_turn, peek_turn_state, pop_turn_state
+    import handoffs
+    _channel(monkeypatch, channel)
+    monkeypatch.setattr(config, "PAGE_CARDS_ENABLED", flag)
+    u = _user(db, **over)
+    begin_turn(u.id)
+    out = handoffs.handle_make_page(u.id, {"title": "Grocery list", "content": PLAN})
+    queued = (peek_turn_state(u.id) or {}).get("after_reply")
+    pop_turn_state(u.id)
+    assert "https://app.test/h/" in out, why
+    assert not queued and cards == [], why
+
+
+def test_send_page_falls_back_to_the_link_when_the_card_is_refused(db, monkeypatch, cards, sms_capture):
+    import in_thread
+    _channel(monkeypatch, "imessage")
+    cards.refuse = True
+    u = _user(db)
+    r = in_thread.send_page(u.id, "https://app.test/h/abc", caption="plan", message_type="handoff_page")
+    assert r["mode"] == "link" and _links(sms_capture, cards) == ["https://app.test/h/abc"]

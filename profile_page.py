@@ -75,12 +75,8 @@ def profile_url(user) -> str:
 
 
 # ─── sending it: a card in the thread, or the link ───────────────────────────
-# The Spectrum iMessage extension opens any URL in a sheet over Messages (photon_cards.send_card,
-# the workout card's path), so the profile can open right in the thread. Only when we KNOW the
-# extension is there (founder, 2026-12-16): iMessage, a card has rendered in the extension before
-# (card_opened_at — card_page stamps it on the first extension fetch), and they haven't chosen
-# links. Everyone else — no extension yet, SMS / Android, link-choosers, a refused card — gets
-# the plain link, exactly as before.
+# in_thread.send_page: an extension card (tap → this page in the sheet over Messages) when the extension
+# is confirmed on iMessage and they haven't chosen links; everyone else gets the plain link, as before.
 
 PROFILE_MESSAGE_TYPE = "profile_link"
 CARD_LAYOUT = {"caption": "your profile", "subcaption": "everything i have on you"}
@@ -88,49 +84,25 @@ CARD_LAYOUT = {"caption": "your profile", "subcaption": "everything i have on yo
 
 def card_ready(user) -> bool:
     """True when the profile should go as an extension card for this user."""
-    if not config.PROFILE_CARD_ENABLED or user is None:
-        return False
-    if not getattr(user, "card_opened_at", None):
-        return False
-    if getattr(user, "prefers_card_link", False) and config.CARD_LINK_FALLBACK_ENABLED:
-        return False
-    from sms import _resolve_channel
-    return _resolve_channel(user.id) == "imessage"
+    import in_thread
+    return bool(config.PROFILE_CARD_ENABLED) and in_thread.extension_ready(user)
 
 
 def send_profile(user_id: int) -> dict:
     """Send the user their profile: a card when card_ready, else the link. Never raises for a
     refused card (falls back to the link). → {"mode": "card"|"link", "provider_message_id": ...}"""
-    from models import get_session, User, Message
+    import in_thread
+    from models import get_session, User
     session = get_session()
     try:
         user = session.get(User, user_id)
         if user is None or not user.phone:
             raise ValueError("no such user / no phone")
-        phone, url, as_card = user.phone, profile_url(user), card_ready(user)
+        url, as_card = profile_url(user), card_ready(user)
     finally:
         session.close()
-    if as_card:
-        from photon_cards import send_card, CardError
-        try:
-            r = send_card(phone, url, live=False, layout=dict(CARD_LAYOUT))
-        except CardError as e:
-            logger.warning("PROFILE_CARD_REFUSED user=%s err=%s — sending the link", user_id, e)
-        else:
-            session = get_session()
-            try:
-                session.add(Message(user_id=user_id, direction="out", body=f"[profile card: {CARD_LAYOUT['caption']}]",
-                                    message_type=PROFILE_MESSAGE_TYPE, channel="imessage",
-                                    provider_sid=r.get("provider_message_id"), delivery_status="sent"))
-                session.commit()
-            finally:
-                session.close()
-            logger.info("PROFILE_CARD_SENT user=%s id=%s", user_id, r.get("provider_message_id"))
-            return {"mode": "card", "provider_message_id": r.get("provider_message_id")}
-    from sms import send_sms
-    sid = send_sms(phone, url, user_id=user_id, message_type=PROFILE_MESSAGE_TYPE)
-    logger.info("PROFILE_LINK_SENT user=%s id=%s", user_id, sid)
-    return {"mode": "link", "provider_message_id": sid}
+    return in_thread.send_page(user_id, url, caption=CARD_LAYOUT["caption"], subcaption=CARD_LAYOUT["subcaption"],
+                               message_type=PROFILE_MESSAGE_TYPE, card=as_card)
 
 
 # ─── payload ─────────────────────────────────────────────────────────────────
