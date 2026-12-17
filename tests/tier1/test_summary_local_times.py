@@ -1,0 +1,38 @@
+"""The coaching summary is folded with their LOCAL times and never records a schedule.
+
+Live 2026-12-16 (user 108): her 9:28am briefings were folded in as "~5:30pm weather/water message with gym poll" (UTC
+read as local) and an 8:22pm log as "as of 4:23am". The coach then skipped every check-in that day, waiting for a 5:30pm
+text that nothing sends.
+"""
+from __future__ import annotations
+
+from datetime import datetime
+
+from tests.tier1.test_summary_parse_opus55 import _seed_messages
+
+
+def test_the_fold_sees_local_times_and_the_no_schedule_rule(db, anthropic_stub):
+    import app
+    from models import get_session, Message
+    from tests._fake_anthropic import MultiText
+    from tests.factories import make_user
+    user = make_user(db, user_timezone="America/Los_Angeles")
+    s = get_session()
+    try:
+        s.add(Message(user_id=user.id, direction="out", body="53° and partly cloudy. Big glass of water.",
+                      message_type="heartbeat", created_at=datetime(2026, 12, 16, 17, 28)))   # 9:28am Pacific
+        s.commit()
+    finally:
+        s.close()
+    _seed_messages(user.id, 20)
+    seen = {}
+
+    def handler(kw):
+        seen["prompt"] = kw["messages"][0]["content"]
+        return MultiText(("thinking", ""), "## Recent Themes\n- folded")
+    anthropic_stub.reply_with(handler)
+    app.maybe_update_coaching_summary(user.id)
+    p = seen["prompt"]
+    assert "[Dec 16 09:28 AM] Coach: 53°" in p
+    assert "05:28 PM" not in p
+    assert "NEVER record what goes out on a schedule" in p and "If the existing summary has such a line, drop it" in p
