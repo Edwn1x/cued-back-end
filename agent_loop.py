@@ -82,6 +82,26 @@ def stable_cache_control() -> dict:
     return cc
 
 
+MAX_CACHE_BREAKPOINTS = 4        # the API's limit per request, automatic one included
+_tail_cache_refused = False      # set when the API 400s a request that carried it (see the reply loop)
+
+
+def turn_tail_cache(system) -> dict | None:
+    """The top-level `cache_control` for a reply-loop request, or None. Automatic caching puts ONE 5-minute
+    breakpoint on the last cacheable block and moves it as the turn grows, so calls 2..n of a turn read the
+    per-turn context and everything the turn has added so far from cache instead of paying full input price
+    for it again. Nothing in `messages` or `system` is touched. None when caching or the flag is off, and
+    when the explicit 1-hour breakpoints already fill the request (a fifth is a 400)."""
+    if not (config.PROMPT_CACHING_ENABLED and getattr(config, "TURN_TAIL_CACHE_ENABLED", False)) or _tail_cache_refused:
+        return None
+    if not isinstance(system, list):
+        return None                      # string system = caching off for this request shape
+    used = sum(1 for b in system if isinstance(b, dict) and b.get("cache_control"))
+    if used >= MAX_CACHE_BREAKPOINTS:
+        return None
+    return {"type": "ephemeral"}         # 5 minutes: it only has to outlive the reply; 1-hour blocks come before it
+
+
 def _voice_prompt() -> str:
     """identity.md + voice.md as ONE stable, cacheable prefix. The heartbeat
     composes its system from this same string, so both surfaces stay one person.
@@ -2967,11 +2987,25 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         )
         if tools:
             kwargs["tools"] = tools
+        _tail = turn_tail_cache(system)          # calls 2..n of this turn read the turn so far from cache
+        if _tail:
+            kwargs["cache_control"] = _tail
         from cache_keepalive import note as keepalive_note
         keepalive_note("agent_loop.run", model=kwargs["model"], system=system, tools=tools,
                        thinking=kwargs["thinking"], output_config=kwargs["output_config"])
         _t_call = time.perf_counter()
-        resp = client.messages.create(**kwargs)
+        try:
+            resp = client.messages.create(**kwargs)
+        except Exception as e:  # noqa: BLE001 — only a 400 on a request that carried the tail breakpoint is handled here
+            # A billing optimisation must never cost them the reply: if the API refuses the request with the
+            # automatic breakpoint on it, send it once more without, and stop asking for the rest of this process.
+            if not (kwargs.get("cache_control") and getattr(e, "status_code", None) == 400):
+                raise
+            global _tail_cache_refused
+            _tail_cache_refused = True
+            logger.warning("TURN_TAIL_CACHE_REFUSED user=%s err=%s — retrying without it; off until restart", user.id, e)
+            kwargs.pop("cache_control", None)
+            resp = client.messages.create(**kwargs)
         _st["timing"]["model_ms"].append(round((time.perf_counter() - _t_call) * 1000))
 
         try:

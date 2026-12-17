@@ -344,6 +344,14 @@ PROMPT_CACHE_TTL = os.getenv("PROMPT_CACHE_TTL", "1h")
 # until IDLE_HOURS after its last real call. Live 2026-10-28: rewrites after 1.5–3h
 # overnight gaps were 66% of the day. false = off (entries just lapse, as before).
 CACHE_KEEPALIVE_ENABLED = os.getenv("CACHE_KEEPALIVE_ENABLED", "true").lower() == "true"
+# Two billing-only caching changes (cost read 2026-12-17: $205/wk, 46% of it uncached input).
+# TURN_TAIL: a reply is ~3 model calls and each re-sent the person's ~11k-token context plus the turn so far
+# at full price. One moving 5-minute breakpoint on the newest message lets calls 2..n read it from cache
+# (replayed on a week of token_usage: that line $38 → $19). HEARTBEAT_STATIC: the heartbeat's fixed
+# instructions (~3k tokens, 916 decisions a week) become their own 1-hour block after the voice prompt
+# instead of riding in the uncached per-person block. Neither changes a word the model reads.
+TURN_TAIL_CACHE_ENABLED = os.getenv("TURN_TAIL_CACHE_ENABLED", "true").lower() == "true"
+HEARTBEAT_STATIC_CACHE_ENABLED = os.getenv("HEARTBEAT_STATIC_CACHE_ENABLED", "true").lower() == "true"
 CACHE_KEEPALIVE_REFRESH_MIN = int(os.getenv("CACHE_KEEPALIVE_REFRESH_MIN", "50"))
 CACHE_KEEPALIVE_IDLE_HOURS = float(os.getenv("CACHE_KEEPALIVE_IDLE_HOURS", "6"))
 CACHE_KEEPALIVE_MAX_ENTRIES = int(os.getenv("CACHE_KEEPALIVE_MAX_ENTRIES", "8"))
