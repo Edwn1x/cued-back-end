@@ -1268,6 +1268,20 @@ class TurnLatency(Base):
     tool_s = Column(Float)             # summed tool time inside the loop
 
 
+class OutreachDecision(Base):
+    """One decision about a text Cued would start on its own (outreach.py): sent or not, and why. What was DECIDED,
+    not only what was sent, so the same question is not put to the coach again and again."""
+    __tablename__ = "outreach_decisions"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None), index=True)
+    kind = Column(String(40), nullable=False)
+    sent = Column(Boolean, default=False)
+    reason = Column(String(300))
+    body = Column(Text)
+
+
 class TurnContext(Base):
     """What the coach saw on one reply turn (turn_context.py): the context block as it went to the model,
     zlib-compressed. Kept TURN_CONTEXT_KEEP_DAYS, so a real moment can be frozen exactly for the release check."""

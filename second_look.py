@@ -93,6 +93,8 @@ def facts(user, session, now: datetime | None = None) -> str:
                      ("coaching_scope", lambda: __import__("coaching_scope").context_block(user)),
                      ("day_one", lambda: __import__("day_one").context_block(user, session)),
                      ("week_review", lambda: __import__("week_review").context_block(user, session)),
+                     ("eating_day", lambda: (lambda l: f"## THEIR EATING DAY\n{l}" if l else "")(
+                         __import__("week_review").eating_day_line(user, session, now.replace(tzinfo=None) if now and now.tzinfo else now))),
                      ("training_days", lambda: _training_days_line(user)),
                      ("thread", lambda: recent_thread(session, user))):
         try:

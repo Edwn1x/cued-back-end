@@ -626,8 +626,10 @@ def handoff_add(token):
         try:      # the coach sees it on their calendar right away, keyed where the next sync will find it
             from agent_tools import _primary_calendar_key
             from events import upsert_external_event
-            upsert_external_event(user_id, source="gcal", external_id=f"{_primary_calendar_key(user_id)}:{made.get('id')}",
-                                  title=title, occurred_at=start, ends_at=end, all_day=bool(p.get("all_day")))
+            from agent_tools import _mark_coach_added
+            _mark_coach_added(upsert_external_event(
+                user_id, source="gcal", external_id=f"{_primary_calendar_key(user_id)}:{made.get('id')}",
+                title=title, occurred_at=start, ends_at=end, all_day=bool(p.get("all_day"))))   # the coach's own: "delete it" needs no read-back
         except Exception as e:  # noqa: BLE001 — the write succeeded; the mirror is best-effort
             logger.warning("HANDOFF_EVENT_MIRROR_FAILED user=%s id=%s err=%s", user_id, row.id, e)
         return jsonify({"ok": True})

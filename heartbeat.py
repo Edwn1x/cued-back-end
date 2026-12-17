@@ -1222,7 +1222,7 @@ def _morning_open_signal(user, session, *, now=None, state: dict | None = None,
             state["briefing"] = parts
         brief = _render_briefing_extras(parts)
         owed = "" if reactive else _briefing_owed_line(user, session, now=now)
-        return (base + brief + (_REACTIVE_BRIEFING_INSTRUCTION if reactive else _BRIEFING_INSTRUCTION) + owed)
+        return (base + brief + _without_water_order(_REACTIVE_BRIEFING_INSTRUCTION if reactive else _BRIEFING_INSTRUCTION) + owed)
 
     return (base +
             "One short line — a friend's morning text, not a briefing: no plan dump, no totals, no "
@@ -1255,6 +1255,44 @@ def _briefing_owed_line(user, session, *, now=None) -> str:
     except Exception as e:  # noqa: BLE001 — the briefing material still goes without the line
         logger.warning("BRIEFING_OWED_LINE_FAILED user=%s err=%s", getattr(user, "id", None), e)
         return ""
+
+
+def water_decides() -> bool:
+    return bool(getattr(config, "BRIEFING_WATER_COACH_DECIDES_ENABLED", False))
+
+
+def _water_fact(user, session) -> tuple[str, str]:
+    """(state, line) for the morning text: 'on' | 'paused' | 'none', and the fact as the coach reads it. Live
+    2026-12-16 (users 56 and 80): "I'm pausing your water pings" at 2am, then "start with a big glass of water" in the
+    morning text, because code required the line for everyone and added it back when the coach left it out."""
+    try:
+        from models import Reminder
+        from water_gif import is_water_row
+        rows = [r for r in session.query(Reminder).filter(Reminder.user_id == user.id, Reminder.active.is_(True)).all()
+                if is_water_row(r)]
+        if not rows:
+            return "none", "Water: they have no water pings set up. A word about water is yours to include or leave."
+        import quiet_pings
+        if quiet_pings.is_stopped(user):
+            return "paused", ("Water: their water pings are paused because they went quiet, and you told them so. A water "
+                              "line this morning would read as the ping coming back.")
+        return "on", ("Water: their water pings are on today. If you mention a first glass, that counts as the day's "
+                      "first ping; it is yours to include or leave.")
+    except Exception as e:  # noqa: BLE001
+        logger.warning("WATER_FACT_FAILED user=%s err=%s", getattr(user, "id", None), e)
+        return "none", ""
+
+
+_WATER_REQUIRED_CLAUSE = (
+    "then, when the material carries Water: one short clause telling them to drink a big glass "
+    "of water first thing — a few words in your own voice, varied day to day, never the same line "
+    "twice in a row ('big glass of water first', 'water before coffee, a full glass', 'chug a "
+    "glass before anything else', 'start with a big glass of water'); ")
+
+
+def _without_water_order(instruction: str) -> str:
+    """The briefing instruction with the required water clause taken out (water_decides)."""
+    return instruction.replace(_WATER_REQUIRED_CLAUSE, "") if water_decides() else instruction
 
 
 _BRIEFING_REQUIRED = (
@@ -1334,6 +1372,11 @@ def _daily_briefing_parts(user, session, *, now=None) -> dict:
     parts: dict = {"weather": None, "due_today": [], "due_today_times": {}, "due_soon": [],
                    "gym_window": None, "nutrition": None,
                    "water": bool(getattr(config, "BRIEFING_WATER_ENABLED", True))}
+    if water_decides():
+        # The water line is the coach's choice (founder 2026-12-16): nothing is owed, nothing is added back. The
+        # coach is told where their water pings stand.
+        parts["water"] = False
+        parts["water_state"], parts["water_fact"] = _water_fact(user, session)
     if config.WEATHER_ENABLED:
         try:
             from weather import weather_line
@@ -1417,6 +1460,8 @@ def _render_briefing_extras(parts: dict) -> str:
         lines.append(f"Weather: {parts['weather']}.")
     if parts.get("water"):
         lines.append("Water: a big glass right after waking — say it in a few words right after the weather.")
+    elif parts.get("water_fact"):
+        lines.append(parts["water_fact"])
     if parts.get("due_today"):
         times = parts.get("due_today_times") or {}
         shown = [f"{t} (by {times[t]})" if t in times else t for t in parts["due_today"]]
@@ -1555,6 +1600,10 @@ def _briefing_drops(text: str, parts: dict) -> list[tuple[str, str]]:
 _WATER_LINE_RE = re.compile(r"\b(?:water|glass|hydrate|hydrated|h2o)\b", re.IGNORECASE)
 WATER_FALLBACK_DETAIL = "big glass right after waking"
 WATER_FALLBACK_LINE = "big glass of water first"
+
+
+def said_water(text: str) -> bool:
+    return bool(_WATER_LINE_RE.search(text or ""))
 
 
 def _append_to_first_bubble(out: str, clause: str) -> str:
@@ -2323,6 +2372,8 @@ def decide(user_id: int, *, allow_skip: bool = True) -> tuple[bool, str, dict]:
     # folds the pending first GIF slot once the text is sent (reminders.fold_first_water_slot).
     if briefing and briefing.get("water"):
         search["briefing_water"] = True
+    elif briefing and briefing.get("water_state") == "on":
+        search["briefing_water_if_said"] = True        # the coach's choice: the fold follows what it actually wrote
     # A morning-open briefing tick, whatever it carries: a sent one folds the program's "gym"
     # ping that was held for it (reminders.fold_held_program_ping).
     if briefing is not None:
@@ -2593,7 +2644,8 @@ def heartbeat_tick(user_id: int):
         # sent_inline: the text and/or poll already went out inside decide (text first, then
         # the question bubble, then the poll); the tick still records it as spoken.
         _log_tick(user_id, True, "spoke", payload, search=search)
-        if search.get("briefing_water") and getattr(config, "BRIEFING_WATER_FOLDS_FIRST_PING_ENABLED", True):
+        if ((search.get("briefing_water") or (search.get("briefing_water_if_said") and said_water(payload)))
+                and getattr(config, "BRIEFING_WATER_FOLDS_FIRST_PING_ENABLED", True)):
             try:
                 from reminders import fold_first_water_slot
                 fold_first_water_slot(user_id, now=_naive_utcnow())

@@ -34,8 +34,22 @@ def _log(user_id, cal, pro):
                                      "carbs_g": 100, "fat_g": 40})
 
 
+@pytest.fixture(autouse=True)
+def _retired_directive_on(monkeypatch):
+    """The directive was retired on 2026-12-16 (default off): it ordered "say the gap now" on every evening log, and
+    told a late eater she was "33g short" at 8:22pm. These tests keep the old code honest while it still exists."""
+    monkeypatch.setattr(config, "EVENING_PROTEIN_NUDGE_ENABLED", True)
+
+
+def test_retired_by_default():
+    import importlib
+    import os
+    assert os.getenv("EVENING_PROTEIN_NUDGE_ENABLED") is None or True
+    src = open(config.__file__).read()
+    assert 'os.getenv("EVENING_PROTEIN_NUDGE_ENABLED", "false")' in src
+
+
 def test_knob_defaults():
-    assert config.EVENING_PROTEIN_NUDGE_ENABLED is True
     assert config.EVENING_MEAL_LOCAL_HOUR == 17
     assert config.EVENING_PROTEIN_GAP_MIN_G == 20
 

@@ -1082,12 +1082,26 @@ def build_loop_context(user, session) -> str:
         # and nothing about targets or what is left is.
         lines.append("they asked you to leave food out: these are only so you can confirm a log. No targets, "
                      "nothing about what is left or short, no ask for what they ate")
-    if user.calorie_target and _food_in_focus:
-        lines.append(f"calories remaining vs target: {user.calorie_target - tot_cal} "
-                     f"({tot_cal}/{user.calorie_target})")
-    if user.protein_target and _food_in_focus:
-        lines.append(f"protein remaining vs target: {user.protein_target - tot_pro}g "
-                     f"({tot_pro}/{user.protein_target}g)")
+    if getattr(config, "EATING_DAY_FACT_ENABLED", False) and _food_in_focus and (user.calorie_target or user.protein_target):
+        # Their targets as facts, and where they are in their own eating day (week_review.eating_day). No
+        # code-computed "remaining": live 2026-12-15/16 (user 108) "33g short" at 8:22pm and "300 over" at 3am.
+        _tg = " and ".join(x for x in ((f"{int(user.calorie_target):,} cal" if user.calorie_target else ""),
+                                        (f"{int(user.protein_target)}g protein" if user.protein_target else "")) if x)
+        lines.append(f"their targets: {_tg} a day")
+        try:
+            import week_review as _wr_day
+            _ed = _wr_day.eating_day_line(user, session)
+            if _ed:
+                lines.append(_ed)
+        except Exception as _e:  # noqa: BLE001
+            logger.warning("EATING_DAY_LINE_FAILED user=%s err=%s", user.id, _e)
+    else:
+        if user.calorie_target and _food_in_focus:
+            lines.append(f"calories remaining vs target: {user.calorie_target - tot_cal} "
+                         f"({tot_cal}/{user.calorie_target})")
+        if user.protein_target and _food_in_focus:
+            lines.append(f"protein remaining vs target: {user.protein_target - tot_pro}g "
+                         f"({tot_pro}/{user.protein_target}g)")
     if getattr(user, "reported_intake", None):
         lines.append(f"they said they eat about {user.reported_intake} cal a day"
                      + (f" / {user.reported_protein_intake}g protein" if getattr(user, "reported_protein_intake", None) else "")
@@ -1921,7 +1935,8 @@ def _finish_reactive_briefing(user, text: str, parts: dict | None) -> str:
         import heartbeat
         out = heartbeat._enforce_briefing(text, parts, user.id)
         logger.info("AGENT_LOOP_MORNING_BRIEFING_SENT user=%s changed=%s", user.id, out != text)
-        if parts.get("water") and getattr(config, "BRIEFING_WATER_FOLDS_FIRST_PING_ENABLED", True):
+        if ((parts.get("water") or (parts.get("water_state") == "on" and heartbeat.said_water(out)))
+                and getattr(config, "BRIEFING_WATER_FOLDS_FIRST_PING_ENABLED", True)):
             try:
                 from reminders import fold_first_water_slot
                 fold_first_water_slot(user.id)
@@ -3000,6 +3015,12 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
                     out = dispatch_tool(block.name, block.input, user.id, message_id=message_id)
                     _st["timing"]["tool_ms"] += round((time.perf_counter() - _t_tool) * 1000)
                     results.append({"type": "tool_result", "tool_use_id": block.id, "content": out})
+            if not results:
+                # The model stopped for a tool and named none we run. An empty user message is refused by the API
+                # ("user messages must have non-empty content"; seen once in a release replay, 2026-12-16), which
+                # would cost them the reply. Ask for the reply instead.
+                logger.warning("AGENT_LOOP_TOOL_USE_WITHOUT_TOOLS user=%s iter=%d blocks=%s", user.id, i, block_types)
+                results = [{"type": "text", "text": "[no tool ran. Write your reply to them now.]"}]
             messages.append({"role": "user", "content": results})
             continue
 

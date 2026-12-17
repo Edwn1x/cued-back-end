@@ -113,6 +113,60 @@ def facts(user, session, now: datetime | None = None) -> dict | None:
     }
 
 
+EATING_DAY_LOOKBACK = 10
+EATING_DAY_MIN_DAYS = 3
+
+
+def eating_day(user, session, now: datetime | None = None) -> dict | None:
+    """Where they are in their own eating day, from the days they logged: how much of a day's food they have usually
+    eaten by this time of day, and when their last item usually comes. None with fewer than EATING_DAY_MIN_DAYS days.
+    A fact; it concludes nothing."""
+    from models import Meal, active
+    from timefmt import local_day_bounds, resolve_tz
+    now = now or datetime.now(timezone.utc).replace(tzinfo=None)
+    start_today, _ = local_day_bounds(user, now=now)
+    offset = now - start_today
+    rows = (active(session, Meal, user_id=user.id)
+            .filter(Meal.eaten_at >= start_today - timedelta(days=EATING_DAY_LOOKBACK), Meal.eaten_at < start_today).all())
+    by: dict[int, list] = defaultdict(list)
+    for m in rows:
+        if m.eaten_at is not None:
+            by[int((start_today - m.eaten_at).total_seconds() // 86400)].append(m)
+    shares, lasts = [], []
+    for back, ms in by.items():
+        total = sum(m.calories or 0 for m in ms)
+        if total < MIN_DAY_CAL:
+            continue
+        day_start = start_today - timedelta(days=back + 1)
+        shares.append(sum(m.calories or 0 for m in ms if m.eaten_at - day_start <= offset) / total)
+        lasts.append(max(m.eaten_at for m in ms) - day_start)
+    if len(shares) < EATING_DAY_MIN_DAYS:
+        return None
+    shares.sort()
+    lasts.sort()
+    last = start_today + lasts[len(lasts) // 2]
+    return {"days": len(shares), "share": shares[len(shares) // 2], "last": _clock(last, resolve_tz(user)),
+            "now": _clock(now, resolve_tz(user))}
+
+
+def eating_day_line(user, session, now: datetime | None = None) -> str | None:
+    try:
+        f = eating_day(user, session, now)
+    except Exception as e:  # noqa: BLE001 — a fact must never break the context
+        logger.warning("EATING_DAY_FACT_FAILED user=%s err=%s", getattr(user, "id", None), e)
+        return None
+    if not f:
+        return None
+    pct = int(round(f["share"] * 100 / 5.0) * 5)
+    line = (f"where they are in their eating day (from {f['days']} logged days): by {f['now']} they have usually eaten "
+            f"about {pct}% of the day's food, and their last item usually comes around {f['last']}")
+    if pct <= 60:
+        line += ". Most of today's food is probably still ahead of them: today's total is a running count, not their day"
+    elif pct >= 90:
+        line += ". Their day is usually about done by now"
+    return line
+
+
 def _day_line(d: dict) -> str:
     if not d["items"]:
         return f"{d['label']} nothing logged"

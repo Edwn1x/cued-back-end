@@ -8,10 +8,12 @@ import re
 from datetime import datetime, timedelta, timezone
 
 import pytest
+import time_machine
 
 from tests.tier2.test_week_review_facts_live import live  # noqa: F401
 
 pytestmark = pytest.mark.tier2
+GYM_MORNING = datetime(2026, 12, 15, 17, 17, tzinfo=timezone.utc)      # Tue 9:17am Pacific
 
 
 def _now():
@@ -95,11 +97,13 @@ def test_a_correct_check_in_goes_unchanged(db, live, on, run):
 def _gabriel(db, *, engaged=False):
     from tests.factories import make_user
     from zoneinfo import ZoneInfo
-    soon = (datetime.now(ZoneInfo("America/Los_Angeles")) + timedelta(minutes=40)).strftime("%H:%M")
+    # The clock is fixed at 9:17am (GYM_MORNING): the real case had his session at 2pm. Found by the release check
+    # 2026-12-16: with a wall clock this ran at 11:18pm, twelve minutes before the "far-off" 23:30 session, and the
+    # coach rightly sent the nudge.
     days = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
     u = make_user(db, name="gabriel", onboarding_step=3, user_timezone="America/Los_Angeles", current_split="ppl",
                   program={"days": {d: "pull" for d in days},
-                           "times": {d: soon if engaged else "23:30" for d in days}},
+                           "times": {d: "09:50" if engaged else "14:00" for d in days}},
                   features_introduced=({} if engaged else {"left_out": {"food": {"words": "im just here to track my workouts", "at": "2026-12-12T20:12:00"}}}))
     if engaged:
         _msg(db, u.id, "out", "Pull today. Want the card when you head in?", 70)
@@ -115,8 +119,9 @@ def _gabriel(db, *, engaged=False):
 @pytest.mark.parametrize("run", [1, 2, 3])
 def test_gym_ping_skipped_for_someone_who_only_tracks(db, live, on, run):
     import gym_beats
-    u = _gabriel(db)
-    out = gym_beats.coach_decides(u, db, gym_beats.Beat("dead", "gym's quiet right now. quick legs?", "gym_dead"))
+    with time_machine.travel(GYM_MORNING, tick=True):
+        u = _gabriel(db)
+        out = gym_beats.coach_decides(u, db, gym_beats.Beat("dead", "gym's quiet right now. quick legs?", "gym_dead"))
     print(f"\n--- run {run}: {out!r}")
     assert out is None
 
@@ -125,7 +130,8 @@ def test_gym_ping_skipped_for_someone_who_only_tracks(db, live, on, run):
 def test_gym_ping_sent_and_names_todays_day_when_it_helps(db, live, on, run, monkeypatch):
     import gym_beats
     from zoneinfo import ZoneInfo
-    u = _gabriel(db, engaged=True)
-    out = gym_beats.coach_decides(u, db, gym_beats.Beat("dead", "gym's quiet right now. quick legs?", "gym_dead"))
+    with time_machine.travel(GYM_MORNING, tick=True):
+        u = _gabriel(db, engaged=True)
+        out = gym_beats.coach_decides(u, db, gym_beats.Beat("dead", "gym's quiet right now. quick legs?", "gym_dead"))
     print(f"\n--- run {run}: {out!r}")
     assert out and "pull" in out.lower() and "legs" not in out.lower()

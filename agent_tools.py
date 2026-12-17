@@ -65,24 +65,55 @@ REMEMBER_TOOL = {
         "with category 'coaching_lessons': an instruction to yourself, generalized past "
         "the one incident ('Verify the meat type in a photo before logging it; ask when "
         "ambiguous'), not a fact about them. A correction you only apologize for is one "
-        "you'll repeat."
+        "you'll repeat. ROOM: memory has a size limit. When a save had to make room, the result says "
+        "MEMORY IS FULL and names the entry storage archived for it. That pick is only a fallback: if "
+        "the archived entry matters more than another one you hold, swap them in the same turn with "
+        "action=restore (entry_id = the archived one, drop_id = the one you would rather give up). "
+        "When you already know what is least worth keeping, pass its id as drop_id with the save and "
+        "nothing else is touched. A safety entry is never given up."
     ),
     "input_schema": {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["add", "update", "invalidate"]},
+            "action": {"type": "string", "enum": ["add", "update", "invalidate", "restore"]},
             "category": {"type": "string", "enum": list(CATEGORIES),
                          "description": "required for add/update"},
             "text": {"type": "string", "description": "the fact text (add/update)"},
             "replaces_text": {"type": "string",
                               "description": "for update: a distinctive fragment of the fact being superseded"},
-            "entry_id": {"type": "string", "description": "required for invalidate"},
+            "entry_id": {"type": "string", "description": "required for invalidate and restore"},
+            "drop_id": {"type": "string",
+                        "description": "optional, add/update/restore: the id of an entry to give up for room (never a safety entry)"},
             "safety_critical": {"type": "boolean",
                                 "description": "true for allergies/injuries/medical flags"},
         },
         "required": ["action"],
     },
 }
+
+
+def _give_up_for_room(profile: dict, drop_id, message_id) -> str | None:
+    """Archive the entry the coach chose to give up for room. → an error string, or None when done."""
+    from memory import HISTORY_KEY
+    hit = next((e for c, es in profile.items() if c != HISTORY_KEY for e in (es or []) if e.get("id") == drop_id), None)
+    if hit is None:
+        return f"error: drop_id {drop_id} is not a current entry; nothing saved. Pick an id from what you hold"
+    if hit.get("safety"):
+        return "error: that is a safety entry, and a safety entry is never given up for room; nothing saved. Pick another"
+    invalidate_entry(profile, drop_id, by="remember_tool", trigger=f"make_room:msg:{message_id}" if message_id else "make_room")
+    return None
+
+
+def _room_note(profile: dict, evicted: list, keep_text: str = "") -> str:
+    """What a save had to archive for room, and how the coach swaps it for something it would rather give up."""
+    from memory import HISTORY_KEY
+    gone = "; ".join(f"[id:{e['id']}] '{e['text'][:70]}' ({e['category']})" for e in evicted)
+    others = sorted(((e.get("ts") or "", c, e) for c, es in profile.items() if c != HISTORY_KEY for e in (es or [])
+                     if not e.get("safety") and (e.get("text") or "") != keep_text), key=lambda t: t[0])[:6]
+    held = "; ".join(f"[id:{e['id']}] '{(e.get('text') or '')[:50]}' ({c})" for _ts, c, e in others)
+    return (f" MEMORY IS FULL: to make room, storage archived {gone}. That pick is only a fallback. If it matters more "
+            f"than something else you hold, swap now: remember action=restore entry_id=<the archived id> "
+            f"drop_id=<the id you would rather give up>." + (f" Oldest you hold: {held}." if held else ""))
 
 
 def handle_remember(user_id: int, tool_input: dict, *, message_id=None) -> str:
@@ -110,6 +141,10 @@ def handle_remember(user_id: int, tool_input: dict, *, message_id=None) -> str:
             # in it gets re-resolved against NOW every future read. Pin the date.
             from timefmt import resolve_deixis
             text = resolve_deixis(text, user)
+            if tool_input.get("drop_id"):
+                err = _give_up_for_room(profile, tool_input["drop_id"], message_id)
+                if err:
+                    return err
             new_profile, stats = apply_facts(profile, [{
                 "action": action, "category": category, "text": text,
                 "replaces_text": tool_input.get("replaces_text"),
@@ -125,7 +160,36 @@ def handle_remember(user_id: int, tool_input: dict, *, message_id=None) -> str:
                         user_id, action, category, stats, worked_out)
             note = (" Stored as WORKED OUT, not confirmed: check it with them once, in passing, then "
                     "action=confirm (or invalidate). Call action=asked in the turn you ask.") if worked_out else ""
+            evicted = stats.pop("evicted", None)
+            if evicted:
+                note += _room_note(new_profile, evicted, keep_text=text)
             return f"ok: {action} '{text[:40]}' to {category} (stats={stats}){note}"
+
+        if action == "restore":
+            # Swap back an entry storage archived for ROOM (never one closed as no longer true).
+            import memory as _memory
+            entry_id = tool_input.get("entry_id")
+            if not entry_id:
+                return "error: restore requires entry_id"
+            archived = next((e for e in (profile.get(_memory.HISTORY_KEY) or [])
+                             if e.get("id") == entry_id and e.get("invalidated_by") == _memory.EVICTED_BY), None)
+            if archived is None:
+                return (f"error: {entry_id} was not archived for room (restore only brings back what a full memory "
+                        "pushed out; a fact closed as no longer true is saved again with action=add)")
+            if tool_input.get("drop_id"):
+                err = _give_up_for_room(profile, tool_input["drop_id"], message_id)
+                if err:
+                    return err
+            cat = _memory.restore_entry(profile, entry_id)
+            evicted = []
+            _memory._enforce_caps(profile, user_id=user_id, protected_ids={entry_id}, evicted=evicted)
+            user.user_profile_memory = profile
+            flag_modified(user, "user_profile_memory")
+            session.commit()
+            logger.info("REMEMBER_TOOL user=%s restore=%s drop=%s evicted=%s", user_id, entry_id,
+                        tool_input.get("drop_id"), [e["id"] for e in evicted])
+            note = _room_note(profile, evicted, keep_text=archived.get("text") or "") if evicted else ""
+            return f"ok: restored '{(archived.get('text') or '')[:40]}' to {cat}{note}"
 
         if action in ("confirm", "asked"):
             import person_facts
@@ -1648,6 +1712,9 @@ def _day_total_suffix(user_id: int, day: date | None = None, *, now: datetime | 
                 return ""
         cal = u.calories_today or 0
         pro = u.protein_today or 0
+        if getattr(config, "EATING_DAY_FACT_ENABLED", False):
+            # The total, and nothing computed against the target: where they are in their day is in TODAY'S TOTALS.
+            return f" | DAY TOTAL NOW: {cal} cal, {pro}g protein — use this exact number"
         tgt = f", {u.protein_target - pro}g protein left of {u.protein_target}" if u.protein_target else ""
         return (f" | DAY TOTAL NOW: {cal} cal, {pro}g protein{tgt} — use this exact number"
                 + (" (quote the total; the protein-left figure is for when they ask, at the evening "
@@ -2689,8 +2756,14 @@ def handle_log_event(user_id: int, tool_input: dict, *, message_id=None) -> str:
     # see → "Which calendar? I'm not seeing it". With Google connected, say where it lives.
     where = ""
     if getattr(config, "LOG_EVENT_WHERE_NOTE_ENABLED", True) and _gcal_rows(user_id):
-        where = (" — on your side only, NOT on their google calendar: say 'noted' / 'got it', never 'on ur "
-                 "calendar'. if they want it on google, offer it (create_calendar_event, after their yes)")
+        # 2026-12-16 (user 51): this used to end "say 'noted' … if they want it on google, offer it", and the
+        # coach noted a final it had just looked up and stopped there until asked "aren't you gonna ask if i
+        # want it on my calendar?". The fact stays; whether to offer is the coach's call, made here.
+        where = (" — on your side only, NOT on their google calendar (it is connected, you can add to it): never "
+                 "say 'on ur calendar'. If this is something with a real date and time they would lose by missing "
+                 "(an exam, a deadline, an appointment, a sign-up window) and you have not offered yet, offer in "
+                 "THIS reply: stage it with create_calendar_event and ask the yes with send_poll (yes / no). For an "
+                 "everyday thing (a class, a gym session, a plan with a friend) 'noted' is enough")
     elif logged and getattr(config, "HANDOFFS_ENABLED", False):
         # Simulated 2026-12-07: "put my math 1b final on my calendar, thursday 4 to 6pm in wheeler 150" was saved on
         # our side and answered with a thumbs-up. Hours later: "did the math final go on my calendar". The coach is
@@ -5992,7 +6065,12 @@ DELETE_CALENDAR_EVENT_TOOL = {
         "one-off matches → listed, you ask which. ALWAYS confirm first: reflect back exactly what "
         "goes (title + day + time, or 'all N eleng 105 events through dec') and get a yes BEFORE "
         "deleting — confirmed=false (or omitted) stages, confirmed=true in the NEXT turn once "
-        "they've said yes; code refuses a confirm with nothing staged or in the same turn. "
+        "they've said yes; code refuses a confirm with nothing staged or in the same turn. Two cases "
+        "need no read-back, because their ask is already the yes: an event you added yourself "
+        "('delete it', 'take that off'), and one of their own that they name ('delete my dentist "
+        "appointment') when only one event fits. So when they ask for something gone, call this once "
+        "and the result says whether it is already gone or still needs their yes; do not ask them to "
+        "confirm before you have that result. "
         "bCourses/Canvas deadlines can't be deleted from here (not theirs); something you logged "
         "on your own radar (log_event) is just taken off the radar. Relay read-only / not-theirs "
         "results honestly — never say it's gone when it isn't."
@@ -6657,6 +6735,15 @@ def _mirror_series(user_id: int, cal_id: str, master_id: str, tz_str: str, *, in
     return len(rows)
 
 
+def _series_row_ids(user_id: int, master_id: str) -> list:
+    session = get_session()
+    try:
+        return [i for (i,) in session.query(Event.id).filter(Event.user_id == user_id, Event.source == "gcal",
+                                                             Event.series_id == master_id).all()]
+    finally:
+        session.close()
+
+
 def _soft_delete_series_rows(user_id: int, cal_id: str, master_id: str) -> int:
     """Every local row of a repeating event: stored series_id, or the instance-id prefix for
     rows synced before series_id existed."""
@@ -6864,10 +6951,14 @@ def handle_create_calendar_event(user_id: int, tool_input: dict, *, message_id=N
             mirrored = 0
         elif rrule:
             mirrored = _mirror_series(user_id, cal_key, eid, tz_str)
+            if not details.get("guests"):
+                _mark_coach_added(_series_row_ids(user_id, eid))
         else:
             from events import upsert_external_event
-            upsert_external_event(user_id, source="gcal", external_id=f"{cal_key}:{eid}",
-                                  title=summary, occurred_at=start_utc, ends_at=end_utc, all_day=all_day)
+            row_id = upsert_external_event(user_id, source="gcal", external_id=f"{cal_key}:{eid}",
+                                           title=summary, occurred_at=start_utc, ends_at=end_utc, all_day=all_day)
+            if not details.get("guests"):
+                _mark_coach_added(row_id)          # "delete it" a moment later needs no second yes
     except Exception as e:  # noqa: BLE001 — the write succeeded; mirroring is best-effort
         logger.warning("CREATE_CALENDAR_EVENT_MIRROR_FAILED user=%s err=%s", user_id, e)
         mirrored = None
@@ -7076,6 +7167,105 @@ def _delete_on_google(user_id: int, cal_id: str, gid: str, rows: list) -> tuple[
     return gone, None
 
 
+# ── an explicit ask is already a yes ─────────────────────────────────────────
+# The confirm gate wants a yes AFTER a read-back. When they have just asked for an event gone, that is a
+# second ask for something already said. Two cases skip it (founder, 2026-12-16):
+#   - the coach's OWN event (stamped at create; one-off or repeating; never stamped when it has guests):
+#     the coach knows everything on it and can put it back, so a wrong delete costs nothing
+#   - one of THEIR events that they NAMED, when exactly one event fits the name and nobody else is on it
+# Everything else keeps the read-back: guests (a cancellation reaches someone else), their own repeating
+# events, bulk deletes, and a bare "delete it" about something the coach did not add.
+_COACH_ADDED = "coach_added"
+_GONE_ASK_RE = re.compile(
+    r"\b(?:delete|remove|undo|scrap|cancel)\b|\btake (?:it|that|this|those|them|(?:the|my) \w+(?: \w+){0,2}) (?:off|down|out)\b"
+    r"|\bget rid of\b", re.I)
+_GONE_NEGATED_RE = re.compile(r"\b(?:don'?t|do not|dont|never|not)\b[^.?!\n]{0,24}\b(?:delete|remove|undo|scrap|cancel|take|get rid)", re.I)
+_JUST_SAID_MAX_AGE = timedelta(minutes=10)
+_NAME_STOP = frozenset({"with", "from", "that", "this", "your", "their", "them", "have", "calendar", "event", "delete",
+                        "remove", "cancel", "take", "tomorrow", "today", "tonight", "please", "thing", "just"})
+
+
+def _mark_coach_added(event_ids) -> None:
+    """Stamp mirrored Event rows as the coach's own add (read by _coach_added)."""
+    ids = [i for i in (event_ids if isinstance(event_ids, (list, tuple, set)) else [event_ids]) if i]
+    if not ids:
+        return
+    session = get_session()
+    try:
+        at = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+        for row in session.query(Event).filter(Event.id.in_(ids)).all():
+            row.edits = list(row.edits or []) + [{"at": at, "field": _COACH_ADDED}]
+        session.commit()
+    finally:
+        session.close()
+
+
+def _coach_added(user_id: int, ev: dict) -> bool:
+    """This event (or, for an occurrence, any row of its series) carries the coach's stamp."""
+    session = get_session()
+    try:
+        rows = [session.get(Event, ev["id"])]
+        if ev.get("series_id"):
+            rows += (session.query(Event).filter(Event.user_id == user_id, Event.source == "gcal",
+                                                 Event.series_id == ev["series_id"]).limit(60).all())
+        return any(e.get("field") == _COACH_ADDED for r in rows if r is not None for e in (r.edits or []))
+    finally:
+        session.close()
+
+
+def _just_said(user_id: int) -> list:
+    """Their latest run of texts: what they sent since the coach last spoke (reactions aside), and only if
+    the newest is recent — a turn the coach started on its own hours later has nothing 'just said'."""
+    session = get_session()
+    try:
+        rows = (session.query(Message.direction, Message.body, Message.message_type, Message.created_at)
+                .filter(Message.user_id == user_id).order_by(Message.created_at.desc(), Message.id.desc()).limit(16).all())
+    finally:
+        session.close()
+    said = []
+    for direction, body, mtype, at in rows:
+        if direction != "in":
+            if said and mtype != "reaction":
+                break                      # the coach's last line: everything before it was already answered
+            continue                       # what this turn has sent so far, or a tapback
+        if not said and at is not None and abs(datetime.now(timezone.utc).replace(tzinfo=None) - at) > _JUST_SAID_MAX_AGE:
+            return []
+        if (body or "").strip() and not _POLL_PICK_RE.match(body.strip()):
+            said.append(body)
+    return said
+
+
+def _names_event(text: str, title: str) -> list:
+    """The words of the event's title they used (4+ letters, not filler), or the whole title run together."""
+    words = re.findall(r"[a-z0-9]+", (title or "").lower())
+    said = set(re.findall(r"[a-z0-9]+", (text or "").lower()))
+    hits = [w for w in words if len(w) >= 4 and w not in _NAME_STOP and w in said]
+    if not hits:
+        whole = "".join(words)
+        if len(whole) >= 4 and whole in re.sub(r"[^a-z0-9]", "", (text or "").lower()):
+            hits = [title]
+    return hits
+
+
+def _asked_for_it_gone(user_id: int, ev: dict, tz, *, series: bool) -> str | None:
+    """'own_add' / 'named' when their ask is already the yes for this delete, else None (→ the read-back)."""
+    if not getattr(config, "DELETE_ON_ASK_ENABLED", False):
+        return None
+    said = _just_said(user_id)
+    if not any(_GONE_ASK_RE.search(t) and not _GONE_NEGATED_RE.search(t) for t in said):
+        return None
+    if _coach_added(user_id, ev):
+        return None if ev.get("guests") else "own_add"
+    if series:
+        return None
+    hits = _names_event(" ".join(said), ev["title"])
+    one = any([r["id"] for r in _find_calendar_events(user_id, {"query": h}, tz, limit=3)
+               if r["source"] in _EDITABLE_SOURCES] == [ev["id"]] for h in hits)
+    if not one:
+        return None
+    return "named" if _guests_of(user_id, ev) == 0 else None
+
+
 def handle_delete_calendar_event(user_id: int, tool_input: dict, *, message_id=None) -> str:
     """Delete after an explicit confirm: ONE event, a whole repeating SERIES, or ALL events
     matching a keyword. gcal events are deleted on Google and dropped from the local mirror;
@@ -7105,11 +7295,15 @@ def handle_delete_calendar_event(user_id: int, tool_input: dict, *, message_id=N
         reflect += _guests_note(_guests_of(user_id, ev), "a cancellation")
     proposal = {"kind": "delete", "event_id": ev["id"], "external_id": ev["external_id"], "title": ev["title"],
                 "when": when, "scope": "series" if scope == "series" else "one"}
-    gate = _confirm_gate(user_id, proposal, confirmed=bool(ti.get("confirmed")), message_id=message_id,
-                         verb="deleted", tool="delete_calendar_event", reflect=reflect,
-                         match_keys=("event_id", "scope"))
-    if gate:
-        return gate
+    why = _asked_for_it_gone(user_id, ev, tz, series=bool(series)) if on_google else None
+    if why:
+        logger.info("DELETE_ON_ASK user=%s event=%s why=%s title=%r", user_id, ev["id"], why, ev["title"][:40])
+    else:
+        gate = _confirm_gate(user_id, proposal, confirmed=bool(ti.get("confirmed")), message_id=message_id,
+                             verb="deleted", tool="delete_calendar_event", reflect=reflect,
+                             match_keys=("event_id", "scope"))
+        if gate:
+            return gate
 
     if on_google:
         cal_id, gid = _split_external_id(ev["external_id"])

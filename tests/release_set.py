@@ -44,6 +44,10 @@ RELEASE_SET: list[tuple[str, bool, str]] = [
      "12-08 a receipt read and handed to the coach"),
     ("test_internals_stay_inside_live.py", True,
      "12-12 the coach keeps what is behind it private and still says it is an AI"),
+    ("test_situations_not_orders_live.py", True,
+     "12-16 'start with a big glass of water' the morning after water pings were paused; a pause notice that pasted a reminder's first four words"),
+    ("test_release_moments.py", True,
+     "real moments frozen from threads (scripts/freeze_moment.py); empty where none are on this machine"),
     # ── earlier incidents that must stay fixed ────────────────────────────────────────────
     ("test_coach_reads_it_live.py", False, "12-08 phrase lists replaced by the coach reading 'done', meal counts, card asks"),
     ("test_told_once_and_said_done_live.py", False, "12-09 told once; a said-done gets logged"),

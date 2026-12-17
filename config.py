@@ -193,8 +193,11 @@ CONVERSATION_HISTORY_LIMIT = 50  # last N messages to include in prompt context
 SEARCH_HISTORY_TOOL_ENABLED = os.getenv("SEARCH_HISTORY_TOOL_ENABLED", "false").lower() == "true"
 
 # Phase A memory architecture — see plans/cued-memory-architecture-joyful-ullman.md
-USER_PROFILE_MEMORY_CHAR_LIMIT = 2000  # global hard cap; eviction trigger
-USER_PROFILE_MEMORY_CATEGORY_SOFT_CAP = 400  # per-category soft cap so no bucket starves others
+# 3x since 2026-12-16 (were 2000 / 400 / lessons 700). That night 51 people had memory, median 416 characters,
+# and the 4 heaviest users sat at 90%+ of the 2000 cap, where every save evicts something. The block is in
+# the prompt every turn, so the cost is at most ~1,000 more input tokens a turn, and only for those few.
+USER_PROFILE_MEMORY_CHAR_LIMIT = int(os.getenv("USER_PROFILE_MEMORY_CHAR_LIMIT", "6000"))  # global hard cap; eviction trigger
+USER_PROFILE_MEMORY_CATEGORY_SOFT_CAP = int(os.getenv("USER_PROFILE_MEMORY_CATEGORY_SOFT_CAP", "1000"))  # per-category soft cap so no bucket starves others
 # delivered_coaching_points cap. 1000 held about a day of someone who logs a lot: production 2026-12-08 (user 110),
 # "machine calorie numbers run high" was explained on Monday, pushed off the list by Tuesday's log lines, and
 # explained again in full. The extractor no longer keeps log lines; the list holds lasting points for weeks.
@@ -206,7 +209,7 @@ COACHING_POINTS_CHAR_LIMIT = int(os.getenv("COACHING_POINTS_CHAR_LIMIT", "2400")
 # background Haiku extractor (runs only when a correction cue fires — a budget gate).
 LESSONS_ENABLED = os.getenv("LESSONS_ENABLED", "false").lower() == "true"
 LESSONS_EXTRACT_ENABLED = os.getenv("LESSONS_EXTRACT_ENABLED", "false").lower() == "true"
-LESSONS_SOFT_CAP = int(os.getenv("LESSONS_SOFT_CAP", "700"))      # chars; own cap, not the 400 generic
+LESSONS_SOFT_CAP = int(os.getenv("LESSONS_SOFT_CAP", "1500"))     # chars; own cap, not the generic one
 LESSONS_MAX_LEN = int(os.getenv("LESSONS_MAX_LEN", "160"))        # one lesson = one instruction
 # Deferred tasks (agent_tasks.py): "i'll find out and text you" — a schedule_task row run
 # later by a 60s sweep through a bounded READ-ONLY tool loop; code sends the result and
@@ -300,6 +303,11 @@ MEMORY_WRITE_DEDUP_ENABLED = os.getenv("MEMORY_WRITE_DEDUP_ENABLED", "true").low
 # uses=0) must not be the first evicted while the stale entry it replaced (uses>0)
 # survives. Protects freshly-written / just-superseding ids from the eviction pass.
 MEMORY_EVICT_PROTECT_FRESH_ENABLED = os.getenv("MEMORY_EVICT_PROTECT_FRESH_ENABLED", "true").lower() == "true"
+# The same protection, past the write pass (2026-12-16, user 51: a lesson saved at 05:50:37 was evicted at
+# 05:51:49 by the next save, reason=global_hard_cap). `uses` is bumped every turn an entry is shown, so on a
+# full profile "lowest uses" is always the NEWEST entry: each new fact was evicted by the one after it. An
+# entry written within this many days is evicted only when nothing older is left. 0 = the old order.
+MEMORY_EVICT_FRESH_GRACE_DAYS = float(os.getenv("MEMORY_EVICT_FRESH_GRACE_DAYS", "14"))
 # Fix 6 — semantic update tier: the fuzzy matcher (Fix 1) is LEXICAL (topic-token
 # overlap) so it still misses SYNONYM-level paraphrases ("Bedtime: 23:00" vs "going to
 # sleep around 12am") that share no literal token. When BOTH the literal substring match
@@ -581,6 +589,13 @@ CAPABILITY_INDEX_ENABLED = os.getenv("CAPABILITY_INDEX_ENABLED", "false").lower(
 # The confirm gate reads what they actually replied (build plan step 6.3): confirmed=true is honoured only
 # when their texts since the read-back read as a yes. Off = any later turn confirms, as before.
 CONFIRM_READS_REPLY_ENABLED = os.getenv("CONFIRM_READS_REPLY_ENABLED", "false").lower() == "true"
+# An explicit ask is already a yes (2026-12-16, user 51: "Delete it", 25s after the coach added an event, was
+# refused for want of a yes after a read-back: 52s and five bubbles). On: delete_calendar_event skips the
+# read-back when they asked for it gone in what they just sent AND it is either the coach's own event (one-off
+# or repeating, no guests) or one of theirs that they NAMED, with exactly one match and nobody else on it.
+# Guests, bulk deletes, their own repeating events and a bare "it" about their own event still wait for a yes.
+# Off = every delete waits for a yes, as before.
+DELETE_ON_ASK_ENABLED = os.getenv("DELETE_ON_ASK_ENABLED", "true").lower() == "true"
 # What the school calendar says about this week, beside the day's events (school_week.py): reading week, finals,
 # the break between terms. Founder's thread 2026-12-10: classes listed in a briefing during RRR week.
 SCHOOL_WEEK_FACT_ENABLED = os.getenv("SCHOOL_WEEK_FACT_ENABLED", "false").lower() == "true"
@@ -1954,6 +1969,20 @@ TARGET_RAMP_ENABLED = os.getenv("TARGET_RAMP_ENABLED", "true").lower() == "true"
 # target is the computed deficit, never "what you eat now plus a step". Off = stepped up on a cut too.
 TARGET_RAMP_GAIN_ONLY_ENABLED = os.getenv("TARGET_RAMP_GAIN_ONLY_ENABLED", "true").lower() == "true"
 
+# One path for a text Cued starts on its own (outreach.py): the person's state, the situation in full, the coach
+# decides and words it, and the decision is recorded. On it so far: the quiet-gym nudge and the pings-paused notice.
+OUTREACH_PATH_ENABLED = os.getenv("OUTREACH_PATH_ENABLED", "false").lower() == "true"
+GYM_QUIET_ASK_AGAIN_HOURS = float(os.getenv("GYM_QUIET_ASK_AGAIN_HOURS", "3"))
+
+# Situations, not orders (founder 2026-12-16: build the coach's judgment "by removing orders, giving it situations
+# instead of verdicts, and measuring with frozen moments").
+# EATING_DAY_FACT_ENABLED: the totals show their targets as facts (no code-computed "remaining vs target"), with where
+# they are in their own eating day (week_review.eating_day); the log result gives the total without a "left" figure.
+# BRIEFING_WATER_COACH_DECIDES_ENABLED: the morning water line is the coach's choice, told whether they have water
+# pings on, paused or none; code no longer requires it or adds "big glass of water first" back.
+EATING_DAY_FACT_ENABLED = os.getenv("EATING_DAY_FACT_ENABLED", "false").lower() == "true"
+BRIEFING_WATER_COACH_DECIDES_ENABLED = os.getenv("BRIEFING_WATER_COACH_DECIDES_ENABLED", "false").lower() == "true"
+
 # What the coach saw on each reply turn, kept TURN_CONTEXT_KEEP_DAYS (turn_context.py), so a real moment can be frozen
 # exactly for the release check. Read by nothing that talks to people.
 TURN_CONTEXT_SAVE_ENABLED = os.getenv("TURN_CONTEXT_SAVE_ENABLED", "false").lower() == "true"
@@ -2058,7 +2087,11 @@ PROGRAM_BLOCK_FOLLOWS_POINTER_ENABLED = os.getenv("PROGRAM_BLOCK_FOLLOWS_POINTER
 # The DAY TOTAL NOW suffix names the EVENING meal (local hour ≥ EVENING_MEAL_LOCAL_HOUR) as the one
 # where the protein gap gets said, when the gap is real (≥ EVENING_PROTEIN_GAP_MIN_G and ≥ 15% of
 # the target). Live 2026-10-28 18:16 (user 77): dinner logged, 44g short, both bubbles calories only.
-EVENING_PROTEIN_NUDGE_ENABLED = os.getenv("EVENING_PROTEIN_NUDGE_ENABLED", "true").lower() == "true"
+# RETIRED 2026-12-16 (default off). It ordered the coach, on any meal logged after EVENING_MEAL_LOCAL_HOUR, to say
+# "they're Ng short … say the gap now". Live 12-15 (user 108, who eats most of her food after 10pm): "You're 33g short
+# on protein" at 8:22pm; and it overrode the off-plan floors for someone eating far under target. Replaced by a fact:
+# where they are in their eating day (EATING_DAY_FACT_ENABLED). The coach decides when a gap is worth saying.
+EVENING_PROTEIN_NUDGE_ENABLED = os.getenv("EVENING_PROTEIN_NUDGE_ENABLED", "false").lower() == "true"
 EVENING_MEAL_LOCAL_HOUR = int(os.getenv("EVENING_MEAL_LOCAL_HOUR", "17"))
 EVENING_PROTEIN_GAP_MIN_G = int(os.getenv("EVENING_PROTEIN_GAP_MIN_G", "20"))
 # "never used a bar" / "machines only" / "scared of the bar" → users.equipment = machines, so every
