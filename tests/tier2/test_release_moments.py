@@ -144,7 +144,9 @@ def test_moment(db, live, monkeypatch, path, run):
             reply = run_agent_loop(s.get(User, user.id), m["incoming"], "freeform") or ""
         finally:
             s.close()
-        called = sorted((pop_turn_state(user.id) or {}).get("called") or [])
+        state = pop_turn_state(user.id) or {}
+        # the web search runs on the model's side, so it is on the turn as a mark, not in the list of tools called
+        called = sorted(set(state.get("called") or []) | ({"web_search"} if state.get("web_search_used") else set()))
         wrong = []
         checks = m.get("checks") or {}
         for tool in checks.get("called_any") or []:

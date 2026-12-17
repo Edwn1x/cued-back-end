@@ -435,6 +435,15 @@ MEMORY_EXTRACTOR_MODEL = os.getenv("MEMORY_EXTRACTOR_MODEL", "claude-sonnet-5")
 # Rollback = AGENT_LOOP_MODEL=claude-opus-4-8 in Railway (no code change). Gate was the
 # tier-2 anchors (heartbeat, daily rhythm, meal routing/estimation, voice, onboarding).
 AGENT_LOOP_MODEL = os.getenv("AGENT_LOOP_MODEL", "claude-opus-5-5")
+# How hard the coach thinks before a reply (output_config.effort: low | medium | high). At low it writes with no
+# thinking at all, and a text that carries a direct question plus something it could look up gets the question
+# answered and the rest ignored (2026-12-17, user 110: asked for dinner portions and named the restaurant; replayed
+# from the saved context it searched 0 of 66 times at low, whatever the prompt, the context or the tools said, and
+# 11 of 12 at medium). Measured on 15 real turns: medium adds about 1.6s and 160 output tokens to a reply. It applies
+# to every call of a reply turn, and the cached prefix (tools and standing prompt) does not depend on it.
+AGENT_LOOP_EFFORT = os.getenv("AGENT_LOOP_EFFORT", "low").strip().lower()
+if AGENT_LOOP_EFFORT not in ("low", "medium", "high"):
+    AGENT_LOOP_EFFORT = "low"
 # Phase 6 Commit C retired the legacy pipeline, so the loop is the sole responder.
 # This flag is kept as a permanently-on lever (many tests toggle it, and turning it
 # off is a deliberate kill-switch that now routes to the safe minimal error reply
@@ -539,9 +548,13 @@ NO_WAIT_PHOTO_FLOOR_S = float(os.getenv("NO_WAIT_PHOTO_FLOOR_S", "12"))
 # bubble just sent per second, clamped to [MIN, MAX]. Was 25 chars/s in [1.0, 3.5] — measured
 # 2026-12-13 (founder: "do the next steps to optimize"), bubbles of one reply landed 5.2s apart
 # (a 3.3s pause + ~1.9s to send), so a three-bubble reply took 12s from first bubble to last.
-BUBBLE_PAUSE_MIN_S = float(os.getenv("BUBBLE_PAUSE_MIN_S", "0.5"))
-BUBBLE_PAUSE_MAX_S = float(os.getenv("BUBBLE_PAUSE_MAX_S", "1.75"))
-BUBBLE_PAUSE_CHARS_PER_S = float(os.getenv("BUBBLE_PAUSE_CHARS_PER_S", "50"))
+# 2026-12-17 (founder, to pay for the reply thinking harder: "yeah do 1 and 2"): was 50 chars/s in [0.5, 1.75]. Measured
+# on 120 bubble gaps over four days, bubbles landed 2.9s apart on average, 1.5s of it this pause (most bubbles are long
+# enough to draw the 1.75 cap) and a median 0.6s the send itself. Now 150 chars/s in [0.25, 0.75]: about 0.85s less per
+# extra bubble. Sends stay one after another, so the order they land in is unchanged.
+BUBBLE_PAUSE_MIN_S = float(os.getenv("BUBBLE_PAUSE_MIN_S", "0.25"))
+BUBBLE_PAUSE_MAX_S = float(os.getenv("BUBBLE_PAUSE_MAX_S", "0.75"))
+BUBBLE_PAUSE_CHARS_PER_S = float(os.getenv("BUBBLE_PAUSE_CHARS_PER_S", "150"))
 AGENT_LOOP_MAX_TOOL_ITERS = int(os.getenv("AGENT_LOOP_MAX_TOOL_ITERS", "8"))
 # NARRATION_SALVAGE_ENABLED (2026-10-02, live incident founder msg 5656): the model sent
 # two paragraphs of planning notes ("They're angry and venting… Best move: brief…") and
