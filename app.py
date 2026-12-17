@@ -579,8 +579,18 @@ def maybe_update_coaching_summary(user_id: int):
 
         new_watermark = cohort[-1].id  # advance to last summarized msg
 
+        # Their LOCAL time, not the server's UTC. Live 2026-12-16 (user 108): her 9:28am briefings were folded in as
+        # "~5:30pm weather/water message with gym poll" and an 8:22pm log as "as of 4:23am"; the coach then sat out a
+        # whole day waiting for a 5:30pm text that nothing sends.
+        from timefmt import to_local as _to_local
+
+        def _stamp(at):
+            try:
+                return _to_local(at, user).strftime('%b %d %I:%M %p')
+            except Exception:  # noqa: BLE001
+                return at.strftime('%b %d %I:%M %p') + " UTC"
         conversation_text = "\n".join(
-            f"[{m.created_at.strftime('%b %d %I:%M %p')}] {'Coach' if m.direction == 'out' else user.name}: {m.body}"
+            f"[{_stamp(m.created_at)}] {'Coach' if m.direction == 'out' else user.name}: {m.body}"
             for m in cohort
         )
 
@@ -594,6 +604,8 @@ def maybe_update_coaching_summary(user_id: int):
     prompt = f"""You are maintaining a rolling summary of an SMS coaching relationship. Your job is to FOLD new conversation into the existing summary — not rebuild it from scratch. Keep useful past context, integrate the new material, drop anything stale.
 
 The user's permanent personal details (preferences, stats, life events) are stored separately in a memory system — do NOT duplicate those here. Focus only on the COACHING ARC: what topics were discussed, what decisions were made, what workouts happened, what adjustments were tried, what the user struggled with or succeeded at.
+
+NEVER record what goes out on a schedule (check-ins, briefings, pings, polls, reminders, recaps, or the time they usually come). Code shows the coach what is actually scheduled; a remembered schedule is a guess, and the coach has waited all day for a text that was never coming. If the existing summary has such a line, drop it.
 
 NEVER record which accounts or integrations are connected (google calendar, bcourses, fitbit / google health, strava, menus). Code tracks connections and shows the coach the live state every turn; a summary line like "Connected feeds: …" goes stale the moment something disconnects and has misled the coach into claiming it could see a calendar it couldn't. If the existing summary has such a line, drop it.
 
