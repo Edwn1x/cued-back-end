@@ -5550,6 +5550,56 @@ def handle_send_invite_link(user_id: int, tool_input: dict, *, message_id=None) 
             "one short line from you, no link, no code, no steps")
 
 
+SEND_PROFILE_LINK_TOOL = {
+    "name": "send_profile_link",
+    "description": (
+        "Send the user their own profile page: everything you have on them, their targets, today, "
+        "their logs and memory. Call it whenever they ask for their profile, their page, their link, "
+        "'what do you have on me', or want to check or open what you know about them — however they "
+        "put it, including 'open my profile in this thread'. That ask IS the request: fire it in the "
+        "same turn. It goes out as its own bubble right AFTER your reply. The result says how it "
+        "lands: on an iPhone with the cued extension it's a card that opens the page right inside "
+        "the thread; otherwise it's a link that opens in their browser. Say only what the result "
+        "says — never promise it opens in the thread unless the result does, and never say you "
+        "can't open it in the thread when the result says it does. Your reply is ONE short line "
+        "before it. Never paste a link or the site yourself. Takes no arguments."
+    ),
+    "input_schema": {"type": "object", "properties": {}},
+}
+
+
+def handle_send_profile_link(user_id: int, tool_input: dict, *, message_id=None) -> str:
+    """Queue the profile (profile_page.send_profile: an extension card when they have the
+    extension on iMessage, else the link) to go out as its own bubble after the reply.
+    Mid-setup it goes now, as send_invite_link does."""
+    import profile_page
+    session = get_session()
+    try:
+        user = session.get(User, user_id)
+        phone = user.phone if user else None
+        in_setup = bool(user) and (user.onboarding_step or 0) < 3
+        as_card = profile_page.card_ready(user) if user else False
+    finally:
+        session.close()
+    if not phone:
+        return "error: no phone on file"
+    how = ("a card that opens their profile right inside the thread when they tap it" if as_card
+           else "a link that opens their profile in their browser")
+    if in_setup:
+        r = profile_page.send_profile(user_id)
+        how = ("a card that opens their profile right inside the thread when they tap it" if r.get("mode") == "card"
+               else "a link that opens their profile in their browser")
+        logger.info("SEND_PROFILE_LINK user=%s when=now mode=%s", user_id, r.get("mode"))
+        return f"ok: sent their profile as its own bubble, {how}. one short line from you, no link"
+    st = _TURN_STATE.setdefault(user_id, {"reacted": False, "reply_to": None})
+    queued = st.setdefault("after_reply", [])
+    if any(t == profile_page.PROFILE_MESSAGE_TYPE for _b, t in queued):
+        return "ok: their profile is already going out after your reply"
+    queued.append(("", profile_page.PROFILE_MESSAGE_TYPE))
+    logger.info("SEND_PROFILE_LINK user=%s when=after_reply card=%s", user_id, as_card)
+    return f"ok: their profile goes out as its own bubble right after your reply, {how}. one short line from you, no link"
+
+
 def flush_after_reply(user_id: int, turn: dict) -> int:
     """Send what this turn queued to follow the reply text (today: the invite link). Called by
     app.py after the reply of a finished-setup turn. Never raises: the reply already went."""
@@ -5567,8 +5617,12 @@ def flush_after_reply(user_id: int, turn: dict) -> int:
         if not phone:
             return 0
         from sms import send_sms
+        import profile_page
         for body, message_type in items:
-            send_sms(phone, body, user_id=user_id, message_type=message_type)
+            if message_type == profile_page.PROFILE_MESSAGE_TYPE:
+                profile_page.send_profile(user_id)        # a card or the link, decided at send time
+            else:
+                send_sms(phone, body, user_id=user_id, message_type=message_type)
             sent += 1
     except Exception as e:  # noqa: BLE001
         logger.warning("AFTER_REPLY_FLUSH_FAILED user=%s err=%s", user_id, e)
@@ -7731,6 +7785,7 @@ _HANDLERS = {
     "send_gym_line_link": handle_send_gym_line_link,
     "get_referral_code": handle_get_referral_code,
     "send_invite_link": handle_send_invite_link,
+    "send_profile_link": handle_send_profile_link,
     "find_study_space": handle_find_study_space,
     "send_study_room_link": handle_send_study_room_link,
     "send_stat_card": handle_send_stat_card,

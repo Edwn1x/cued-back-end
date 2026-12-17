@@ -438,8 +438,8 @@ CAPABILITIES: list[Capability] = [
     Capability(
         id="profile_page",
         what="your profile page shows everything i have on you and your day",
-        how="the link i sent; ask me any time and i'll resend it",
-        tools=(),
+        how="ask me any time and i'll send it — with the cued extension it opens right here in our thread",
+        tools=("send_profile_link",),
         enabled=lambda u: True,
         relevance=lambda u: 3,
         used=None,

@@ -152,6 +152,12 @@ ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
 ANTHROPIC_TIMEOUT_S = float(os.getenv("ANTHROPIC_TIMEOUT_S", "120"))
 ANTHROPIC_MAX_RETRIES = int(os.getenv("ANTHROPIC_MAX_RETRIES", "1"))
 PROFILE_BASE_URL = os.getenv("PROFILE_BASE_URL", "https://cued.fit/profile.html")
+# The profile opens INSIDE the thread (2026-12-16; live that day: "Open up my profile inside this
+# thread" → "I can't open it inside the chat"). On: the coach sends it with send_profile_link and
+# profile_page.send_profile delivers it as a Spectrum extension card (tap → the page in the sheet
+# over Messages, like the workout card) when the extension is confirmed (card_opened_at) on
+# iMessage, else the plain link as before. Off: the coach pastes the URL from its context, as before.
+PROFILE_CARD_ENABLED = os.getenv("PROFILE_CARD_ENABLED", "true").lower() == "true"
 # Signs the per-user profile link (see profile_page.py). Falls back to
 # FLASK_SECRET_KEY so a deploy without the var still mints valid links; set a
 # dedicated random value in prod so rotating one secret never touches the other.
