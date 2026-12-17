@@ -35,6 +35,8 @@ def _model_key(model_str: str) -> str | None:
         return "opus"
     if "sonnet" in s:
         return "sonnet"
+    if "haiku-5-5" in s:
+        return "haiku55"
     if "haiku" in s:
         return "haiku"
     return None
