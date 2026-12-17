@@ -2689,8 +2689,14 @@ def handle_log_event(user_id: int, tool_input: dict, *, message_id=None) -> str:
     # see → "Which calendar? I'm not seeing it". With Google connected, say where it lives.
     where = ""
     if getattr(config, "LOG_EVENT_WHERE_NOTE_ENABLED", True) and _gcal_rows(user_id):
-        where = (" — on your side only, NOT on their google calendar: say 'noted' / 'got it', never 'on ur "
-                 "calendar'. if they want it on google, offer it (create_calendar_event, after their yes)")
+        # 2026-12-16 (user 51): this used to end "say 'noted' … if they want it on google, offer it", and the
+        # coach noted a final it had just looked up and stopped there until asked "aren't you gonna ask if i
+        # want it on my calendar?". The fact stays; whether to offer is the coach's call, made here.
+        where = (" — on your side only, NOT on their google calendar (it is connected, you can add to it): never "
+                 "say 'on ur calendar'. If this is something with a real date and time they would lose by missing "
+                 "(an exam, a deadline, an appointment, a sign-up window) and you have not offered yet, offer in "
+                 "THIS reply: stage it with create_calendar_event and ask the yes with send_poll (yes / no). For an "
+                 "everyday thing (a class, a gym session, a plan with a friend) 'noted' is enough")
     elif logged and getattr(config, "HANDOFFS_ENABLED", False):
         # Simulated 2026-12-07: "put my math 1b final on my calendar, thursday 4 to 6pm in wheeler 150" was saved on
         # our side and answered with a thumbs-up. Hours later: "did the math final go on my calendar". The coach is
@@ -5992,7 +5998,10 @@ DELETE_CALENDAR_EVENT_TOOL = {
         "one-off matches → listed, you ask which. ALWAYS confirm first: reflect back exactly what "
         "goes (title + day + time, or 'all N eleng 105 events through dec') and get a yes BEFORE "
         "deleting — confirmed=false (or omitted) stages, confirmed=true in the NEXT turn once "
-        "they've said yes; code refuses a confirm with nothing staged or in the same turn. "
+        "they've said yes; code refuses a confirm with nothing staged or in the same turn. The one "
+        "exception is an event you just added yourself: when they ask for it gone ('delete it', 'take "
+        "that off'), call this once and the result says whether it is already gone or still needs "
+        "their yes; do not ask them to confirm before you have that result. "
         "bCourses/Canvas deadlines can't be deleted from here (not theirs); something you logged "
         "on your own radar (log_event) is just taken off the radar. Relay read-only / not-theirs "
         "results honestly — never say it's gone when it isn't."
@@ -6866,8 +6875,10 @@ def handle_create_calendar_event(user_id: int, tool_input: dict, *, message_id=N
             mirrored = _mirror_series(user_id, cal_key, eid, tz_str)
         else:
             from events import upsert_external_event
-            upsert_external_event(user_id, source="gcal", external_id=f"{cal_key}:{eid}",
-                                  title=summary, occurred_at=start_utc, ends_at=end_utc, all_day=all_day)
+            row_id = upsert_external_event(user_id, source="gcal", external_id=f"{cal_key}:{eid}",
+                                           title=summary, occurred_at=start_utc, ends_at=end_utc, all_day=all_day)
+            if not details.get("guests"):
+                _mark_coach_added(row_id)          # "delete it" a moment later needs no second yes
     except Exception as e:  # noqa: BLE001 — the write succeeded; mirroring is best-effort
         logger.warning("CREATE_CALENDAR_EVENT_MIRROR_FAILED user=%s err=%s", user_id, e)
         mirrored = None
@@ -7076,6 +7087,50 @@ def _delete_on_google(user_id: int, cal_id: str, gid: str, rows: list) -> tuple[
     return gone, None
 
 
+# ── undoing the coach's own add ──────────────────────────────────────────────
+# The confirm gate wants a yes AFTER a read-back. For one case that is a second ask for something they have
+# already said: the event the coach itself put on their calendar a moment ago, and "delete it". Narrow on
+# purpose — the coach's own add (marked on the mirrored row at create), inside UNDO_OWN_ADD_WINDOW_MIN, no
+# guests (a cancellation would reach someone else), and an explicit ask from them SINCE it was added.
+_COACH_ADDED = "coach_added"
+_UNDO_ASK_RE = re.compile(
+    r"\b(?:delete|remove|undo|scrap|cancel)\b|\btake (?:it|that|this|the \w+(?: \w+)?) (?:off|down|out)\b|\bget rid of\b", re.I)
+_UNDO_NEGATED_RE = re.compile(r"\b(?:don'?t|do not|dont|never|not)\b[^.?!\n]{0,24}\b(?:delete|remove|undo|scrap|cancel|take|get rid)", re.I)
+
+
+def _mark_coach_added(event_id: int) -> None:
+    """Stamp the mirrored Event row as the coach's own add (read by _undo_of_own_add)."""
+    session = get_session()
+    try:
+        row = session.get(Event, event_id)
+        if row is not None:
+            row.edits = list(row.edits or []) + [{"at": datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
+                                                  "field": _COACH_ADDED}]
+            session.commit()
+    finally:
+        session.close()
+
+
+def _undo_of_own_add(user_id: int, ev: dict) -> bool:
+    if not getattr(config, "UNDO_OWN_ADD_ENABLED", False) or ev.get("guests"):
+        return False
+    session = get_session()
+    try:
+        row = session.get(Event, ev["id"])
+        mark = next((e for e in reversed(list((row.edits if row else None) or [])) if e.get("field") == _COACH_ADDED), None)
+        added = _parse_iso((mark or {}).get("at"))
+        if added is None:
+            return False
+        age = datetime.now(timezone.utc).replace(tzinfo=None) - added
+        if age > timedelta(minutes=int(getattr(config, "UNDO_OWN_ADD_WINDOW_MIN", 60))):
+            return False
+        said = [b for (b,) in session.query(Message.body).filter(Message.user_id == user_id, Message.direction == "in",
+                                                                Message.created_at > added).all() if (b or "").strip()]
+    finally:
+        session.close()
+    return any(_UNDO_ASK_RE.search(t) and not _UNDO_NEGATED_RE.search(t) and not _POLL_PICK_RE.match(t) for t in said)
+
+
 def handle_delete_calendar_event(user_id: int, tool_input: dict, *, message_id=None) -> str:
     """Delete after an explicit confirm: ONE event, a whole repeating SERIES, or ALL events
     matching a keyword. gcal events are deleted on Google and dropped from the local mirror;
@@ -7105,11 +7160,14 @@ def handle_delete_calendar_event(user_id: int, tool_input: dict, *, message_id=N
         reflect += _guests_note(_guests_of(user_id, ev), "a cancellation")
     proposal = {"kind": "delete", "event_id": ev["id"], "external_id": ev["external_id"], "title": ev["title"],
                 "when": when, "scope": "series" if scope == "series" else "one"}
-    gate = _confirm_gate(user_id, proposal, confirmed=bool(ti.get("confirmed")), message_id=message_id,
-                         verb="deleted", tool="delete_calendar_event", reflect=reflect,
-                         match_keys=("event_id", "scope"))
-    if gate:
-        return gate
+    if on_google and scope != "series" and not series and _undo_of_own_add(user_id, ev):
+        logger.info("UNDO_OWN_ADD user=%s event=%s title=%r", user_id, ev["id"], ev["title"][:40])
+    else:
+        gate = _confirm_gate(user_id, proposal, confirmed=bool(ti.get("confirmed")), message_id=message_id,
+                             verb="deleted", tool="delete_calendar_event", reflect=reflect,
+                             match_keys=("event_id", "scope"))
+        if gate:
+            return gate
 
     if on_google:
         cal_id, gid = _split_external_id(ev["external_id"])
