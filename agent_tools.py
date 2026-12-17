@@ -5998,10 +5998,12 @@ DELETE_CALENDAR_EVENT_TOOL = {
         "one-off matches → listed, you ask which. ALWAYS confirm first: reflect back exactly what "
         "goes (title + day + time, or 'all N eleng 105 events through dec') and get a yes BEFORE "
         "deleting — confirmed=false (or omitted) stages, confirmed=true in the NEXT turn once "
-        "they've said yes; code refuses a confirm with nothing staged or in the same turn. The one "
-        "exception is an event you just added yourself: when they ask for it gone ('delete it', 'take "
-        "that off'), call this once and the result says whether it is already gone or still needs "
-        "their yes; do not ask them to confirm before you have that result. "
+        "they've said yes; code refuses a confirm with nothing staged or in the same turn. Two cases "
+        "need no read-back, because their ask is already the yes: an event you added yourself "
+        "('delete it', 'take that off'), and one of their own that they name ('delete my dentist "
+        "appointment') when only one event fits. So when they ask for something gone, call this once "
+        "and the result says whether it is already gone or still needs their yes; do not ask them to "
+        "confirm before you have that result. "
         "bCourses/Canvas deadlines can't be deleted from here (not theirs); something you logged "
         "on your own radar (log_event) is just taken off the radar. Relay read-only / not-theirs "
         "results honestly — never say it's gone when it isn't."
@@ -6666,6 +6668,15 @@ def _mirror_series(user_id: int, cal_id: str, master_id: str, tz_str: str, *, in
     return len(rows)
 
 
+def _series_row_ids(user_id: int, master_id: str) -> list:
+    session = get_session()
+    try:
+        return [i for (i,) in session.query(Event.id).filter(Event.user_id == user_id, Event.source == "gcal",
+                                                             Event.series_id == master_id).all()]
+    finally:
+        session.close()
+
+
 def _soft_delete_series_rows(user_id: int, cal_id: str, master_id: str) -> int:
     """Every local row of a repeating event: stored series_id, or the instance-id prefix for
     rows synced before series_id existed."""
@@ -6873,6 +6884,8 @@ def handle_create_calendar_event(user_id: int, tool_input: dict, *, message_id=N
             mirrored = 0
         elif rrule:
             mirrored = _mirror_series(user_id, cal_key, eid, tz_str)
+            if not details.get("guests"):
+                _mark_coach_added(_series_row_ids(user_id, eid))
         else:
             from events import upsert_external_event
             row_id = upsert_external_event(user_id, source="gcal", external_id=f"{cal_key}:{eid}",
@@ -7087,48 +7100,103 @@ def _delete_on_google(user_id: int, cal_id: str, gid: str, rows: list) -> tuple[
     return gone, None
 
 
-# ── undoing the coach's own add ──────────────────────────────────────────────
-# The confirm gate wants a yes AFTER a read-back. For one case that is a second ask for something they have
-# already said: the event the coach itself put on their calendar a moment ago, and "delete it". Narrow on
-# purpose — the coach's own add (marked on the mirrored row at create), inside UNDO_OWN_ADD_WINDOW_MIN, no
-# guests (a cancellation would reach someone else), and an explicit ask from them SINCE it was added.
+# ── an explicit ask is already a yes ─────────────────────────────────────────
+# The confirm gate wants a yes AFTER a read-back. When they have just asked for an event gone, that is a
+# second ask for something already said. Two cases skip it (founder, 2026-12-16):
+#   - the coach's OWN event (stamped at create; one-off or repeating; never stamped when it has guests):
+#     the coach knows everything on it and can put it back, so a wrong delete costs nothing
+#   - one of THEIR events that they NAMED, when exactly one event fits the name and nobody else is on it
+# Everything else keeps the read-back: guests (a cancellation reaches someone else), their own repeating
+# events, bulk deletes, and a bare "delete it" about something the coach did not add.
 _COACH_ADDED = "coach_added"
-_UNDO_ASK_RE = re.compile(
-    r"\b(?:delete|remove|undo|scrap|cancel)\b|\btake (?:it|that|this|the \w+(?: \w+)?) (?:off|down|out)\b|\bget rid of\b", re.I)
-_UNDO_NEGATED_RE = re.compile(r"\b(?:don'?t|do not|dont|never|not)\b[^.?!\n]{0,24}\b(?:delete|remove|undo|scrap|cancel|take|get rid)", re.I)
+_GONE_ASK_RE = re.compile(
+    r"\b(?:delete|remove|undo|scrap|cancel)\b|\btake (?:it|that|this|those|them|(?:the|my) \w+(?: \w+){0,2}) (?:off|down|out)\b"
+    r"|\bget rid of\b", re.I)
+_GONE_NEGATED_RE = re.compile(r"\b(?:don'?t|do not|dont|never|not)\b[^.?!\n]{0,24}\b(?:delete|remove|undo|scrap|cancel|take|get rid)", re.I)
+_JUST_SAID_MAX_AGE = timedelta(minutes=10)
+_NAME_STOP = frozenset({"with", "from", "that", "this", "your", "their", "them", "have", "calendar", "event", "delete",
+                        "remove", "cancel", "take", "tomorrow", "today", "tonight", "please", "thing", "just"})
 
 
-def _mark_coach_added(event_id: int) -> None:
-    """Stamp the mirrored Event row as the coach's own add (read by _undo_of_own_add)."""
+def _mark_coach_added(event_ids) -> None:
+    """Stamp mirrored Event rows as the coach's own add (read by _coach_added)."""
+    ids = [i for i in (event_ids if isinstance(event_ids, (list, tuple, set)) else [event_ids]) if i]
+    if not ids:
+        return
     session = get_session()
     try:
-        row = session.get(Event, event_id)
-        if row is not None:
-            row.edits = list(row.edits or []) + [{"at": datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
-                                                  "field": _COACH_ADDED}]
-            session.commit()
+        at = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+        for row in session.query(Event).filter(Event.id.in_(ids)).all():
+            row.edits = list(row.edits or []) + [{"at": at, "field": _COACH_ADDED}]
+        session.commit()
     finally:
         session.close()
 
 
-def _undo_of_own_add(user_id: int, ev: dict) -> bool:
-    if not getattr(config, "UNDO_OWN_ADD_ENABLED", False) or ev.get("guests"):
-        return False
+def _coach_added(user_id: int, ev: dict) -> bool:
+    """This event (or, for an occurrence, any row of its series) carries the coach's stamp."""
     session = get_session()
     try:
-        row = session.get(Event, ev["id"])
-        mark = next((e for e in reversed(list((row.edits if row else None) or [])) if e.get("field") == _COACH_ADDED), None)
-        added = _parse_iso((mark or {}).get("at"))
-        if added is None:
-            return False
-        age = datetime.now(timezone.utc).replace(tzinfo=None) - added
-        if age > timedelta(minutes=int(getattr(config, "UNDO_OWN_ADD_WINDOW_MIN", 60))):
-            return False
-        said = [b for (b,) in session.query(Message.body).filter(Message.user_id == user_id, Message.direction == "in",
-                                                                Message.created_at > added).all() if (b or "").strip()]
+        rows = [session.get(Event, ev["id"])]
+        if ev.get("series_id"):
+            rows += (session.query(Event).filter(Event.user_id == user_id, Event.source == "gcal",
+                                                 Event.series_id == ev["series_id"]).limit(60).all())
+        return any(e.get("field") == _COACH_ADDED for r in rows if r is not None for e in (r.edits or []))
     finally:
         session.close()
-    return any(_UNDO_ASK_RE.search(t) and not _UNDO_NEGATED_RE.search(t) and not _POLL_PICK_RE.match(t) for t in said)
+
+
+def _just_said(user_id: int) -> list:
+    """Their latest run of texts: what they sent since the coach last spoke (reactions aside), and only if
+    the newest is recent — a turn the coach started on its own hours later has nothing 'just said'."""
+    session = get_session()
+    try:
+        rows = (session.query(Message.direction, Message.body, Message.message_type, Message.created_at)
+                .filter(Message.user_id == user_id).order_by(Message.created_at.desc(), Message.id.desc()).limit(16).all())
+    finally:
+        session.close()
+    said = []
+    for direction, body, mtype, at in rows:
+        if direction != "in":
+            if said and mtype != "reaction":
+                break                      # the coach's last line: everything before it was already answered
+            continue                       # what this turn has sent so far, or a tapback
+        if not said and at is not None and abs(datetime.now(timezone.utc).replace(tzinfo=None) - at) > _JUST_SAID_MAX_AGE:
+            return []
+        if (body or "").strip() and not _POLL_PICK_RE.match(body.strip()):
+            said.append(body)
+    return said
+
+
+def _names_event(text: str, title: str) -> list:
+    """The words of the event's title they used (4+ letters, not filler), or the whole title run together."""
+    words = re.findall(r"[a-z0-9]+", (title or "").lower())
+    said = set(re.findall(r"[a-z0-9]+", (text or "").lower()))
+    hits = [w for w in words if len(w) >= 4 and w not in _NAME_STOP and w in said]
+    if not hits:
+        whole = "".join(words)
+        if len(whole) >= 4 and whole in re.sub(r"[^a-z0-9]", "", (text or "").lower()):
+            hits = [title]
+    return hits
+
+
+def _asked_for_it_gone(user_id: int, ev: dict, tz, *, series: bool) -> str | None:
+    """'own_add' / 'named' when their ask is already the yes for this delete, else None (→ the read-back)."""
+    if not getattr(config, "DELETE_ON_ASK_ENABLED", False):
+        return None
+    said = _just_said(user_id)
+    if not any(_GONE_ASK_RE.search(t) and not _GONE_NEGATED_RE.search(t) for t in said):
+        return None
+    if _coach_added(user_id, ev):
+        return None if ev.get("guests") else "own_add"
+    if series:
+        return None
+    hits = _names_event(" ".join(said), ev["title"])
+    one = any([r["id"] for r in _find_calendar_events(user_id, {"query": h}, tz, limit=3)
+               if r["source"] in _EDITABLE_SOURCES] == [ev["id"]] for h in hits)
+    if not one:
+        return None
+    return "named" if _guests_of(user_id, ev) == 0 else None
 
 
 def handle_delete_calendar_event(user_id: int, tool_input: dict, *, message_id=None) -> str:
@@ -7160,8 +7228,9 @@ def handle_delete_calendar_event(user_id: int, tool_input: dict, *, message_id=N
         reflect += _guests_note(_guests_of(user_id, ev), "a cancellation")
     proposal = {"kind": "delete", "event_id": ev["id"], "external_id": ev["external_id"], "title": ev["title"],
                 "when": when, "scope": "series" if scope == "series" else "one"}
-    if on_google and scope != "series" and not series and _undo_of_own_add(user_id, ev):
-        logger.info("UNDO_OWN_ADD user=%s event=%s title=%r", user_id, ev["id"], ev["title"][:40])
+    why = _asked_for_it_gone(user_id, ev, tz, series=bool(series)) if on_google else None
+    if why:
+        logger.info("DELETE_ON_ASK user=%s event=%s why=%s title=%r", user_id, ev["id"], why, ev["title"][:40])
     else:
         gate = _confirm_gate(user_id, proposal, confirmed=bool(ti.get("confirmed")), message_id=message_id,
                              verb="deleted", tool="delete_calendar_event", reflect=reflect,

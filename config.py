@@ -586,12 +586,13 @@ CAPABILITY_INDEX_ENABLED = os.getenv("CAPABILITY_INDEX_ENABLED", "false").lower(
 # The confirm gate reads what they actually replied (build plan step 6.3): confirmed=true is honoured only
 # when their texts since the read-back read as a yes. Off = any later turn confirms, as before.
 CONFIRM_READS_REPLY_ENABLED = os.getenv("CONFIRM_READS_REPLY_ENABLED", "false").lower() == "true"
-# Undoing the coach's OWN add (2026-12-16, user 51: "Delete it", 25s after the coach added an event, was
-# refused for want of a yes after a read-back: 52s and five bubbles). One event the coach itself added within
-# the window, no guests, and they have asked for it gone since: delete_calendar_event goes through on that ask.
-# Everything else about the confirm gate is unchanged. Off = every delete waits for a yes, as before.
-UNDO_OWN_ADD_ENABLED = os.getenv("UNDO_OWN_ADD_ENABLED", "true").lower() == "true"
-UNDO_OWN_ADD_WINDOW_MIN = int(os.getenv("UNDO_OWN_ADD_WINDOW_MIN", "60"))
+# An explicit ask is already a yes (2026-12-16, user 51: "Delete it", 25s after the coach added an event, was
+# refused for want of a yes after a read-back: 52s and five bubbles). On: delete_calendar_event skips the
+# read-back when they asked for it gone in what they just sent AND it is either the coach's own event (one-off
+# or repeating, no guests) or one of theirs that they NAMED, with exactly one match and nobody else on it.
+# Guests, bulk deletes, their own repeating events and a bare "it" about their own event still wait for a yes.
+# Off = every delete waits for a yes, as before.
+DELETE_ON_ASK_ENABLED = os.getenv("DELETE_ON_ASK_ENABLED", "true").lower() == "true"
 # What the school calendar says about this week, beside the day's events (school_week.py): reading week, finals,
 # the break between terms. Founder's thread 2026-12-10: classes listed in a briefing during RRR week.
 SCHOOL_WEEK_FACT_ENABLED = os.getenv("SCHOOL_WEEK_FACT_ENABLED", "false").lower() == "true"

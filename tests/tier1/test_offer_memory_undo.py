@@ -15,9 +15,14 @@ He asked when a final was; the coach found it; he said "Yeah I have that Tmr".
    for MEMORY_EVICT_FRESH_GRACE_DAYS.
 
 3. "Delete it" (the event the coach had added 25 seconds before) → CONFIRM_REFUSED, a read-back, a
-   question in words and a poll: 52 seconds and five bubbles. The gate wants a yes AFTER a read-back.
-   Undoing the coach's OWN just-added event, at their explicit ask, needs no second yes. Narrow on
-   purpose: one event, added by the coach within the window, no guests, and they asked since.
+   question in words and a poll: 52 seconds and five bubbles. The gate wants a yes AFTER a read-back; an
+   explicit ask is already a yes. Founder, same night ("not all of those need to hold"):
+     - the coach's OWN events (one-off or repeating, however long ago it added them): gone on their ask
+     - their own events: gone on their ask only when they NAME the event and exactly one matches
+     - still asks first: anything with guests (a cancellation reaches someone else), bulk deletes,
+       their own repeating events, and anything ambiguous ("delete it" about something the coach
+       did not add)
+   The ask has to be in what they just sent, not somewhere earlier in the thread.
 """
 from __future__ import annotations
 
@@ -45,7 +50,8 @@ def _cfg(monkeypatch):
     monkeypatch.setattr(config, "GCAL_ENABLED", True)
     monkeypatch.setattr(config, "CALENDAR_WRITE_ENABLED", True)
     monkeypatch.setattr(config, "CONFIRM_READS_REPLY_ENABLED", True)
-    monkeypatch.setattr(config, "UNDO_OWN_ADD_ENABLED", True)
+    monkeypatch.setattr(config, "DELETE_ON_ASK_ENABLED", True)
+    monkeypatch.setattr(config, "CALENDAR_GUESTS_NOTICE_ENABLED", True)
 
 
 def _user(db):
@@ -53,9 +59,9 @@ def _user(db):
     return make_user(db, onboarding_step=3, user_timezone="America/Los_Angeles")
 
 
-def _says(db, u, body, seconds_from_now=1):
+def _says(db, u, body, seconds_from_now=1, direction="in"):
     from models import Message
-    m = Message(user_id=u.id, direction="in", body=body, message_type="freeform",
+    m = Message(user_id=u.id, direction=direction, body=body, message_type="freeform",
                 created_at=_utcnow() + timedelta(seconds=seconds_from_now))
     db.add(m)
     db.commit()
@@ -206,32 +212,52 @@ def test_anything_short_of_an_ask_still_waits_for_a_yes(db, google, said):
     assert out.startswith("not deleted yet") and google.deleted == []
 
 
-def test_an_event_the_coach_did_not_add_still_waits_for_a_yes(db, google):
-    from agent_tools import handle_delete_calendar_event as delete
-    u = _user(db)
-    _connected(db, u.id)
-    theirs = _event(u.id, "dentist", _tomorrow_at(15), external_id="nau@gmail.com:evtTHEIRS")
-    out = delete(u.id, {"event_id": theirs}, message_id=_says(db, u, "delete it"))
-    assert out.startswith("not deleted yet") and google.deleted == []
-
-
-def test_an_ask_from_before_it_was_added_does_not_count(db, google):
-    from agent_tools import handle_delete_calendar_event as delete
-    u = _user(db)
-    _connected(db, u.id)
-    _says(db, u, "delete it", seconds_from_now=-300)             # about something else, earlier
-    ev = _coach_adds(db, u)
-    out = delete(u.id, {"event_id": ev}, message_id=_says(db, u, "ok cool"))
-    assert out.startswith("not deleted yet") and google.deleted == []
-
-
-def test_past_the_window_it_is_an_ordinary_delete(db, google, monkeypatch):
-    from agent_tools import handle_delete_calendar_event as delete
+def test_an_add_from_last_week_is_still_the_coachs_own(db, google):
+    from agent_tools import handle_delete_calendar_event as delete, _COACH_ADDED
+    from models import Event
     u = _user(db)
     _connected(db, u.id)
     ev = _coach_adds(db, u)
-    monkeypatch.setattr(config, "UNDO_OWN_ADD_WINDOW_MIN", 0)
+    row = db.get(Event, ev)
+    row.edits = [{"at": (_utcnow() - timedelta(days=8)).isoformat(), "field": _COACH_ADDED}]
+    db.commit()
     out = delete(u.id, {"event_id": ev}, message_id=_says(db, u, "delete it"))
+    assert out.startswith("ok: deleted") and len(google.deleted) == 1
+
+
+def test_a_repeating_event_the_coach_added_goes_on_their_ask(db, google, monkeypatch):
+    from agent_tools import handle_create_calendar_event as create, handle_delete_calendar_event as delete
+    from integrations import gcal
+    from models import Event
+    u = _user(db)
+    _connected(db, u.id)
+    start = datetime.now(LA).replace(hour=14, minute=0, second=0, microsecond=0) + timedelta(days=1)
+
+    def instances(user_id, cal_id, master_id, **kw):
+        return [{"id": f"{master_id}_{k}", "recurringEventId": master_id, "summary": "Office hours", "status": "confirmed",
+                 "start": {"dateTime": (start + timedelta(days=7 * k)).isoformat()},
+                 "end": {"dateTime": (start + timedelta(days=7 * k, hours=1)).isoformat()}} for k in range(3)]
+    monkeypatch.setattr(gcal, "list_instances", instances)
+    args = {"summary": "Office hours", "date": start.date().isoformat(), "starts_at": "14:00", "ends_at": "15:00",
+            "repeat": "weekly", "repeat_count": 3}
+    assert create(u.id, dict(args), message_id=_says(db, u, "add office hours weekly", -60)).startswith("not created yet")
+    out = create(u.id, {**args, "confirmed": True}, message_id=_says(db, u, "yes", 0.2))
+    assert out.startswith("ok"), out
+    db.expire_all()
+    first = db.query(Event).filter_by(user_id=u.id, source="gcal").order_by(Event.occurred_at).first()
+    out = delete(u.id, {"event_id": first.id, "scope": "series"}, message_id=_says(db, u, "actually delete all of those", 2))
+    assert out.startswith("ok: deleted every occurrence of 'Office hours'"), out
+    assert len(google.deleted) == 1
+
+
+def test_an_ask_from_an_earlier_exchange_does_not_count(db, google):
+    from agent_tools import handle_delete_calendar_event as delete
+    u = _user(db)
+    _connected(db, u.id)
+    ev = _coach_adds(db, u)
+    _says(db, u, "delete the gym block", seconds_from_now=1)      # about something else…
+    _says(db, u, "took the gym block off.", seconds_from_now=2, direction="out")   # …which the coach answered
+    out = delete(u.id, {"event_id": ev}, message_id=_says(db, u, "ok cool", seconds_from_now=3))
     assert out.startswith("not deleted yet") and google.deleted == []
 
 
@@ -249,12 +275,76 @@ def test_the_switch_restores_the_gate(db, google, monkeypatch):
     u = _user(db)
     _connected(db, u.id)
     ev = _coach_adds(db, u)
-    monkeypatch.setattr(config, "UNDO_OWN_ADD_ENABLED", False)
+    monkeypatch.setattr(config, "DELETE_ON_ASK_ENABLED", False)
     out = delete(u.id, {"event_id": ev}, message_id=_says(db, u, "delete it"))
+    assert out.startswith("not deleted yet") and google.deleted == []
+
+
+# ── their own events: only when they name it and one event matches ───────────
+
+def _theirs(db, u, title, hour=15, *, guests=0, external_id=None):
+    from models import Event
+    ev = _event(u.id, title, _tomorrow_at(hour), external_id=external_id or f"nau@gmail.com:{title}")
+    row = db.get(Event, ev)
+    row.guests = guests
+    db.commit()
+    return ev
+
+
+@pytest.mark.parametrize("ask", ["delete my dentist appointment", "can you take the dentist thing off my calendar",
+                                 "cancel dentist tmrw"])
+def test_their_own_event_goes_when_they_name_it(db, google, ask):
+    from agent_tools import handle_delete_calendar_event as delete
+    u = _user(db)
+    _connected(db, u.id)
+    ev = _theirs(db, u, "Dentist appointment")
+    _theirs(db, u, "Advising appointment", hour=17)
+    out = delete(u.id, {"event_id": ev}, message_id=_says(db, u, ask))
+    assert out.startswith("ok: deleted 'Dentist appointment'"), out
+    assert len(google.deleted) == 1
+
+
+@pytest.mark.parametrize("why, ask", [
+    ("a bare 'it' about something the coach did not add", "delete it"),
+    ("the name fits two events", "delete the appointment"),
+    ("named, but not asked to remove", "ugh the dentist tomorrow"),
+])
+def test_their_own_event_still_gets_a_read_back_when_it_is_not_clear(db, google, why, ask):
+    from agent_tools import handle_delete_calendar_event as delete
+    u = _user(db)
+    _connected(db, u.id)
+    ev = _theirs(db, u, "Dentist appointment")
+    _theirs(db, u, "Advising appointment", hour=17)
+    out = delete(u.id, {"event_id": ev}, message_id=_says(db, u, ask))
+    assert out.startswith("not deleted yet") and google.deleted == [], why
+
+
+@pytest.mark.parametrize("why, guests", [("two guests", 2), ("guests not known", None)])
+def test_their_own_event_with_guests_still_waits(db, google, monkeypatch, why, guests):
+    from agent_tools import handle_delete_calendar_event as delete
+    import agent_tools
+    monkeypatch.setattr(agent_tools, "_guests_of", lambda user_id, ev: guests)
+    u = _user(db)
+    _connected(db, u.id)
+    ev = _theirs(db, u, "Team dinner", guests=guests)
+    out = delete(u.id, {"event_id": ev}, message_id=_says(db, u, "delete the team dinner"))
+    assert out.startswith("not deleted yet") and google.deleted == [], why
+
+
+def test_their_own_repeating_event_still_waits(db, google):
+    from agent_tools import handle_delete_calendar_event as delete
+    from models import Event
+    u = _user(db)
+    _connected(db, u.id)
+    ev = _theirs(db, u, "ELENG 105 discussion", external_id="nau@gmail.com:series1_20261218")
+    row = db.get(Event, ev)
+    row.series_id = "series1"
+    db.commit()
+    out = delete(u.id, {"event_id": ev, "scope": "series"}, message_id=_says(db, u, "delete all my eleng discussions"))
     assert out.startswith("not deleted yet") and google.deleted == []
 
 
 def test_the_delete_tool_tells_the_coach_about_the_undo():
     from agent_tools import DELETE_CALENDAR_EVENT_TOOL
     d = " ".join(DELETE_CALENDAR_EVENT_TOOL["description"].split())
-    assert "you just added" in d and "the result says" in d
+    assert "you added yourself" in d and "name" in d and "the result says" in d
