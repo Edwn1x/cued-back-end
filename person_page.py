@@ -1,0 +1,336 @@
+"""One page on each person, rewritten every night (PERSON_PAGE_ENABLED).
+
+What the coach knows about a person is spread over a dozen places, each written by a different job: saved facts,
+a rolling summary, lessons, training decisions, a style note, flags. They disagree, they only grow, and a wrong
+line stays for good:
+
+  2026-12-15 (user 108)  the rolling summary recorded a "5:30pm poll" that never existed (it read UTC as local).
+                         The bug was fixed; the line is still in her summary and was read back two days later.
+  2026-12-14 to 12-16    the lesson writer added 26 lessons in a day and a half: a list, not a read of anyone.
+
+The founder, 2026-12-17, after reading how another assistant keeps one short page on him that it rewrites each
+night ("who this user is and how to act for them", what he wants to hear about unasked, each line marked as said
+or inferred): go on the build. So each night, for anyone whose thread moved, the coach rewrites one page from the
+thread itself:
+
+  HOW TO COACH THEM            who they are, how they talk, how much they know, who makes the calls
+  BOUNDARIES                   what not to do with this person
+  WHAT WE GOT WRONG            a miss and what to do instead
+  TEXTS THEY DIDN'T ASK FOR    which are welcome, which are not, and when
+  NOT KNOWN YET                what the coach might assume and should not
+
+The page describes the person. How hard to push, and every other principle, stays in the coach's own guidance,
+said once; the page says who is in front of it. Anything about what they want is marked (said, date) or
+(inferred, dates): silence on its own is never a lasting preference.
+
+It is built from the thread and from counts code can make (which kinds of unasked text they answered), never from
+the older notes that went stale. Yesterday's page is handed back so what still holds carries forward.
+
+Shadow first: pages are written and shown in the admin console. The coach does not read them until
+PERSON_PAGE_SHOWN_ENABLED, after the founder has read a few.
+
+  write(user_id)            tonight's page for one person, or None (nothing moved, or the page failed its checks)
+  write_all()               the nightly pass
+  latest(session, user_id)  the newest page row
+  context_block(user, s)    the page as the coach would read it (only when shown)
+"""
+from __future__ import annotations
+
+import logging
+import re
+from datetime import datetime, timedelta, timezone
+
+import config
+
+logger = logging.getLogger(__name__)
+
+SECTIONS = ("HOW TO COACH THEM", "BOUNDARIES", "WHAT WE GOT WRONG", "TEXTS THEY DIDN'T ASK FOR", "NOT KNOWN YET")
+MAX_WORDS = 400            # asked for 280 (real pages come back near 330); over this it is asked once to cut
+FIRST_THREAD = 300         # messages read for a first page
+OVERLAP = 30               # earlier messages re-read on a rewrite, for context
+MAX_THREAD_CHARS = 70_000
+LINE_CHARS = 500
+KEEP_PAGES = 30            # per person
+LEDGER_DAYS = 14
+ANSWER_HOURS = 3
+
+# Texts Cued starts on its own, by the name the coach would use. A kind not listed here is a reply.
+UNASKED = {
+    "heartbeat": "check-in",
+    "nightly_recap": "nightly recap",
+    "sunday_review": "Sunday review",
+    "gym_dead": "quiet-gym nudge",
+    "follow_up": "follow-up on something they said they'd do",
+    "workout_review": "note after a workout",
+    "stat_card_progress": "progress card",
+    "stat_card_macros": "macros card",
+    "connect_offer": "offer to connect something",
+    "water_offer": "offer of water pings",
+    "onboarding_nudge": "setup nudge",
+    "onboarding_nudge_more": "setup nudge",
+    "last_message": "last message before going silent",
+    # They set these up themselves.
+    "reminder": "reminder they asked for",
+    "water_reminder": "water ping they turned on",
+    "reminder_checkin": "check on a reminder they asked for",
+    "pings_stopped": "notice that their pings were paused",
+}
+THEIR_OWN = ("reminder", "water_reminder", "reminder_checkin", "pings_stopped")
+
+SYSTEM = """You keep one page on a person you coach by text (training and food). You read this page before every reply and before every text you start on your own. Tonight you rewrite it.
+
+Write it from the thread below and nothing else. The thread is the record. Yesterday's page, when there is one, is your own earlier read: keep what still holds, fix what the thread has since shown to be wrong, drop what no longer matters. If something is not in the thread or on yesterday's page, it goes under NOT KNOWN YET or nowhere. Never guess.
+
+Write who this person is, so that you act well with them. Not a log of what happened, and not rules for yourself in general: how hard to push, how to word things, and every other principle of yours lives elsewhere. This page says who is in front of you. For who makes the calls, describe them: do they ask to be led, or do they decide and want help doing it their way, and how much do they know? Say what you saw, not what you should therefore do.
+
+Anything about what they want carries a mark: (said, MM-DD) when they said it outright, or (inferred, MM-DD to MM-DD) when you are reading it from what they did. A text they did not answer tells you little on its own; several of the same kind unanswered while they keep answering other things tells you something. Silence on its own is never a lasting preference, so an inference stays marked as one.
+
+Do not record what is sent on a schedule, what tools or features exist, their numbers for today, or anything that changes by the hour. Do not record a reminder or ping as something they want unless they asked for it.
+
+Plain words, short sentences. At most 280 words in total. Use exactly these five headings, each on its own line, in this order:
+
+HOW TO COACH THEM
+One short paragraph: who they are, what they came for, how they talk, how much they know, who makes the calls.
+
+BOUNDARIES
+Up to 4 bullets: things not to do with this person, each with its mark.
+
+WHAT WE GOT WRONG
+Up to 4 bullets: a miss of yours in the thread, and what to do instead from now on. Leave out a miss that was a fault in the app and not in how you coached. "Nothing yet." when there is none.
+
+TEXTS THEY DIDN'T ASK FOR
+Welcome: which kinds, with the mark.
+Not welcome: which kinds, with the mark.
+When: the hours they are around, from when they actually text.
+
+NOT KNOWN YET
+Up to 3 bullets: things you might assume about them and should not."""
+
+
+def enabled() -> bool:
+    return bool(getattr(config, "PERSON_PAGE_ENABLED", False))
+
+
+def shown() -> bool:
+    return enabled() and bool(getattr(config, "PERSON_PAGE_SHOWN_ENABLED", False))
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def latest(session, user_id: int):
+    from models import PersonPage
+    return (session.query(PersonPage).filter(PersonPage.user_id == user_id)
+            .order_by(PersonPage.id.desc()).first())
+
+
+def _kind(m) -> str:
+    if m.direction == "in":
+        return "them"
+    name = UNASKED.get(m.message_type or "")
+    return f"you, unasked ({name})" if name else "you"
+
+
+def thread(session, user, after_id: int | None = None) -> tuple[str, int | None]:
+    """The thread, oldest first, each line dated in their time and saying who wrote it and, for a text Cued started,
+    what kind it was. After a page exists: what came since, with a little before it. Returns (text, last message id)."""
+    from models import Message
+    from timefmt import resolve_tz
+    tz = resolve_tz(user)
+    q = session.query(Message).filter(Message.user_id == user.id, Message.message_type != "reaction")
+    if after_id:
+        new = q.filter(Message.id > after_id).order_by(Message.id.desc()).limit(FIRST_THREAD).all()
+        old = q.filter(Message.id <= after_id).order_by(Message.id.desc()).limit(OVERLAP).all()
+        rows = (new + old)[::-1]
+    else:
+        rows = q.order_by(Message.id.desc()).limit(FIRST_THREAD).all()[::-1]
+    lines, size = [], 0
+    for m in reversed(rows):                                  # newest first, so the cap drops the oldest
+        when = (m.created_at.replace(tzinfo=timezone.utc).astimezone(tz).strftime("%m-%d %a %-I:%M%p").lower()
+                if m.created_at else "")
+        line = f"{when} {_kind(m)}: {' '.join((m.body or '').split())[:LINE_CHARS]}"
+        size += len(line) + 1
+        if size > MAX_THREAD_CHARS:
+            break
+        lines.append(line)
+    return "\n".join(reversed(lines)), (rows[-1].id if rows else None)
+
+
+def unasked_ledger(session, user, now: datetime | None = None) -> str:
+    """Counted by code: of each kind of text Cued started in the last LEDGER_DAYS, how many went and how many they
+    answered within ANSWER_HOURS. The coach reads what it means."""
+    from models import Message
+    now = now or _utcnow()
+    since = now - timedelta(days=LEDGER_DAYS)
+    rows = (session.query(Message.direction, Message.message_type, Message.created_at)
+            .filter(Message.user_id == user.id, Message.created_at >= since, Message.message_type != "reaction")
+            .order_by(Message.created_at).all())
+    ins = [r.created_at for r in rows if r.direction == "in" and r.created_at]
+    counts: dict[str, list[int]] = {}
+    for r in rows:
+        name = UNASKED.get(r.message_type or "") if r.direction == "out" else None
+        if not name or not r.created_at:
+            continue
+        c = counts.setdefault(name, [0, 0])
+        c[0] += 1
+        if any(r.created_at < t <= r.created_at + timedelta(hours=ANSWER_HOURS) for t in ins):
+            c[1] += 1
+    if not counts:
+        return ""
+    lines = [f"- {name}: {sent} sent, {ans} answered" for name, (sent, ans) in sorted(counts.items(), key=lambda kv: -kv[1][0])]
+    days_in = len({t.date() for t in ins})
+    return (f"## TEXTS YOU STARTED, LAST {LEDGER_DAYS} DAYS (counted by code; answered = they texted within "
+            f"{ANSWER_HOURS} hours)\n" + "\n".join(lines)
+            + f"\nThey texted you on {days_in} of those {LEDGER_DAYS} days.")
+
+
+def due(session, user, page) -> bool:
+    """A page is rewritten when a text has gone either way since it was written."""
+    from models import Message
+    q = session.query(Message.id).filter(Message.user_id == user.id, Message.message_type != "reaction")
+    if page is None:
+        return q.filter(Message.direction == "in").first() is not None     # someone who has texted at least once
+    return q.filter(Message.id > (page.last_message_id or 0)).first() is not None
+
+
+_MARK_RE = re.compile(r"\((?:said|inferred)[^)]*\)", re.IGNORECASE)
+
+
+def shaped(text: str | None) -> str | None:
+    """The page with its headings tidied, or None when one of the five is missing or out of order."""
+    body = (text or "").strip()
+    if not body:
+        return None
+    body = re.sub(r"^[#* \t]*(" + "|".join(re.escape(s) for s in SECTIONS) + r")[*: \t]*$",
+                  lambda m: m.group(1).upper(), body,
+                  flags=re.MULTILINE | re.IGNORECASE)
+    at = -1
+    for s in SECTIONS:
+        m = re.search(r"^" + re.escape(s) + r"$", body, flags=re.MULTILINE | re.IGNORECASE)
+        if not m or m.start() < at:
+            return None
+        at = m.start()
+    return body
+
+
+def valid(text: str | None) -> str | None:
+    """The page as it will be saved, or None: all five headings in order, and not over MAX_WORDS."""
+    body = shaped(text)
+    return body if body is not None and len(body.split()) <= MAX_WORDS else None
+
+
+def _ask(user, session, page, now: datetime) -> tuple[str, int | None]:
+    from timefmt import resolve_tz
+    text, last_id = thread(session, user, after_id=(page.last_message_id if page is not None else None))
+    local = now.replace(tzinfo=timezone.utc).astimezone(resolve_tz(user))
+    parts = [f"Their name: {user.name or 'not given'}. Tonight is {local.strftime('%A %m-%d')}, their time."]
+    if page is not None and (page.body or "").strip():
+        parts.append(f"## YESTERDAY'S PAGE (your own earlier read)\n{page.body.strip()}")
+    ledger = unasked_ledger(session, user, now)
+    if ledger:
+        parts.append(ledger)
+    head = ("## THE THREAD SINCE THEN (oldest first, with a little from before)" if page is not None
+            else "## THE THREAD (oldest first)")
+    parts.append(f"{head}\n{text}")
+    parts.append("Write the page.")
+    return "\n\n".join(parts), last_id
+
+
+def _call(user_id: int, instruction: str) -> str | None:
+    from agent_loop import _join_text
+    from cost_tracking import track
+    from llm_client import make_client
+    model = getattr(config, "PERSON_PAGE_MODEL", None) or config.AGENT_LOOP_MODEL
+    resp = make_client().messages.create(model=model, max_tokens=4000, system=SYSTEM,
+                                         thinking={"type": "adaptive"}, output_config={"effort": "medium"},
+                                         messages=[{"role": "user", "content": instruction}])
+    try:
+        track(user_id, "person_page.write", model, resp)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("PERSON_PAGE_COST_TRACK_FAILED user=%s err=%s", user_id, e)
+    if getattr(resp, "stop_reason", None) == "max_tokens":
+        logger.warning("PERSON_PAGE_TRUNCATED user=%s", user_id)
+        return None
+    return (_join_text(resp.content) or "").strip() or None
+
+
+def write(user_id: int, now: datetime | None = None, *, force: bool = False) -> str | None:
+    """Tonight's page for one person. None when nothing moved since the last one, or the page failed its checks
+    (yesterday's stays)."""
+    from models import PersonPage, User, get_session
+    now = now or _utcnow()
+    session = get_session()
+    try:
+        user = session.get(User, user_id)
+        if user is None:
+            return None
+        page = latest(session, user_id)
+        if not force and not due(session, user, page):
+            return None
+        instruction, last_id = _ask(user, session, page, now)
+        if last_id is None:
+            return None
+        raw = _call(user_id, instruction)
+        body = valid(raw)
+        if body is None and shaped(raw) is not None:           # right shape, too long: asked once to cut it
+            n = len(shaped(raw).split())
+            logger.info("PERSON_PAGE_TOO_LONG user=%s words=%s; asking for a cut", user_id, n)
+            body = valid(_call(user_id, f"{instruction}\n\n## YOUR PAGE, WHICH RAN TO {n} WORDS\n{shaped(raw)}\n\n"
+                                        "Cut it to 280 words or fewer. Keep the five headings and the marks. Drop "
+                                        "the lines that would change least about how you act with them. Reply with "
+                                        "only the page."))
+        if body is None:
+            logger.warning("PERSON_PAGE_REFUSED user=%s (missing a heading, or too long); the last page stays", user_id)
+            return None
+        session.add(PersonPage(user_id=user_id, body=body, words=len(body.split()), last_message_id=last_id,
+                               marks=len(_MARK_RE.findall(body))))
+        session.commit()
+        old = (session.query(PersonPage.id).filter(PersonPage.user_id == user_id)
+               .order_by(PersonPage.id.desc()).offset(KEEP_PAGES).all())
+        if old:
+            session.query(PersonPage).filter(PersonPage.id.in_([o.id for o in old])).delete(synchronize_session=False)
+            session.commit()
+        logger.info("PERSON_PAGE_WRITTEN user=%s words=%s first=%s", user_id, len(body.split()), page is None)
+        return body
+    except Exception as e:  # noqa: BLE001 — a page must never cost the night's other jobs
+        session.rollback()
+        logger.warning("PERSON_PAGE_FAILED user=%s err=%s", user_id, e)
+        return None
+    finally:
+        session.close()
+
+
+def write_all() -> int:
+    """The nightly pass: everyone active whose thread moved. Returns how many pages were written."""
+    if not enabled():
+        return 0
+    from models import User, get_session
+    session = get_session()
+    try:
+        ids = [u.id for u in session.query(User.id).filter(User.active.is_(True)).all()]
+    finally:
+        session.close()
+    n = 0
+    for uid in ids:
+        if write(uid):
+            n += 1
+    logger.info("PERSON_PAGE_NIGHT wrote=%s of=%s", n, len(ids))
+    return n
+
+
+def context_block(user, session) -> str:
+    """The page as the coach reads it. Empty until PERSON_PAGE_SHOWN_ENABLED, and when there is no page yet."""
+    if not shown():
+        return ""
+    try:
+        from timefmt import resolve_tz
+        page = latest(session, user.id)
+        if page is None or not (page.body or "").strip():
+            return ""
+        when = page.created_at.replace(tzinfo=timezone.utc).astimezone(resolve_tz(user)).strftime("%a %m-%d")
+        return (f"## YOUR PAGE ON THEM (your own read, rewritten {when}; what they say now wins over it)\n"
+                f"{page.body.strip()}")
+    except Exception as e:  # noqa: BLE001
+        logger.warning("PERSON_PAGE_BLOCK_FAILED user=%s err=%s", getattr(user, "id", None), e)
+        return ""
