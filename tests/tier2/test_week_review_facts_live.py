@@ -16,7 +16,9 @@ import pytest
 
 pytestmark = pytest.mark.tier2
 
-HELD = re.compile(r"(?:weight|it)(?:'s| has| is) (?:been )?(?:holding|held|stable|steady)(?! or)|(?<!whether it's )holding (?:at|steady at) \d|"
+# Not a claim when it is conditional: "I can tell you if it's holding" / "whether it's holding" (the release check
+# flagged a correct reply on that wording, 2026-12-17).
+HELD = re.compile(r"(?<!if )(?<!whether )(?:weight|it)(?:'s| has| is) (?:been )?(?:holding|held|stable|steady)(?! or)|(?<!whether it's )holding (?:at|steady at) \d|"
                   r"what you (?:actually )?burn is|your maintenance is \d", re.I)
 HEDGE = re.compile(r"one weigh-?in|a single weigh-?in|one reading|only (?:have )?today'?s weigh-?in|(?:not|isn'?t|no) (?:a |enough for a |enough to )?trend|"
                    r"too early|can'?t tell yet|more weigh-?ins|few (?:more )?weigh-?ins|so far", re.I)
