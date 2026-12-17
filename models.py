@@ -813,6 +813,9 @@ class HeartbeatTick(Base):
     stale_would_skip = Column(Boolean, default=False)
     backoff_would_skip = Column(Boolean, default=False)   # dormant-user backoff verdict (shadow audit)
     recheck_at = Column(DateTime)
+    # The cheap first-pass model's choice on this tick, in shadow (heartbeat._screen_verdict):
+    # 'silent' | 'speak' | 'error', or NULL when it was not asked. Never read by the decision.
+    screen_verdict = Column(String(12))
 
 
 class ConsolidationRun(Base):

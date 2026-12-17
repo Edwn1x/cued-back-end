@@ -326,6 +326,7 @@ MODEL_PRICING = {
     "opus":   {"input": 5.00, "output": 25.00},                       # claude-opus-4-8 and older
     "sonnet": {"input": 2.00, "output": 10.00},   # claude-sonnet-5 list price (was the 4.6 rate)
     "haiku":  {"input": 1.00, "output": 5.00},
+    "haiku55": {"input": 0.10, "output": 0.50},                       # claude-haiku-5-5, prompts up to 100k tokens
 }
 CACHE_WRITE_MULTIPLIER = 1.25   # 5-min ephemeral cache write, on the input rate
 CACHE_WRITE_MULTIPLIER_1H = 2.0 # 1-hour ephemeral cache write, on the input rate
@@ -350,6 +351,23 @@ CACHE_KEEPALIVE_ENABLED = os.getenv("CACHE_KEEPALIVE_ENABLED", "true").lower() =
 # (replayed on a week of token_usage: that line $38 → $19). HEARTBEAT_STATIC: the heartbeat's fixed
 # instructions (~3k tokens, 916 decisions a week) become their own 1-hour block after the voice prompt
 # instead of riding in the uncached per-person block. Neither changes a word the model reads.
+# Check-in decisions are 38% of model spend (2026-12-17: 910 a week reach the model, 89 become texts).
+# NIGHT GUARD: between NIGHT_START and NIGHT_END on the person's own clock (or their own wake time, if that
+# is earlier) the model is only asked when they have texted in the last NIGHT_RECENT_TEXT_MIN minutes.
+# Replayed on a week (scripts/heartbeat_replay.py): skips 76 decisions, silences 0 of 89 texts. These were
+# night owls whose own quiet hours start at 3-4am. It gates the check-in DECISION only (heartbeat_tick), not
+# the recap, promised follow-ups or offers that share guardrail_reason.
+HEARTBEAT_NIGHT_GUARD_ENABLED = os.getenv("HEARTBEAT_NIGHT_GUARD_ENABLED", "true").lower() == "true"
+HEARTBEAT_NIGHT_START_HOUR = int(os.getenv("HEARTBEAT_NIGHT_START_HOUR", "0"))
+HEARTBEAT_NIGHT_END_HOUR = int(os.getenv("HEARTBEAT_NIGHT_END_HOUR", "6"))
+HEARTBEAT_NIGHT_RECENT_TEXT_MIN = int(os.getenv("HEARTBEAT_NIGHT_RECENT_TEXT_MIN", "90"))
+# SCREEN SHADOW: could a much cheaper model answer the speak / stay-silent question first and pass only the
+# maybes to the coach? No code rule can (skipping "nothing new" moments would silence 23 of 89 texts). In
+# shadow the cheap model is shown the same request before the real decision and its choice is recorded on
+# the tick (heartbeat_ticks.screen_verdict); the real decision never reads it. ~$0.005 a decision. Pass mark
+# agreed before the run: "silent" on almost none of the ticks where the coach really texted.
+HEARTBEAT_SCREEN_SHADOW = os.getenv("HEARTBEAT_SCREEN_SHADOW", "true").lower() == "true"
+HEARTBEAT_SCREEN_MODEL = os.getenv("HEARTBEAT_SCREEN_MODEL", "claude-haiku-5-5")
 TURN_TAIL_CACHE_ENABLED = os.getenv("TURN_TAIL_CACHE_ENABLED", "true").lower() == "true"
 HEARTBEAT_STATIC_CACHE_ENABLED = os.getenv("HEARTBEAT_STATIC_CACHE_ENABLED", "true").lower() == "true"
 CACHE_KEEPALIVE_REFRESH_MIN = int(os.getenv("CACHE_KEEPALIVE_REFRESH_MIN", "50"))

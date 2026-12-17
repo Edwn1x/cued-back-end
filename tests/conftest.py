@@ -51,6 +51,11 @@ def pytest_configure(config):
     # tests don't control the wall clock, so a night run would otherwise flake them.
     # The dedicated test_heartbeat_quiet_and_waitlist tests enable it + inject a clock.
     os.environ.setdefault("HEARTBEAT_STANDING_QUIET_ENABLED", "false")
+    # Same for the night rule (no check-in decision midnight-6am their time) and the cheap-model shadow
+    # (one extra model call before every decision): off here, switched on by their own tests
+    # (test_night_rule_and_screen_shadow), which inject the clock and tell the two calls apart.
+    os.environ.setdefault("HEARTBEAT_NIGHT_GUARD_ENABLED", "false")
+    os.environ.setdefault("HEARTBEAT_SCREEN_SHADOW", "false")
 
     # CI provides a Postgres 18 service container via CUED_TEST_DATABASE_URL
     # (GitHub runners don't ship the PG18 server binaries). Locally we spin up a
