@@ -59,7 +59,7 @@ def sent(monkeypatch):
     import sms
     monkeypatch.setattr(sms, "send_sms", lambda phone, text, **k: calls.append((text, k.get("message_type"))) or {"ok": True})
     monkeypatch.setattr(reminders, "_compose", lambda user, row: f"reminder: {row.text}")
-    monkeypatch.setattr(quiet_pings, "write", lambda user, names, days: f"stopping {quiet_pings.said(names)}")
+    monkeypatch.setattr(quiet_pings, "write", lambda user, names, days, rows=None, session=None: f"stopping {quiet_pings.said(names)}")
     monkeypatch.setattr(config, "QUIET_PINGS_STOP_ENABLED", True)
     monkeypatch.setattr(config, "WATER_GIF_ENABLED", False)
     monkeypatch.setattr(config, "INTERVAL_GATE_V2_ENABLED", False)

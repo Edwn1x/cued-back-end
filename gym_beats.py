@@ -358,6 +358,22 @@ def _plan_today(user, now_local: datetime) -> str:
 def coach_decides(user, session, beat: Beat, now_utc: datetime | None = None) -> str | None:
     """The text to send, or None for nothing. Any failure → None: a nudge nobody decided on does not go."""
     try:
+        import outreach
+        if outreach.enabled():
+            # The shared path (outreach.py): their state, the situation in full, and the decision recorded, so the
+            # same quiet gym is not put to the coach every 15 minutes (16 times for one person on 2026-12-16).
+            now_utc = now_utc or datetime.now(timezone.utc)
+            now_local = _local(user, now_utc)
+            situation = ("The campus gym is quiet right now. Code noticed it and would send them this, on its own:\n"
+                         f"\"{beat.text}\"\n\nIt is {now_local.strftime('%A %-I:%M%p').lower()} their time; "
+                         f"{_plan_today(user, now_local)}. If you send something, name the session their plan actually "
+                         "has today.")
+            return outreach.decide(user, session, "gym_quiet", situation, now=now_utc.replace(tzinfo=None),
+                                   again_after_hours=float(getattr(config, "GYM_QUIET_ASK_AGAIN_HOURS", 3)), max_chars=220)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("GYM_BEAT_OUTREACH_FAILED user=%s err=%s", user.id, e)
+        return None
+    try:
         import second_look
         from workouts.review import _call, _system
         now_local = _local(user, now_utc or datetime.now(timezone.utc))

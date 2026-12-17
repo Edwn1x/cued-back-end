@@ -130,6 +130,8 @@ def test_moment(db, live, monkeypatch, path, run):
     from agent_tools import pop_turn_state
     from models import Message, User, get_session
     m = json.loads(path.read_text())
+    if m.get("skip"):
+        pytest.skip(f"{path.stem}: {m['skip']}")
     at = datetime.fromisoformat(m["at"]).replace(tzinfo=timezone.utc)
     with time_machine.travel(at, tick=True):
         user = seed(db, m)

@@ -1648,6 +1648,9 @@ def _day_total_suffix(user_id: int, day: date | None = None, *, now: datetime | 
                 return ""
         cal = u.calories_today or 0
         pro = u.protein_today or 0
+        if getattr(config, "EATING_DAY_FACT_ENABLED", False):
+            # The total, and nothing computed against the target: where they are in their day is in TODAY'S TOTALS.
+            return f" | DAY TOTAL NOW: {cal} cal, {pro}g protein — use this exact number"
         tgt = f", {u.protein_target - pro}g protein left of {u.protein_target}" if u.protein_target else ""
         return (f" | DAY TOTAL NOW: {cal} cal, {pro}g protein{tgt} — use this exact number"
                 + (" (quote the total; the protein-left figure is for when they ask, at the evening "
