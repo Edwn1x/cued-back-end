@@ -70,6 +70,28 @@ def seed(db, m: dict):
     return user
 
 
+MARK = "<<FROZEN CONTEXT>>"
+
+
+def use_saved_context(monkeypatch, saved: str) -> None:
+    """Hand the model the context production saved for that turn, word for word, in place of one rebuilt from the
+    seeded rows. Tools still run against the seeded rows."""
+    import agent_loop
+    import anthropic
+    monkeypatch.setattr(agent_loop, "build_loop_context", lambda user, session, *a, **k: MARK)
+    orig = anthropic.resources.messages.Messages.create
+
+    def create(self, *a, **kw):
+        system = kw.get("system")
+        if isinstance(system, list):
+            kw["system"] = [({**b, "text": saved} if isinstance(b, dict) and MARK in str(b.get("text", "")) else b)
+                            for b in system]
+        elif isinstance(system, str) and MARK in system:
+            kw["system"] = system[:system.index(MARK)] + saved
+        return orig(self, *a, **kw)
+    monkeypatch.setattr(anthropic.resources.messages.Messages, "create", create)
+
+
 def grade(reply: str, m: dict) -> list[str]:
     """What the reply got wrong against must / must_not, in the grader's words. [] when it is right."""
     must, must_not = m.get("must") or [], m.get("must_not") or []
@@ -103,7 +125,7 @@ def grade(reply: str, m: dict) -> list[str]:
 
 @pytest.mark.parametrize("run", [1, 2, 3])
 @pytest.mark.parametrize("path", MOMENTS, ids=[p.stem for p in MOMENTS])
-def test_moment(db, live, path, run):
+def test_moment(db, live, monkeypatch, path, run):
     from agent_loop import run_agent_loop
     from agent_tools import pop_turn_state
     from models import Message, User, get_session
@@ -111,6 +133,8 @@ def test_moment(db, live, path, run):
     at = datetime.fromisoformat(m["at"]).replace(tzinfo=timezone.utc)
     with time_machine.travel(at, tick=True):
         user = seed(db, m)
+        if m.get("context"):
+            use_saved_context(monkeypatch, m["context"])
         s = get_session()
         try:
             s.add(Message(user_id=user.id, direction="in", body=m["incoming"], message_type="freeform"))

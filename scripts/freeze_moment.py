@@ -15,8 +15,9 @@ Where it goes: ~/.cache/cued/release_moments/<slug>.json. Never the repo: a pseu
 The first name is replaced by --pseudonym everywhere, and phone, email, tokens and account ids are dropped, but the
 texts are real.
 
-Known limit, written into every file: the person's row is read as it is NOW, not as it was at that minute. Freeze a
-moment the day it happens; for an older one, put what has changed since in --set (e.g. --set calorie_target=3500).
+What the coach saw: when production saved that turn's context (turn_context.py, kept 14 days) it is frozen with the
+moment and the replay uses it word for word. Without it the context is rebuilt from the rows, and the person's row is
+read as it is NOW, not as it was at that minute: put what has changed since in --set (e.g. --set calorie_target=3500).
 """
 from __future__ import annotations
 
@@ -77,6 +78,20 @@ def _json(o):
     return str(o)
 
 
+def _saved_context(cur, uid: int, at) -> str | None:
+    """What the coach saw on that turn, when production saved it (turn_context.py): the first saved turn in the five
+    minutes after their text. None before that table existed, or once the row has aged out."""
+    import zlib
+    if not _rows(cur, "select 1 from information_schema.tables where table_name='turn_contexts'"):
+        return None
+    rows = _rows(cur, "select context from turn_contexts where user_id=%s and created_at >= %s and created_at < %s "
+                      "order by id limit 1", (uid, at - timedelta(seconds=5), at + timedelta(minutes=5)))
+    try:
+        return zlib.decompress(bytes(rows[0]["context"])).decode("utf-8") if rows else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def freeze(cur, uid: int, message_id: int, *, pseudonym: str = "Sam", text: str | None = None) -> dict:
     msg = _rows(cur, "select * from messages where id=%s and user_id=%s", (message_id, uid))
     if not msg:
@@ -100,6 +115,7 @@ def freeze(cur, uid: int, message_id: int, *, pseudonym: str = "Sam", text: str 
             if sessions else [])
     moment = {
         "schema": SCHEMA, "at": at, "incoming": incoming, "reply_then": [r["body"] for r in reply],
+        "context": _saved_context(cur, uid, at),
         "source": {"user_id": uid, "message_id": message_id, "frozen_at": datetime.utcnow(),
                    "limit": "the person's row is as of frozen_at, not as of `at`"},
         "user": {k: v for k, v in user.items() if k not in USER_DROP},
@@ -168,7 +184,8 @@ def main(argv=None) -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     path = OUT / f"{args.slug}.json"
     path.write_text(json.dumps(moment, indent=1, default=_json))
-    print(f"froze {path}  ({len(moment['messages'])} messages, {len(moment['meals'])} meals; reply then: "
+    print(f"froze {path}  ({'exact context' if moment.get('context') else 'context REBUILT from rows'}, "
+          f"{len(moment['messages'])} messages, {len(moment['meals'])} meals; reply then: "
           f"{' / '.join(moment['reply_then'])[:160]!r})")
     return 0
 

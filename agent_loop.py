@@ -2934,6 +2934,11 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
     # a deliberate "delete this" from a bare re-interpreted photo (config guard).
     _st["caption"] = combined_body or ""
 
+    try:
+        import turn_context
+        turn_context.save(user.id, context, combined_body, message_id=message_id)      # what the coach saw, for replays
+    except Exception as e:  # noqa: BLE001
+        logger.warning("TURN_CONTEXT_HOOK_FAILED user=%s err=%s", user.id, e)
     messages = [{"role": "user", "content": user_content}]
     last_text = ""
     for i in range(config.AGENT_LOOP_MAX_TOOL_ITERS):
