@@ -152,8 +152,44 @@ def fallback(names_: list[str]) -> str:
             "Text me anytime and they're back on.")
 
 
-def write(user, names_: list[str], days: float) -> str:
+def _describe(row) -> str:
+    """One paused ping as it is: its own words and when it goes."""
+    text = " ".join(str(getattr(row, "text", "") or "").split())[:140]
+    if getattr(row, "every_hours", None):
+        when = f"every {row.every_hours} hours"
+    else:
+        when = " ".join(x for x in ((getattr(row, "recur_days", None) or "").replace(",", ", "),
+                                    (f"at {row.local_time}" if getattr(row, "local_time", None) else "")) if x)
+    return f"- \"{text}\"" + (f" ({when})" if when else "")
+
+
+def write(user, names_: list[str], days: float, rows=None, session=None) -> str:
     """The coach's own line. The fallback goes when the model gives nothing usable."""
+    try:
+        import outreach
+        if outreach.enabled() and rows and session is not None:
+            # The shared path (outreach.py): the pings as they are, in full. Live 2026-12-16 (user 42): handed "hey
+            # check if u" for "hey check if u have time for internship or research applications", the writer told him
+            # "I'm pausing your pings to … check if your pings are stopped".
+            seen, listed = set(), []
+            for r in rows:
+                d = _describe(r)
+                if d.split(" (")[0] not in seen:
+                    seen.add(d.split(" (")[0])
+                    listed.append(d)
+            situation = (
+                f"They have not texted in about {max(1, round(days))} days, and they did not answer when you asked "
+                "whether they still wanted their pings. From this text on, these repeating pings are paused. They "
+                "are kept, not deleted: any text from them switches them back on.\n" + "\n".join(listed[:12]) + "\n\n"
+                "Tell them. Say which pings you're pausing in a few plain words of your own (the kinds, not each "
+                "one read out), that nothing is lost, and that a text from them brings them back. Warm, no guilt, "
+                "no 'last chance'. Do not say how many days it has been. Their first name at most once.")
+            text = outreach.decide(user, session, "pings_paused", situation, must_send=True)
+            text = " ".join((text or "").replace("---", " ").split())
+            if 20 <= len(text) <= 320 and "?" not in text:
+                return text
+    except Exception as e:  # noqa: BLE001 — the notice still goes, the older way
+        logger.warning("QUIET_PINGS_OUTREACH_FAILED user=%s err=%s", getattr(user, "id", None), e)
     try:
         from workouts.review import _call, _system
         instruction = (
@@ -182,8 +218,9 @@ def stop_if_due(user, session, now: datetime | None = None) -> str | None:
     dq = due(user, session, now)
     if dq is None:
         return None
-    ns = names(_repeating(user.id, session))
-    text = write(user, ns, dq)
+    rows = _repeating(user.id, session)
+    ns = names(rows)
+    text = write(user, ns, dq, rows=rows, session=session)
     # Stopped first: if the send fails they simply get no more pings, which is the point.
     feats = dict(user.features_introduced) if isinstance(user.features_introduced, dict) else {}
     feats[KEY] = {"at": now.replace(microsecond=0).isoformat(), "names": ns, "quiet_days": round(dq)}

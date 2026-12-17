@@ -1969,6 +1969,20 @@ TARGET_RAMP_ENABLED = os.getenv("TARGET_RAMP_ENABLED", "true").lower() == "true"
 # target is the computed deficit, never "what you eat now plus a step". Off = stepped up on a cut too.
 TARGET_RAMP_GAIN_ONLY_ENABLED = os.getenv("TARGET_RAMP_GAIN_ONLY_ENABLED", "true").lower() == "true"
 
+# One path for a text Cued starts on its own (outreach.py): the person's state, the situation in full, the coach
+# decides and words it, and the decision is recorded. On it so far: the quiet-gym nudge and the pings-paused notice.
+OUTREACH_PATH_ENABLED = os.getenv("OUTREACH_PATH_ENABLED", "false").lower() == "true"
+GYM_QUIET_ASK_AGAIN_HOURS = float(os.getenv("GYM_QUIET_ASK_AGAIN_HOURS", "3"))
+
+# Situations, not orders (founder 2026-12-16: build the coach's judgment "by removing orders, giving it situations
+# instead of verdicts, and measuring with frozen moments").
+# EATING_DAY_FACT_ENABLED: the totals show their targets as facts (no code-computed "remaining vs target"), with where
+# they are in their own eating day (week_review.eating_day); the log result gives the total without a "left" figure.
+# BRIEFING_WATER_COACH_DECIDES_ENABLED: the morning water line is the coach's choice, told whether they have water
+# pings on, paused or none; code no longer requires it or adds "big glass of water first" back.
+EATING_DAY_FACT_ENABLED = os.getenv("EATING_DAY_FACT_ENABLED", "false").lower() == "true"
+BRIEFING_WATER_COACH_DECIDES_ENABLED = os.getenv("BRIEFING_WATER_COACH_DECIDES_ENABLED", "false").lower() == "true"
+
 # What the coach saw on each reply turn, kept TURN_CONTEXT_KEEP_DAYS (turn_context.py), so a real moment can be frozen
 # exactly for the release check. Read by nothing that talks to people.
 TURN_CONTEXT_SAVE_ENABLED = os.getenv("TURN_CONTEXT_SAVE_ENABLED", "false").lower() == "true"
@@ -2073,7 +2087,11 @@ PROGRAM_BLOCK_FOLLOWS_POINTER_ENABLED = os.getenv("PROGRAM_BLOCK_FOLLOWS_POINTER
 # The DAY TOTAL NOW suffix names the EVENING meal (local hour ≥ EVENING_MEAL_LOCAL_HOUR) as the one
 # where the protein gap gets said, when the gap is real (≥ EVENING_PROTEIN_GAP_MIN_G and ≥ 15% of
 # the target). Live 2026-10-28 18:16 (user 77): dinner logged, 44g short, both bubbles calories only.
-EVENING_PROTEIN_NUDGE_ENABLED = os.getenv("EVENING_PROTEIN_NUDGE_ENABLED", "true").lower() == "true"
+# RETIRED 2026-12-16 (default off). It ordered the coach, on any meal logged after EVENING_MEAL_LOCAL_HOUR, to say
+# "they're Ng short … say the gap now". Live 12-15 (user 108, who eats most of her food after 10pm): "You're 33g short
+# on protein" at 8:22pm; and it overrode the off-plan floors for someone eating far under target. Replaced by a fact:
+# where they are in their eating day (EATING_DAY_FACT_ENABLED). The coach decides when a gap is worth saying.
+EVENING_PROTEIN_NUDGE_ENABLED = os.getenv("EVENING_PROTEIN_NUDGE_ENABLED", "false").lower() == "true"
 EVENING_MEAL_LOCAL_HOUR = int(os.getenv("EVENING_MEAL_LOCAL_HOUR", "17"))
 EVENING_PROTEIN_GAP_MIN_G = int(os.getenv("EVENING_PROTEIN_GAP_MIN_G", "20"))
 # "never used a bar" / "machines only" / "scared of the bar" → users.equipment = machines, so every
