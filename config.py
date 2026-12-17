@@ -193,8 +193,11 @@ CONVERSATION_HISTORY_LIMIT = 50  # last N messages to include in prompt context
 SEARCH_HISTORY_TOOL_ENABLED = os.getenv("SEARCH_HISTORY_TOOL_ENABLED", "false").lower() == "true"
 
 # Phase A memory architecture — see plans/cued-memory-architecture-joyful-ullman.md
-USER_PROFILE_MEMORY_CHAR_LIMIT = 2000  # global hard cap; eviction trigger
-USER_PROFILE_MEMORY_CATEGORY_SOFT_CAP = 400  # per-category soft cap so no bucket starves others
+# 3x since 2026-12-16 (were 2000 / 400 / lessons 700). That night 51 people had memory, median 416 characters,
+# and the 4 heaviest users sat at 90%+ of the 2000 cap, where every save evicts something. The block is in
+# the prompt every turn, so the cost is at most ~1,000 more input tokens a turn, and only for those few.
+USER_PROFILE_MEMORY_CHAR_LIMIT = int(os.getenv("USER_PROFILE_MEMORY_CHAR_LIMIT", "6000"))  # global hard cap; eviction trigger
+USER_PROFILE_MEMORY_CATEGORY_SOFT_CAP = int(os.getenv("USER_PROFILE_MEMORY_CATEGORY_SOFT_CAP", "1000"))  # per-category soft cap so no bucket starves others
 # delivered_coaching_points cap. 1000 held about a day of someone who logs a lot: production 2026-12-08 (user 110),
 # "machine calorie numbers run high" was explained on Monday, pushed off the list by Tuesday's log lines, and
 # explained again in full. The extractor no longer keeps log lines; the list holds lasting points for weeks.
@@ -206,7 +209,7 @@ COACHING_POINTS_CHAR_LIMIT = int(os.getenv("COACHING_POINTS_CHAR_LIMIT", "2400")
 # background Haiku extractor (runs only when a correction cue fires — a budget gate).
 LESSONS_ENABLED = os.getenv("LESSONS_ENABLED", "false").lower() == "true"
 LESSONS_EXTRACT_ENABLED = os.getenv("LESSONS_EXTRACT_ENABLED", "false").lower() == "true"
-LESSONS_SOFT_CAP = int(os.getenv("LESSONS_SOFT_CAP", "700"))      # chars; own cap, not the 400 generic
+LESSONS_SOFT_CAP = int(os.getenv("LESSONS_SOFT_CAP", "1500"))     # chars; own cap, not the generic one
 LESSONS_MAX_LEN = int(os.getenv("LESSONS_MAX_LEN", "160"))        # one lesson = one instruction
 # Deferred tasks (agent_tasks.py): "i'll find out and text you" — a schedule_task row run
 # later by a 60s sweep through a bounded READ-ONLY tool loop; code sends the result and
