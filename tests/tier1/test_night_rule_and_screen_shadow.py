@@ -124,15 +124,15 @@ def test_the_recap_promises_and_offers_do_not_inherit_it(db):
     assert _reason(db, u, _at_local(1, 20), shared=True) != "night_hours"
 
 
-def test_the_tick_itself_never_reaches_the_model(db, anthropic_stub):
-    import time_machine
+def test_the_tick_itself_never_reaches_the_model(db, anthropic_stub, monkeypatch):
     import heartbeat
     from models import HeartbeatTick
     u = _night_owl(db)
     asked = []
     anthropic_stub.reply_with(lambda kw: asked.append(kw.get("model")) or ToolUse("stay_silent", {"reason": "x"}))
-    with time_machine.travel(_at_local(1, 20), tick=False):
-        heartbeat.heartbeat_tick(u.id)
+    real_ref = heartbeat._ref
+    monkeypatch.setattr(heartbeat, "_ref", lambda now=None: real_ref(now or _at_local(1, 20)))   # the tick's clock
+    heartbeat.heartbeat_tick(u.id)
     db.expire_all()
     assert asked == [], "no model call of any kind"
     assert db.query(HeartbeatTick).filter_by(user_id=u.id).one().reason == "guardrail:night_hours"
