@@ -136,7 +136,11 @@ def context_block(user, session, now: datetime | None = None) -> str | None:
     if f["staples"]:
         lines.append("- On 3 or more of those days: " + ", ".join(
             f"{n} ({k} days" + (f", about {per:g} a day" if per >= 2 else "") + ")" for n, k, per in f["staples"]) + ".")
-    lines.append("- Training on file this week: " + (", ".join(f["training"]) if f["training"] else "nothing") + ".")
+    # What is LOGGED, not what they did (live 2026-12-15, user 108: she lifts without logging, and the coach told her
+    # "Squat at 50 after 8 days off during finals").
+    lines.append("- Training LOGGED with you this week: " + (", ".join(f["training"]) if f["training"] else "nothing")
+                 + ". That is what is logged, not necessarily what they did: never call a gap \"days off\" unless they "
+                 "said so.")
     if f["weighins"] == 0:
         weigh = "no weigh-ins on file"
     elif f["weighins"] == 1:
