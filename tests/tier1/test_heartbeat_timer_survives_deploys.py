@@ -161,3 +161,73 @@ def test_start_scheduler_registers_the_sweep_on_the_resumed_clock(db, monkeypatc
         for jid in (JOB, "daily_dining_scrape"):
             if scheduler.scheduler.get_job(jid):
                 scheduler.scheduler.remove_job(jid)
+
+
+# ── the same clock for the calendar, Google Health, Canvas and bCourses syncs (2026-12-17) ──
+
+SYNCS = {"gcal_sync": (timedelta(minutes=30), "GCAL_ENABLED", 60),
+         "google_health_sync": (timedelta(minutes=30), "GOOGLE_HEALTH_ENABLED", 90),
+         "canvas_sync": (timedelta(minutes=30), "CANVAS_ENABLED", 120),
+         "bcourses_sync": (timedelta(hours=6), "BCOURSES_ENABLED", 150)}
+
+
+def _boot(monkeypatch):
+    import dining_scraper
+    import scheduler
+    for flag in ("GCAL_ENABLED", "GOOGLE_HEALTH_ENABLED", "CANVAS_ENABLED", "BCOURSES_ENABLED"):
+        monkeypatch.setattr(config, flag, True)
+    monkeypatch.setattr(config, "CONSOLIDATION_ENABLED", False)
+    monkeypatch.setattr(config, "EPISODIC_ENABLED", False)
+    monkeypatch.setattr(dining_scraper, "scrape_all_halls", lambda *a, **k: None)
+    monkeypatch.setattr(scheduler.scheduler, "start", lambda *a, **k: None)
+    scheduler.start_scheduler()
+    return scheduler
+
+
+def _unboot(scheduler):
+    for job in list(scheduler.scheduler.get_jobs()):
+        scheduler.scheduler.remove_job(job.id)
+
+
+def _wait_minutes(scheduler, job_id):
+    now = datetime.now(timezone.utc)
+    return (scheduler.scheduler.get_job(job_id).trigger.get_next_fire_time(None, now) - now).total_seconds() / 60
+
+
+def test_a_deploy_does_not_push_the_syncs_back(db, monkeypatch):
+    """bCourses is the one that mattered: on a 6-hour timer that restarted with every deploy it ran 18
+    times of 27 in a week of 53 deploys, once 22 hours apart."""
+    import job_clock
+    now = datetime.now(timezone.utc)
+    job_clock.claim("gcal_sync", timedelta(minutes=15), now=now - timedelta(minutes=10))
+    job_clock.claim("bcourses_sync", timedelta(hours=3), now=now - timedelta(hours=5))
+    scheduler = _boot(monkeypatch)
+    try:
+        assert 19 < _wait_minutes(scheduler, "gcal_sync") < 21, "20 minutes left of its 30"
+        assert 59 < _wait_minutes(scheduler, "bcourses_sync") < 61, "one hour left of its six"
+    finally:
+        _unboot(scheduler)
+
+
+@pytest.mark.parametrize("job_id", sorted(SYNCS))
+def test_an_overdue_or_never_stamped_sync_runs_right_after_start_up(db, monkeypatch, job_id):
+    import job_clock
+    interval, _flag, delay = SYNCS[job_id]
+    if job_id != "canvas_sync":                     # canvas: nothing on file at all (the first deploy of this)
+        job_clock.claim(job_id, interval / 2, now=datetime.now(timezone.utc) - interval * 3)
+    scheduler = _boot(monkeypatch)
+    try:
+        wait_s = _wait_minutes(scheduler, job_id) * 60
+        assert delay - 5 < wait_s <= delay, "after its own short pause, so the four do not start together"
+        nxt = scheduler.scheduler.get_job(job_id).trigger
+        first = nxt.get_next_fire_time(None, datetime.now(timezone.utc))
+        assert nxt.get_next_fire_time(first, first) == first + interval, "then its usual interval"
+    finally:
+        _unboot(scheduler)
+
+
+def test_a_sync_claims_its_slot_so_two_processes_run_it_once(db, monkeypatch):
+    import scheduler
+    ran = []
+    _trigger, run = scheduler.resumed_job("gcal_sync", lambda: ran.append(1) or 7, timedelta(minutes=30))
+    assert run() == 7 and run() is None and ran == [1]
