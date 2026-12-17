@@ -67,6 +67,8 @@ RELEASE_SET: list[tuple[str, bool, str]] = [
     ("test_one_full_recap_live.py", False, "12-09 one full recap a day"),
     ("test_school_week_live.py", False, "12-10 the school calendar's word on this week"),
     ("test_place_clock_live.py", False, "12-11 a stay carries its clock"),
+    ("test_tool_rules_on_tools_live.py", True,
+     "12-17 four routing rules left the voice file for their tools: a time said with a meal, food not eaten yet, a menu to log from, a weigh-in"),
 ]
 
 

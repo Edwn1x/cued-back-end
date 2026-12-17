@@ -322,6 +322,8 @@ LOG_WEIGHT_TOOL = {
         "their local calendar. The stored TREND (context: WEIGHT) is what you quote back, "
         "never the single reading. If they say they don't own a scale, call this with "
         "no_scale=true and nothing else — you'll never be asked to nudge them again."
+        " A weight is logged here, never saved with `remember`; one day's reading is mostly water, which is why "
+        "the trend is what you talk about."
     ),
     "input_schema": {
         "type": "object",
@@ -5000,6 +5002,9 @@ SAVE_MENU_TOOL = {
         "ask ('this week's house menu, that right?'), and on their yes/👍 call save_menu again "
         "with confirmed=true (same name + source_url; the items you staged are kept, you may "
         "pass them again or leave them out). A menu THEY sent saves on the spot (no source_url)."
+        " Never swap what a public page shows for what THEY get without asking (a page can show lunch when their "
+        "house serves breakfast). When they later say they ate one of the dishes ('the Wednesday burrito'), the "
+        "SAVED MENUS block in your context has it: log that item's macros with log_meal, no re-asking."
     ),
     "input_schema": {
         "type": "object",
@@ -5102,6 +5107,7 @@ STOCK_PANTRY_TOOL = {
         "number and manage_log delete the pantry row — no re-estimating, no asking again. Your "
         "reply still says the estimate and 'lmk when u eat it'. Not for a meal they ate (log_meal) "
         "and not for a menu (save_menu)."
+        " A reply alone saves nothing: without this call the estimate is gone next turn."
     ),
     "input_schema": {
         "type": "object",
