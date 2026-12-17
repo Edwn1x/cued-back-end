@@ -165,14 +165,14 @@ def test_chart_series_daily_weekly_and_curves(db):
 
 def test_metrics_page_has_the_engaged_cards(db, client):
     _seed(db)
-    html = client.get("/admin").get_data(as_text=True)
+    html = client.get("/admin/classic").get_data(as_text=True)
     assert "Engaged Today" in html and "Engaged (7d)" in html and "Engaged (30d)" in html
     assert "Active Today" in html            # legacy card still there
 
 
 def test_retention_page_renders_the_new_section(db, client):
     _seed(db)
-    html = client.get("/admin").get_data(as_text=True)
+    html = client.get("/admin/classic").get_data(as_text=True)
     assert "Engaged, not just texting" in html
     assert "Texted (legacy)" in html and "Core action" in html
     assert "Weekly cohorts" in html and "all activated" in html
@@ -182,7 +182,7 @@ def test_retention_page_renders_the_new_section(db, client):
 
 
 def test_empty_db_renders(db, client):
-    html = client.get("/admin").get_data(as_text=True)
+    html = client.get("/admin/classic").get_data(as_text=True)
     assert "Engaged, not just texting" in html and "No activated users yet" in html
     from admin_engagement import engagement
     from models import get_session

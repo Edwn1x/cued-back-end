@@ -240,6 +240,20 @@ tr.clickable:hover td{background:rgba(124,110,255,.05)}
     <span class="icon">◈</span> Retention
   </button>
 
+  <div class="nav-section">New console</div>
+  <a class="nav-item" href="/admin" style="text-decoration:none">
+    <span class="icon">←</span> Home
+  </a>
+  <a class="nav-item" href="/admin/people" style="text-decoration:none">
+    <span class="icon">◉</span> People
+  </a>
+  <a class="nav-item" href="/admin/adoption" style="text-decoration:none">
+    <span class="icon">◔</span> Adoption
+  </a>
+  <a class="nav-item" href="/admin/referrals" style="text-decoration:none">
+    <span class="icon">◇</span> Referrals
+  </a>
+
   <div class="nav-section">Debug</div>
   <a class="nav-item" href="/admin/insights" style="text-decoration:none">
     <span class="icon">◎</span> Insights
@@ -1005,11 +1019,17 @@ tr.clickable:hover td{background:rgba(124,110,255,.05)}
 
 <script>
 function showPage(id, btn) {
+  if (!document.getElementById('page-' + id)) return;
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(b => b.classList.remove('active'));
   document.getElementById('page-' + id).classList.add('active');
-  btn.classList.add('active');
+  btn = btn || [...document.querySelectorAll('.nav-item')].find(b => (b.getAttribute('onclick') || '').indexOf("showPage('" + id + "'") > -1);
+  if (btn) btn.classList.add('active');
+  // the tab is in the URL (2026-12-16) so the new console's sidebar can link to it and the
+  // 60-second reload comes back to the same tab instead of Metrics
+  if (location.hash !== '#' + id) history.replaceState(null, '', '#' + id);
 }
+window.addEventListener('DOMContentLoaded', () => { const h = location.hash.slice(1); if (h) showPage(h); });
 
 function filterUsers() {
   const search = (document.getElementById('user-search').value || '').toLowerCase();

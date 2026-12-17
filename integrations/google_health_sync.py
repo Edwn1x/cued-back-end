@@ -418,6 +418,9 @@ def wearable_context(user, session) -> str:
     if synced:
         mins = int((_utcnow() - synced).total_seconds() // 60)
         lines.append(f"synced {mins} min ago" if mins < 120 else f"synced {mins // 60}h ago")
+    if getattr(config, "PLAIN_FACTS_ENABLED", False):
+        lines.append("These come from a wrist device: estimates, not a medical reading. Scale weight is in WEIGHT.")
+        return "## WEARABLE (fitbit)\n" + "\n".join(lines)
     lines.append("Context to act on, never a readout: one number only when it changes the plan "
                  "(a short night → lighter session or an earlier bed; low steps on a rest day → a "
                  "walk). Never diagnose from HR/HRV, never call it a health issue. Scale weight is "

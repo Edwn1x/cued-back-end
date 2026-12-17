@@ -82,6 +82,26 @@ def stable_cache_control() -> dict:
     return cc
 
 
+MAX_CACHE_BREAKPOINTS = 4        # the API's limit per request, automatic one included
+_tail_cache_refused = False      # set when the API 400s a request that carried it (see the reply loop)
+
+
+def turn_tail_cache(system) -> dict | None:
+    """The top-level `cache_control` for a reply-loop request, or None. Automatic caching puts ONE 5-minute
+    breakpoint on the last cacheable block and moves it as the turn grows, so calls 2..n of a turn read the
+    per-turn context and everything the turn has added so far from cache instead of paying full input price
+    for it again. Nothing in `messages` or `system` is touched. None when caching or the flag is off, and
+    when the explicit 1-hour breakpoints already fill the request (a fifth is a 400)."""
+    if not (config.PROMPT_CACHING_ENABLED and getattr(config, "TURN_TAIL_CACHE_ENABLED", False)) or _tail_cache_refused:
+        return None
+    if not isinstance(system, list):
+        return None                      # string system = caching off for this request shape
+    used = sum(1 for b in system if isinstance(b, dict) and b.get("cache_control"))
+    if used >= MAX_CACHE_BREAKPOINTS:
+        return None
+    return {"type": "ephemeral"}         # 5 minutes: it only has to outlive the reply; 1-hour blocks come before it
+
+
 def _voice_prompt() -> str:
     """identity.md + voice.md as ONE stable, cacheable prefix. The heartbeat
     composes its system from this same string, so both surfaces stay one person.
@@ -713,8 +733,11 @@ def build_loop_context(user, session) -> str:
             line = f"[id {e.id}] {label}{span}"
             # A same-day 2:15pm event at 6pm must not read like one at 9pm.
             if e.source in _CAL_SRC and e.occurred_at and event_end(e) < _now_utc:
-                line += (" — PASSED (already happened; never treat as upcoming, "
-                         "at most one natural follow-up)")
+                if getattr(config, "PLAIN_FACTS_ENABLED", False):
+                    line += " — already over"                # the fact; it was an order on every past event
+                else:
+                    line += (" — PASSED (already happened; never treat as upcoming, "
+                             "at most one natural follow-up)")
             return line
         ev_txt = "; ".join(_fmt_event(e) for e in evs)
         parts.append(f"## TODAY'S EVENTS\n{ev_txt}")
@@ -1262,7 +1285,12 @@ def build_loop_context(user, session) -> str:
         # profile_page.profile_url(user) is the single link builder (PR #34: a signed
         # token, the phone number never in the URL) — the same one the kickoff sends.
         from profile_page import profile_url as _profile_url
-        if config.PROFILE_CARD_ENABLED:
+        if config.PROFILE_CARD_ENABLED and getattr(config, "PLAIN_FACTS_ENABLED", False):
+            parts.append("## THEIR PROFILE PAGE\n"
+                         "They have their own profile/settings page: everything you have on them. "
+                         "send_profile_link sends it: with the extension it opens right inside this thread, "
+                         "otherwise it arrives as a link.")
+        elif config.PROFILE_CARD_ENABLED:
             # The tool sends it (a card that opens in the thread when they have the extension,
             # else the link), so the URL isn't handed over to paste (2026-12-16).
             parts.append("## THEIR PROFILE PAGE\n"
@@ -2967,11 +2995,25 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         )
         if tools:
             kwargs["tools"] = tools
+        _tail = turn_tail_cache(system)          # calls 2..n of this turn read the turn so far from cache
+        if _tail:
+            kwargs["cache_control"] = _tail
         from cache_keepalive import note as keepalive_note
         keepalive_note("agent_loop.run", model=kwargs["model"], system=system, tools=tools,
                        thinking=kwargs["thinking"], output_config=kwargs["output_config"])
         _t_call = time.perf_counter()
-        resp = client.messages.create(**kwargs)
+        try:
+            resp = client.messages.create(**kwargs)
+        except Exception as e:  # noqa: BLE001 — only a 400 on a request that carried the tail breakpoint is handled here
+            # A billing optimisation must never cost them the reply: if the API refuses the request with the
+            # automatic breakpoint on it, send it once more without, and stop asking for the rest of this process.
+            if not (kwargs.get("cache_control") and getattr(e, "status_code", None) == 400):
+                raise
+            global _tail_cache_refused
+            _tail_cache_refused = True
+            logger.warning("TURN_TAIL_CACHE_REFUSED user=%s err=%s — retrying without it; off until restart", user.id, e)
+            kwargs.pop("cache_control", None)
+            resp = client.messages.create(**kwargs)
         _st["timing"]["model_ms"].append(round((time.perf_counter() - _t_call) * 1000))
 
         try:

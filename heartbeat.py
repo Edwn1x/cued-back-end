@@ -180,7 +180,8 @@ def _log_tick(user_id, spoke, reason, message=None, search=None):
                                   fingerprint=search.get("fingerprint"),
                                   stale_would_skip=bool(search.get("stale_would_skip")),
                                   backoff_would_skip=bool(search.get("backoff_would_skip")),
-                                  recheck_at=search.get("recheck_at")))
+                                  recheck_at=search.get("recheck_at"),
+                                  screen_verdict=search.get("screen_verdict")))
         session.commit()
     finally:
         session.close()
@@ -529,6 +530,57 @@ def _max_per_day(user) -> int:
     if level == "less":
         return min(config.HEARTBEAT_MAX_PER_DAY, CHECKIN_CAP_LESS)
     return config.HEARTBEAT_MAX_PER_DAY
+
+
+def night_reason(user, session, *, now=None) -> str | None:
+    """'night_hours' when the check-in decision should not be made at all: it is the small hours on their own
+    clock and they have not texted lately (2026-12-17). Night owls whose own quiet hours start at 3-4am had 76
+    model decisions a week in this window and not one became a text.
+
+    This is the DECISION's own guardrail, applied in heartbeat_tick after guardrail_reason. It is deliberately
+    not inside guardrail_reason, which the nightly recap, promised follow-ups and the offers also ask: those
+    are timed to the person's own evening and were not part of what was measured.
+
+    The window is HEARTBEAT_NIGHT_START_HOUR..END_HOUR, cut short at their own wake time when that falls
+    inside it (a 5am riser's morning starts at 5). A text from them in the last
+    HEARTBEAT_NIGHT_RECENT_TEXT_MIN minutes means they are plainly up, and the model is asked as usual."""
+    if not getattr(config, "HEARTBEAT_NIGHT_GUARD_ENABLED", False):
+        return None
+    ref = _ref(now)
+    local = ref.astimezone(_user_tz(user))
+    lo, hi = config.HEARTBEAT_NIGHT_START_HOUR * 60, config.HEARTBEAT_NIGHT_END_HOUR * 60
+    wake = _wake_hhmm_for(user, local.date())
+    if wake and lo <= wake[0] * 60 + wake[1] < hi:
+        hi = wake[0] * 60 + wake[1]
+    if not lo <= local.hour * 60 + local.minute < hi:
+        return None
+    since = _naive(ref) - timedelta(minutes=config.HEARTBEAT_NIGHT_RECENT_TEXT_MIN)
+    recent = (session.query(Message.id)
+              .filter(Message.user_id == user.id, Message.direction == "in",
+                      Message.created_at > since, Message.created_at <= _naive(ref)).first())
+    return "night_hours" if recent is None else None
+
+
+def _screen_verdict(client, user_id: int, system, tools, messages) -> str:
+    """SHADOW: what a much cheaper model would choose for this tick — 'silent' when it calls stay_silent,
+    'speak' for anything else (a text, a poll, words), 'error' when the call fails. It sees the same system
+    and question; server tools it does not have are left out. The caller records it and never acts on it."""
+    model = config.HEARTBEAT_SCREEN_MODEL
+    try:
+        own = [t for t in tools if (t.get("type") or "custom") == "custom"]
+        # Haiku 5.5 thinks by default and thinking counts toward max_tokens: leave it room, at low effort.
+        resp = client.messages.create(model=model, max_tokens=2048, output_config={"effort": "low"},
+                                      system=system, messages=list(messages), tools=own)
+        try:
+            track(user_id, "heartbeat.screen", model, resp)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("HEARTBEAT_SCREEN_COST_TRACK_FAILED user=%s err=%s", user_id, e)
+        silent = any(getattr(b, "type", None) == "tool_use" and getattr(b, "name", None) == "stay_silent"
+                     for b in (resp.content or []))
+        return "silent" if silent else "speak"
+    except Exception as e:  # noqa: BLE001 — a shadow must never cost the tick
+        logger.warning("HEARTBEAT_SCREEN_FAILED user=%s model=%s err=%s", user_id, model, e)
+        return "error"
 
 
 def guardrail_reason(user, session, *, now=None) -> str | None:
@@ -2392,12 +2444,23 @@ def decide(user_id: int, *, allow_skip: bool = True) -> tuple[bool, str, dict]:
     from polls import proactive_ok as _poll_ok
     polls_on = _poll_ok(user_id)
     poll_nudged = False
-    if polls_on:
-        prompt = prompt + "\n\n" + _POLL_GUIDANCE + ("\n" + _POLL_GUIDANCE_FIT if _polls_fit() else "")
-    system = [
-        {"type": "text", "text": _voice_prompt(), "cache_control": stable_cache_control()},
-        {"type": "text", "text": prompt + "\n\n" + context},
-    ]
+    poll_guidance = (_POLL_GUIDANCE + ("\n" + _POLL_GUIDANCE_FIT if _polls_fit() else "")) if polls_on else ""
+    if config.PROMPT_CACHING_ENABLED and getattr(config, "HEARTBEAT_STATIC_CACHE_ENABLED", False):
+        # The fixed instructions are their own 1-hour block, the same for everyone (2026-12-17: ~3k tokens
+        # were re-billed at full price on each of 916 decisions a week). What varies per person — the poll
+        # guidance, then their context — follows it, in the order it always had.
+        system = [
+            {"type": "text", "text": _voice_prompt(), "cache_control": stable_cache_control()},
+            {"type": "text", "text": prompt, "cache_control": stable_cache_control()},
+            {"type": "text", "text": (poll_guidance + "\n\n" if poll_guidance else "") + context},
+        ]
+    else:
+        if poll_guidance:
+            prompt = prompt + "\n\n" + poll_guidance
+        system = [
+            {"type": "text", "text": _voice_prompt(), "cache_control": stable_cache_control()},
+            {"type": "text", "text": prompt + "\n\n" + context},
+        ]
     tools = [SEND_TEXT_TOOL, STAY_SILENT_TOOL]
     if polls_on:
         from agent_tools import SEND_POLL_TOOL
@@ -2407,6 +2470,9 @@ def decide(user_id: int, *, allow_skip: bool = True) -> tuple[bool, str, dict]:
         tools.append(web_search_tool_for_id(user_id))
 
     messages = [{"role": "user", "content": "[heartbeat tick — decide: speak or stay silent]"}]
+    if getattr(config, "HEARTBEAT_SCREEN_SHADOW", False):
+        # The cheaper first pass, in shadow: asked first, recorded on the tick, never acted on.
+        search["screen_verdict"] = _screen_verdict(client, user_id, system, tools, messages)
     for _ in range(config.AGENT_LOOP_MAX_TOOL_ITERS):
         # Dedicated ceiling, NOT MAX_RESPONSE_TOKENS: thinking + tool JSON + the
         # composed message all bill against this one budget (Aug 6 truncation).
@@ -2594,6 +2660,11 @@ def heartbeat_tick(user_id: int):
         if not user or not user.active:
             return
         reason = guardrail_reason(user, session)
+        if not reason:
+            try:
+                reason = night_reason(user, session)
+            except Exception as e:  # noqa: BLE001 — a guard must never break the tick
+                logger.warning("NIGHT_GUARD_FAILED user=%s err=%s", user_id, e)
         phone = user.phone
     finally:
         session.close()
