@@ -633,6 +633,18 @@ MIGRATIONS = [
     "ALTER TABLE heartbeat_ticks ADD COLUMN IF NOT EXISTS backoff_would_skip BOOLEAN DEFAULT FALSE",
     "ALTER TABLE heartbeat_ticks ADD COLUMN IF NOT EXISTS screen_verdict VARCHAR(12)",
     # job_clock.py: when each long-interval job last started, so a deploy resumes its timer.
+    # cache_keepalive.py: prefix changes and the midnight-UTC probes (scripts/cache_midnight_report.py).
+    """CREATE TABLE IF NOT EXISTS cache_events (
+        id SERIAL PRIMARY KEY,
+        created_at TIMESTAMP DEFAULT NOW(),
+        kind VARCHAR(20),
+        site VARCHAR(60),
+        server_tools BOOLEAN,
+        read_tokens INTEGER,
+        write_tokens INTEGER,
+        detail VARCHAR(200)
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_cache_events_created ON cache_events (created_at)",
     """CREATE TABLE IF NOT EXISTS scheduler_runs (
         job_id VARCHAR(60) PRIMARY KEY,
         last_started_at TIMESTAMP

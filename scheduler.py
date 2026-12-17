@@ -326,6 +326,15 @@ def start_scheduler():
     scheduler.add_job(cache_keepalive_run_due, trigger=_IT3(minutes=config.CACHE_KEEPALIVE_SWEEP_MINUTES),
                       id="cache_keepalive", replace_existing=True, coalesce=True, max_instances=1)
 
+    # What causes the daily re-store after 00:00 UTC: a forced look at every held prefix just before and
+    # just after it (cache_keepalive.probe → cache_events; scripts/cache_midnight_report.py).
+    if getattr(config, "CACHE_MIDNIGHT_PROBE_ENABLED", False):
+        from cache_keepalive import probe as cache_probe
+        for label, hour, minute in (("before", 23, 58), ("after", 0, 2), ("later", 0, 10)):
+            scheduler.add_job(cache_probe, trigger=CronTrigger(hour=hour, minute=minute, timezone=timezone.utc),
+                              args=[label], id=f"cache_probe_{label}", replace_existing=True, coalesce=True,
+                              max_instances=1)
+
     # Phase 4 — heartbeat. A dumb interval clock; each fire runs a per-user
     # decision (default silent) with guardrails in code. Jitter the interval so
     # ticks never land on a predictable :00/:45 boundary — the message-shape tell

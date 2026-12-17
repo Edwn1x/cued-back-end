@@ -370,6 +370,10 @@ HEARTBEAT_SCREEN_SHADOW = os.getenv("HEARTBEAT_SCREEN_SHADOW", "true").lower() =
 HEARTBEAT_SCREEN_MODEL = os.getenv("HEARTBEAT_SCREEN_MODEL", "claude-haiku-5-5")
 TURN_TAIL_CACHE_ENABLED = os.getenv("TURN_TAIL_CACHE_ENABLED", "true").lower() == "true"
 HEARTBEAT_STATIC_CACHE_ENABLED = os.getenv("HEARTBEAT_STATIC_CACHE_ENABLED", "true").lower() == "true"
+# What causes the daily re-store just after 00:00 UTC: a forced look at every held prefix at 23:58, 00:02
+# and 00:10 UTC, and a record whenever a site's cached prefix changes (cache_keepalive.probe / note →
+# cache_events; scripts/cache_midnight_report.py reads them). About 25 cents a day of cache reads.
+CACHE_MIDNIGHT_PROBE_ENABLED = os.getenv("CACHE_MIDNIGHT_PROBE_ENABLED", "true").lower() == "true"
 CACHE_KEEPALIVE_REFRESH_MIN = int(os.getenv("CACHE_KEEPALIVE_REFRESH_MIN", "50"))
 CACHE_KEEPALIVE_IDLE_HOURS = float(os.getenv("CACHE_KEEPALIVE_IDLE_HOURS", "6"))
 CACHE_KEEPALIVE_MAX_ENTRIES = int(os.getenv("CACHE_KEEPALIVE_MAX_ENTRIES", "8"))
