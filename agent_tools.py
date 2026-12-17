@@ -4551,7 +4551,8 @@ SEND_POLL_TOOL = {
         "statements they have to answer in words. Same for reminder times and frequency ('what time "
         "works' for study pings → after class / 5pm / 8pm; 'every week or just this weekend?') and "
         "for a yes-or-no on a setup you proposed ('want a wake-up reminder those mornings?' → yes / "
-        "no). And every did-you check — did the session happen, did they eat, did they submit it "
+        "no), including putting something you found on their calendar ('add the chem midterm, thu "
+        "10am?' → yes / no, after staging it with create_calendar_event). And every did-you check — did the session happen, did they eat, did they submit it "
         "('push happen after the quiz', 'u eat anything since chipotle', 'u submit it yet') → done / "
         "not yet / skipping it. Only for logistics or self-report where the options are genuinely theirs to pick. "
         "Never for anything you should prescribe — exercises, sets, weights, program changes, what to "
@@ -5907,7 +5908,14 @@ CREATE_CALENDAR_EVENT_TOOL = {
         "am/pm, and for a repeating one the days + until when) and get a yes BEFORE writing — "
         "call with confirmed=false (or omitted) to stage it, then confirmed=true in the NEXT "
         "turn once they've said yes. Code enforces this: a confirmed=true call with nothing "
-        "staged, or in the same turn as the staging, is refused. A bare hour ('at 8') is "
+        "staged, or in the same turn as the staging, is refused. When YOU are the one bringing it up "
+        "(something you found or worked out, not something they asked you to add), it is only worth "
+        "offering for a thing with a real date and time they would lose by missing: an exam, a deadline, "
+        "an appointment, a sign-up window. Then stage it and ask for the yes with send_poll (yes / no) "
+        "instead of making them type; their tap comes back as a message and counts as the yes. If what "
+        "you found is long enough that you are putting it on a page anyway, put the event on the page "
+        "(make_page with `event`) instead of also asking here. Never offer twice for the same thing, and "
+        "not again for a kind of thing they have said no to. A bare hour ('at 8') is "
         "ambiguous — stage your best guess and ASK am or pm; never assume. A repeating event "
         "with no end — ask 'till when?' once (end of semester is usual) unless they said. Times "
         "are LOCAL, 24-hour 'HH:MM'. If the result says the connection is read-only, relay that "
@@ -6535,11 +6543,25 @@ _NO_RE = re.compile(
     r"actually|instead|but|change|make it|rather|wrong|incorrect)\b", re.I)
 
 
+# A tap on a poll lands as '[picked "option" on the poll "question"]' (polls.vote_body). What they said
+# is the OPTION: the question is ours, and its words ("…but not the review?") must not be read as theirs.
+_POLL_PICK_RE = re.compile(r'^\[(?P<verb>picked|un-picked) "(?P<option>.*?)" on the poll ')
+
+
 def reads_as(text: str) -> str:
-    """'yes' | 'no' | 'other' for one of their texts, as a reply to a read-back. A yes with a change in it is a no."""
+    """'yes' | 'no' | 'other' for one of their texts, as a reply to a read-back. A yes with a change in it is a no.
+    A poll tap is read by the option they picked (2026-12-16: a tapped "yes" was refused as "does not say yes",
+    so a poll could never confirm anything); taking a pick back says nothing either way."""
     t = " ".join((text or "").replace("’", "'").split())
     if not t:
         return "other"
+    pick = _POLL_PICK_RE.match(t)
+    if pick:
+        if pick.group("verb") != "picked":
+            return "other"
+        t = pick.group("option").strip()
+        if not t:
+            return "other"
     if _YES_TAPBACK_RE.match(t):
         return "yes"
     if _NO_RE.search(t):

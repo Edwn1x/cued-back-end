@@ -28,7 +28,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from flask import Blueprint, Response, abort
+from flask import Blueprint, Response, abort, jsonify
 
 import config
 from models import Handoff, User, get_session
@@ -103,10 +103,22 @@ MAKE_PAGE_TOOL = {
         "grocery list, a script, a packing list, a set of notes, a draft of anything longer than a few lines. Write "
         "the whole thing in `content` (plain text; a line starting with '# ' is a heading, '- ' is a list item). "
         "Then send ONE short line with the link from the result. Do not also paste the content into the thread. "
-        "Not for a short answer, a workout (that is the card), or their numbers (that is a stat card)."),
+        "Not for a short answer, a workout (that is the card), or their numbers (that is a stat card). "
+        "When what is on the page comes with ONE dated thing they should not lose (the exam you looked up, the "
+        "deadline, the appointment), pass it as `event` and the page gets an add-to-calendar button under the "
+        "content; the result tells you what that button does for them, so say only that. Then do not also ask "
+        "about the calendar in the thread: the button is the ask. No `event` for a page with no date in it."),
     "input_schema": {"type": "object", "properties": {
         "title": {"type": "string", "description": "a few words: what this is ('Finals week study plan')"},
-        "content": {"type": "string", "description": "the full text of the page"}},
+        "content": {"type": "string", "description": "the full text of the page"},
+        "event": {"type": "object", "description": "optional: the one dated thing this page is about, for its add-to-calendar button",
+                  "properties": {
+                      "title": {"type": "string", "description": "the event's name, as it should read on a calendar"},
+                      "start_local": {"type": "string", "description": "YYYY-MM-DDTHH:MM in their local time, or YYYY-MM-DD for an all-day item (a due date)"},
+                      "end_local": {"type": "string", "description": "same format; left out, a timed event is one hour"},
+                      "location": {"type": "string"},
+                      "notes": {"type": "string"}},
+                  "required": ["title", "start_local"]}},
         "required": ["title", "content"]},
 }
 DRAFT_EMAIL_TOOL = {
@@ -157,7 +169,22 @@ def handle_make_page(user_id: int, tool_input: dict, **_kw) -> str:
         return "error: that is short enough to just text: send it in the thread"
     if len(content) > CONTENT_MAX:
         return f"error: too long for one page ({len(content)} characters; {CONTENT_MAX} at most). Cut it down or split it by topic"
-    r = create(user_id, "page", ti.get("title"), {"content": content})
+    payload, event_note = {"content": content}, ""
+    if ti.get("event"):
+        session = get_session()
+        try:
+            user = session.get(User, user_id)
+            if user is None:
+                return "error: user not found"
+            tz = _tz(user)
+        finally:
+            session.close()
+        ev = _event_payload(ti["event"] if isinstance(ti["event"], dict) else {}, tz)
+        if isinstance(ev, str):
+            return f"error: the page's event: {ev}"
+        payload["event"] = ev
+        event_note = " " + _button_fact(user_id)
+    r = create(user_id, "page", ti.get("title"), payload)
     if "error" in r:
         return f"error: {r['error']}"
     # With the extension on iMessage the page goes as a card right after the reply and opens IN the
@@ -175,8 +202,9 @@ def handle_make_page(user_id: int, tool_input: dict, **_kw) -> str:
                                           message_type=PAGE_MESSAGE_TYPE):
             logger.info("HANDOFF_PAGE_QUEUED_AS_CARD user=%s", user_id)
             return ("ok: the page is ready and goes out as its own bubble right after your reply, a card that opens "
-                    "it right inside the thread. ONE short line saying what it is; no link, and don't paste the content.")
-    return f"ok: the page is ready at {r['url']} . {_SEND_IT}"
+                    "it right inside the thread. ONE short line saying what it is; no link, and don't paste the content."
+                    + event_note)
+    return f"ok: the page is ready at {r['url']} . {_SEND_IT}{event_note}"
 
 
 def handle_draft_email(user_id: int, tool_input: dict, **_kw) -> str:
@@ -216,6 +244,70 @@ def _parse_when(value: str, tz: ZoneInfo):
     return None
 
 
+def _event_payload(ti: dict, tz: ZoneInfo):
+    """One event as stored: {title, all_day, start, end, tz, location, notes} — or an error string. Timed
+    events keep naive UTC; an all-day one keeps dates with an EXCLUSIVE end (what .ics and Google both take)."""
+    title = " ".join((ti.get("title") or "").split())[:TITLE_MAX]
+    if not title:
+        return "the event needs a title"
+    start = _parse_when(ti.get("start_local"), tz)
+    if start is None:
+        return "start_local must be YYYY-MM-DDTHH:MM (their local time) or YYYY-MM-DD for an all-day item"
+    end = _parse_when(ti.get("end_local"), tz) if ti.get("end_local") else None
+    if ti.get("end_local") and (end is None or end[0] != start[0]):
+        return "end_local must be in the same format as start_local"
+    if start[0] == "date":
+        last = end[1] if end else start[1]
+        if last < start[1]:
+            return "the end is before the start"
+        payload = {"all_day": True, "start": start[1].isoformat(), "end": (last + timedelta(days=1)).isoformat()}
+    else:
+        stop = end[1] if end else start[1] + timedelta(hours=1)
+        if stop <= start[1]:
+            return "the end is not after the start"
+        if stop - start[1] > timedelta(days=14):
+            return "that event is longer than two weeks: check the dates"
+        payload = {"all_day": False, "start": start[1].isoformat(), "end": stop.isoformat()}
+    payload.update(title=title, tz=str(tz), location=" ".join((ti.get("location") or "").split())[:200] or None,
+                   notes=(ti.get("notes") or "").strip()[:1000] or None)
+    return payload
+
+
+# ── the add-to-calendar button: what it does depends on one fact ─────────────
+# Their Google Calendar connected with add access → the button adds the event itself (their tap is the
+# yes; handoff_add below). Otherwise it is the hand-off it always was: an .ics for their own calendar app
+# and a Google link. The coach is told which, so it never promises the wrong one.
+
+def can_add_direct(user_id: int) -> bool:
+    if not getattr(config, "CALENDAR_WRITE_ENABLED", False):
+        return False
+    from integrations import base, gcal
+    session = get_session()
+    try:
+        integ = base.get_integration(session, user_id, "gcal")
+        return bool(integ and integ.status == "connected" and gcal.WRITE_SCOPE in (integ.scopes or "").split())
+    finally:
+        session.close()
+
+
+def _button_fact(user_id: int) -> str:
+    if can_add_direct(user_id):
+        return ("Its 'Add to my calendar' button adds it to their google calendar in one tap. Nothing is on their "
+                "calendar until they tap it, so do not say it is added and do not add it yourself as well.")
+    return ("Its 'Add to Calendar' button opens their own calendar app with the event filled in. Nothing is on "
+            "their calendar until they tap it and confirm there.")
+
+
+def _event_of(row):
+    """(title, event payload) for a row that carries an event — an event link, or a page with one — else None."""
+    p = row.payload or {}
+    if row.kind == "event":
+        return row.title or "", p
+    if row.kind == "page" and isinstance(p.get("event"), dict):
+        return p["event"].get("title") or row.title or "", p["event"]
+    return None
+
+
 def handle_calendar_link(user_id: int, tool_input: dict, **_kw) -> str:
     if not enabled():
         return "error: not switched on"
@@ -231,31 +323,14 @@ def handle_calendar_link(user_id: int, tool_input: dict, **_kw) -> str:
         tz = _tz(user)
     finally:
         session.close()
-    start = _parse_when(ti.get("start_local"), tz)
-    if start is None:
-        return "error: start_local must be YYYY-MM-DDTHH:MM (their local time) or YYYY-MM-DD for an all-day item"
-    end = _parse_when(ti.get("end_local"), tz) if ti.get("end_local") else None
-    if ti.get("end_local") and (end is None or end[0] != start[0]):
-        return "error: end_local must be in the same format as start_local"
-    if start[0] == "date":
-        last = end[1] if end else start[1]
-        if last < start[1]:
-            return "error: the end is before the start"
-        payload = {"all_day": True, "start": start[1].isoformat(), "end": (last + timedelta(days=1)).isoformat()}
-    else:
-        stop = end[1] if end else start[1] + timedelta(hours=1)
-        if stop <= start[1]:
-            return "error: the end is not after the start"
-        if stop - start[1] > timedelta(days=14):
-            return "error: that event is longer than two weeks: check the dates"
-        payload = {"all_day": False, "start": start[1].isoformat(), "end": stop.isoformat()}
-    payload.update(tz=str(tz), location=" ".join((ti.get("location") or "").split())[:200] or None,
-                   notes=(ti.get("notes") or "").strip()[:1000] or None)
+    payload = _event_payload(ti, tz)
+    if isinstance(payload, str):
+        return f"error: {payload}"
+    payload.pop("title", None)                       # an event row's title is the row's own
     r = create(user_id, "event", title, payload)
     if "error" in r:
         return f"error: {r['error']}"
-    return (f"ok: the add-to-calendar link is ready at {r['url']} . Nothing is on their calendar until they tap it. "
-            f"{_SEND_IT}")
+    return (f"ok: the add-to-calendar link is ready at {r['url']} . {_button_fact(user_id)} {_SEND_IT}")
 
 
 # ── the .ics file ────────────────────────────────────────────────────────────
@@ -278,7 +353,7 @@ def _fold(line: str) -> str:
 
 
 def ics_for(row) -> str:
-    p = row.payload or {}
+    title, p = _event_of(row)
     stamp = (row.created_at or _utcnow()).strftime("%Y%m%dT%H%M%SZ")
     lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Cued//Coach//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
              "BEGIN:VEVENT", f"UID:{row.token}@cued.fit", f"DTSTAMP:{stamp}"]
@@ -287,7 +362,7 @@ def ics_for(row) -> str:
     else:
         s, e = datetime.fromisoformat(p["start"]), datetime.fromisoformat(p["end"])
         lines += [f"DTSTART:{s.strftime('%Y%m%dT%H%M%SZ')}", f"DTEND:{e.strftime('%Y%m%dT%H%M%SZ')}"]
-    lines.append(f"SUMMARY:{_ics_text(row.title)}")
+    lines.append(f"SUMMARY:{_ics_text(title)}")
     if p.get("location"):
         lines.append(f"LOCATION:{_ics_text(p['location'])}")
     if p.get("notes"):
@@ -297,13 +372,13 @@ def ics_for(row) -> str:
 
 
 def google_link(row) -> str:
-    p = row.payload or {}
+    title, p = _event_of(row)
     if p.get("all_day"):
         dates = f"{p['start'].replace('-', '')}/{p['end'].replace('-', '')}"
     else:
         s, e = datetime.fromisoformat(p["start"]), datetime.fromisoformat(p["end"])
         dates = f"{s.strftime('%Y%m%dT%H%M%SZ')}/{e.strftime('%Y%m%dT%H%M%SZ')}"
-    q = f"action=TEMPLATE&text={quote(row.title)}&dates={dates}"
+    q = f"action=TEMPLATE&text={quote(title)}&dates={dates}"
     if p.get("location"):
         q += f"&location={quote(p['location'])}"
     if p.get("notes"):
@@ -317,7 +392,7 @@ def mailto_link(payload: dict) -> str:
 
 
 def when_text(row) -> str:
-    p = row.payload or {}
+    _title, p = _event_of(row)
     if p.get("all_day"):
         from datetime import date
         s, e = date.fromisoformat(p["start"]), date.fromisoformat(p["end"]) - timedelta(days=1)
@@ -352,6 +427,8 @@ li{margin:4px 0}
 .box{background:#fff;border:1px solid #e3e1da;border-radius:12px;padding:14px 16px;white-space:pre-wrap}
 .row{display:flex;gap:10px;flex-wrap:wrap;margin:22px 0 0}
 a.btn,button.btn{appearance:none;border:0;border-radius:12px;padding:13px 18px;font:inherit;font-weight:600;text-decoration:none;cursor:pointer}
+h2.ev{font-size:19px;margin:30px 0 10px}
+.added{font-weight:600;margin:16px 0 0}
 .primary{background:#1c1c1a;color:#fff}
 .plain{background:#e6e3db;color:#1c1c1a}
 @media (prefers-color-scheme:dark){body{background:#161615;color:#f1f0ec}.box{background:#1f1f1d;border-color:#33322f}
@@ -361,6 +438,14 @@ _COPY_JS = """
 function cp(id,btn){var t=document.getElementById(id).innerText;
 (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){btn.innerText='Copied'},
 function(){var r=document.createRange();r.selectNodeContents(document.getElementById(id));var s=getSelection();s.removeAllRanges();s.addRange(r);btn.innerText='Selected: copy it'})}
+"""
+_ADD_JS = """
+function addCal(btn,u){btn.disabled=true;btn.innerText='Adding…';
+function fb(){btn.style.display='none';document.getElementById('calfb').style.display='';
+document.getElementById('calnote').innerText="Couldn't add it from here. Use one of these instead."}
+fetch(u,{method:'POST'}).then(function(r){return r.json()}).then(function(d){
+if(d&&d.ok){btn.innerText='Added to your calendar ✓';document.getElementById('calnote').innerText='It is on your Google Calendar.'}
+else{fb()}},fb)}
 """
 
 
@@ -394,12 +479,32 @@ def render_content(text: str) -> str:
     return "\n".join(out)
 
 
-def _shell(title: str, body: str) -> str:
+def _shell(title: str, body: str, *, script: str = "") -> str:
     return ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
             "<meta name=\"robots\" content=\"noindex,nofollow\">"
             f"<title>{html.escape(title)}</title><style>{_CSS}</style></head>"
-            f"<body><main>{body}</main><script>{_COPY_JS}</script></body></html>")
+            f"<body><main>{body}</main><script>{_COPY_JS}{script}</script></body></html>")
+
+
+def _event_html(row) -> str:
+    """The event's box and its button(s). One fact picks the button (can_add_direct); a row already added
+    says so instead."""
+    _title, p = _event_of(row)
+    box = (f"<div class=\"box\">{html.escape(when_text(row))}"
+           + (f"\n{html.escape(p['location'])}" if p.get("location") else "")
+           + (f"\n\n{html.escape(p['notes'])}" if p.get("notes") else "") + "</div>")
+    handoff = (f"<a class=\"btn primary\" href=\"{html.escape(url_for(row.token), quote=True)}.ics\">Add to Calendar</a>"
+               f"<a class=\"btn plain\" href=\"{html.escape(google_link(row), quote=True)}\">Google Calendar</a>")
+    if (p.get("added") or {}).get("id"):
+        return box + "<p class=\"added\">Added to your calendar ✓</p>"
+    if can_add_direct(row.user_id):
+        return (box + f"<div class=\"row\"><button class=\"btn primary\" onclick=\"addCal(this,'/h/{row.token}/add')\">"
+                "Add to my calendar</button></div>"
+                f"<div class=\"row\" id=\"calfb\" style=\"display:none\">{handoff}</div>"
+                "<p class=\"meta\" id=\"calnote\" style=\"margin-top:18px\">Nothing is added until you tap.</p>")
+    return (box + f"<div class=\"row\">{handoff}</div>"
+            "<p class=\"meta\" style=\"margin-top:18px\">Nothing is added until you tap one of these.</p>")
 
 
 def page_html(row) -> str:
@@ -408,6 +513,9 @@ def page_html(row) -> str:
     if row.kind == "page":
         body = (head + f"<div id=\"c\">{render_content(p.get('content') or '')}</div>"
                 "<div class=\"row\"><button class=\"btn plain\" onclick=\"cp('c',this)\">Copy</button></div>")
+        ev = _event_of(row)
+        if ev:
+            body += f"<h2 class=\"ev\">{html.escape(ev[0])}</h2>" + _event_html(row)
     elif row.kind == "email":
         to = p.get("to")
         body = (head
@@ -419,13 +527,8 @@ def page_html(row) -> str:
                   "<button class=\"btn plain\" onclick=\"cp('c',this)\">Copy message</button></div>"
                 + "<p class=\"meta\" style=\"margin-top:18px\">Nothing is sent until you press send in your own mail app.</p>")
     else:
-        body = (head + f"<div class=\"box\">{html.escape(when_text(row))}"
-                + (f"\n{html.escape(p['location'])}" if p.get("location") else "")
-                + (f"\n\n{html.escape(p['notes'])}" if p.get("notes") else "") + "</div>"
-                + f"<div class=\"row\"><a class=\"btn primary\" href=\"{html.escape(url_for(row.token), quote=True)}.ics\">Add to Calendar</a>"
-                  f"<a class=\"btn plain\" href=\"{html.escape(google_link(row), quote=True)}\">Google Calendar</a></div>"
-                + "<p class=\"meta\" style=\"margin-top:18px\">Nothing is added until you tap one of these.</p>")
-    return _shell(title, body)
+        body = head + _event_html(row)
+    return _shell(title, body, script=_ADD_JS if "addCal(" in body else "")
 
 
 def _row(token: str):
@@ -461,7 +564,7 @@ def handoff_page(token):
 @handoff_bp.route("/h/<token>.ics", methods=["GET"])
 def handoff_ics(token):
     session, row = _row(token)
-    if row is None or row.kind != "event":
+    if row is None or _event_of(row) is None:
         if session is not None:
             session.close()
         abort(404)
@@ -471,5 +574,62 @@ def handoff_ics(token):
         resp.headers["X-Robots-Tag"] = "noindex, nofollow"
         resp.headers["Cache-Control"] = "private, no-store"
         return resp
+    finally:
+        session.close()
+
+
+@handoff_bp.route("/h/<token>/add", methods=["POST"])
+def handoff_add(token):
+    """The page's 'Add to my calendar' button: put this row's event on their connected Google Calendar. Their
+    tap is the yes. Once only (a second tap answers `already`); with no add access, or Google refusing, it
+    answers `fallback` and the page shows the .ics / Google buttons instead. Never a fake success."""
+    session, row = _row(token)
+    if row is None or _event_of(row) is None:
+        if session is not None:
+            session.close()
+        abort(404)
+    try:
+        row = session.query(Handoff).filter(Handoff.id == row.id).with_for_update().first()   # two taps, one event
+        title, p = _event_of(row)
+        if (p.get("added") or {}).get("id"):
+            return jsonify({"ok": True, "already": True})
+        user_id = row.user_id
+        if not can_add_direct(user_id):
+            return jsonify({"ok": False, "fallback": True}), 409
+        from integrations import gcal
+        tz_name = p.get("tz") or "America/Los_Angeles"
+        if p.get("all_day"):
+            from datetime import date
+            z = ZoneInfo(tz_name)
+
+            def midnight(d: str) -> datetime:
+                x = date.fromisoformat(d)
+                return datetime(x.year, x.month, x.day, tzinfo=z).astimezone(timezone.utc).replace(tzinfo=None)
+            start, end = midnight(p["start"]), midnight(p["end"])
+        else:
+            start, end = datetime.fromisoformat(p["start"]), datetime.fromisoformat(p["end"])
+        try:
+            made = gcal.create_event(user_id, title, start, end, description=p.get("notes"), all_day=bool(p.get("all_day")),
+                                     tz=tz_name, location=p.get("location"))
+        except Exception as e:  # noqa: BLE001 — not connected, read-only, Google down: the hand-off buttons take over
+            logger.warning("HANDOFF_EVENT_ADD_REFUSED user=%s id=%s err=%s", user_id, row.id, type(e).__name__)
+            return jsonify({"ok": False, "fallback": True}), 409
+        added = {"id": made.get("id"), "at": _utcnow().isoformat()}
+        full = dict(row.payload or {})
+        if row.kind == "event":
+            full["added"] = added
+        else:
+            full["event"] = {**full["event"], "added": added}
+        row.payload = full
+        session.commit()
+        logger.info("HANDOFF_EVENT_ADDED user=%s id=%s", user_id, row.id)
+        try:      # the coach sees it on their calendar right away, keyed where the next sync will find it
+            from agent_tools import _primary_calendar_key
+            from events import upsert_external_event
+            upsert_external_event(user_id, source="gcal", external_id=f"{_primary_calendar_key(user_id)}:{made.get('id')}",
+                                  title=title, occurred_at=start, ends_at=end, all_day=bool(p.get("all_day")))
+        except Exception as e:  # noqa: BLE001 — the write succeeded; the mirror is best-effort
+            logger.warning("HANDOFF_EVENT_MIRROR_FAILED user=%s id=%s err=%s", user_id, row.id, e)
+        return jsonify({"ok": True})
     finally:
         session.close()
