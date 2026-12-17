@@ -211,6 +211,47 @@ SHELL_JS = """<script>
 })();
 </script>"""
 
+# Quiet auto-refresh (2026-12-17, founder: "how come it doesnt auto refresh anymore?"). The classic
+# dashboard reloaded the whole page every 60s, re-running every query and dropping you back on its first
+# tab. This fetches the same URL in the background and swaps only the page body, the stamp and the
+# sidebar counts, so scroll stays put. It waits while you type or search, and while the tab is hidden
+# (then refreshes as soon as you come back). Pages opt in with page(..., refresh=60).
+REFRESH_JS = """<script>
+(function(){
+  var n = parseInt(document.body.getAttribute('data-refresh') || '0', 10);
+  if (!n) return;
+  var busy = false, last = Date.now();
+  function idle(){
+    var a = document.activeElement;
+    if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return false;
+    return !document.querySelector('.search .res.on');
+  }
+  async function tick(){
+    if (busy || document.visibilityState !== 'visible' || !idle()) return;
+    busy = true;
+    try {
+      var r = await fetch(location.href, {cache: 'no-store', credentials: 'same-origin'});
+      if (!r.ok) return;
+      var doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+      var fresh = doc.querySelector('.content'), here = document.querySelector('.content');
+      if (fresh && here) here.innerHTML = fresh.innerHTML;
+      var st = doc.querySelector('.topline .stamp'), st0 = document.querySelector('.topline .stamp');
+      if (st && st0) st0.textContent = st.textContent;
+      doc.querySelectorAll('.side a.nv').forEach(function(a){
+        var mine = document.querySelector('.side a.nv[href="' + a.getAttribute('href') + '"]');
+        if (mine) mine.innerHTML = a.innerHTML;
+      });
+      last = Date.now();
+    } catch (e) { /* offline or signed out: try again next time */ }
+    finally { busy = false; }
+  }
+  setInterval(tick, n * 1000);
+  document.addEventListener('visibilitychange', function(){
+    if (document.visibilityState === 'visible' && Date.now() - last > n * 1000) tick();
+  });
+})();
+</script>"""
+
 _BALL = ('<svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="48" fill="currentColor"/>'
          '<circle cx="63" cy="61" r="8.6" fill="#fff"/></svg>')
 
@@ -272,14 +313,16 @@ def head_html(title: str) -> Markup:
 
 
 def page(title: str, active: str, body: str, *, subtitle: str = "", stamp: str = "",
-         counts: dict | None = None, extra_css: str = "") -> str:
-    """A complete admin page: head, sidebar, search, then `body` (already-rendered HTML)."""
+         counts: dict | None = None, extra_css: str = "", refresh: int = 0) -> str:
+    """A complete admin page: head, sidebar, search, then `body` (already-rendered HTML).
+    `refresh` = seconds between quiet in-place refreshes (REFRESH_JS); 0 = off."""
     sub = f'<p class="sub">{escape(subtitle)}</p>' if subtitle else '<div style="height:20px"></div>'
     css = f"<style>{extra_css}</style>" if extra_css else ""
     # str(): adding a plain str to a Markup escapes the str, so the pieces join as plain strings
-    return ("<!DOCTYPE html><html lang=\"en\"><head>" + str(head_html(title)) + css + "</head><body><div class=\"shell\">"
+    body_attr = f' data-refresh="{int(refresh)}"' if refresh else ""
+    return ("<!DOCTYPE html><html lang=\"en\"><head>" + str(head_html(title)) + css + f"</head><body{body_attr}><div class=\"shell\">"
             + str(nav_html(active, counts)) + '<div class="main">' + str(topline_html(stamp))
-            + f'<div class="content"><h1>{escape(title)}</h1>{sub}{body}</div></div></div>' + SHELL_JS + "</body></html>")
+            + f'<div class="content"><h1>{escape(title)}</h1>{sub}{body}</div></div></div>' + SHELL_JS + REFRESH_JS + "</body></html>")
 
 
 def kpi(label: str, value, *, sub: str = "", why: str = "", tone: str = "accent", unit: str = "", link: tuple | None = None) -> str:

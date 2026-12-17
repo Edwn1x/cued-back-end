@@ -374,3 +374,18 @@ def test_coach_brain_is_a_tab_on_the_person_page(db, client):
     # opening on #brain must not run before loadBrain's state exists (a TDZ ReferenceError left it on "Loading…")
     assert page.index("let _brainLoaded") < page.index("if (location.hash) showTab(location.hash.slice(1));")
     assert client.get("/admin/user/999999/debug?partial=1").status_code == 404
+
+
+
+def test_home_messages_meals_and_hours_refresh_in_place_people_does_not(db, client):
+    u = make_user(db, name="Fresh Fiona")
+    _msg(db, u, "in", "hi", 5)
+    db.commit()
+    for path in ("/admin", "/admin/messages", "/admin/meals", "/admin/hours"):
+        html = client.get(path).get_data(as_text=True)
+        assert '<body data-refresh="60">' in html and "refreshes every minute" in html, path
+        assert "DOMParser" in html and "visibilitychange" in html, path
+        _scripts_parse(html)
+    for path in ("/admin/people", "/admin/messages?q=hi", f"/admin/user/{u.id}"):
+        html = client.get(path).get_data(as_text=True)
+        assert "data-refresh=" not in html, path

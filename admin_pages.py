@@ -397,8 +397,11 @@ def messages():
                 + explain("Every text we send carries a type: a reply, the heartbeat's check-ins, reminders, setup steps. If check-ins and reminders outweigh replies, the coach is talking more than listening. Click a type to read them.")
                 + '<div class="table-wrap"><table><tr><th>Type</th><th class="r">Sent</th><th>Share</th></tr>'
                 + (type_rows or '<tr><td colspan="3" class="empty">Nothing sent yet.</td></tr>') + "</table></div></div>")
+        # newest page only: an older page or a search shouldn't shift under you
+        live = not before and not q
         return page("Messages", "messages", body, subtitle="every text, both ways; filter, search, and see what we send most",
-                    counts=_counts(session), extra_css=PAGE_CSS)
+                    counts=_counts(session), extra_css=PAGE_CSS, refresh=60 if live else 0,
+                    stamp=f'updated {_pt(now, "%-I:%M %p").lower()}' + (" · refreshes every minute" if live else ""))
     finally:
         session.close()
 
@@ -463,6 +466,7 @@ def meals():
                 + explain("What people logged and what we estimated. Calories and protein are the coach's guesses from the text or photo; people can correct them by texting.")
                 + listing + "</div>")
         return page("Meals", "meals", body, subtitle="what people eat and log, and how logging is trending",
-                    counts=_counts(session), extra_css=PAGE_CSS)
+                    counts=_counts(session), extra_css=PAGE_CSS, refresh=60,
+                    stamp=f'updated {_pt(now, "%-I:%M %p").lower()} · refreshes every minute')
     finally:
         session.close()
