@@ -30,6 +30,10 @@ def live(monkeypatch):
                 monkeypatch.setattr(config, k, str(v).lower() == "true")
     for f in ("SINGLE_AGENT_LOOP_ENABLED", "IMESSAGE_CHANNEL_ENABLED", "DATA_TEXT_LAYOUT_ENABLED", "DAY_ONE_OBSERVE_ENABLED"):
         monkeypatch.setattr(config, f, True)
+    # This file checks the flow BEFORE the plan-together close (FIRST_PLAN_ENABLED, 2026-12-15), which replaced it
+    # for new sign-ups. Kept, pinned to that switch off, so turning it off stays safe. Found by the first release
+    # check (2026-12-16): with production's switches these scenarios no longer exist.
+    monkeypatch.setattr(config, "FIRST_PLAN_ENABLED", False, raising=False)
     monkeypatch.setattr(config, "SIDECAR_URL", "http://sidecar.test:8080")
     monkeypatch.setattr(sms, "_send_single", lambda phone, body: "SM1")
     monkeypatch.setattr(sms, "_send_imessage", lambda phone, body, reply_to=None: "PH1")

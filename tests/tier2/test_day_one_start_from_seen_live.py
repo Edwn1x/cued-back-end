@@ -24,6 +24,8 @@ def test_numbers_start_from_the_day_seen(db, live, monkeypatch, run):
     from tests.factories import make_user
     from timefmt import local_day_bounds
     monkeypatch.setattr(config, "DAY_ONE_OBSERVE_ENABLED", True)
+    # The flow before the plan-together close (FIRST_PLAN_ENABLED) replaced it; pinned to that switch off.
+    monkeypatch.setattr(config, "FIRST_PLAN_ENABLED", False, raising=False)
     u = make_user(db, name="calvin", onboarding_step=3, preferred_channel="imessage", age=23, gender="male", height_ft=5,
                   height_in=7, weight_lbs=143, goal="muscle_building", experience="intermediate",
                   workout_days="mon,tue,wed,thu,fri,sat,sun", calorie_target=3500, protein_target=143,

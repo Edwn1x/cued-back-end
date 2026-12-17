@@ -152,6 +152,16 @@ ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
 ANTHROPIC_TIMEOUT_S = float(os.getenv("ANTHROPIC_TIMEOUT_S", "120"))
 ANTHROPIC_MAX_RETRIES = int(os.getenv("ANTHROPIC_MAX_RETRIES", "1"))
 PROFILE_BASE_URL = os.getenv("PROFILE_BASE_URL", "https://cued.fit/profile.html")
+# The profile opens INSIDE the thread (2026-12-16; live that day: "Open up my profile inside this
+# thread" → "I can't open it inside the chat"). On: the coach sends it with send_profile_link and
+# profile_page.send_profile delivers it as a Spectrum extension card (tap → the page in the sheet
+# over Messages, like the workout card) when the extension is confirmed (card_opened_at) on
+# iMessage, else the plain link as before. Off: the coach pastes the URL from its context, as before.
+PROFILE_CARD_ENABLED = os.getenv("PROFILE_CARD_ENABLED", "true").lower() == "true"
+# The same for the pages the coach writes for them (handoffs.make_page: a study plan, a grocery list):
+# with the extension confirmed on iMessage the page goes as a card after the reply and opens in the
+# thread; everyone else keeps the link the coach pastes, as before (in_thread.py).
+PAGE_CARDS_ENABLED = os.getenv("PAGE_CARDS_ENABLED", "true").lower() == "true"
 # Signs the per-user profile link (see profile_page.py). Falls back to
 # FLASK_SECRET_KEY so a deploy without the var still mints valid links; set a
 # dedicated random value in prod so rotating one secret never touches the other.
@@ -1943,6 +1953,11 @@ TARGET_RAMP_ENABLED = os.getenv("TARGET_RAMP_ENABLED", "true").lower() == "true"
 # The step-up from reported intake is for people gaining (founder, 2026-12-05). On a cut the first
 # target is the computed deficit, never "what you eat now plus a step". Off = stepped up on a cut too.
 TARGET_RAMP_GAIN_ONLY_ENABLED = os.getenv("TARGET_RAMP_GAIN_ONLY_ENABLED", "true").lower() == "true"
+
+# What the coach saw on each reply turn, kept TURN_CONTEXT_KEEP_DAYS (turn_context.py), so a real moment can be frozen
+# exactly for the release check. Read by nothing that talks to people.
+TURN_CONTEXT_SAVE_ENABLED = os.getenv("TURN_CONTEXT_SAVE_ENABLED", "false").lower() == "true"
+TURN_CONTEXT_KEEP_DAYS = int(os.getenv("TURN_CONTEXT_KEEP_DAYS", "14"))
 
 # The plan, together (day_one.py plan mode; founder 2026-12-15). The setup close gives the formula's number as a starting
 # point to take with a grain of salt; the coach watches (no short/over); after READY_FULL_DAYS full days (or a week with

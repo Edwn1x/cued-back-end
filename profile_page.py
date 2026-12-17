@@ -74,6 +74,37 @@ def profile_url(user) -> str:
     return f"{config.PROFILE_BASE_URL}?t={profile_token(user.id)}"
 
 
+# ─── sending it: a card in the thread, or the link ───────────────────────────
+# in_thread.send_page: an extension card (tap → this page in the sheet over Messages) when the extension
+# is confirmed on iMessage and they haven't chosen links; everyone else gets the plain link, as before.
+
+PROFILE_MESSAGE_TYPE = "profile_link"
+CARD_LAYOUT = {"caption": "your profile", "subcaption": "everything i have on you"}
+
+
+def card_ready(user) -> bool:
+    """True when the profile should go as an extension card for this user."""
+    import in_thread
+    return bool(config.PROFILE_CARD_ENABLED) and in_thread.extension_ready(user)
+
+
+def send_profile(user_id: int) -> dict:
+    """Send the user their profile: a card when card_ready, else the link. Never raises for a
+    refused card (falls back to the link). → {"mode": "card"|"link", "provider_message_id": ...}"""
+    import in_thread
+    from models import get_session, User
+    session = get_session()
+    try:
+        user = session.get(User, user_id)
+        if user is None or not user.phone:
+            raise ValueError("no such user / no phone")
+        url, as_card = profile_url(user), card_ready(user)
+    finally:
+        session.close()
+    return in_thread.send_page(user_id, url, caption=CARD_LAYOUT["caption"], subcaption=CARD_LAYOUT["subcaption"],
+                               message_type=PROFILE_MESSAGE_TYPE, card=as_card)
+
+
 # ─── payload ─────────────────────────────────────────────────────────────────
 
 def _iso(dt: datetime | None) -> str | None:

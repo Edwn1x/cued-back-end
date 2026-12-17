@@ -1248,12 +1248,21 @@ def build_loop_context(user, session) -> str:
         # profile_page.profile_url(user) is the single link builder (PR #34: a signed
         # token, the phone number never in the URL) — the same one the kickoff sends.
         from profile_page import profile_url as _profile_url
-        _link = _profile_url(user)
-        parts.append("## THEIR PROFILE PAGE\n"
-                     f"{_link}\n"
-                     "This is their own profile/settings page. When they ask for their profile, "
-                     "their link, or want to double-check what you have on them, send this URL "
-                     "(the one link you may always send). Never say you don't have it.")
+        if config.PROFILE_CARD_ENABLED:
+            # The tool sends it (a card that opens in the thread when they have the extension,
+            # else the link), so the URL isn't handed over to paste (2026-12-16).
+            parts.append("## THEIR PROFILE PAGE\n"
+                         "They have their own profile/settings page: everything you have on them. When "
+                         "they ask for their profile, their link, want to open it (even 'in this thread') "
+                         "or double-check what you have on them, call send_profile_link. Never say you "
+                         "don't have it or can't open it; never paste a link yourself.")
+        else:
+            _link = _profile_url(user)
+            parts.append("## THEIR PROFILE PAGE\n"
+                         f"{_link}\n"
+                         "This is their own profile/settings page. When they ask for their profile, "
+                         "their link, or want to double-check what you have on them, send this URL "
+                         "(the one link you may always send). Never say you don't have it.")
 
     # Series §1.5: what they have at home (receipts / text), so dinner suggestions
     # prefer it. Flag-gated inside pantry_context.
@@ -2851,6 +2860,11 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
             tools.extend([GET_REFERRAL_CODE_WITH_LINK_TOOL, SEND_INVITE_LINK_TOOL])
         else:
             tools.append(GET_REFERRAL_CODE_TOOL)
+    if config.PROFILE_CARD_ENABLED:
+        # Their profile as its own bubble after the reply: an extension card that opens in the
+        # thread when they have the extension on iMessage, else the link (profile_page.send_profile).
+        from agent_tools import SEND_PROFILE_LINK_TOOL
+        tools.append(SEND_PROFILE_LINK_TOOL)
     if config.FIND_STUDY_SPACE_TOOL_ENABLED:
         # Campus libraries: bookable study rooms (LibCal grid) + library hours/tags, and
         # the booking link as its own bubble (needs CalNet — we never book for them).
@@ -2920,6 +2934,11 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
     # a deliberate "delete this" from a bare re-interpreted photo (config guard).
     _st["caption"] = combined_body or ""
 
+    try:
+        import turn_context
+        turn_context.save(user.id, context, combined_body, message_id=message_id)      # what the coach saw, for replays
+    except Exception as e:  # noqa: BLE001
+        logger.warning("TURN_CONTEXT_HOOK_FAILED user=%s err=%s", user.id, e)
     messages = [{"role": "user", "content": user_content}]
     last_text = ""
     for i in range(config.AGENT_LOOP_MAX_TOOL_ITERS):

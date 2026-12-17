@@ -4551,7 +4551,8 @@ SEND_POLL_TOOL = {
         "statements they have to answer in words. Same for reminder times and frequency ('what time "
         "works' for study pings → after class / 5pm / 8pm; 'every week or just this weekend?') and "
         "for a yes-or-no on a setup you proposed ('want a wake-up reminder those mornings?' → yes / "
-        "no). And every did-you check — did the session happen, did they eat, did they submit it "
+        "no), including putting something you found on their calendar ('add the chem midterm, thu "
+        "10am?' → yes / no, after staging it with create_calendar_event). And every did-you check — did the session happen, did they eat, did they submit it "
         "('push happen after the quiz', 'u eat anything since chipotle', 'u submit it yet') → done / "
         "not yet / skipping it. Only for logistics or self-report where the options are genuinely theirs to pick. "
         "Never for anything you should prescribe — exercises, sets, weights, program changes, what to "
@@ -5550,6 +5551,56 @@ def handle_send_invite_link(user_id: int, tool_input: dict, *, message_id=None) 
             "one short line from you, no link, no code, no steps")
 
 
+SEND_PROFILE_LINK_TOOL = {
+    "name": "send_profile_link",
+    "description": (
+        "Send the user their own profile page: everything you have on them, their targets, today, "
+        "their logs and memory. Call it whenever they ask for their profile, their page, their link, "
+        "'what do you have on me', or want to check or open what you know about them — however they "
+        "put it, including 'open my profile in this thread'. That ask IS the request: fire it in the "
+        "same turn. It goes out as its own bubble right AFTER your reply. The result says how it "
+        "lands: on an iPhone with the cued extension it's a card that opens the page right inside "
+        "the thread; otherwise it's a link that opens in their browser. Say only what the result "
+        "says — never promise it opens in the thread unless the result does, and never say you "
+        "can't open it in the thread when the result says it does. Your reply is ONE short line "
+        "before it. Never paste a link or the site yourself. Takes no arguments."
+    ),
+    "input_schema": {"type": "object", "properties": {}},
+}
+
+
+def handle_send_profile_link(user_id: int, tool_input: dict, *, message_id=None) -> str:
+    """Queue the profile (profile_page.send_profile: an extension card when they have the
+    extension on iMessage, else the link) to go out as its own bubble after the reply.
+    Mid-setup it goes now, as send_invite_link does."""
+    import profile_page
+    session = get_session()
+    try:
+        user = session.get(User, user_id)
+        phone = user.phone if user else None
+        in_setup = bool(user) and (user.onboarding_step or 0) < 3
+        as_card = profile_page.card_ready(user) if user else False
+    finally:
+        session.close()
+    if not phone:
+        return "error: no phone on file"
+    how = ("a card that opens their profile right inside the thread when they tap it" if as_card
+           else "a link that opens their profile in their browser")
+    if in_setup:
+        r = profile_page.send_profile(user_id)
+        how = ("a card that opens their profile right inside the thread when they tap it" if r.get("mode") == "card"
+               else "a link that opens their profile in their browser")
+        logger.info("SEND_PROFILE_LINK user=%s when=now mode=%s", user_id, r.get("mode"))
+        return f"ok: sent their profile as its own bubble, {how}. one short line from you, no link"
+    st = _TURN_STATE.setdefault(user_id, {"reacted": False, "reply_to": None})
+    queued = st.setdefault("after_reply", [])
+    if any(t == profile_page.PROFILE_MESSAGE_TYPE for _b, t in queued):
+        return "ok: their profile is already going out after your reply"
+    queued.append(("", profile_page.PROFILE_MESSAGE_TYPE))
+    logger.info("SEND_PROFILE_LINK user=%s when=after_reply card=%s", user_id, as_card)
+    return f"ok: their profile goes out as its own bubble right after your reply, {how}. one short line from you, no link"
+
+
 def flush_after_reply(user_id: int, turn: dict) -> int:
     """Send what this turn queued to follow the reply text (today: the invite link). Called by
     app.py after the reply of a finished-setup turn. Never raises: the reply already went."""
@@ -5567,8 +5618,16 @@ def flush_after_reply(user_id: int, turn: dict) -> int:
         if not phone:
             return 0
         from sms import send_sms
+        import profile_page
+        import in_thread
         for body, message_type in items:
-            send_sms(phone, body, user_id=user_id, message_type=message_type)
+            if message_type == profile_page.PROFILE_MESSAGE_TYPE:
+                profile_page.send_profile(user_id)        # a card or the link, decided at send time
+            elif isinstance(body, dict):                  # in_thread.queue_page: one of our pages
+                in_thread.send_page(user_id, body["url"], caption=body.get("caption") or "open",
+                                    subcaption=body.get("subcaption"), message_type=message_type)
+            else:
+                send_sms(phone, body, user_id=user_id, message_type=message_type)
             sent += 1
     except Exception as e:  # noqa: BLE001
         logger.warning("AFTER_REPLY_FLUSH_FAILED user=%s err=%s", user_id, e)
@@ -5849,7 +5908,14 @@ CREATE_CALENDAR_EVENT_TOOL = {
         "am/pm, and for a repeating one the days + until when) and get a yes BEFORE writing — "
         "call with confirmed=false (or omitted) to stage it, then confirmed=true in the NEXT "
         "turn once they've said yes. Code enforces this: a confirmed=true call with nothing "
-        "staged, or in the same turn as the staging, is refused. A bare hour ('at 8') is "
+        "staged, or in the same turn as the staging, is refused. When YOU are the one bringing it up "
+        "(something you found or worked out, not something they asked you to add), it is only worth "
+        "offering for a thing with a real date and time they would lose by missing: an exam, a deadline, "
+        "an appointment, a sign-up window. Then stage it and ask for the yes with send_poll (yes / no) "
+        "instead of making them type; their tap comes back as a message and counts as the yes. If what "
+        "you found is long enough that you are putting it on a page anyway, put the event on the page "
+        "(make_page with `event`) instead of also asking here. Never offer twice for the same thing, and "
+        "not again for a kind of thing they have said no to. A bare hour ('at 8') is "
         "ambiguous — stage your best guess and ASK am or pm; never assume. A repeating event "
         "with no end — ask 'till when?' once (end of semester is usual) unless they said. Times "
         "are LOCAL, 24-hour 'HH:MM'. If the result says the connection is read-only, relay that "
@@ -6477,11 +6543,25 @@ _NO_RE = re.compile(
     r"actually|instead|but|change|make it|rather|wrong|incorrect)\b", re.I)
 
 
+# A tap on a poll lands as '[picked "option" on the poll "question"]' (polls.vote_body). What they said
+# is the OPTION: the question is ours, and its words ("…but not the review?") must not be read as theirs.
+_POLL_PICK_RE = re.compile(r'^\[(?P<verb>picked|un-picked) "(?P<option>.*?)" on the poll ')
+
+
 def reads_as(text: str) -> str:
-    """'yes' | 'no' | 'other' for one of their texts, as a reply to a read-back. A yes with a change in it is a no."""
+    """'yes' | 'no' | 'other' for one of their texts, as a reply to a read-back. A yes with a change in it is a no.
+    A poll tap is read by the option they picked (2026-12-16: a tapped "yes" was refused as "does not say yes",
+    so a poll could never confirm anything); taking a pick back says nothing either way."""
     t = " ".join((text or "").replace("’", "'").split())
     if not t:
         return "other"
+    pick = _POLL_PICK_RE.match(t)
+    if pick:
+        if pick.group("verb") != "picked":
+            return "other"
+        t = pick.group("option").strip()
+        if not t:
+            return "other"
     if _YES_TAPBACK_RE.match(t):
         return "yes"
     if _NO_RE.search(t):
@@ -7731,6 +7811,7 @@ _HANDLERS = {
     "send_gym_line_link": handle_send_gym_line_link,
     "get_referral_code": handle_get_referral_code,
     "send_invite_link": handle_send_invite_link,
+    "send_profile_link": handle_send_profile_link,
     "find_study_space": handle_find_study_space,
     "send_study_room_link": handle_send_study_room_link,
     "send_stat_card": handle_send_stat_card,
