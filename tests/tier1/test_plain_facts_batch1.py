@@ -22,15 +22,16 @@ def facts(request, monkeypatch):
 def test_a_past_event(db, facts):
     from agent_loop import build_loop_context
     from models import Event
-    import time_machine
-    from zoneinfo import ZoneInfo
-    # A fixed afternoon: "three hours ago" has to be today (written at 12:29am, when it was yesterday).
-    with time_machine.travel(datetime(2026, 12, 16, 15, 0, tzinfo=ZoneInfo("America/Los_Angeles")), tick=True):
-        u = make_user(db)
-        db.add(Event(user_id=u.id, source="gcal", event_type="scheduled", title="Psych exam", raw_text="Psych exam",
-                     occurred_at=_now() - timedelta(hours=3), ends_at=_now() - timedelta(hours=1), external_id="primary:p"))
-        db.commit()
-        ctx = build_loop_context(u, db)
+    from timefmt import local_day_bounds
+    u = make_user(db)
+    # An event in the first seconds of their local day: today's, and over, whatever time this runs (no clock control
+    # needed; CI has no time_machine).
+    start_today, _ = local_day_bounds(u)
+    db.add(Event(user_id=u.id, source="gcal", event_type="scheduled", title="Psych exam", raw_text="Psych exam",
+                 occurred_at=start_today + timedelta(seconds=1), ends_at=start_today + timedelta(seconds=2),
+                 external_id="primary:p"))
+    db.commit()
+    ctx = build_loop_context(u, db)
     assert ("already over" in ctx) is facts
     assert ("never treat as upcoming" in ctx) is (not facts)
 
