@@ -77,6 +77,29 @@ def heartbeat_sweep():
     heartbeat.heartbeat_all()
 
 
+def resumed_job(job_id: str, fn, interval: timedelta, *, startup_delay_s: int = 60):
+    """(trigger, runner) for an interval job whose clock survives a deploy (job_clock.py).
+
+    A plain IntervalTrigger counts from process start, so every deploy pushed these jobs back by a whole
+    interval. Counted from the scheduler's own log lines for the week to 2026-12-17 (53 deploys): the
+    30-minute syncs ran 308 times of 329, longest gap 2h24m; the 6-hour bCourses feed sync ran 18 times
+    of 27, once 22 hours apart. The trigger first fires when the
+    last start on file is one interval old (after `startup_delay_s` when it already is, or when nothing
+    is on file yet); the runner claims its slot first, so the outgoing and incoming process of a deploy
+    cannot both run it."""
+    from apscheduler.triggers.interval import IntervalTrigger
+    import job_clock
+    first = job_clock.first_run_at(job_id, interval, startup_delay=timedelta(seconds=startup_delay_s))
+
+    def run():
+        if not job_clock.claim(job_id, interval / 2):
+            logger.info("JOB_SKIPPED job=%s another process started it in the last %s", job_id, interval / 2)
+            return None
+        return fn()
+    run.__name__ = f"{job_id}_resumed"
+    return IntervalTrigger(seconds=int(interval.total_seconds()), start_date=first), run
+
+
 def start_scheduler():
     """Initialize and start the scheduler."""
 
@@ -188,9 +211,10 @@ def start_scheduler():
     # (pure API + DB, no model). Flag-gated OFF; no-op when no gcal users are connected.
     if config.GCAL_ENABLED:
         from integrations.gcal_sync import sync_all as gcal_sync_all
+        _trig, _run = resumed_job("gcal_sync", gcal_sync_all, timedelta(minutes=30), startup_delay_s=60)
         scheduler.add_job(
-            gcal_sync_all,
-            trigger=_IT(minutes=30),
+            _run,
+            trigger=_trig,
             id="gcal_sync",
             replace_existing=True,
             coalesce=True,
@@ -203,9 +227,10 @@ def start_scheduler():
     # this is the floor.
     if config.GOOGLE_HEALTH_ENABLED:
         from integrations.google_health_sync import sync_all as google_health_sync_all
+        _trig, _run = resumed_job("google_health_sync", google_health_sync_all, timedelta(minutes=30), startup_delay_s=90)
         scheduler.add_job(
-            google_health_sync_all,
-            trigger=_IT(minutes=30),
+            _run,
+            trigger=_trig,
             id="google_health_sync",
             replace_existing=True,
             coalesce=True,
@@ -217,9 +242,10 @@ def start_scheduler():
     # (pure HTTP + DB, no model). Flag-gated OFF; no-op when no feeds are on file.
     if config.BCOURSES_ENABLED:
         from integrations.bcourses import sync_all as bcourses_sync_all
+        _trig, _run = resumed_job("bcourses_sync", bcourses_sync_all, timedelta(hours=6), startup_delay_s=150)
         scheduler.add_job(
-            bcourses_sync_all,
-            trigger=_IT(hours=6),
+            _run,
+            trigger=_trig,
             id="bcourses_sync",
             replace_existing=True,
             coalesce=True,
@@ -231,9 +257,10 @@ def start_scheduler():
     # (submission freshness matters — a nag about turned-in homework is the failure).
     if config.CANVAS_ENABLED:
         from integrations.canvas import sync_all as canvas_sync_all
+        _trig, _run = resumed_job("canvas_sync", canvas_sync_all, timedelta(minutes=30), startup_delay_s=120)
         scheduler.add_job(
-            canvas_sync_all,
-            trigger=_IT(minutes=30),
+            _run,
+            trigger=_trig,
             id="canvas_sync",
             replace_existing=True,
             coalesce=True,

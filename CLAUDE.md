@@ -25,9 +25,11 @@ Why: tools render before the system prompt, so any such edit makes every cached 
 
 Around the public launch on 2027-01-19, slow prompt changes down further so new users get a stable coach.
 
+**Wednesday 2026-12-17 only:** the batch ships by 3:00pm Pacific, and nothing at all merges to `main` between 3:00pm and 4:15pm Pacific. The cache probe at 3:58, 4:02 and 4:10pm (`cache_keepalive.probe`) needs a process that has been up for an hour to read what happens at the reset. From Thursday the batch goes back to just before 4pm.
+
 ### Avoid trickling merges
 
-Stack related changes into one merge rather than several a few minutes apart. Every deploy restarts the process, and interval jobs count from process start. The check-in sweep now resumes its clock across a deploy (`job_clock.py`); the other interval jobs (calendar, Google Health and Canvas syncs, onboarding re-engagement, the episodic digest, the 6-hour bCourses sync) still start from zero each time.
+Stack related changes into one merge rather than several a few minutes apart. Every deploy restarts the process, and interval jobs count from process start. The check-in sweep and the calendar, Google Health, Canvas and bCourses syncs resume their clocks across a deploy (`job_clock.py`, `scheduler.resumed_job`); the other interval jobs (onboarding re-engagement, the episodic digest, the workout-abandon sweep) still start from zero each time.
 
 ## Tests
 
