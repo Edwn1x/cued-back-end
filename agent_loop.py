@@ -1265,7 +1265,12 @@ def build_loop_context(user, session) -> str:
         # profile_page.profile_url(user) is the single link builder (PR #34: a signed
         # token, the phone number never in the URL) — the same one the kickoff sends.
         from profile_page import profile_url as _profile_url
-        if config.PROFILE_CARD_ENABLED:
+        if config.PROFILE_CARD_ENABLED and getattr(config, "PLAIN_FACTS_ENABLED", False):
+            parts.append("## THEIR PROFILE PAGE\n"
+                         "They have their own profile/settings page: everything you have on them. "
+                         "send_profile_link sends it: with the extension it opens right inside this thread, "
+                         "otherwise it arrives as a link.")
+        elif config.PROFILE_CARD_ENABLED:
             # The tool sends it (a card that opens in the thread when they have the extension,
             # else the link), so the URL isn't handed over to paste (2026-12-16).
             parts.append("## THEIR PROFILE PAGE\n"
