@@ -256,6 +256,12 @@ def integrations_block(user, status: str | None, google_line: str | None) -> str
             continue
         if f"{key} disconnected" in seen or f"{key} error" in seen:
             continue
+        if (key == "google_health" and not getattr(config, "GOOGLE_HEALTH_OFFER_ENABLED", False)
+                and getattr(config, "PLAIN_FACTS_ENABLED", False)):
+            # The fact. send_connect_link already refuses and says why if the coach tries.
+            lines.append("google_health (fitbit / watch): not live yet. Google's approval is pending and no date is "
+                         "known, so there is no link to send. A screenshot or typed sleep / steps works right now")
+            continue
         if key == "google_health" and not getattr(config, "GOOGLE_HEALTH_OFFER_ENABLED", False):
             lines.append("google_health: NOT live yet — google's approval is pending. Never offer or send the "
                          "fitbit / watch link; if they bring it up say it's coming, nothing about when. A "
