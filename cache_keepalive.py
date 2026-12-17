@@ -41,6 +41,31 @@ _TAIL = {"type": "text", "text": "."}
 
 _lock = threading.Lock()
 _entries: dict[str, dict] = {}
+# Set once the API refuses the `diagnostics` field on a probe ping; the probe then pings plainly.
+_diagnostics_refused = False
+
+
+def _sha(obj) -> str:
+    return hashlib.sha1(json.dumps(obj, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:8]
+
+
+def _has_server_tool(tools) -> bool:
+    return any(isinstance(t, dict) and (t.get("type") or "custom") != "custom" for t in (tools or []))
+
+
+def _event(kind: str, site: str, *, server_tools=None, read=None, wrote=None, detail: str = "") -> None:
+    """One cache_events row. Never raises: evidence must not cost a call."""
+    try:
+        from models import CacheEvent, get_session
+        session = get_session()
+        try:
+            session.add(CacheEvent(kind=kind, site=(site or "")[:60], server_tools=server_tools,
+                                   read_tokens=read, write_tokens=wrote, detail=(detail or "")[:200]))
+            session.commit()
+        finally:
+            session.close()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("CACHE_EVENT_FAILED kind=%s site=%s err=%s", kind, site, e)
 
 
 def _cached_prefix(system):
@@ -74,9 +99,20 @@ def note(site: str, *, model: str, system, tools=None, thinking=None, output_con
         key = hashlib.sha1(json.dumps(
             [model, tools or None, prefix, tail, thinking, output_config],
             sort_keys=True, default=str).encode("utf-8")).hexdigest()
+        changed = None
         with _lock:
             entry = _entries.get(key)
             if entry is None:
+                # A prefix this site has not sent before (in this process). If the site already holds
+                # another one, say which part differs from its most recent: the answer to "did OUR bytes
+                # change" when a prefix is stored again (the daily re-store after 00:00 UTC).
+                fp = {"tools": _sha(tools or None), "system": _sha(prefix),
+                      "settings": _sha([model, tail, thinking, output_config])}
+                held = [e for e in _entries.values() if e["site"] == site and e.get("fp")]
+                if held and getattr(config, "CACHE_MIDNIGHT_PROBE_ENABLED", False):
+                    last = max(held, key=lambda e: e["last_real"])["fp"]
+                    changed = " ".join(f"{part} {last[part]}>{fp[part]}" for part in ("tools", "system", "settings")
+                                       if last[part] != fp[part])
                 if len(_entries) >= config.CACHE_KEEPALIVE_MAX_ENTRIES:
                     oldest = min(_entries, key=lambda k: _entries[k]["last_real"])
                     _entries.pop(oldest)
@@ -88,17 +124,18 @@ def note(site: str, *, model: str, system, tools=None, thinking=None, output_con
                     "tools": copy.deepcopy(tools) if tools else None,
                     "thinking": copy.deepcopy(thinking),
                     "output_config": copy.deepcopy(output_config),
-                    "pings": 0,
+                    "pings": 0, "fp": fp,
                 }
             entry["site"] = site
             entry["last_real"] = now
             entry["last_touch"] = now
+        if changed:
+            _event("prefix_changed", site, server_tools=_has_server_tool(tools), detail=changed)
     except Exception as e:  # noqa: BLE001 — telemetry-grade; never break a reply
         logger.warning("CACHE_KEEPALIVE_NOTE_FAILED site=%s err=%s", site, e)
 
 
-def _ping(entry: dict):
-    from llm_client import make_client
+def _ping_kwargs(entry: dict) -> dict:
     kwargs = dict(model=entry["model"], max_tokens=0, system=entry["system"],
                   messages=[{"role": "user", "content": _PLACEHOLDER}])
     if entry["tools"]:
@@ -107,7 +144,87 @@ def _ping(entry: dict):
         kwargs["thinking"] = entry["thinking"]
     if entry["output_config"] is not None:
         kwargs["output_config"] = entry["output_config"]
-    return make_client().messages.create(**kwargs)
+    return kwargs
+
+
+def _ping(entry: dict):
+    from llm_client import make_client
+    return make_client().messages.create(**_ping_kwargs(entry))
+
+
+def _ping_diagnosed(entry: dict, previous_id):
+    """The same ping with the API's cache diagnostics on: `previous_id` is the last probe ping of this
+    prefix (None the first time), and the response's `diagnostics` says where the two requests diverged,
+    or nothing when they match. The field goes in the body as-is (this SDK's messages.create does not
+    name it; live 2026-12-17 the API accepts it on a max_tokens=0 request and the cache read is unchanged).
+    If it is ever refused, the plain ping is sent instead and the field is not tried again."""
+    global _diagnostics_refused
+    from llm_client import make_client
+    client = make_client()
+    if not _diagnostics_refused:
+        try:
+            return client.messages.create(**_ping_kwargs(entry),
+                                          extra_body={"diagnostics": {"previous_message_id": previous_id}})
+        except Exception as e:  # noqa: BLE001
+            if getattr(e, "status_code", None) != 400:
+                raise
+            _diagnostics_refused = True
+            logger.warning("CACHE_DIAGNOSTICS_REFUSED err=%s (probing without it)", e)
+    return client.messages.create(**_ping_kwargs(entry))
+
+
+def _miss_reason(resp) -> str:
+    """What the API's diagnostics said about this ping against the previous one: 'match' (nothing diverged,
+    or nothing to compare with), 'pending', '<type>~<tokens after the divergence>', or 'undiagnosed'."""
+    if _diagnostics_refused:
+        return "undiagnosed"
+    d = getattr(resp, "diagnostics", None)
+    if d is None:
+        return "match"
+    reason = d.get("cache_miss_reason") if isinstance(d, dict) else getattr(d, "cache_miss_reason", None)
+    if reason is None:
+        return "pending"
+    get = reason.get if isinstance(reason, dict) else (lambda k, default=None: getattr(reason, k, default))
+    missed = get("cache_missed_input_tokens", None)
+    return f"{get('type', 'unknown')}" + (f"~{missed}" if missed is not None else "")
+
+
+def probe(label: str, now: float | None = None) -> dict:
+    """A forced look at EVERY held prefix, however recently it was used (the scheduler runs it at 23:58,
+    00:02 and 00:10 UTC). Each look is one cache_events row: did the stored bytes read, was anything
+    written, what the API's diagnostics said, and whether the prefix carries a server tool. A prefix that
+    no longer reads is kept (unlike the sweep): the look itself has just stored it again."""
+    out = {"probed": 0, "failed": 0}
+    if not (config.CACHE_KEEPALIVE_ENABLED and getattr(config, "CACHE_MIDNIGHT_PROBE_ENABLED", False)):
+        return out
+    now = time.time() if now is None else now
+    with _lock:
+        held = list(_entries.items())
+    for key, entry in held:
+        try:
+            resp = _ping_diagnosed(entry, entry.get("probe_id"))
+        except Exception as e:  # noqa: BLE001
+            out["failed"] += 1
+            logger.warning("CACHE_PROBE_FAILED label=%s site=%s err=%s", label, entry["site"], e)
+            continue
+        try:
+            from cost_tracking import track
+            track(None, SITE, entry["model"], resp)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("CACHE_KEEPALIVE_COST_TRACK_FAILED err=%s", e)
+        usage = getattr(resp, "usage", None)
+        read = getattr(usage, "cache_read_input_tokens", 0) or 0
+        wrote = getattr(usage, "cache_creation_input_tokens", 0) or 0
+        state = "gone" if read == 0 else ("partial" if wrote else "warm")
+        _event("probe", entry["site"], server_tools=_has_server_tool(entry["tools"]), read=read, wrote=wrote,
+               detail=f"{label} {state} {_miss_reason(resp)}")
+        with _lock:
+            if key in _entries:
+                _entries[key]["last_touch"] = now          # read or re-stored: warm either way
+                _entries[key]["probe_id"] = getattr(resp, "id", None)
+        out["probed"] += 1
+        logger.info("CACHE_PROBE label=%s site=%s state=%s read=%d wrote=%d", label, entry["site"], state, read, wrote)
+    return out
 
 
 def run_due(now: float | None = None) -> dict:
@@ -160,5 +277,7 @@ def run_due(now: float | None = None) -> dict:
 
 
 def _reset_for_tests() -> None:
+    global _diagnostics_refused
+    _diagnostics_refused = False
     with _lock:
         _entries.clear()
