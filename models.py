@@ -1268,6 +1268,21 @@ class TurnLatency(Base):
     tool_s = Column(Float)             # summed tool time inside the loop
 
 
+class TurnContext(Base):
+    """What the coach saw on one reply turn (turn_context.py): the context block as it went to the model,
+    zlib-compressed. Kept TURN_CONTEXT_KEEP_DAYS, so a real moment can be frozen exactly for the release check."""
+    __tablename__ = "turn_contexts"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None), index=True)
+    kind = Column(String(20), default="reply")
+    message_id = Column(String(120))
+    incoming = Column(Text)
+    chars = Column(Integer)
+    context = Column(LargeBinary, nullable=False)
+
+
 class Reminder(Base):
     """An explicit "remind me" the coach promised. fire_at is naive UTC, code-computed
     from local_time in the user's timezone; recurring rows (recur_days 'tue,thu') re-arm
