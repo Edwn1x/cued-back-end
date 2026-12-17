@@ -77,7 +77,8 @@ def test_home_all_clear_and_growth_numbers_on_an_empty_db(client):
     assert r.status_code == 200
     html = r.get_data(as_text=True)
     assert "Nothing needs you right now" in html
-    for label in ("Engaged today", "Engaged, last 7 days", "Sign-ups, last 7 days", "API cost today", "No messages yet today."):
+    for label in ("Engaged today", "Engaged, last 7 days", "Sign-ups, last 7 days", "API cost today", "No messages yet today.",
+                  "Live people", "Stuck in setup", "Pings answered within an hour", "Meals logged today"):
         assert label in html
 
 
@@ -139,7 +140,7 @@ def test_every_page_shares_the_sidebar_and_search(db, client):
                  "/admin/adoption", "/admin/insights", "/admin/referrals", f"/admin/user/{u.id}", f"/admin/user/{u.id}/debug"):
         html = client.get(path).get_data(as_text=True)
         assert 'class="side"' in html and 'id="gsearch"' in html and "cued-admin-theme" in html, path
-        assert 'href="/admin/classic#retention"' in html, path
+        assert 'href="/admin/retention"' in html and 'href="/admin/costs"' in html, path
     home = client.get("/admin").get_data(as_text=True)
     assert '<a class="nv here" href="/admin" aria-current="page"><span>Home</span>' in home
 
@@ -260,3 +261,85 @@ def test_today_by_hour_compares_to_a_typical_day(db):
     finally:
         s.close()
     assert t["typical"][8] == 1.0 and sum(t["typical"]) == 1.0
+
+
+
+def test_home_opens_on_the_big_number_boxes_each_saying_what_and_why(db, client):
+    u = make_user(db, name="Box Bo")
+    _msg(db, u, "in", "hi", 20)
+    db.commit()
+    html = client.get("/admin").get_data(as_text=True)
+    assert html.index('class="kpis"') < html.index("Needs attention")
+    boxes = re.findall(r'<div class="kpi t-\w+">(.*?)</div></div>', html, re.S)
+    assert len(boxes) == 8
+    assert html.count("Why it matters:") >= 8
+    assert '<div class="k-l">Live people</div><div class="k-v">1</div>' in html
+
+
+def test_the_rebuilt_pages_render_with_their_boxes_and_explanations(db, client):
+    from models import Meal, TokenUsage
+    u = make_user(db, name="Page Pat")
+    _msg(db, u, "in", "had oatmeal", 30)
+    _msg(db, u, "out", "logged it", 29, message_type="reply")
+    _msg(db, u, "out", "water break", 10, message_type="water_reminder", delivery_status="failed")
+    db.add(Meal(user_id=u.id, description="oatmeal with berries", calories=350, protein_g=12, source="photo", logged_at=_now(), eaten_at=_now()))
+    db.add(TokenUsage(user_id=u.id, model="sonnet", site="coach.get_coach_response", cost_usd=0.04, input_tokens=100,
+                      cache_read_input_tokens=300, created_at=_now()))
+    db.commit()
+    pages = {
+        "/admin/retention": ("Engaged, last 7 days", "Depth", "Engaged people per day", "Cohorts", "Engaged vs just texting"),
+        "/admin/costs": ("API cost today", "Per active person, per day", "Cache hit", "coach.get_coach_response", "Page Pat"),
+        "/admin/messages": ("From people today", "Failed sends, 7 days", "had oatmeal", "water_reminder", "What we send"),
+        "/admin/meals": ("Meals logged today", "People logging", "oatmeal with berries", "Meals logged per day"),
+    }
+    for path, labels in pages.items():
+        r = client.get(path)
+        assert r.status_code == 200, path
+        html = r.get_data(as_text=True)
+        for label in labels:
+            assert label in html, (path, label)
+        assert "Why it matters:" in html and 'class="side"' in html, path
+        _scripts_parse(html)
+
+
+def test_messages_filters_search_and_pages(db, client):
+    u = make_user(db, name="Feed Flo")
+    for i in range(130):
+        _msg(db, u, "in" if i % 2 else "out", f"line {i}", 200 - i, message_type="freeform" if i % 2 else "reply")
+    _msg(db, u, "out", "never got there", 1, delivery_status="failed")
+    db.commit()
+    first = client.get("/admin/messages").get_data(as_text=True)
+    assert first.count('class="row ') == 100 and "older →" in first
+    older = re.search(r'href="(/admin/messages\?[^"]*before=\d+)"', first).group(1).replace("&amp;", "&")
+    second = client.get(older).get_data(as_text=True)
+    assert "← newest" in second and 0 < second.count('class="row ') <= 31
+    failed = client.get("/admin/messages?who=failed").get_data(as_text=True)
+    assert "never got there" in failed and failed.count('class="row ') == 1
+    found = client.get("/admin/messages?q=line%2012").get_data(as_text=True)
+    assert "line 12" in found and "line 13" not in found
+    only_in = client.get("/admin/messages?who=in").get_data(as_text=True)
+    assert 'class="row out' not in only_in
+
+
+def test_heartbeat_overnight_quiet_hours_are_not_stale(db, monkeypatch):
+    import config
+    from datetime import datetime as _dt
+    from zoneinfo import ZoneInfo
+    from admin_system import _job_health
+    from models import HeartbeatTick, get_session
+    monkeypatch.setattr(config, "HEARTBEAT_ENABLED", True)
+    monkeypatch.setattr(config, "HEARTBEAT_STANDING_QUIET_ENABLED", True)
+    la = ZoneInfo("America/Los_Angeles")
+    night = _dt.now(la).replace(hour=1, minute=0, second=0, microsecond=0).astimezone(timezone.utc).replace(tzinfo=None)
+    last = night - timedelta(hours=3, minutes=50)          # 9:10 pm, just as quiet hours began
+    db.add(HeartbeatTick(user_id=make_user(db).id, decided_at=last, spoke=False))
+    db.commit()
+    s = get_session()
+    try:
+        hb = next(j for j in _job_health(s, night) if j["name"] == "Heartbeat")
+        assert hb["health"] == "QUIET HOURS"
+        noon = night + timedelta(hours=11)                 # noon, last tick still 9:10 pm: really stale
+        hb = next(j for j in _job_health(s, noon) if j["name"] == "Heartbeat")
+        assert hb["health"] == "STALE"
+    finally:
+        s.close()

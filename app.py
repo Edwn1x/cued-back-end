@@ -43,6 +43,9 @@ app.register_blueprint(admin_system_bp)
 # single-page dashboard lives on at /admin/classic (admin() below) until each tab is rebuilt.
 from admin_console import admin_console_bp  # noqa: E402
 app.register_blueprint(admin_console_bp)
+# Retention, Costs, Messages, Meals rebuilt in the shell (2026-12-17); /admin/classic keeps the originals.
+from admin_pages import admin_pages_bp  # noqa: E402
+app.register_blueprint(admin_pages_bp)
 from card_page import card_bp
 app.register_blueprint(card_bp)
 from stat_cards import stat_bp

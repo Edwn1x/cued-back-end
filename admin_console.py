@@ -12,8 +12,8 @@ fixing things).
                    today hour by hour against a typical day, our reply time by hour.
   /admin/search    JSON for the shell's person search.
 
-The old single-page dashboard moved to /admin/classic (app.admin) untouched; its Retention,
-Costs, Messages and Meals tabs are linked from the sidebar until each is rebuilt here.
+The old single-page dashboard lives on at /admin/classic (app.admin) untouched; Retention, Costs,
+Messages and Meals were rebuilt in the shell on 2026-12-17 (admin_pages.py).
 
 Every query here is bounded: grouped counts or a time window, never "load every message and
 loop in Python" (the classic page's cost on each 60-second reload).
@@ -29,7 +29,7 @@ from flask import Blueprint, jsonify, request
 from markupsafe import escape
 from sqlalchemy import func, or_
 
-from admin_shell import page
+from admin_shell import explain, kpi, page
 from models import Meal, Message, TokenUsage, User, Workout, active, get_session
 
 logger = logging.getLogger(__name__)
@@ -218,6 +218,12 @@ def home_data(session, now: datetime | None = None) -> dict:
     signups_prev = session.query(func.count(User.id)).filter(User.created_at >= now - timedelta(days=14),
                                                              User.created_at < now - timedelta(days=7), User.archived_at.is_(None)).scalar() or 0
     meals_today = session.query(func.count(Meal.id)).filter(Meal.deleted_at.is_(None), Meal.logged_at >= day_start).scalar() or 0
+    meals_7d = session.query(func.count(Meal.id)).filter(Meal.deleted_at.is_(None), Meal.logged_at >= now - timedelta(days=7)).scalar() or 0
+    workouts_7d = active(session, Workout).filter(Workout.date >= now - timedelta(days=7)).count()
+    states = defaultdict(int)
+    for u in users:
+        li = last_in.get(u.id)
+        states[_status(u, li[0] if li else None, now)] += 1
     workouts_today = active(session, Workout).filter(Workout.date >= day_start).count()
     cost_today = session.query(func.coalesce(func.sum(TokenUsage.cost_usd), 0.0)).filter(TokenUsage.created_at >= day_start).scalar() or 0.0
     cost_7d = session.query(func.coalesce(func.sum(TokenUsage.cost_usd), 0.0)).filter(TokenUsage.created_at >= now - timedelta(days=7)).scalar() or 0.0
@@ -230,7 +236,8 @@ def home_data(session, now: datetime | None = None) -> dict:
         "engaged_7d": windows.get(7, {}), "engaged_30d": windows.get(30, {}),
         "signups_7d": signups_7d, "signups_prev": signups_prev,
         "live": live_count, "setup_done": setup_done,
-        "meals_today": meals_today, "workouts_today": workouts_today,
+        "meals_today": meals_today, "workouts_today": workouts_today, "meals_7d": meals_7d, "workouts_7d": workouts_7d,
+        "active": states["active"], "quiet": states["quiet"], "setup": states["setup"],
         "cost_today": cost_today, "cost_7d": cost_7d,
         "daily": [d for d in (eng or {}).get("daily", [])][-14:],
     }
@@ -319,17 +326,41 @@ def _render_home(d, now):
         bars = "".join(f'<rect x="{i * 9}" y="{28 - max(2, v / mx * 28):.1f}" width="6" height="{max(2, v / mx * 28):.1f}" rx="1.5"/>' for i, v in enumerate(vals))
         spark = f'<svg class="spark" viewBox="0 0 {w} 28" width="{w}" height="28" aria-label="engaged people per day, last 14 days">{bars}</svg>'
 
-    numbers = ('<div class="grid grid-4">'
-               + stat("Engaged today", n["engaged_today"], f'{n["texted_today"]} texted today' + spark)
-               + stat("Engaged, last 7 days", e7.get("engaged", 0), f'{escape(e7.get("engaged_rate", "—"))} of {e7.get("eligible", 0)} people old enough')
-               + stat("Engaged, last 30 days", e30.get("engaged", 0), f'{escape(e30.get("engaged_rate", "—"))} of {e30.get("eligible", 0)}')
-               + stat("Sign-ups, last 7 days", n["signups_7d"], f'{"+" if delta >= 0 else ""}{delta} vs the week before · {n["setup_done"]} of {n["live"]} live finished setup')
-               + "</div><div class=\"grid grid-4\">"
-               + stat("Meals logged today", n["meals_today"])
-               + stat("Workouts today", n["workouts_today"])
-               + stat("API cost today", f'${n["cost_today"]:.2f}', f'${n["cost_7d"]:.2f} last 7 days')
-               + stat("Live people", n["live"], f'<a href="/admin/people">see everyone →</a>')
-               + "</div>")
+    e7r = e7.get("engaged_rate", "—")
+    pings = n.get("pings") or {}
+    p_rate = (f'{round(pings["answered"] / pings["sent"] * 100)}' if pings.get("sent") else "—")
+    stuck = len(d["stalls"])
+    numbers = ('<div class="kpis">'
+        + kpi("Live people", n["live"], tone="accent",
+              sub=f'{n["active"]} active · {n["quiet"]} quiet · {n["setup"]} in setup',
+              why="everyone with a working account; every rate on this page is out of them",
+              link=("see everyone", "/admin/people"))
+        + kpi("Engaged, last 7 days", e7r.rstrip("%") if e7r != "—" else "—", unit="%" if e7r != "—" else "", tone="green",
+              sub=f'{e7.get("engaged", 0)} of {e7.get("eligible", 0)} people logged something or texted us unprompted',
+              why="the number to grow: real use, not just answering our texts",
+              link=("retention", "/admin/retention"))
+        + kpi("Engaged today", n["engaged_today"], tone="green",
+              sub=f'{n["texted_today"]} texted today (Pacific day)' + spark,
+              why="today's pulse; the bars are the last 14 days")
+        + kpi("Sign-ups, last 7 days", n["signups_7d"], tone="accent",
+              sub=f'{"+" if delta >= 0 else ""}{delta} vs the week before',
+              why="new people coming in; compare with how many finish setup")
+        + kpi("Stuck in setup", stuck, tone="yellow" if stuck else "plain",
+              sub="signed up a day or more ago and never finished setup",
+              why="they wanted a coach and never got coached; the easiest people to win back")
+        + kpi("Pings answered within an hour", p_rate, unit="%" if p_rate != "—" else "", tone="accent",
+              sub=f'{pings.get("answered", 0)} of {pings.get("sent", 0)} texts we started, last 30 days',
+              why="whether the texts we start land; low means bad timing or too many",
+              link=("by hour", "/admin/hours"))
+        + kpi("Meals logged today", n["meals_today"], tone="green",
+              sub=f'{n["meals_7d"]} in 7 days · {n["workouts_today"]} workouts today, {n["workouts_7d"]} in 7 days',
+              why="logging is the habit that keeps people coming back",
+              link=("meals", "/admin/meals"))
+        + kpi("API cost today", f'${n["cost_today"]:.2f}', tone="plain",
+              sub=f'${n["cost_7d"]:.2f} in 7 days',
+              why="what the coach costs to run; watch it next to engaged people",
+              link=("costs", "/admin/costs"))
+        + "</div>")
 
     # needs attention
     blocks = []
@@ -339,35 +370,35 @@ def _render_home(d, now):
             + ("" if w["active"] else ' <span class="badge badge-gray">paused</span>')
             + f'</td><td class="prewrap">{escape(w["text"])}</td><td class="num nowrap">{escape(w["ago"])}</td></tr>'
             for w in d["waiting"])
-        blocks.append(("Waiting on a reply", f'their last text has no answer from us after {WAITING_AFTER_MIN} minutes',
+        blocks.append(("Waiting on a reply", f'their last text has had no answer for {WAITING_AFTER_MIN}+ minutes; usually a stuck turn or a failed send, so answer from their page',
                        f'<div class="table-wrap"><table><tr><th>Who</th><th>Their last text</th><th>Waiting</th></tr>{rows}</table></div>', "red"))
     if d["failed"]:
         rows = "".join(
             f'<tr class="clickable" onclick="location.href=\'/admin/user/{f["id"]}#conversation\'"><td><a href="/admin/user/{f["id"]}#conversation"><b>{escape(f["name"])}</b></a></td>'
             f'<td class="num">{f["n"]}</td><td class="prewrap">{escape(f["text"])}</td><td>{escape(f["channel"])}</td><td class="num nowrap">{escape(f["ago"])}</td></tr>'
             for f in d["failed"])
-        blocks.append(("Sends that failed", "last 24 hours; these never reached the person",
+        blocks.append(("Sends that failed", "last 24 hours; these never reached the person, so check the channel on their page",
                        f'<div class="table-wrap"><table><tr><th>Who</th><th>Failed</th><th>Latest</th><th>Channel</th><th>When</th></tr>{rows}</table></div>', "red"))
     if d["jobs"]:
         rows = "".join(
             f'<tr><td><b>{escape(j["name"])}</b></td><td><span class="badge badge-{escape(j["health_color"])}">{escape(j["health"].lower())}</span></td>'
             f'<td>{escape(j["last"])} <span class="muted">{escape(j["ago"])}</span></td><td class="muted">{escape(j["notes"])}</td></tr>'
             for j in d["jobs"])
-        blocks.append(("Background jobs", '<a href="/admin/system">open system →</a>',
+        blocks.append(("Background jobs", 'a job that stopped running means texts, syncs or memory stop too · <a href="/admin/system">open system →</a>',
                        f'<div class="table-wrap"><table><tr><th>Job</th><th>Health</th><th>Last ran</th><th>Notes</th></tr>{rows}</table></div>', "yellow"))
     if d["stalls"]:
         rows = "".join(
             f'<tr class="clickable" onclick="location.href=\'/admin/user/{s["id"]}#conversation\'"><td><a href="/admin/user/{s["id"]}#conversation"><b>{escape(s["name"])}</b></a></td>'
             f'<td>step {s["step"]} of 3</td><td class="nowrap">signed up {escape(s["since"])}</td><td class="nowrap">last text {escape(s["last"])}</td></tr>'
             for s in d["stalls"][:10])
-        blocks.append(("Stuck in setup", f'signed up a day or more ago and not finished · {len(d["stalls"])}',
+        blocks.append(("Stuck in setup", f'{len(d["stalls"])} signed up a day or more ago and never finished; a nudge here is the cheapest win',
                        f'<div class="table-wrap"><table><tr><th>Who</th><th>Setup</th><th>Signed up</th><th>Last heard</th></tr>{rows}</table></div>', "yellow"))
     if d["quiet"]:
         rows = "".join(
             f'<tr class="clickable" onclick="location.href=\'/admin/user/{q["id"]}#conversation\'"><td><a href="/admin/user/{q["id"]}#conversation"><b>{escape(q["name"])}</b></a></td>'
             f'<td class="num">{q["days"]} days</td><td class="num">{q["sent"]}</td><td class="prewrap muted">{escape(q["text"])}</td></tr>'
             for q in d["quiet"][:10])
-        blocks.append(("Going quiet", f'set up, nothing from them for {QUIET_AFTER_D}+ days · {len(d["quiet"])} · <a href="/admin/insights">drop-off in insights →</a>',
+        blocks.append(("Going quiet", f'{len(d["quiet"])} set up but silent for {QUIET_AFTER_D}+ days; catch them before they\'re gone · <a href="/admin/insights">drop-off in insights →</a>',
                        f'<div class="table-wrap"><table><tr><th>Who</th><th>Quiet for</th><th>We sent since</th><th>Their last text</th></tr>{rows}</table></div>', "yellow"))
     if d["waitlist"]:
         names = ", ".join(escape(_first(u)) for u in d["waitlist"][:6]) + ("…" if len(d["waitlist"]) > 6 else "")
@@ -391,12 +422,12 @@ def _render_home(d, now):
     people = " ".join(_pill_link(p, "#conversation") for p in d["today_people"]) or '<span class="muted">no one yet today</span>'
     today = (f'<div class="section">{d["hourly"]}</div>'
              f'<div class="section"><div class="section-title">Texted today<span class="hint">{len(d["today_people"])}</span></div><div class="chips">{people}</div></div>'
-             f'<div class="section"><div class="section-title">Today\'s messages<span class="hint">newest first · <a href="/admin/classic#messages">all messages →</a></span></div>'
+             f'<div class="section"><div class="section-title">Today\'s messages<span class="hint">newest first · <a href="/admin/messages">all messages →</a></span></div>'
              + (f'<div class="table-wrap feed">{feed_rows}</div>' if feed_rows else '<div class="empty">No messages yet today.</div>') + "</div>")
 
-    return (f'<div class="section"><div class="section-title">Needs attention</div></div>{attention}'
-            f'<div class="section"><div class="section-title">Growth<span class="hint"><a href="/admin/classic#retention">retention</a> · <a href="/admin/adoption">adoption</a> · <a href="/admin/insights">insights</a></span></div>{numbers}</div>'
-            f'{today}')
+    return (numbers
+            + '<div class="section"><div class="section-title">Needs attention<span class="hint">things a person should look at, most urgent first</span></div></div>'
+            + f'{attention}{today}')
 
 
 HOME_CSS = """
@@ -426,6 +457,11 @@ def home():
     try:
         now = _now()
         d = home_data(session, now)
+        try:
+            hd = hours_data(session, days=30, now=now)
+            d["numbers"]["pings"] = {"sent": hd["total_pings"], "answered": hd["total_answered"]}
+        except Exception as e:  # noqa: BLE001
+            logger.warning("ADMIN_HOME_PINGS_FAILED err=%s", e)
         d["hourly"] = _today_chart(today_by_hour(session, now)) + '<p class="muted" style="font-size:12.5px;margin-top:8px"><a href="/admin/hours">every hour pattern →</a></p>'
         body = _render_home(d, now)
         return page("Home", "home", body, subtitle=f'{_pt(now, "%A, %B %-d")} · what needs you, then the numbers',
@@ -524,6 +560,10 @@ async function act(e,id,what,msg){
                 f'{table}{js}')
         sub = {"waitlist": "signed up while sign-ups were paused; activate sends their first text",
                "archived": "kept rows, released numbers; restore puts the number back"}.get(status, "newest activity first · click a column to sort")
+        if status not in ("waitlist", "archived"):
+            body = explain(f"Active = texted us in the last {QUIET_AFTER_D} days. Quiet = finished setup but silent longer than that. "
+                           "Setup = still answering the setup questions (step of 3). Texts, meals and workouts are the last 7 days; "
+                           "API is what the coach cost to run for them over 30 days.") + body
         return page("People", "waitlist" if status == "waitlist" else "archived" if status == "archived" else "people",
                     body, subtitle=sub, counts=_counts(session), extra_css=PEOPLE_CSS)
     finally:
@@ -765,16 +805,22 @@ def _render_hours(d, t):
     rate = lambda h: (d["answered"][h] / d["sent"][h]) if d["sent"][h] else 0
     pct = lambda a, b: f"{round(a / b * 100)}%" if b else "—"
 
-    def card(label, val, sub=""):
-        return f'<div class="stat-card"><div class="stat-label">{escape(label)}</div><div class="stat-val">{escape(val)}</div>' + (f'<div class="stat-sub">{sub}</div>' if sub else "") + "</div>"
     b, bp = d["busiest"], d["best_ping"]
     peak_reply = d["reply_med"][b] if b is not None else None
-    cards = ('<div class="grid grid-4">'
-             + card("Busiest hour for texts", _hlabel(b) if b is not None else "—", f'{d["texts"][b]} texts from {d["people"][b]} people' if b is not None else "no texts yet")
-             + card("Best hour to ping", _hlabel(bp) if bp is not None else "—",
-                    f'{pct(d["answered"][bp], d["sent"][bp])} answered within an hour ({d["sent"][bp]} sent)' if bp is not None else f'needs {PING_MIN_FOR_BEST}+ pings in an hour')
-             + card("Pings answered within an hour", pct(d["total_answered"], d["total_pings"]), f'{d["total_pings"]} pings in {days} days')
-             + card("Our reply time at the busiest hour", f"{peak_reply:.0f}s" if peak_reply is not None else "—", "median, their text → our reply sent")
+    tr = pct(d["total_answered"], d["total_pings"])
+    cards = ('<div class="kpis">'
+             + kpi("Busiest hour for texts", _hlabel(b) if b is not None else "—", tone="accent",
+                   sub=f'{d["texts"][b]} texts from {d["people"][b]} people, in their own time zone' if b is not None else "no texts yet",
+                   why="when people are already on their phones and thinking about us")
+             + kpi("Best hour to ping", _hlabel(bp) if bp is not None else "—", tone="green",
+                   sub=f'{pct(d["answered"][bp], d["sent"][bp])} answered within an hour ({d["sent"][bp]} sent)' if bp is not None else f'an hour needs {PING_MIN_FOR_BEST}+ pings to count',
+                   why="send check-ins when they get answered, not when it's convenient for us")
+             + kpi("Pings answered within an hour", tr.rstrip("%") if tr != "—" else "—", unit="%" if tr != "—" else "", tone="accent",
+                   sub=f'{d["total_answered"]} of {d["total_pings"]} texts we started, last {days} days',
+                   why="the baseline the best hour is compared against")
+             + kpi("Our reply time at the busiest hour", f"{peak_reply:.0f}" if peak_reply is not None else "—", unit="s" if peak_reply is not None else "",
+                   tone="green", sub="median, their text → our reply sent",
+                   why="the busiest hour is when slow replies hurt most")
              + "</div>")
 
     texts = ('<div class="chart-card"><h3>When people text us</h3>'
