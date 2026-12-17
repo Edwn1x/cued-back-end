@@ -578,8 +578,11 @@ def _category_chars(entries: list) -> int:
     return sum(len(e.get("text", "")) for e in entries)
 
 
+EVICTED_BY = "cap"      # invalidated_by on an entry archived for room (not because it stopped being true)
+
+
 def _evict_one(profile: dict, *, prefer_category: str = None, user_id=None,
-               reason: str = "global_cap", protected_ids=None) -> bool:
+               reason: str = "global_cap", protected_ids=None, evicted: list = None) -> bool:
     """
     Evict the single lowest-value non-safety entry across all categories
     (or within `prefer_category` if given). Eviction order: lowest `uses`,
@@ -623,8 +626,33 @@ def _evict_one(profile: dict, *, prefer_category: str = None, user_id=None,
         "MEMORY_EVICT user_id=%s category=%s text=%r reason=%s",
         user_id, cat, victim.get("text"), reason,
     )
+    # Archived, not deleted (2026-12-16): it moves to history like an entry closed as outdated, marked as
+    # given up for ROOM, so the coach can swap it back (restore_entry) and nothing is lost for good.
     profile[cat].pop(idx)
+    victim["invalidated_at"] = _now_iso()
+    victim["invalidated_by"] = EVICTED_BY
+    victim["invalidated_trigger"] = reason
+    profile.setdefault(HISTORY_KEY, []).append({**victim, "category": cat})
+    if evicted is not None:
+        evicted.append({"id": victim.get("id"), "category": cat, "text": victim.get("text") or ""})
     return True
+
+
+def restore_entry(profile: dict, entry_id: str) -> str | None:
+    """Bring back an entry that was archived for ROOM (never one closed as no longer true): out of history,
+    into its category again. Returns the category, or None when there is no such archived entry."""
+    hist = profile.get(HISTORY_KEY) or []
+    for i, e in enumerate(hist):
+        if e.get("id") == entry_id and e.get("invalidated_by") == EVICTED_BY:
+            cat = e.get("category")
+            if not cat:
+                return None
+            hist.pop(i)
+            live = {k: v for k, v in e.items()
+                    if k not in ("invalidated_at", "invalidated_by", "invalidated_trigger", "category")}
+            profile.setdefault(cat, []).append(live)
+            return cat
+    return None
 
 
 def _soft_cap_for(category: str) -> int:
@@ -635,7 +663,7 @@ def _soft_cap_for(category: str) -> int:
     return config.USER_PROFILE_MEMORY_CATEGORY_SOFT_CAP
 
 
-def _enforce_caps(profile: dict, user_id=None, *, protected_ids=None) -> None:
+def _enforce_caps(profile: dict, user_id=None, *, protected_ids=None, evicted: list = None) -> None:
     """
     Enforce per-category soft cap then global hard cap. Soft cap evicts within
     the overflowing category; hard cap evicts globally. Safety entries are
@@ -651,12 +679,12 @@ def _enforce_caps(profile: dict, user_id=None, *, protected_ids=None) -> None:
         while _category_chars(profile.get(cat) or []) > soft:
             if not _evict_one(profile, prefer_category=cat,
                               user_id=user_id, reason="category_soft_cap",
-                              protected_ids=protected_ids):
+                              protected_ids=protected_ids, evicted=evicted):
                 break
 
     while _profile_total_chars(profile) > hard:
         if not _evict_one(profile, user_id=user_id, reason="global_hard_cap",
-                          protected_ids=protected_ids):
+                          protected_ids=protected_ids, evicted=evicted):
             break
 
 
@@ -1048,7 +1076,10 @@ def apply_facts(profile, facts, *, user_id=None, user=None) -> tuple:
     # supersedes, in the same write — before caps, so the freed room is real.
     supersede_resolved_safety(profile, user_id=user_id)
 
-    _enforce_caps(profile, user_id=user_id, protected_ids=protected_ids)
+    evicted = []
+    _enforce_caps(profile, user_id=user_id, protected_ids=protected_ids, evicted=evicted)
+    if evicted:
+        stats["evicted"] = evicted            # what had to be archived for room (handle_remember tells the coach)
     return profile, stats
 
 

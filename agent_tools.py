@@ -65,24 +65,55 @@ REMEMBER_TOOL = {
         "with category 'coaching_lessons': an instruction to yourself, generalized past "
         "the one incident ('Verify the meat type in a photo before logging it; ask when "
         "ambiguous'), not a fact about them. A correction you only apologize for is one "
-        "you'll repeat."
+        "you'll repeat. ROOM: memory has a size limit. When a save had to make room, the result says "
+        "MEMORY IS FULL and names the entry storage archived for it. That pick is only a fallback: if "
+        "the archived entry matters more than another one you hold, swap them in the same turn with "
+        "action=restore (entry_id = the archived one, drop_id = the one you would rather give up). "
+        "When you already know what is least worth keeping, pass its id as drop_id with the save and "
+        "nothing else is touched. A safety entry is never given up."
     ),
     "input_schema": {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["add", "update", "invalidate"]},
+            "action": {"type": "string", "enum": ["add", "update", "invalidate", "restore"]},
             "category": {"type": "string", "enum": list(CATEGORIES),
                          "description": "required for add/update"},
             "text": {"type": "string", "description": "the fact text (add/update)"},
             "replaces_text": {"type": "string",
                               "description": "for update: a distinctive fragment of the fact being superseded"},
-            "entry_id": {"type": "string", "description": "required for invalidate"},
+            "entry_id": {"type": "string", "description": "required for invalidate and restore"},
+            "drop_id": {"type": "string",
+                        "description": "optional, add/update/restore: the id of an entry to give up for room (never a safety entry)"},
             "safety_critical": {"type": "boolean",
                                 "description": "true for allergies/injuries/medical flags"},
         },
         "required": ["action"],
     },
 }
+
+
+def _give_up_for_room(profile: dict, drop_id, message_id) -> str | None:
+    """Archive the entry the coach chose to give up for room. → an error string, or None when done."""
+    from memory import HISTORY_KEY
+    hit = next((e for c, es in profile.items() if c != HISTORY_KEY for e in (es or []) if e.get("id") == drop_id), None)
+    if hit is None:
+        return f"error: drop_id {drop_id} is not a current entry; nothing saved. Pick an id from what you hold"
+    if hit.get("safety"):
+        return "error: that is a safety entry, and a safety entry is never given up for room; nothing saved. Pick another"
+    invalidate_entry(profile, drop_id, by="remember_tool", trigger=f"make_room:msg:{message_id}" if message_id else "make_room")
+    return None
+
+
+def _room_note(profile: dict, evicted: list, keep_text: str = "") -> str:
+    """What a save had to archive for room, and how the coach swaps it for something it would rather give up."""
+    from memory import HISTORY_KEY
+    gone = "; ".join(f"[id:{e['id']}] '{e['text'][:70]}' ({e['category']})" for e in evicted)
+    others = sorted(((e.get("ts") or "", c, e) for c, es in profile.items() if c != HISTORY_KEY for e in (es or [])
+                     if not e.get("safety") and (e.get("text") or "") != keep_text), key=lambda t: t[0])[:6]
+    held = "; ".join(f"[id:{e['id']}] '{(e.get('text') or '')[:50]}' ({c})" for _ts, c, e in others)
+    return (f" MEMORY IS FULL: to make room, storage archived {gone}. That pick is only a fallback. If it matters more "
+            f"than something else you hold, swap now: remember action=restore entry_id=<the archived id> "
+            f"drop_id=<the id you would rather give up>." + (f" Oldest you hold: {held}." if held else ""))
 
 
 def handle_remember(user_id: int, tool_input: dict, *, message_id=None) -> str:
@@ -110,6 +141,10 @@ def handle_remember(user_id: int, tool_input: dict, *, message_id=None) -> str:
             # in it gets re-resolved against NOW every future read. Pin the date.
             from timefmt import resolve_deixis
             text = resolve_deixis(text, user)
+            if tool_input.get("drop_id"):
+                err = _give_up_for_room(profile, tool_input["drop_id"], message_id)
+                if err:
+                    return err
             new_profile, stats = apply_facts(profile, [{
                 "action": action, "category": category, "text": text,
                 "replaces_text": tool_input.get("replaces_text"),
@@ -125,7 +160,36 @@ def handle_remember(user_id: int, tool_input: dict, *, message_id=None) -> str:
                         user_id, action, category, stats, worked_out)
             note = (" Stored as WORKED OUT, not confirmed: check it with them once, in passing, then "
                     "action=confirm (or invalidate). Call action=asked in the turn you ask.") if worked_out else ""
+            evicted = stats.pop("evicted", None)
+            if evicted:
+                note += _room_note(new_profile, evicted, keep_text=text)
             return f"ok: {action} '{text[:40]}' to {category} (stats={stats}){note}"
+
+        if action == "restore":
+            # Swap back an entry storage archived for ROOM (never one closed as no longer true).
+            import memory as _memory
+            entry_id = tool_input.get("entry_id")
+            if not entry_id:
+                return "error: restore requires entry_id"
+            archived = next((e for e in (profile.get(_memory.HISTORY_KEY) or [])
+                             if e.get("id") == entry_id and e.get("invalidated_by") == _memory.EVICTED_BY), None)
+            if archived is None:
+                return (f"error: {entry_id} was not archived for room (restore only brings back what a full memory "
+                        "pushed out; a fact closed as no longer true is saved again with action=add)")
+            if tool_input.get("drop_id"):
+                err = _give_up_for_room(profile, tool_input["drop_id"], message_id)
+                if err:
+                    return err
+            cat = _memory.restore_entry(profile, entry_id)
+            evicted = []
+            _memory._enforce_caps(profile, user_id=user_id, protected_ids={entry_id}, evicted=evicted)
+            user.user_profile_memory = profile
+            flag_modified(user, "user_profile_memory")
+            session.commit()
+            logger.info("REMEMBER_TOOL user=%s restore=%s drop=%s evicted=%s", user_id, entry_id,
+                        tool_input.get("drop_id"), [e["id"] for e in evicted])
+            note = _room_note(profile, evicted, keep_text=archived.get("text") or "") if evicted else ""
+            return f"ok: restored '{(archived.get('text') or '')[:40]}' to {cat}{note}"
 
         if action in ("confirm", "asked"):
             import person_facts
