@@ -752,13 +752,16 @@ def test_log_workout_tool_never_guesses_split_day():
     assert "NEVER guess it" in d and "date" in LOG_WORKOUT_TOOL["input_schema"]["properties"]
 
 
-def test_coach_context_carries_the_profile_link(db):
+def test_coach_context_carries_the_profile_link(db, monkeypatch):
     """Live: "send me that link again to my profile" → "i don't have a profile link" —
     the kickoff that sent it had rolled to the edge of the 50-message window. The URL is
     deterministic (base + phone); it belongs in context, not in memory."""
     import config
     from agent_loop import build_loop_context, _voice_prompt
     from models import get_session
+    # With the profile card off the URL itself is in context (with it on, the coach sends it with
+    # send_profile_link instead — tests/tier1/test_profile_in_thread.py).
+    monkeypatch.setattr(config, "PROFILE_CARD_ENABLED", False)
     user = make_user(db, name="Nau", phone="+12094205037")
     s = get_session()
     try:
