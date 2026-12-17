@@ -56,6 +56,27 @@ def user_local_to_utc(hour: int, minute: int, tz_str: str) -> tuple[int, int]:
 from engagement_tracker import has_unanswered_outbound
 
 
+def heartbeat_trigger(*, now=None):
+    """The check-in sweep's timer: every HEARTBEAT_TICK_MINUTES, FIRST at heartbeat.first_sweep_at, i.e.
+    continuing from the last sweep on file. A plain IntervalTrigger first fires one interval after the
+    process starts, so every deploy pushed the sweep back and a run of deploys stopped it (2026-12-17)."""
+    from apscheduler.triggers.interval import IntervalTrigger
+    from heartbeat import first_sweep_at
+    return IntervalTrigger(minutes=config.HEARTBEAT_TICK_MINUTES, start_date=first_sweep_at(now=now))
+
+
+def heartbeat_sweep():
+    """What the timer runs: claim this slot, then sweep. During a deploy the outgoing and the incoming
+    process can both reach the same slot; the claim lets one through (job_clock.claim)."""
+    import heartbeat
+    import job_clock
+    gap = timedelta(minutes=config.HEARTBEAT_TICK_MINUTES) / 2
+    if not job_clock.claim(heartbeat.SWEEP_JOB_ID, gap):
+        logger.info("HEARTBEAT_SWEEP_SKIPPED another process started one in the last %s", gap)
+        return
+    heartbeat.heartbeat_all()
+
+
 def start_scheduler():
     """Initialize and start the scheduler."""
 
@@ -305,6 +326,15 @@ def start_scheduler():
     scheduler.add_job(cache_keepalive_run_due, trigger=_IT3(minutes=config.CACHE_KEEPALIVE_SWEEP_MINUTES),
                       id="cache_keepalive", replace_existing=True, coalesce=True, max_instances=1)
 
+    # What causes the daily re-store after 00:00 UTC: a forced look at every held prefix just before and
+    # just after it (cache_keepalive.probe → cache_events; scripts/cache_midnight_report.py).
+    if getattr(config, "CACHE_MIDNIGHT_PROBE_ENABLED", False):
+        from cache_keepalive import probe as cache_probe
+        for label, hour, minute in (("before", 23, 58), ("after", 0, 2), ("later", 0, 10)):
+            scheduler.add_job(cache_probe, trigger=CronTrigger(hour=hour, minute=minute, timezone=timezone.utc),
+                              args=[label], id=f"cache_probe_{label}", replace_existing=True, coalesce=True,
+                              max_instances=1)
+
     # Phase 4 — heartbeat. A dumb interval clock; each fire runs a per-user
     # decision (default silent) with guardrails in code. Jitter the interval so
     # ticks never land on a predictable :00/:45 boundary — the message-shape tell
@@ -312,18 +342,21 @@ def start_scheduler():
     # call only runs after code guardrails pass.
     if config.HEARTBEAT_ENABLED:
         from apscheduler.triggers.interval import IntervalTrigger
-        from heartbeat import heartbeat_all
+        hb_trigger = heartbeat_trigger()
+        # NOTE: `jitter` here has never applied. add_job only passes extra keyword arguments to a trigger
+        # it builds itself from a name; given a trigger instance it drops them. Sweeps are an exact
+        # interval apart. Left as it was (2026-12-17): turning it on would stretch the average interval.
         scheduler.add_job(
-            heartbeat_all,
-            trigger=IntervalTrigger(minutes=config.HEARTBEAT_TICK_MINUTES),
+            heartbeat_sweep,
+            trigger=hb_trigger,
             id="global_heartbeat",
             jitter=config.HEARTBEAT_JITTER_SECONDS,
             replace_existing=True,
             coalesce=True,
             max_instances=1,
         )
-        logger.info("Heartbeat scheduled: every %s min (+/- %ss jitter).",
-                    config.HEARTBEAT_TICK_MINUTES, config.HEARTBEAT_JITTER_SECONDS)
+        logger.info("Heartbeat scheduled: every %s min, first sweep at %s (continuing from the last one on file).",
+                    config.HEARTBEAT_TICK_MINUTES, hb_trigger.start_date)
 
     # Phase 5 — nightly consolidation (off-peak; single-tz user base) + episodic
     # digest sweep (fires when a conversation has gone quiet). Both flag-gated.

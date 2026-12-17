@@ -818,6 +818,31 @@ class HeartbeatTick(Base):
     screen_verdict = Column(String(12))
 
 
+class CacheEvent(Base):
+    """Evidence about the prompt cache that has to outlive a deploy (cache_keepalive.py): a site sending a
+    different cached prefix than before (`prefix_changed`), and the forced looks at every held prefix around
+    00:00 UTC (`probe`). Read by scripts/cache_midnight_report.py. No user, no message text."""
+    __tablename__ = "cache_events"
+
+    id = Column(Integer, primary_key=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None), index=True)
+    kind = Column(String(20))            # prefix_changed | probe
+    site = Column(String(60))
+    server_tools = Column(Boolean)       # the prefix carries a server tool (web search)
+    read_tokens = Column(Integer)
+    write_tokens = Column(Integer)
+    detail = Column(String(200))
+
+
+class SchedulerRun(Base):
+    """When each long-interval job last STARTED (job_clock.py), so a new process resumes the job's clock
+    instead of starting it from zero. One row per APScheduler job id."""
+    __tablename__ = "scheduler_runs"
+
+    job_id = Column(String(60), primary_key=True)
+    last_started_at = Column(DateTime)
+
+
 class ConsolidationRun(Base):
     """One row per nightly consolidation attempt per user. Home for the three
     audit guarantees: the JSON diff, the human-readable summary (founder's daily

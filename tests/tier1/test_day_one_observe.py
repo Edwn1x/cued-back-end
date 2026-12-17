@@ -88,9 +88,9 @@ def test_while_watching_nothing_puts_a_target_beside_a_total(db, sms_capture, ca
     assert "## DAY ONE IS FOR WATCHING" in ctx and "they have not heard it" in ctx and "1 item logged so far, the first day still going" in ctx
     assert "calories: 945" in ctx and "remaining vs target" not in ctx
     assert heartbeat._daily_briefing_parts(u, db)["nutrition"]["tgt"] == ""
-    from timefmt import local_day_bounds
-    # the day the meal is in: before 4am the recap is about yesterday, and this meal was logged "now"
-    totals = day_recap.facts(db, u, bounds=local_day_bounds(u))["totals"]
+    # The day the meal is in, said outright: in the small hours a recap "right now" is about yesterday
+    # (day_recap.day_bounds), and a meal logged at the real clock would not be in it.
+    totals = day_recap.facts(db, u, bounds=(now - timedelta(hours=1), now + timedelta(hours=1)))["totals"]
     assert "945 cal" in totals and "have not been shared yet" in totals and "to target" not in totals
     assert off_plan.facts(u, db) is None
 
