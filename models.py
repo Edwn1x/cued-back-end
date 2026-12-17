@@ -818,6 +818,15 @@ class HeartbeatTick(Base):
     screen_verdict = Column(String(12))
 
 
+class SchedulerRun(Base):
+    """When each long-interval job last STARTED (job_clock.py), so a new process resumes the job's clock
+    instead of starting it from zero. One row per APScheduler job id."""
+    __tablename__ = "scheduler_runs"
+
+    job_id = Column(String(60), primary_key=True)
+    last_started_at = Column(DateTime)
+
+
 class ConsolidationRun(Base):
     """One row per nightly consolidation attempt per user. Home for the three
     audit guarantees: the JSON diff, the human-readable summary (founder's daily
