@@ -2392,12 +2392,23 @@ def decide(user_id: int, *, allow_skip: bool = True) -> tuple[bool, str, dict]:
     from polls import proactive_ok as _poll_ok
     polls_on = _poll_ok(user_id)
     poll_nudged = False
-    if polls_on:
-        prompt = prompt + "\n\n" + _POLL_GUIDANCE + ("\n" + _POLL_GUIDANCE_FIT if _polls_fit() else "")
-    system = [
-        {"type": "text", "text": _voice_prompt(), "cache_control": stable_cache_control()},
-        {"type": "text", "text": prompt + "\n\n" + context},
-    ]
+    poll_guidance = (_POLL_GUIDANCE + ("\n" + _POLL_GUIDANCE_FIT if _polls_fit() else "")) if polls_on else ""
+    if config.PROMPT_CACHING_ENABLED and getattr(config, "HEARTBEAT_STATIC_CACHE_ENABLED", False):
+        # The fixed instructions are their own 1-hour block, the same for everyone (2026-12-17: ~3k tokens
+        # were re-billed at full price on each of 916 decisions a week). What varies per person — the poll
+        # guidance, then their context — follows it, in the order it always had.
+        system = [
+            {"type": "text", "text": _voice_prompt(), "cache_control": stable_cache_control()},
+            {"type": "text", "text": prompt, "cache_control": stable_cache_control()},
+            {"type": "text", "text": (poll_guidance + "\n\n" if poll_guidance else "") + context},
+        ]
+    else:
+        if poll_guidance:
+            prompt = prompt + "\n\n" + poll_guidance
+        system = [
+            {"type": "text", "text": _voice_prompt(), "cache_control": stable_cache_control()},
+            {"type": "text", "text": prompt + "\n\n" + context},
+        ]
     tools = [SEND_TEXT_TOOL, STAY_SILENT_TOOL]
     if polls_on:
         from agent_tools import SEND_POLL_TOOL
