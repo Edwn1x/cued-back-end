@@ -267,6 +267,22 @@ enable HTTP Basic auth on every /admin route.</div>
 """
 
 
+def _in_heartbeat_quiet_hours(now_utc_naive):
+    if not getattr(config, "HEARTBEAT_STANDING_QUIET_ENABLED", False):
+        return False
+    hr = now_utc_naive.replace(tzinfo=timezone.utc).astimezone(PST).hour
+    start, end = config.HEARTBEAT_QUIET_START_HOUR, config.HEARTBEAT_QUIET_END_HOUR
+    return (start <= hr or hr < end) if start > end else (start <= hr < end)
+
+
+def _quiet_started_utc_naive(now_utc_naive):
+    """The UTC instant tonight's quiet window opened (Pacific clock, the console's)."""
+    local = now_utc_naive.replace(tzinfo=timezone.utc).astimezone(PST)
+    day = local.date() if local.hour >= config.HEARTBEAT_QUIET_START_HOUR else (local - timedelta(days=1)).date()
+    opened = PST.localize(datetime(day.year, day.month, day.day, config.HEARTBEAT_QUIET_START_HOUR))
+    return opened.astimezone(timezone.utc).replace(tzinfo=None)
+
+
 def _job_health(session, now_utc_naive):
     """The one hand-written layer: what freshness MEANS per background system.
     Each row still reads its enable-flag and cadence from config at request
@@ -291,6 +307,11 @@ def _job_health(session, now_utc_naive):
         HeartbeatTick.decided_at >= day_start, HeartbeatTick.spoke == True).count()  # noqa: E712
     h, c = stale_check(last_tick, config.HEARTBEAT_TICK_MINUTES * 2 + config.HEARTBEAT_JITTER_SECONDS / 60,
                        config.HEARTBEAT_ENABLED)
+    # Standing overnight quiet hours (9pm-8am local by default): the heartbeat writes no
+    # ticks then on purpose, so "stale" at 1 am was a nightly false alarm on Home (2026-12-17).
+    if h == "STALE" and _in_heartbeat_quiet_hours(now_utc_naive) and last_tick and \
+            last_tick >= _quiet_started_utc_naive(now_utc_naive) - timedelta(minutes=config.HEARTBEAT_TICK_MINUTES * 2 + 5):
+        h, c = "QUIET HOURS", "gray"
     jobs.append({"name": "Heartbeat", "enabled": config.HEARTBEAT_ENABLED,
                  "last": _fmt(last_tick), "ago": _ago(last_tick), "health": h, "health_color": c,
                  "today": f"{ticks_today} ticks / {spoke_today} spoke",

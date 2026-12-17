@@ -11,10 +11,10 @@ module is the shared layer:
   SHELL_CSS    the sidebar, the search box and the shared components (stat cards, tables,
                badges, buttons) under the class names the debug pages already used, so
                those pages take the new look without being rewritten.
-  nav_html()   the sidebar: People (home, people, waitlist, archived) · Growth (retention,
-               adoption, insights, referrals) · Fix (system, heartbeat, memory jobs) ·
-               Money (costs). Pages the old dashboard still owns open it on the right tab
-               (/admin/classic#retention).
+  nav_html()   the sidebar: People (home, people, messages, meals, waitlist, archived) · Growth
+               (retention, by hour, adoption, insights, referrals) · Fix (system, heartbeat, memory
+               jobs) · Money (costs, the classic dashboard).
+  kpi()        a big number box: label, coloured number, what it counts, why it matters.
   SHELL_JS     theme toggle + the global person search ("/" focuses it; it asks
                /admin/search and jumps to /admin/user/<id>).
   page()       wraps a body in all of the above, for the new pages.
@@ -133,6 +133,23 @@ tr.clickable{cursor:pointer}tr.clickable:hover td{background:var(--accent-soft)}
 .chip .ct{opacity:.75;font-size:12px}
 .muted{color:var(--text3)}
 
+/* the big number boxes (founder, 2026-12-17: "i did like the big boxes … where i could read the most
+   important numbers off the first screen"): label, a big coloured number, what it counts, why it matters */
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:28px}
+.kpi{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:20px 22px 18px;box-shadow:var(--shadow);display:flex;flex-direction:column;min-height:168px}
+.kpi .k-l{font-size:13px;color:var(--text2);font-weight:500}
+.kpi .k-v{font-size:44px;font-weight:650;letter-spacing:-1.2px;line-height:1.05;margin-top:10px;font-variant-numeric:tabular-nums}
+.kpi .k-v small{font-size:18px;font-weight:500;letter-spacing:0;color:var(--text3);margin-left:4px}
+.kpi .k-s{font-size:13px;color:var(--text2);margin-top:6px;line-height:1.4}
+.kpi .k-w{font-size:12px;color:var(--text3);margin-top:auto;padding-top:12px;line-height:1.45;border-top:1px dashed var(--border);margin-top:14px}
+.kpi .k-w b{font-weight:600;color:var(--text2)}
+.kpi.t-accent .k-v{color:var(--accent)}.kpi.t-green .k-v{color:var(--green)}.kpi.t-yellow .k-v{color:var(--yellow)}
+.kpi.t-red .k-v{color:var(--red)}.kpi.t-plain .k-v{color:var(--text)}
+.kpi a.k-a{font-size:12.5px;margin-top:6px}
+.explain{font-size:13px;color:var(--text3);margin:-4px 0 14px;max-width:760px;line-height:1.5}
+@media(max-width:1100px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.kpis{grid-template-columns:1fr}.kpi .k-v{font-size:38px}}
+
 @media(max-width:900px){
   .shell{display:block}
   .side{position:static;width:auto;height:auto;flex-direction:row;flex-wrap:wrap;align-items:center;gap:2px;padding:10px 12px;border-right:0;border-bottom:1px solid var(--border)}
@@ -204,9 +221,11 @@ _SEARCH_ICON = ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stro
 NAV = (
     ("home", "Home", "/admin", "People"),
     ("people", "People", "/admin/people", "People"),
+    ("messages", "Messages", "/admin/messages", "People"),
+    ("meals", "Meals", "/admin/meals", "People"),
     ("waitlist", "Waitlist", "/admin/people?status=waitlist", "People"),
     ("archived", "Archived", "/admin/people?status=archived", "People"),
-    ("retention", "Retention", "/admin/classic#retention", "Growth"),
+    ("retention", "Retention", "/admin/retention", "Growth"),
     ("hours", "By hour", "/admin/hours", "Growth"),
     ("adoption", "Adoption", "/admin/adoption", "Growth"),
     ("insights", "Insights", "/admin/insights", "Growth"),
@@ -214,7 +233,7 @@ NAV = (
     ("system", "System", "/admin/system", "Fix"),
     ("heartbeat", "Heartbeat", "/admin/heartbeat", "Fix"),
     ("consolidation", "Memory jobs", "/admin/consolidation", "Fix"),
-    ("costs", "Costs", "/admin/classic#finances", "Money"),
+    ("costs", "Costs", "/admin/costs", "Money"),
     ("classic", "Classic dashboard", "/admin/classic", "Money"),
 )
 
@@ -261,3 +280,19 @@ def page(title: str, active: str, body: str, *, subtitle: str = "", stamp: str =
     return ("<!DOCTYPE html><html lang=\"en\"><head>" + str(head_html(title)) + css + "</head><body><div class=\"shell\">"
             + str(nav_html(active, counts)) + '<div class="main">' + str(topline_html(stamp))
             + f'<div class="content"><h1>{escape(title)}</h1>{sub}{body}</div></div></div>' + SHELL_JS + "</body></html>")
+
+
+def kpi(label: str, value, *, sub: str = "", why: str = "", tone: str = "accent", unit: str = "", link: tuple | None = None) -> str:
+    """One big number box. `sub` = what the number counts (may hold trusted HTML from the
+    caller); `why` = one line on why it matters. tone: accent | green | yellow | red | plain."""
+    u = f"<small>{escape(unit)}</small>" if unit else ""
+    a = f'<a class="k-a" href="{escape(link[1])}">{escape(link[0])} →</a>' if link else ""
+    return (f'<div class="kpi t-{escape(tone)}"><div class="k-l">{escape(label)}</div>'
+            f'<div class="k-v">{escape(value)}{u}</div>'
+            + (f'<div class="k-s">{sub}</div>' if sub else "") + a
+            + (f'<div class="k-w"><b>Why it matters:</b> {escape(why)}</div>' if why else "") + "</div>")
+
+
+def explain(text: str) -> str:
+    """A one-line plain-English note under a section title."""
+    return f'<p class="explain">{escape(text)}</p>'
