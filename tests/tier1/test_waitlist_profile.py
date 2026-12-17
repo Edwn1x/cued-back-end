@@ -151,7 +151,7 @@ def test_waitlist_keeps_the_full_name_aside_and_addresses_by_first_name(db, clie
 
 def test_admin_waitlist_tab_shows_the_full_name(db, client):
     _pending(db, phone="+15105550311", name="Nate", full_name="Nate Ruiz")
-    html = client.get("/admin").get_data(as_text=True)
+    html = client.get("/admin/classic").get_data(as_text=True)
     assert "Nate Ruiz" in html and "Full name" in html
 
 
@@ -164,7 +164,7 @@ def test_admin_shows_the_full_name_and_email_after_activation(db, client):
                   waitlist_status=None, activated_at=datetime.now(tz.utc), onboarding_step=0)
     html = client.get(f"/admin/user/{u.id}").get_data(as_text=True)
     assert "Nate Ruiz" in html and "nate@berkeley.edu" in html
-    html = client.get("/admin").get_data(as_text=True)
+    html = client.get("/admin/classic").get_data(as_text=True)
     assert "Nate Ruiz" in html and 'data-name="nate ruiz"' in html
     # first name only: nothing invented, no duplicate line
     solo = make_user(db, phone="+15105550313", name="Ben", full_name="Ben", waitlist_status=None,
@@ -387,7 +387,7 @@ def test_admin_waitlist_tab_shows_profile_and_channel_state(db, client):
     _pending(db, phone="+15105550352", name="Linked", preferred_channel="imessage", photon_user_id="ph-52")
     _pending(db, phone="+15105550353", name="Green", preferred_channel="sms", photon_user_id="ph-53")
     _pending(db, phone="+15105550354", name="Bare")
-    r = client.get("/admin")
+    r = client.get("/admin/classic")
     assert r.status_code == 200
     html = r.get_data(as_text=True)
     for s in ("Opted", "Linked", "Green", "Bare", "iMessage ✓", "link sent", "fat_loss, strength", "intermediate", "full_gym"):
@@ -424,7 +424,7 @@ def test_remove_refuses_a_user_who_is_not_pending(db, client):
 
 def test_admin_waitlist_tab_offers_remove_next_to_activate(db, client):
     user = _pending(db, phone="+15105550363", name="Undecided")
-    html = client.get("/admin").get_data(as_text=True)
+    html = client.get("/admin/classic").get_data(as_text=True)
     assert f"removeWaitlist({user.id}" in html and f"activateWaitlist({user.id}" in html
 
 

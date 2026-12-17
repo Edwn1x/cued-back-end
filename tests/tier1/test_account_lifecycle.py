@@ -415,7 +415,7 @@ def test_admin_dashboard_renders_users_and_archived_sections_with_counts(db, cli
     live = make_user(db, phone="+15105559070", name="Livia")
     u, _ = _seed(db)
     client.post(f"/admin/user/{u.id}/archive")
-    html = client.get("/admin").get_data(as_text=True)
+    html = client.get("/admin/classic").get_data(as_text=True)
     # Users tab: the live user has Archive & restart + Delete forever, no plain Delete
     assert f"archiveUser({live.id}" in html and f"deleteForever({live.id}" in html
     assert f"deleteUser(" not in html
@@ -482,7 +482,7 @@ def test_admin_inline_script_parses_and_no_string_literal_spans_a_line(db, clien
     ways: the two literals must carry the two-char JS escape, no JS line may leave a
     single-quoted string open, and when node is around the whole script must parse."""
     import os, re, shutil, subprocess, tempfile
-    html = client.get("/admin").get_data(as_text=True)
+    html = client.get("/admin/classic").get_data(as_text=True)
     scripts = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", html, re.S)
     assert scripts, "the admin page has an inline <script>"
     assert "')?\\n\\nEvery row" in html and "undone.\\n\\nType DELETE" in html
