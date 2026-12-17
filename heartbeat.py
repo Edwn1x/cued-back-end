@@ -2735,6 +2735,28 @@ def heartbeat_tick(user_id: int):
         _log_tick(user_id, False, payload, search=search)
 
 
+SWEEP_JOB_ID = "global_heartbeat"
+
+
+def first_sweep_at(*, now=None) -> datetime:
+    """When a new process should run its first check-in sweep: as soon as the last sweep on file is one
+    interval old, never sooner than the start-up pause (job_clock). Until a sweep has been stamped (the
+    first deploy of this), the newest check-in tick on file stands in for it."""
+    import job_clock
+    newest = None
+    try:
+        from sqlalchemy import func
+        session = get_session()
+        try:
+            newest = session.query(func.max(HeartbeatTick.decided_at)).scalar()
+        finally:
+            session.close()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("HEARTBEAT_LAST_TICK_READ_FAILED err=%s", e)
+    return job_clock.first_run_at(SWEEP_JOB_ID, timedelta(minutes=config.HEARTBEAT_TICK_MINUTES),
+                                  now=now, fallback=newest)
+
+
 def heartbeat_all():
     """Global tick: run a heartbeat for each active allowlisted user. Called by the
     scheduler on the (jittered) interval."""

@@ -1370,6 +1370,9 @@ LEGACY_SCHEDULER_ENABLED = os.getenv("LEGACY_SCHEDULER_ENABLED", "false").lower(
 HEARTBEAT_ENABLED = os.getenv("HEARTBEAT_ENABLED", "false").lower() == "true"
 HEARTBEAT_ALLOWLIST = [p.strip() for p in os.getenv("HEARTBEAT_ALLOWLIST", "").split(",") if p.strip()]
 HEARTBEAT_TICK_MINUTES = int(os.getenv("HEARTBEAT_TICK_MINUTES", "45"))     # dumb clock interval
+# A new process picks the sweep's clock up from the last sweep on file (job_clock.py) instead of starting
+# it from zero; this is the shortest wait after start-up before an overdue sweep runs.
+HEARTBEAT_STARTUP_DELAY_SECONDS = int(os.getenv("HEARTBEAT_STARTUP_DELAY_SECONDS", "60"))
 HEARTBEAT_JITTER_SECONDS = int(os.getenv("HEARTBEAT_JITTER_SECONDS", "600"))  # 0-10 min offset — kills the :00/:30 tell
 HEARTBEAT_MAX_PER_DAY = int(os.getenv("HEARTBEAT_MAX_PER_DAY", "5"))        # hard cap (guardrail)
 HEARTBEAT_ACTIVE_CONVO_MINUTES = 30    # a recent inbound => obvious-silence pre-gate

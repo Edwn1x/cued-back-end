@@ -632,6 +632,11 @@ MIGRATIONS = [
     # Dormant-user backoff (stale_skip.backoff_verdict, 2026-10-22): shadow verdict per tick.
     "ALTER TABLE heartbeat_ticks ADD COLUMN IF NOT EXISTS backoff_would_skip BOOLEAN DEFAULT FALSE",
     "ALTER TABLE heartbeat_ticks ADD COLUMN IF NOT EXISTS screen_verdict VARCHAR(12)",
+    # job_clock.py: when each long-interval job last started, so a deploy resumes its timer.
+    """CREATE TABLE IF NOT EXISTS scheduler_runs (
+        job_id VARCHAR(60) PRIMARY KEY,
+        last_started_at TIMESTAMP
+    )""",
     # Onboarding restructure PR 1 (2026-10-09): wake/sleep pinned by code from a vague
     # answer is a stated guess — the summary says so and the coach can fix it later.
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS sleep_estimated BOOLEAN DEFAULT FALSE",

@@ -56,6 +56,27 @@ def user_local_to_utc(hour: int, minute: int, tz_str: str) -> tuple[int, int]:
 from engagement_tracker import has_unanswered_outbound
 
 
+def heartbeat_trigger(*, now=None):
+    """The check-in sweep's timer: every HEARTBEAT_TICK_MINUTES, FIRST at heartbeat.first_sweep_at, i.e.
+    continuing from the last sweep on file. A plain IntervalTrigger first fires one interval after the
+    process starts, so every deploy pushed the sweep back and a run of deploys stopped it (2026-12-17)."""
+    from apscheduler.triggers.interval import IntervalTrigger
+    from heartbeat import first_sweep_at
+    return IntervalTrigger(minutes=config.HEARTBEAT_TICK_MINUTES, start_date=first_sweep_at(now=now))
+
+
+def heartbeat_sweep():
+    """What the timer runs: claim this slot, then sweep. During a deploy the outgoing and the incoming
+    process can both reach the same slot; the claim lets one through (job_clock.claim)."""
+    import heartbeat
+    import job_clock
+    gap = timedelta(minutes=config.HEARTBEAT_TICK_MINUTES) / 2
+    if not job_clock.claim(heartbeat.SWEEP_JOB_ID, gap):
+        logger.info("HEARTBEAT_SWEEP_SKIPPED another process started one in the last %s", gap)
+        return
+    heartbeat.heartbeat_all()
+
+
 def start_scheduler():
     """Initialize and start the scheduler."""
 
@@ -312,18 +333,21 @@ def start_scheduler():
     # call only runs after code guardrails pass.
     if config.HEARTBEAT_ENABLED:
         from apscheduler.triggers.interval import IntervalTrigger
-        from heartbeat import heartbeat_all
+        hb_trigger = heartbeat_trigger()
+        # NOTE: `jitter` here has never applied. add_job only passes extra keyword arguments to a trigger
+        # it builds itself from a name; given a trigger instance it drops them. Sweeps are an exact
+        # interval apart. Left as it was (2026-12-17): turning it on would stretch the average interval.
         scheduler.add_job(
-            heartbeat_all,
-            trigger=IntervalTrigger(minutes=config.HEARTBEAT_TICK_MINUTES),
+            heartbeat_sweep,
+            trigger=hb_trigger,
             id="global_heartbeat",
             jitter=config.HEARTBEAT_JITTER_SECONDS,
             replace_existing=True,
             coalesce=True,
             max_instances=1,
         )
-        logger.info("Heartbeat scheduled: every %s min (+/- %ss jitter).",
-                    config.HEARTBEAT_TICK_MINUTES, config.HEARTBEAT_JITTER_SECONDS)
+        logger.info("Heartbeat scheduled: every %s min, first sweep at %s (continuing from the last one on file).",
+                    config.HEARTBEAT_TICK_MINUTES, hb_trigger.start_date)
 
     # Phase 5 — nightly consolidation (off-peak; single-tz user base) + episodic
     # digest sweep (fires when a conversation has gone quiet). Both flag-gated.
