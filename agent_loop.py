@@ -2989,7 +2989,7 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
             model=config.AGENT_LOOP_MODEL,
             max_tokens=config.AGENT_LOOP_MAX_TOKENS,  # room for thinking + tool JSON + reply
             thinking={"type": "adaptive"},  # held constant; switching modes breaks the messages cache
-            output_config={"effort": "low"},
+            output_config={"effort": config.AGENT_LOOP_EFFORT},
             system=system,
             messages=messages,
         )

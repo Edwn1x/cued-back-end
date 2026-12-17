@@ -14,6 +14,16 @@ from tests.tier2.test_week_review_facts_live import live  # noqa: F401
 pytestmark = pytest.mark.tier2
 
 
+@pytest.fixture(autouse=True)
+def midday():
+    """The clock is set to noon in Los Angeles. Run at 2am, the coach logs the food, says to go to sleep and leaves the
+    plan for the morning (2026-12-17: 0 of 3 at 3am, 3 of 3 at noon, at either reply effort). That is the right call at
+    2am and not what this file checks."""
+    import time_machine
+    with time_machine.travel(datetime.now(timezone.utc).replace(hour=20, minute=0, second=0, microsecond=0), tick=True):
+        yield
+
+
 def _say(uid, text):
     from agent_loop import run_agent_loop
     from agent_tools import pop_turn_state

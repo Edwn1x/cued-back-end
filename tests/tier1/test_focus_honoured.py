@@ -151,7 +151,9 @@ def test_nothing_code_sends_or_prompts_pushes_food_on_someone_here_for_their_wor
     assert intake_from_logs.ask_due(db, u) is False                         # no "how much do you eat" poll
     assert heartbeat._meal_gap_signal(u, db) is None                        # no "you haven't eaten" prompt
     assert heartbeat._daily_briefing_parts(u, db)["nutrition"] is None      # no totals line in the briefing
-    totals = day_recap.facts(db, u)["totals"]
+    from timefmt import local_day_bounds
+    # the day the meal is in: before 4am the recap is about yesterday, and this meal was logged "now"
+    totals = day_recap.facts(db, u, bounds=local_day_bounds(u))["totals"]
     assert "620 cal" in totals and "2950" not in totals and "asked for food to be left out" in totals
     ctx = build_loop_context(u, db)
     assert "calories: 620" in ctx and "remaining vs target" not in ctx
@@ -168,7 +170,7 @@ def test_nothing_code_sends_or_prompts_pushes_food_on_someone_here_for_their_wor
     coaching_scope.set_scope(u.id, "food", True, "ok help me with food too")
     db.expire_all()
     u = db.get(User, u.id)
-    assert "2950" in day_recap.facts(db, u)["totals"] and "remaining vs target" in build_loop_context(u, db)
+    assert "2950" in day_recap.facts(db, u, bounds=local_day_bounds(u))["totals"] and "remaining vs target" in build_loop_context(u, db)
     assert goals.food_now(u) and off_plan.context_block(u, db) is not None
 
 

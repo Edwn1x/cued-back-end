@@ -97,3 +97,15 @@ def test_imessage_later_bubble_failure_keeps_the_earlier_ones(db, monkeypatch, s
     assert sid == "pm-1" and sms_capture == []                       # no SMS fallover on a late bubble
     db.expire_all()
     assert db.get(User, user.id).channel_failed_over is False        # breaker not tripped
+
+
+def test_bubble_pause_defaults_are_the_short_ones():
+    """2026-12-17: the pause between bubbles of one reply is 150 chars/s in [0.25, 0.75] unless an env var says otherwise
+    (it was 50 chars/s in [0.5, 1.75]: 1.5s of every 2.9s gap between bubbles)."""
+    import os
+    import config
+    if any(os.getenv(k) for k in ("BUBBLE_PAUSE_MIN_S", "BUBBLE_PAUSE_MAX_S", "BUBBLE_PAUSE_CHARS_PER_S")):
+        return
+    from sms import bubble_delay
+    assert (config.BUBBLE_PAUSE_MIN_S, config.BUBBLE_PAUSE_MAX_S, config.BUBBLE_PAUSE_CHARS_PER_S) == (0.25, 0.75, 150.0)
+    assert bubble_delay("Ok.") == 0.25 and bubble_delay("x" * 400) == 0.75 and bubble_delay("x" * 75) == 0.5
