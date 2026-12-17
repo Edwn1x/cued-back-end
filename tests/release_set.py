@@ -46,6 +46,8 @@ RELEASE_SET: list[tuple[str, bool, str]] = [
      "12-12 the coach keeps what is behind it private and still says it is an AI"),
     ("test_situations_not_orders_live.py", True,
      "12-16 'start with a big glass of water' the morning after water pings were paused; a pause notice that pasted a reminder's first four words"),
+    ("test_facts_not_orders_live.py", True,
+     "12-17 five orders became facts (past event, watch link, profile page, wearable numbers, default card): same behaviour either way"),
     ("test_release_moments.py", True,
      "real moments frozen from threads (scripts/freeze_moment.py); empty where none are on this machine"),
     # ── earlier incidents that must stay fixed ────────────────────────────────────────────
