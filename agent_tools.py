@@ -577,6 +577,9 @@ def _defaults_instruction(key: str, *, beginner: bool = False) -> str:
                 f"days, machines/bodyweight if that's their setup, the weights) and the one thing to focus "
                 f"on. NEVER ask what they run or what they'd like the plan to be; ask only about pain or "
                 f"equipment if it matters. Don't reply [silent].")
+    if getattr(config, "PLAIN_FACTS_ENABLED", False):
+        return (f"No routine is saved for their {key} day, so this card has the app's default exercises, not "
+                f"theirs, and nothing has told them so. save_routine puts their own on it once you know what they run.")
     return (f"NO routine on file for {key} — these are STARTING DEFAULT exercises, not their "
             f"real ones. Send ONE short line: flag they're just defaults and ask what they actually run on "
             f"{key} day so you can save it (save_routine). Don't call it 'their card' and don't "

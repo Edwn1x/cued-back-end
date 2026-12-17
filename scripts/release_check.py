@@ -35,6 +35,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 OUT = Path(os.getenv("CUED_RELEASE_DIR", "~/.cache/cued/release")).expanduser()
+WHY: dict[str, list[str]] = {}          # moment → what each failed attempt said (kept so a failure can be read, not rerun)
 RUN_RE = re.compile(r"(?:\[|-)([1-5])\]$")          # a trailing run index: test_x[2], test_x[case-2]
 ATTEMPTS = 3
 
@@ -71,6 +72,8 @@ def run_pytest(targets: list[str]) -> dict[str, str]:
                 out[node] = "skip"
             elif case.find("failure") is not None or case.find("error") is not None:
                 out[node] = "fail"
+                bad = case.find("failure") if case.find("failure") is not None else case.find("error")
+                WHY.setdefault(moment_of(node), []).append(" ".join((bad.get("message") or "").split())[:500])
             else:
                 out[node] = "pass"
     finally:
@@ -161,6 +164,9 @@ def main(argv=None) -> int:
             if label != "ok":
                 m = moments[name]
                 print(f"    {label:<11} {name.split('::', 1)[1]}  ({m['pass']} of {m['pass'] + m['fail']} attempts passed)")
+                if label in ("REGRESSED", "STILL FAILS", "FAILS"):
+                    for why in WHY.get(name, [])[:3]:
+                        print(f"        - {why}")
 
     counts = {k: sum(1 for l, _ in rows if l == k) for k in ("ok", "NEW", "FIXED", "FAILS", "STILL FAILS", "REGRESSED")}
     mins = (time.time() - started) / 60
@@ -168,7 +174,8 @@ def main(argv=None) -> int:
     if not args.no_save and not args.only:
         OUT.mkdir(parents=True, exist_ok=True)
         record = {"at": datetime.now().isoformat(timespec="seconds"), "set": args.set, "minutes": round(mins, 1),
-                  "moments": {n: {"ok": verdict(m), "pass": m["pass"], "fail": m["fail"]} for n, m in moments.items()}}
+                  "moments": {n: {"ok": verdict(m), "pass": m["pass"], "fail": m["fail"],
+                                  **({"why": WHY[n][:3]} if n in WHY else {})} for n, m in moments.items()}}
         (OUT / f"{datetime.now():%Y%m%d-%H%M}-{args.set}.json").write_text(json.dumps(record, indent=1))
         last_path.write_text(json.dumps(record, indent=1))
     failing = counts["FAILS"] + counts["REGRESSED"] + (0 if args.allow_known else counts["STILL FAILS"])
