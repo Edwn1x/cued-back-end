@@ -126,6 +126,7 @@ def test_nothing_is_required_and_nothing_is_added_back(db, water):
     assert parts["water"] is False and parts["water_state"] == "none"
     assert "drink a big glass" not in heartbeat._without_water_order(heartbeat._BRIEFING_INSTRUCTION)
     assert "due TODAY" in heartbeat._without_water_order(heartbeat._BRIEFING_INSTRUCTION)          # the rest stands
+    parts["weather"] = None                 # this is about the water line; the weather guarantee has its own tests
     assert not any(i == "water" for i, _ in heartbeat._briefing_drops("54° and clear. Good luck today.", parts))
     assert heartbeat._enforce_briefing("54° and clear. Good luck today.", parts, u.id) == "54° and clear. Good luck today."
 
