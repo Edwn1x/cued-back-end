@@ -172,27 +172,28 @@ def test_the_recap_writer_is_told_what_tomorrow_is_in_their_program(db, anthropi
     """Production 2026-12-17 (user 103): push / pull / legs on Mon / Wed / Fri, legs done on Tuesday. The 8:04pm recap
     said "TOMORROW: legs at the gym" (Friday is the legs slot); three minutes later a check-in sent "Correction:
     tomorrow is push, not legs." The writer was never told what the program has next; now it is, with the cycle
-    already rolled past the day done out of order."""
+    already rolled past the day done out of order.
+
+    No date is fixed here: they train every day, legs was the last session logged, so whatever day this runs on,
+    tomorrow is push."""
     import nightly_recap as nr
+    import week_progress
     from agent_tools import handle_log_workout
     from models import User, get_session
-    u = make_user(db, confirmed_training_split="ppl", confirmed_training_days="mon,wed,fri", workout_days="mon,wed,fri",
+    every_day = "mon,tue,wed,thu,fri,sat,sun"
+    u = make_user(db, confirmed_training_split="ppl", confirmed_training_days=every_day, workout_days=every_day,
                   workout_time="08:00", user_timezone="America/Los_Angeles")
-    assert handle_log_workout(u.id, {"split_day": "legs", "already_done": True, "date": "2026-12-15",
+    assert handle_log_workout(u.id, {"split_day": "legs", "already_done": True,
                                      "exercises": [{"name": "leg press", "sets": 3, "reps": 10}]}).startswith("ok")
     s = get_session()
     try:
         user = s.get(User, u.id)
-        thursday_night = datetime(2026, 12, 17, 20, 4, tzinfo=TZ).astimezone(timezone.utc)
-        fact = nr.tomorrow_training(user, now=thursday_night)
-        assert fact.startswith("Tomorrow in their program") and "(fri): push day" in fact, fact
-        assert "next:" not in fact
+        fact = nr.tomorrow_training(user)
+        assert fact.startswith("Tomorrow in their program") and "push day" in fact, fact
+        assert "legs day" not in fact and "next:" not in fact, fact
         seen = []
         anthropic_stub.reply_with(lambda kw: (seen.append(kw["messages"][-1]["content"]), RAW)[1])
-        monkeypatch.setattr(nr, "tomorrow_training", lambda user, now=None: fact)
-        import week_progress
-        progress = week_progress.progress(user, s, now=thursday_night.replace(tzinfo=None))
-        nr.write_recap(user, progress, "food logged (1,295 cal, 90g protein in all)")
+        nr.write_recap(user, week_progress.progress(user, s), "food logged (1,295 cal, 90g protein in all)")
         assert fact in str(seen[0]), "the fact is in what the writer reads"
     finally:
         s.close()
