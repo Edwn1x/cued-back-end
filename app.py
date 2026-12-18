@@ -811,9 +811,9 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
         # first call after idle timed out), and a long buffer can outlive the client's
         # typing indicator. Receipt first so the stamp is never behind the dots.
         from read_receipts import mark_read
-        from typing_indicator import typing_start, typing_stop
+        from typing_indicator import typing_keep, typing_release, typing_start, typing_stop
         mark_read(user.id)
-        typing_start(user.id)
+        typing_keep(user.id)          # dots now, re-asserted until the reply is about to go (typing_release)
 
         # iMessage-first signup: their first text IS the channel choice. The hook
         # was deferred at signup; send it now as the reply (it routes blue — the
@@ -1185,6 +1185,7 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
         if turn.get("stat_cards_first") and response_text and not loop_raised:
             from agent_tools import flush_stat_cards
             flush_stat_cards(user.id, turn, before_reply=True)
+        typing_release(user.id)       # the reply is going out now: no more re-asserts behind it
         if response_text:
             send_sms(user.phone, response_text, user_id=user.id, message_type=message_type,
                      reply_to_sid=turn.get("reply_to"))
@@ -1336,6 +1337,11 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
         except Exception:
             pass
     finally:
+        try:
+            from typing_indicator import typing_release as _typing_release
+            _typing_release(user_id)       # every way out of the turn stops the dots being re-asserted
+        except Exception:  # noqa: BLE001
+            pass
         session.close()  # no-op when already closed
 
 
