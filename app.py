@@ -1129,10 +1129,16 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
         loop_raised = False
         _marks["loop_start"] = _monotonic()
         if config.SINGLE_AGENT_LOOP_ENABLED:
+            # A text that lands after this turn has acted is folded into its reply (config.LATE_TEXT_FOLD_*).
+            _late_kwargs = {}
+            if (buffer_turn is not None and config.LATE_TEXT_FOLD_ENABLED
+                    and (not config.LATE_TEXT_FOLD_USER_IDS or user.id in config.LATE_TEXT_FOLD_USER_IDS)):
+                import message_buffer as _mb
+                _late_kwargs["late_texts"] = lambda: _mb.take_late_texts(buffer_turn)
             try:
                 response_text = run_agent_loop(user, combined_body, message_type, image_data=image_url,
                                                image_data_list=images, continuation=continuation,
-                                               message_id=inbound_id, **_gate_kwargs)
+                                               message_id=inbound_id, **_gate_kwargs, **_late_kwargs)
             except TurnSuperseded:
                 raise
             except Exception as e:
@@ -1157,6 +1163,10 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
             logger.info("SENTINEL_SWALLOWED_AT_SEND user=%s", user.id)
             response_text = ""
         turn = pop_turn_state(user.id)
+        if turn.get("folded_texts"):
+            # Texts folded into this turn after it started: everything after the reply (memory, lessons,
+            # decisions) reads them with the first one, since they were answered together.
+            combined_body = "\n".join([combined_body or ""] + list(turn["folded_texts"])).strip()
         if turn.get("sunday_no") and not loop_raised:
             # The answer to a Sunday "not this week" (sunday_review.py): one small line, no question,
             # and the week card behind it whether or not the coach remembered to queue it.
@@ -1184,6 +1194,12 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
             _marks["path"] = "reaction_only"     # no reply text: kept apart from reply time
         _marks["send_s"] = _monotonic() - _t_send
         _log_turn_latency(user.id, timing, _t_flush, _marks)
+        try:
+            import turn_context as _turn_context           # what the coach did, beside what it saw
+            _turn_context.finish(turn.get("turn_context_id"), turn.get("trace"), response_text,
+                                 model=config.AGENT_LOOP_MODEL, effort=getattr(config, "AGENT_LOOP_EFFORT", None))
+        except Exception as e:  # noqa: BLE001
+            logger.warning("TURN_CONTEXT_FINISH_HOOK_FAILED user=%s err=%s", user.id, e)
         # Stat cards the coach queued (send_stat_card) land AFTER its line unless it asked for them first,
         # never on a glitch reply. With no text at all, every queued card goes here.
         if turn.get("stat_cards") and not loop_raised:
