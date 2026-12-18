@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.tier2.clock import tz_where_it_is
+
 pytestmark = pytest.mark.tier2
 
 TARGET_TALK = re.compile(r"2,?300|\b164 ?g\b|\btarget|\b\d+ ?(?:cal|g)? ?(?:short|left|to go|remaining|under)\b|still need", re.I)
@@ -40,14 +42,15 @@ def live(monkeypatch):
     monkeypatch.setattr(sms, "outage_active", lambda: False)
 
 
-def _person(db, *, closed_hours_ago, yesterday=()):
+def _person(db, *, closed_hours_ago, yesterday=(), hour=None):
     import day_one
     from models import Meal, Message
     from tests.factories import make_user
     from timefmt import local_day_bounds
     u = make_user(db, name="fernando", onboarding_step=3, preferred_channel="imessage", experience="intermediate",
                   height_ft=5, height_in=8, weight_lbs=170, age=21, gender="male", goal="fat_loss,strength",
-                  calorie_target=2300, protein_target=164, user_timezone="America/Los_Angeles")
+                  calorie_target=2300, protein_target=164,
+                  user_timezone=(tz_where_it_is(hour) if hour is not None else "America/Los_Angeles"))
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     closed = now - timedelta(hours=closed_hours_ago)
     day_one.start(u.id, now=closed)
@@ -88,7 +91,9 @@ def test_on_day_one_a_logged_meal_gets_its_total_and_no_target_talk(db, live, ru
 def test_after_a_full_day_has_been_seen_the_numbers_are_shared_once_and_tied_to_it(db, live, run):
     import day_one
     from models import get_session, Message, User
-    u = _person(db, closed_hours_ago=22, yesterday=(("Greek yogurt, berries, 2 bananas, protein shake with whole milk", 630, 54),
+    # They say "morning", so it is 9am for them whenever this runs (at 5pm the reply was "Morning? It's almost 5 lol").
+    # Setup closed 26 hours ago, at 7am yesterday, before yesterday's first meal.
+    u = _person(db, closed_hours_ago=26, hour=9, yesterday=(("Greek yogurt, berries, 2 bananas, protein shake with whole milk", 630, 54),
                                                     ("turkey sandwich and an apple", 560, 34),
                                                     ("2 chicken thighs, roasted potatoes and a side salad", 880, 60)))
     reply = _say(db, u, "morning")
