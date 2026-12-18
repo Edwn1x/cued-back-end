@@ -72,7 +72,7 @@ RELEASE_SET: list[tuple[str, bool, str]] = [
     ("test_checkin_person_live.py", True,
      "12-16 check-ins kept going to people who had stopped answering (3 of 24 answered after 3 days, 0 of 17 after 7); the instructions said 'DON'T RATION YOURSELF'"),
     ("test_tool_rules_on_tools_live.py", True,
-     "12-17 four routing rules left the voice file for their tools: a time said with a meal, food not eaten yet, a menu to log from, a weigh-in"),
+     "12-17 eleven routing rules left the voice file for their tools: meal time, pantry, menu, weigh-in, stated lift, last session, a run, plain link, invite, swap on the card, a card that won't send"),
 ]
 
 

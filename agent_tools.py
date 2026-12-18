@@ -271,6 +271,8 @@ LOG_WORKOUT_TOOL = {
         "with 'what's next?': the plan is yours. "
         "But when YOU concede a session you have no row for ('did i not go friday?' → 'yeah u did'), "
         "call this with that date in the same turn: agreeing in text leaves the briefing wrong tomorrow."
+        " A run / ride / swim SCREENSHOT (a Strava or fitness-app card) is logged as cardio the same way, once "
+        "you know it's theirs."
     ),
     "input_schema": {
         "type": "object",
@@ -602,6 +604,8 @@ RESET_WORKOUT_SESSION_TOOL = {
         "call start_workout_session to send the new card. If the result says the session has logged "
         "sets, that means they were saved — don't warn about losing them. Never invent what day the "
         "open session was; the ACTIVE WORKOUT SESSION block in your context has its real type."
+        " Never loop 'one sec' / 'gimme a min' pretending a card is coming: this clears the block in one move. "
+        "If a card genuinely can't go out, say so plainly instead of stalling."
     ),
     "input_schema": {"type": "object", "properties": {}, "required": []},
 }
@@ -617,6 +621,8 @@ SWAP_CARD_EXERCISE_TOOL = {
         "('chest-supported db row', 'incline curl'). Give `weight` and `reps` for a lift the card doesn't "
         "know (anything new to them); `sets` defaults to the sets left. Done sets stay. The card updates "
         "in place — no new card, no summary."
+        " Never close the card and send a new one to swap a lift (live 2026-10-28: 'Can u swap it for me' → the "
+        "card was finalized with 3 sets, then two new cards)."
     ),
     "input_schema": {"type": "object", "properties": {
         "exercise": {"type": "string"}, "to": {"type": "string"},
@@ -871,6 +877,7 @@ SET_LIFT_ANCHORS_TOOL = {
         "a day (machines, accessories), save_routine with that day first so those are on their card, then this "
         "with the weights. Returns 'ok: …' with what was saved and what was NOT; say only what was saved. If a "
         "first-card ask was pending, the card has already gone out and the result says so — reply [silent]."
+        " A working weight they state is saved here, never with `remember`."
     ),
     "input_schema": {
         "type": "object",
@@ -2496,6 +2503,8 @@ RECONSTRUCT_ROUTINE_TOOL = {
         "press 3 …\"). Read-only: it does NOT save anything. Show the list back to them, then "
         "offer to save it as their routine with save_routine (confirm first — don't auto-save). "
         "NEVER tell them you can't see a previous workout's exercises — call this instead."
+        " And never say 'we only have that you did push': the real list is on file. When you offer to save it, "
+        "invite corrections, and don't claim it is saved until save_routine says so."
     ),
     "input_schema": {"type": "object", "properties": {
         "template_key": {"type": "string",
@@ -5462,6 +5471,9 @@ SET_CARD_DELIVERY_TOOL = {
         "link. `mode`='card' goes back to the tappable in-iMessage extension card. Sets "
         "their preference for ALL future cards, and re-sends the current session's card in "
         "the new format if one is open."
+        " 'link' is ONLY for pushback ('i don't wanna install anything', 'can't i just…', 'won't', or they ask for "
+        "a web link): never offer it up front, not in a 'what is this' answer, not after 'it won't open'. Don't "
+        "claim they can 'just open' the tappable card without the extension; that is the exact thing that needs it."
     ),
     "input_schema": {
         "type": "object",

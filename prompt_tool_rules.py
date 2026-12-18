@@ -21,6 +21,15 @@ campus passages):
 
 Batch 1 (four food and weight rules): the time said with a meal, food they have but have not eaten, a menu to log
 from later, a body-weight number.
+Batch 2 (seven card and training rules): an invite link, a lift swapped on the open card, what they did on a
+previous day, a working weight they state, a run or ride screenshot, a card that won't send, pushback on the
+extension.
+
+Not every bullet can go. A comparison of all thirty on 2026-12-17 found one pure copy, fifteen mostly covered, and
+eight that carry something no single tool holds (a choice between tools, a sequence across tools, what to say).
+Three bullets disagree with their tool and wait on the founder's call: a one-off plan ("your reply is one line"
+against the tool's "[silent]"), a pasted routine ("code sets the starting weights" against "weights start as
+placeholders"), and the referral code against the invite link for "how do i refer someone".
 """
 from __future__ import annotations
 
@@ -39,6 +48,28 @@ DROPS: list[dict] = [
     {"tool": "log_weight", "title": "A scale or a body-weight number",
      "start": "- **A scale or a body-weight number**",
      "end": "→ log_weight with no_scale=true, then drop it for good.\n"},
+    # Batch 2: seven more whose tool says the same (a sentence or two added to five of the tools first).
+    {"tool": "send_invite_link", "title": "A way to bring a friend in",
+     "start": "- **A way to bring a friend in**",
+     "end": "never mention a limit, a count or a reward.\n"},
+    {"tool": "swap_card_exercise", "title": "A lift swapped on the open card",
+     "start": "- **A lift swapped on the open card** —",
+     "end": "the card was finalized with 3 sets, then two new cards).\n"},
+    {"tool": "reconstruct_routine_from_history", "title": "What they did on a previous day",
+     "start": "- **They ask what they did on a previous day / for the exercises off an old card**",
+     "end": "corrections, don't claim it's saved until it is.\n"},
+    {"tool": "set_lift_anchors", "title": "A working weight they state",
+     "start": "- **A working weight they state**",
+     "end": "A goal (\"wanna hit 225\") is not an anchor.\n"},
+    {"tool": "log_workout", "title": "A run, ride or swim screenshot",
+     "start": "- **A run / ride / swim screenshot**",
+     "end": "and it never moves their split pointer.\n"},
+    {"tool": "reset_workout_session", "title": "A card won't send because a session is open",
+     "start": "- **A card won't send because a session is already open / you're stuck mid-routine**",
+     "end": "say so plainly instead of\n  stalling.\n"},
+    {"tool": "set_card_delivery", "title": "They push back on the extension",
+     "start": "- **They push back on the extension**",
+     "end": "that's the exact thing that needs it.\n"},
 ]
 
 
