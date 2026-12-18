@@ -331,6 +331,12 @@ def react_to_message(user_id: int, provider_sid: str, emoji: str) -> bool:
         _log_message(user_id, body, "reaction",
                      channel="imessage", provider_sid=data.get("provider_message_id"), delivery_status="sent")
         logger.info("REACTION_SENT user_id=%s emoji=%s on=%s", user_id, shown, provider_sid)
+        try:
+            # A tapback landing takes the typing dots down; if a reply is still being written, put them back.
+            from typing_indicator import typing_again_if_kept
+            typing_again_if_kept(user_id)
+        except Exception:  # noqa: BLE001
+            pass
         return True
     except Exception as e:  # noqa: BLE001
         logger.warning("REACTION_FAILED user_id=%s emoji=%s on=%s err=%s — not a strike, breaker untouched",

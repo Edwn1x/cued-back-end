@@ -2218,6 +2218,20 @@ ONBOARDING_SLEEP_CLAUSE_IN_CODE_ENABLED = os.getenv("ONBOARDING_SLEEP_CLAUSE_IN_
 # The heartbeat is separate and OFF: decide() may choose silence, and a bubble that
 # appears and then nothing arrives reads as a glitch — founder's call after feeling it.
 TYPING_INDICATOR_ENABLED = os.getenv("TYPING_INDICATOR_ENABLED", "true").lower() == "true"
+# Typing dots, made dependable (founder 2026-12-17, his top speed item). Measured 12-13 → 12-17:
+#   - 30% of typing requests "timed out" at 2s, but the sidecar completed every one of them (195 of
+#     195; median 2.2s, max 3.8s). The dots showed; we had only stopped waiting. So: a longer wait
+#     (TYPING_SIGNAL_TIMEOUT_S) and one more try on a real failure (TYPING_SIGNAL_RETRIES).
+#   - the dots were asked for once when a reply began and never again, and iMessage takes them down
+#     when a tapback lands or after a while. So: re-asserted every TYPING_REASSERT_S while the reply is
+#     being written, up to TYPING_KEEP_MAX_S, and right after a tapback; released just before the send.
+#     TYPING_REASSERT_S=0 turns the re-assert off.
+# The sidecar side of the same work (one Photon call per request instead of three; dots started the
+# moment a text arrives) is in spectrum-sidecar/src/index.ts.
+TYPING_SIGNAL_TIMEOUT_S = float(os.getenv("TYPING_SIGNAL_TIMEOUT_S", "4"))
+TYPING_SIGNAL_RETRIES = int(os.getenv("TYPING_SIGNAL_RETRIES", "1"))
+TYPING_REASSERT_S = float(os.getenv("TYPING_REASSERT_S", "8"))
+TYPING_KEEP_MAX_S = float(os.getenv("TYPING_KEEP_MAX_S", "120"))
 # Tapback reactions + threaded replies as coach tools (agent_tools.REACT_TOOL /
 # THREAD_REPLY_TOOL), offered only when the user's resolved channel is iMessage.
 # The WHEN rules live in voice.md; the never-a-strike rule in engagement_tracker.
