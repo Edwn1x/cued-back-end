@@ -3808,12 +3808,22 @@ def admin_user(user_id):
             "workout_confirmed": dl.workout_confirmed,
         } for dl in daily_logs]
 
-        # Ratings
-        ratings = [int(m.body.strip()) for m in inbound if m.body and m.body.strip() in ["1","2","3","4","5"]]
-        avg_rating = round(sum(ratings) / len(ratings), 1) if ratings else None
+        # Workouts (2026-12-17): replaced the "Avg Rating" card, which averaged any inbound text
+        # that happened to be exactly "1".."5" — a daily check-in rating long since retired.
+        from models import active as _active
+        _wk = _active(session, Workout, user_id=user_id)
+        workouts_total = _wk.count()
+        workouts_7d = _wk.filter(Workout.date >= datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=7)).count()
 
-        # Cost estimate
-        user_cost = round((total_sent + total_received) * 0.015 + total_sent * 0.006, 2)
+        # Measured API cost (2026-12-17): the card was a guess from message counts
+        # ((sent+received)*0.015 + sent*0.006) and disagreed with the People table's measured spend.
+        from sqlalchemy import func as _f
+        from models import TokenUsage as _TU
+        _cost = lambda since=None: float(session.query(_f.coalesce(_f.sum(_TU.cost_usd), 0.0))
+                                         .filter(_TU.user_id == user_id, *( [_TU.created_at >= since] if since else []))
+                                         .scalar() or 0)
+        cost_30d = round(_cost(datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=30)), 2)
+        cost_all = round(_cost(), 2)
 
         # Onboarding label
         step_labels = {0: "Not started", 1: "Hook sent", 2: "Collecting", 3: "Complete"}
@@ -3854,8 +3864,10 @@ def admin_user(user_id):
             weight_logs=weight_data,
             weight_change=weight_change,
             daily_logs=daily_logs_data,
-            avg_rating=avg_rating,
-            user_cost=user_cost,
+            workouts_total=workouts_total,
+            workouts_7d=workouts_7d,
+            cost_30d=cost_30d,
+            cost_all=cost_all,
             onboarding_label=onboarding_label,
             signed_up=fmt_date(user.created_at),
             profile_link=profile_url(user),
@@ -3887,6 +3899,8 @@ USER_DETAIL_HTML = """
 .user-title .meta{font-size:12px;color:var(--text3);margin-top:3px}
 .status-badge{font-size:12px;font-weight:500;padding:3px 10px;border-radius:999px;background:var(--accent-soft);color:var(--accent)}
 .pactions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.brain .section{margin-bottom:28px}.brain .table-wrap{overflow-x:auto}.brain td{font-size:12.5px;color:var(--text2)}
+.brain .explain{font-size:13px;color:var(--text3);line-height:1.5;max-width:760px}
 .crumb{font-size:13px;color:var(--text3);margin-bottom:12px}.crumb a{color:var(--text3)}.crumb a:hover{color:var(--accent)}
 .tab.link{margin-left:auto;color:var(--text3)}
 .bubble.failed{background:transparent!important;color:var(--red)!important;border:1px dashed color-mix(in srgb,var(--red) 55%,transparent)!important;text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--red) 45%,transparent)}
@@ -4037,7 +4051,7 @@ tr:hover td{background:var(--surface)}
     <div class="pactions">
       <span class="status-badge">{{ onboarding_label }}</span>
       <button class="btn primary" onclick="showTab('conversation'); setTimeout(() => document.getElementById('msg-body').focus(), 60)">Message</button>
-      <a class="btn" href="/admin/user/{{ user.id }}/debug">Coach brain</a>
+      <button class="btn" onclick="showTab('brain')">Coach brain</button>
       <a class="btn" href="{{ profile_link }}" target="_blank" rel="noopener">Their profile ↗</a>
       {% if not archived %}<button class="btn warn" onclick="archiveUser({{ user.id }}, '{{ user.name|replace("'","\\'") }}')">Archive</button>{% endif %}
     </div>
@@ -4048,10 +4062,15 @@ tr:hover td{background:var(--surface)}
     <div class="tab" data-tab="profile" onclick="showTab('profile')">Profile</div>
     <div class="tab" data-tab="meals" onclick="showTab('meals')">Meals</div>
     <div class="tab" data-tab="logs" onclick="showTab('logs')">Weight & logs</div>
+    <div class="tab" data-tab="brain" onclick="showTab('brain')">Coach brain</div>
   </div>
 </div>
 
 <div class="content">
+
+  <!-- COACH BRAIN TAB (2026-12-17): the debug view, folded in. Fetched the first time the tab opens
+       (/admin/user/<id>/debug?partial=1) so the person page itself stays fast. -->
+  <div id="tab-brain" class="tab-pane"><div id="brainBody" class="brain"><p class="muted" style="padding:24px 0">Loading the coach's view…</p></div></div>
 
   <!-- OVERVIEW TAB -->
   <div id="tab-overview" class="tab-pane active">
@@ -4077,14 +4096,14 @@ tr:hover td{background:var(--surface)}
         <div class="stat-sub">{{ total_calories_logged }} cal · {{ total_protein_logged }}g protein</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">Avg Rating</div>
-        <div class="stat-value">{% if avg_rating %}{{ avg_rating }}/5{% else %}—{% endif %}</div>
-        <div class="stat-sub">daily check-ins</div>
+        <div class="stat-label">Workouts</div>
+        <div class="stat-value">{{ workouts_total }}</div>
+        <div class="stat-sub">{{ workouts_7d }} in the last 7 days · card, text or said</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">Est. Spend</div>
-        <div class="stat-value">${{ user_cost }}</div>
-        <div class="stat-sub">API + SMS cost</div>
+        <div class="stat-label">API cost, last 30 days</div>
+        <div class="stat-value">${{ '%.2f'|format(cost_30d) }}</div>
+        <div class="stat-sub">${{ '%.2f'|format(cost_all) }} all time · measured from every model call for them</div>
       </div>
       <div class="stat-card">
         <div class="stat-label">Last Active</div>
@@ -4334,6 +4353,7 @@ function showTab(name) {
   const tabEl = document.querySelector('.tab[data-tab="' + name + '"]');
   if (tabEl) tabEl.classList.add('active');
   if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
+  if (name === 'brain') loadBrain();
   if (name === 'conversation') {
     setTimeout(() => {
       const c = document.getElementById('msg-container');
@@ -4380,7 +4400,26 @@ async function sendMsg() {
 // Scroll conversation to bottom on load if that tab is active
 const msgC = document.getElementById('msg-container');
 if (msgC) msgC.scrollTop = msgC.scrollHeight;
-// the tab is in the URL (#conversation): links from Home land on the thread
+
+let _brainLoaded = false;
+async function loadBrain(){
+  if (_brainLoaded) return;
+  _brainLoaded = true;
+  const box = document.getElementById('brainBody');
+  try {
+    const r = await fetch('/admin/user/{{ user.id }}/debug?partial=1');
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    box.innerHTML = await r.text();
+    // scripts set through innerHTML don't run; re-create them so the job / edit buttons work
+    box.querySelectorAll('script').forEach(old => { const s = document.createElement('script'); s.textContent = old.textContent; old.replaceWith(s); });
+  } catch (e) {
+    _brainLoaded = false;
+    box.innerHTML = '<p class="muted" style="padding:24px 0">Could not load the coach view (' + e.message + '). Open the tab again to retry.</p>';
+  }
+}
+
+// the tab is in the URL (#conversation, #brain): links from Home and the old /debug URL land on it.
+// Runs after loadBrain's state is declared (a `let` read before its line throws).
 if (location.hash) showTab(location.hash.slice(1));
 
 async function archiveUser(uid, name){

@@ -24,7 +24,7 @@ from markupsafe import Markup
 from datetime import datetime, timedelta, timezone
 
 import pytz
-from flask import Blueprint, Response, render_template_string, request
+from flask import Blueprint, Response, redirect, render_template_string, request
 from sqlalchemy import DateTime, func, select
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -1096,9 +1096,8 @@ def referrals_page():
 # ─── /admin/user/<id>/debug ────────────────────────────────────────────────
 
 _USER_DEBUG_BODY = """
-<div style="margin:-14px 0 20px;font-size:13px">
-  <a href="/admin/user/{{ u.id }}">← standard user page</a>
-</div>
+<p class="explain" style="margin:0 0 20px">Everything the coach can see and has decided about {{ u.name }}: its live state, what it
+remembers, the heartbeat's recent decisions and the memory jobs. The buttons run the real jobs now, and every correction is logged.</p>
 
 <div class="section">
   <div class="section-title">Actions — manual job runs &amp; audited corrections</div>
@@ -1407,6 +1406,11 @@ def _memory_categories(profile):
 
 @admin_system_bp.route("/admin/user/<int:user_id>/debug")
 def user_debug(user_id):
+    """The coach-brain view. Since 2026-12-17 it lives as the person page's "Coach brain" tab,
+    which fetches ?partial=1 (this body alone) when the tab is first opened; a plain GET goes
+    to that tab so old links keep working."""
+    if not request.args.get("partial"):
+        return redirect(f"/admin/user/{user_id}#brain", code=302)
     session = get_session()
     try:
         u = session.get(User, user_id)
@@ -1437,9 +1441,7 @@ def user_debug(user_id):
                  .group_by(TokenUsage.site, TokenUsage.model)
                  .order_by(func.sum(TokenUsage.cost_usd).desc()).all())
 
-        return _render("system", f"Debug: {u.name}",
-                       f"User #{u.id} · {u.phone} · full coach-visible state",
-                       _USER_DEBUG_BODY,
+        return render_template_string(_USER_DEBUG_BODY,
                        u=u,
                        state={
                            "session_state": json.dumps(u.session_state) if u.session_state else "—",
