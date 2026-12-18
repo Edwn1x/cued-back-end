@@ -1179,6 +1179,19 @@ remembers, the heartbeat's recent decisions and the memory jobs. The buttons run
 </div>
 {% endif %}
 
+{% if person_page %}
+<div class="section">
+  <div class="section-title">The coach's page on them · written {{ person_page_written }} · {{ person_page.words }} words ·
+    {% if person_page_shown %}the coach reads this{% else %}not shown to the coach yet{% endif %}</div>
+  <div class="info-card"><div class="prewrap" style="font-size:13px">{{ person_page.body }}</div></div>
+  {% if person_page_before %}
+  <details style="margin-top:8px"><summary style="font-size:12.5px;color:var(--text2);cursor:pointer">The page before this one</summary>
+    <div class="info-card"><div class="prewrap" style="font-size:12.5px;color:var(--text2)">{{ person_page_before.body }}</div></div>
+  </details>
+  {% endif %}
+</div>
+{% endif %}
+
 {% if u.coaching_summary %}
 <div class="section">
   <div class="section-title">Coaching Summary (rolling)</div>
@@ -1441,8 +1454,17 @@ def user_debug(user_id):
                  .group_by(TokenUsage.site, TokenUsage.model)
                  .order_by(func.sum(TokenUsage.cost_usd).desc()).all())
 
+        from models import PersonPage
+        pages = (session.query(PersonPage).filter(PersonPage.user_id == user_id)
+                 .order_by(PersonPage.id.desc()).limit(2).all())
+        import person_page as _pp
+
         return render_template_string(_USER_DEBUG_BODY,
                        u=u,
+                       person_page=(pages[0] if pages else None),
+                       person_page_before=(pages[1] if len(pages) > 1 else None),
+                       person_page_written=(_fmt(pages[0].created_at) if pages else ""),
+                       person_page_shown=_pp.shown(),
                        state={
                            "session_state": json.dumps(u.session_state) if u.session_state else "—",
                            "quiet_until": _fmt(u.quiet_until),

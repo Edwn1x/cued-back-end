@@ -13,6 +13,8 @@ import {
   last4,
   logId,
   clearTypingInBackground,
+  createArrivalTyping,
+  createDmCache,
   pickLayout,
   resolveEmoji,
   type Deps,
@@ -1138,3 +1140,128 @@ describe("clearTypingInBackground", () => {
 });
 
 const sleepMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+
+// ─── typing dots: one Photon call, and from the moment a text arrives (2026-12-17) ──
+
+describe("createDmCache", () => {
+  test("opens the DM once per phone and reuses it", async () => {
+    const opened: string[] = [];
+    const cache = createDmCache(async (phone: string) => { opened.push(phone); return { phone }; });
+    const a = cache.get("+12094205037");
+    const b = cache.get("+12094205037");
+    expect(a.cached).toBe(false);
+    expect(b.cached).toBe(true);
+    expect(await a.dm).toBe(await b.dm);
+    await cache.get("+15105550000").dm;
+    expect(opened).toEqual(["+12094205037", "+15105550000"]);
+  });
+
+  test("a handle older than the lifetime is opened again", async () => {
+    let t = 0; let n = 0;
+    const cache = createDmCache(async () => ++n, 1000, () => t);
+    expect(await cache.get("+1").dm).toBe(1);
+    t = 999; expect(await cache.get("+1").dm).toBe(1);
+    t = 1000; expect(await cache.get("+1").dm).toBe(2);
+  });
+
+  test("a failed open is not kept, and drop / clear forget", async () => {
+    let fail = true; let n = 0;
+    const cache = createDmCache(async () => { if (fail) throw new Error("photon down"); return ++n; });
+    await expect(cache.get("+1").dm).rejects.toThrow("photon down");
+    await Promise.resolve();
+    fail = false;
+    expect(cache.get("+1").cached).toBe(false);
+    expect(await cache.get("+1").dm).toBe(1);
+    cache.drop("+1");
+    expect(await cache.get("+1").dm).toBe(2);
+    cache.clear();
+    expect(cache.size()).toBe(0);
+  });
+});
+
+describe("createArrivalTyping", () => {
+  function rig() {
+    const calls: string[] = []; const logs: string[] = [];
+    const timers: Array<{ fn: () => void; ms: number; cleared: boolean }> = [];
+    const space = { startTyping: async () => { calls.push("start"); }, stopTyping: async () => { calls.push("stop"); } };
+    const at = createArrivalTyping({
+      confirmMs: 6000,
+      setTimer: (fn, ms) => { const t = { fn, ms, cleared: false }; timers.push(t); return t; },
+      clearTimer: (t) => { (t as { cleared: boolean }).cleared = true; },
+      onLog: (msg) => { logs.push(msg); },
+    });
+    return { at, calls, logs, timers, space };
+  }
+  const PHONE = "+12094205037";
+
+  test("someone Flask has never answered gets no dots from here", () => {
+    const { at, calls, space } = rig();
+    expect(at.onInbound(PHONE, "text", space)).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
+  test("once Flask has asked typing for them, their next text gets dots the moment it arrives", async () => {
+    const { at, calls, logs, space } = rig();
+    at.confirm(PHONE);
+    expect(at.onInbound(PHONE, "text", space)).toBe(true);
+    await Promise.resolve(); await Promise.resolve();
+    expect(calls).toEqual(["start"]);
+    expect(logs).toEqual(["typing on arrival"]);
+  });
+
+  test("the read receipt goes out with the dots", async () => {
+    const { at, calls, space } = rig();
+    at.confirm(PHONE);
+    at.onInbound(PHONE, "text", space, async () => { calls.push("read"); });
+    await Promise.resolve(); await Promise.resolve();
+    expect(calls.sort()).toEqual(["read", "start"]);
+  });
+
+  test("a tapback, a read receipt or a poll tap does not start dots", () => {
+    const { at, calls, space } = rig();
+    at.confirm(PHONE);
+    for (const kind of ["reaction", "read", "poll_option", "edit", "unsend"]) expect(at.onInbound(PHONE, kind, space)).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
+  test("Flask confirming in time keeps the dots up", async () => {
+    const { at, calls, timers, space } = rig();
+    at.confirm(PHONE);
+    at.onInbound(PHONE, "text", space);
+    expect(timers.length).toBe(1);
+    at.confirm(PHONE);                       // Flask's own /typing start for this text
+    expect(timers[0]!.cleared).toBe(true);
+    await Promise.resolve();
+    expect(calls).toEqual(["start"]);
+    expect(at.knows(PHONE)).toBe(true);
+  });
+
+  test("if Flask never asks (nobody is going to answer) the dots come down and the phone is forgotten", async () => {
+    const { at, calls, logs, timers, space } = rig();
+    at.confirm(PHONE);
+    at.onInbound(PHONE, "text", space);
+    timers[0]!.fn();                         // six seconds pass with no /typing from Flask
+    await Promise.resolve(); await Promise.resolve();
+    expect(calls).toEqual(["start", "stop"]);
+    expect(logs).toContain("typing on arrival unconfirmed");
+    expect(at.onInbound(PHONE, "text", space)).toBe(false);
+  });
+
+  test("a failing Photon call is logged, never thrown", async () => {
+    const { at, logs } = rig();
+    at.confirm(PHONE);
+    const space = { startTyping: async () => { throw new Error("upstream"); }, stopTyping: async () => undefined };
+    expect(at.onInbound(PHONE, "text", space)).toBe(true);
+    await Promise.resolve(); await Promise.resolve();
+    expect(logs).toEqual(["typing on arrival failed"]);
+  });
+
+  test("switched off, nothing starts", () => {
+    const calls: string[] = [];
+    const at = createArrivalTyping({ enabled: () => false });
+    at.confirm(PHONE);
+    expect(at.onInbound(PHONE, "text", { startTyping: async () => { calls.push("start"); }, stopTyping: async () => undefined })).toBe(false);
+    expect(calls).toEqual([]);
+  });
+});

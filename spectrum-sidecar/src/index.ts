@@ -57,6 +57,92 @@ export function clearTypingInBackground(dm: { stopTyping: () => Promise<unknown>
   }
 }
 
+// ─── Typing dots: fast, and from the moment a text arrives (2026-12-17) ──────
+// Measured 12-13 → 12-17: every /typing request opened the DM again first (two Photon
+// lookups) and then asked for the dots — three round trips, 1.5–2.8s. Flask's 2s timeout
+// gave up on 30% of them, though every one of the 195 "timeouts" did complete here
+// (median 2.2s, max 3.8s). And the request only left Flask after its own inbound pass,
+// so the dots showed a median 2.4s after the text reached us.
+//
+// Two pieces:
+//   createDmCache      the DM for a phone is opened once and reused, so typing (and the
+//                      read receipt) is one Photon call, not three.
+//   createArrivalTyping  the dots go up HERE the moment a text arrives, on the Space the
+//                      text came in on, without waiting for Flask. Only for phones Flask
+//                      has asked typing for before (it only asks when a reply is coming),
+//                      and Flask must ask again within `confirmMs` — it does so on every
+//                      text it will answer — or the dots are taken down and the phone is
+//                      forgotten. So a text nobody answers shows dots for a few seconds
+//                      at most, once.
+
+/** DM handles by phone. `open` is called once per phone per `ttlMs`; a failed open is not
+ *  kept. `drop` after a call on a cached handle fails, `clear` on reconnect. */
+export function createDmCache<T>(open: (phone: string) => Promise<T>, ttlMs = 30 * 60_000, now: () => number = Date.now) {
+  const held = new Map<string, { dm: Promise<T>; at: number }>();
+  return {
+    get(phone: string): { dm: Promise<T>; cached: boolean } {
+      const hit = held.get(phone);
+      if (hit && now() - hit.at < ttlMs) return { dm: hit.dm, cached: true };
+      const dm = open(phone);
+      held.set(phone, { dm, at: now() });
+      dm.catch(() => { if (held.get(phone)?.dm === dm) held.delete(phone); });
+      return { dm, cached: false };
+    },
+    drop(phone: string): void { held.delete(phone); },
+    clear(): void { held.clear(); },
+    size(): number { return held.size; },
+  };
+}
+
+const ARRIVAL_TYPING_KINDS = new Set(["text", "attachment", "group", "voice"]);
+
+export type TypingSpace = { startTyping: () => Promise<unknown>; stopTyping: () => Promise<unknown> };
+
+export function createArrivalTyping(opts: {
+  confirmMs?: number;
+  enabled?: () => boolean;
+  setTimer?: (fn: () => void, ms: number) => unknown;
+  clearTimer?: (t: unknown) => void;
+  onLog?: (msg: string, extra: Record<string, unknown>) => void;
+} = {}) {
+  const confirmMs = opts.confirmMs ?? 6_000;
+  const enabled = opts.enabled ?? (() => true);
+  const setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+  const clearTimer = opts.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>));
+  const say = opts.onLog ?? ((msg, extra) => log("info", msg, extra));
+  const answered = new Set<string>();              // phones Flask has asked typing for
+  const waiting = new Map<string, unknown>();      // phone → the timer that takes unconfirmed dots down
+  return {
+    /** Flask asked for typing on this phone: a reply is coming, and its texts get dots on arrival. */
+    confirm(phone: string): void {
+      answered.add(phone);
+      const t = waiting.get(phone);
+      if (t !== undefined) { clearTimer(t); waiting.delete(phone); }
+    },
+    /** A message arrived. True when the dots were started here. Never throws, never awaited by the caller. */
+    onInbound(phone: string | undefined, kind: string | undefined, space: TypingSpace,
+              markRead?: () => Promise<unknown>): boolean {
+      if (!phone || !kind || !enabled() || !answered.has(phone) || !ARRIVAL_TYPING_KINDS.has(kind)) return false;
+      // "Read" goes out with the dots, not seconds after them: a person reads, then types.
+      if (markRead) void Promise.resolve().then(markRead).catch(() => undefined);
+      const t0 = performance.now();
+      void space.startTyping()
+        .then(() => say("typing on arrival", { to: last4(phone), ms: Math.round(performance.now() - t0) }))
+        .catch((err) => say("typing on arrival failed", { to: last4(phone), error: String(err) }));
+      const prev = waiting.get(phone);
+      if (prev !== undefined) clearTimer(prev);
+      waiting.set(phone, setTimer(() => {
+        waiting.delete(phone);
+        answered.delete(phone);
+        say("typing on arrival unconfirmed", { to: last4(phone), after_ms: confirmMs });
+        void space.stopTyping().catch(() => undefined);
+      }, confirmMs));
+      return true;
+    },
+    knows(phone: string): boolean { return answered.has(phone); },
+  };
+}
+
 // ─── HTTP handler (Flask → sidecar) ──────────────────────────────────────────
 
 export type Deps = {
@@ -283,8 +369,9 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
       }
       if (!deps.connected()) return json(503, { ok: false, error: "spectrum stream not connected" });
       try {
+        const t0 = performance.now();
         await deps.typing(body.phone, state);
-        log("info", "typing", { to: last4(body.phone), state });
+        log("info", "typing", { to: last4(body.phone), state, ms: Math.round(performance.now() - t0) });
         return json(200, { ok: true, state });
       } catch (err) {
         log("warn", "typing failed", { to: last4(body.phone), state, error: String(err) });
@@ -818,6 +905,25 @@ async function main() {
     const user = await im.user(phone);
     return im.space.create(user); // 1:1 DM; shared-pool routes the line automatically
   };
+  // The DM per phone, opened once (typing and read receipts only: a stale handle there costs
+  // a bubble, never a message). Cleared whenever the stream reconnects.
+  const dms = createDmCache((phone: string) => {
+    const app = current;
+    if (!app) return Promise.reject(new Error("spectrum stream not connected"));
+    return dmFor(app, phone);
+  });
+  /** `fn` on the cached DM; if that throws on a reused handle, once more on a fresh one. */
+  const onDm = async <R>(phone: string, fn: (dm: Awaited<ReturnType<typeof dmFor>>) => Promise<R>): Promise<R> => {
+    const got = dms.get(phone);
+    try {
+      return await fn(await got.dm);
+    } catch (err) {
+      dms.drop(phone);
+      if (!got.cached) throw err;
+      return await fn(await dms.get(phone).dm);
+    }
+  };
+  const arrivalTyping = createArrivalTyping({ enabled: () => process.env.TYPING_ON_ARRIVAL !== "0" });
 
   const deps: Deps = {
     secret,
@@ -858,11 +964,9 @@ async function main() {
       await dm.read(target);
     },
     typing: async (phone, state) => {
-      const app = current;
-      if (!app) throw new Error("spectrum stream not connected");
-      const dm = await dmFor(app, phone);
-      if (state === "start") await dm.startTyping();
-      else await dm.stopTyping();
+      if (!current) throw new Error("spectrum stream not connected");
+      if (state === "start") arrivalTyping.confirm(phone);   // Flask answers this phone: dots on arrival from now on
+      await onDm(phone, (dm) => (state === "start" ? dm.startTyping() : dm.stopTyping()));
     },
     shareContactCard: async (phone) => {
       const app = current;
@@ -959,6 +1063,7 @@ async function main() {
     try {
       app = await connect();
       current = app;
+      dms.clear();
       backoffMs = 1000;
       log("info", "spectrum connected", { providers: ["imessage"] });
 
@@ -970,6 +1075,10 @@ async function main() {
           const ct = (message.content as { type?: string } | undefined)?.type ?? "none";
           const inner = ct === "reply" ? ((message.content as { content?: { type?: string } }).content?.type ?? "none") : undefined;
           log("info", "stream tick", { id: logId(message.id), platform: message.platform, content_type: ct, ...(inner ? { inner_type: inner } : {}) });
+          // Dots the moment their text lands, for someone Flask answers (see createArrivalTyping).
+          const from = message.sender as { id?: string; address?: string } | undefined;
+          arrivalTyping.onInbound(from?.address ?? from?.id, inner ?? ct, space as unknown as TypingSpace,
+                                  () => (space as unknown as { read: (m: Message) => Promise<unknown> }).read(message));
         }
         try {
           await processInbound(space, message);

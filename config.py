@@ -2049,6 +2049,20 @@ GYM_QUIET_ASK_AGAIN_HOURS = float(os.getenv("GYM_QUIET_ASK_AGAIN_HOURS", "3"))
 EATING_DAY_FACT_ENABLED = os.getenv("EATING_DAY_FACT_ENABLED", "false").lower() == "true"
 BRIEFING_WATER_COACH_DECIDES_ENABLED = os.getenv("BRIEFING_WATER_COACH_DECIDES_ENABLED", "false").lower() == "true"
 
+# One page on each person, rewritten every night from their thread (person_page.py; founder 2026-12-17: "its go on
+# the buildings"). PERSON_PAGE_ENABLED writes the pages and shows them in the admin console; nothing that talks to
+# people reads them. PERSON_PAGE_SHOWN_ENABLED puts the page in front of the coach, once a few have been read.
+PERSON_PAGE_ENABLED = os.getenv("PERSON_PAGE_ENABLED", "false").lower() == "true"
+PERSON_PAGE_SHOWN_ENABLED = os.getenv("PERSON_PAGE_SHOWN_ENABLED", "false").lower() == "true"
+PERSON_PAGE_MODEL = os.getenv("PERSON_PAGE_MODEL", "")          # empty: the coach's own model
+PERSON_PAGE_HOUR = int(os.getenv("PERSON_PAGE_HOUR", "4"))      # Pacific; after the night's last texts
+
+# The check-in decision reads who it is texting (checkin_person.py; founder 2026-12-17: "what would a real person,
+# not just a coach do"). The "don't ration yourself" paragraph gives way to one that puts the person first; the
+# decision is given the page on them, their silence counted, and which kinds of our texts they answer; and in a
+# stretch of silence (days 3-7, 7-14, 14-21) at most one text the coach started goes.
+CHECKIN_READS_PERSON_ENABLED = os.getenv("CHECKIN_READS_PERSON_ENABLED", "false").lower() == "true"
+
 # What the coach saw on each reply turn, kept TURN_CONTEXT_KEEP_DAYS (turn_context.py), so a real moment can be frozen
 # exactly for the release check. Read by nothing that talks to people.
 TURN_CONTEXT_SAVE_ENABLED = os.getenv("TURN_CONTEXT_SAVE_ENABLED", "false").lower() == "true"
@@ -2218,6 +2232,20 @@ ONBOARDING_SLEEP_CLAUSE_IN_CODE_ENABLED = os.getenv("ONBOARDING_SLEEP_CLAUSE_IN_
 # The heartbeat is separate and OFF: decide() may choose silence, and a bubble that
 # appears and then nothing arrives reads as a glitch — founder's call after feeling it.
 TYPING_INDICATOR_ENABLED = os.getenv("TYPING_INDICATOR_ENABLED", "true").lower() == "true"
+# Typing dots, made dependable (founder 2026-12-17, his top speed item). Measured 12-13 → 12-17:
+#   - 30% of typing requests "timed out" at 2s, but the sidecar completed every one of them (195 of
+#     195; median 2.2s, max 3.8s). The dots showed; we had only stopped waiting. So: a longer wait
+#     (TYPING_SIGNAL_TIMEOUT_S) and one more try on a real failure (TYPING_SIGNAL_RETRIES).
+#   - the dots were asked for once when a reply began and never again, and iMessage takes them down
+#     when a tapback lands or after a while. So: re-asserted every TYPING_REASSERT_S while the reply is
+#     being written, up to TYPING_KEEP_MAX_S, and right after a tapback; released just before the send.
+#     TYPING_REASSERT_S=0 turns the re-assert off.
+# The sidecar side of the same work (one Photon call per request instead of three; dots started the
+# moment a text arrives) is in spectrum-sidecar/src/index.ts.
+TYPING_SIGNAL_TIMEOUT_S = float(os.getenv("TYPING_SIGNAL_TIMEOUT_S", "4"))
+TYPING_SIGNAL_RETRIES = int(os.getenv("TYPING_SIGNAL_RETRIES", "1"))
+TYPING_REASSERT_S = float(os.getenv("TYPING_REASSERT_S", "8"))
+TYPING_KEEP_MAX_S = float(os.getenv("TYPING_KEEP_MAX_S", "120"))
 # Tapback reactions + threaded replies as coach tools (agent_tools.REACT_TOOL /
 # THREAD_REPLY_TOOL), offered only when the user's resolved channel is iMessage.
 # The WHEN rules live in voice.md; the never-a-strike rule in engagement_tracker.

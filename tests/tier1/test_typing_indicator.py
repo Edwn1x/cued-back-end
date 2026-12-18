@@ -57,7 +57,7 @@ def test_start_posts_to_the_sidecar_for_an_imessage_user(db, imessage_on, typing
     user = make_user(db, preferred_channel="imessage")
     assert typing_start(user.id) is True
     assert typing_posts == [{"url": f"{SIDECAR}/typing", "json": {"phone": user.phone, "state": "start"},
-                             "headers": {"X-Internal-Secret": SECRET}, "timeout": 2.0}]
+                             "headers": {"X-Internal-Secret": SECRET}, "timeout": 4.0}]
 
 
 def test_no_signal_for_sms_users_tripped_breakers_or_when_off(db, imessage_on, typing_posts, monkeypatch):
@@ -174,3 +174,120 @@ def test_heartbeat_typing_is_flag_gated_off_by_default(db, imessage_on, typing_p
     except Exception:
         pass
     assert typing_posts == [], "TYPING_INDICATOR_HEARTBEAT defaults off"
+
+
+# ── dependable dots (founder 2026-12-17) ─────────────────────────────────────
+# Measured 12-13 → 12-17: 30% of typing requests were logged as failed at our 2s timeout, and the
+# sidecar had completed every one of them (195 of 195, median 2.2s). And the dots were asked for
+# once, with nothing to put them back when iMessage took them down.
+
+@pytest.fixture
+def released():
+    import typing_indicator
+    yield
+    for uid in list(typing_indicator._keep):
+        typing_indicator.typing_release(uid)
+
+
+def test_a_request_that_takes_three_seconds_is_waited_for(db, imessage_on, typing_posts):
+    import typing_indicator
+    user = make_user(db, preferred_channel="imessage")
+    assert typing_indicator.signal_typing(user.id, "start", wait=True) is True
+    assert typing_posts[-1]["timeout"] == 4.0
+
+
+def test_a_real_failure_gets_one_more_try(db, imessage_on, monkeypatch, caplog):
+    import config
+    import typing_indicator
+    user = make_user(db, preferred_channel="imessage")
+    tries = []
+
+    class _R:
+        status_code = 200
+
+    def _post(url, json=None, headers=None, timeout=None):
+        tries.append(json["state"])
+        if len(tries) == 1:
+            raise typing_indicator.requests.exceptions.ReadTimeout("read timed out")
+        return _R()
+    monkeypatch.setattr(typing_indicator.requests, "post", _post)
+    with caplog.at_level(logging.INFO, logger="cued.typing"):
+        assert typing_indicator.signal_typing(user.id, "start", wait=True) is True
+    assert tries == ["start", "start"]
+    lines = [r.getMessage() for r in caplog.records if "TYPING_SIGNAL" in r.getMessage()]
+    assert "ok=False" in lines[0] and "try=1" in lines[0] and "ok=True" in lines[1] and "try=2" in lines[1] and "ms=" in lines[1]
+    monkeypatch.setattr(config, "TYPING_SIGNAL_RETRIES", 0)
+    tries.clear()
+    monkeypatch.setattr(typing_indicator.requests, "post", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")))
+    assert typing_indicator.signal_typing(user.id, "start", wait=True) is False
+
+
+def test_a_refusal_is_not_tried_again(db, imessage_on, monkeypatch):
+    import typing_indicator
+    user = make_user(db, preferred_channel="imessage")
+    n = []
+
+    class _R:
+        status_code = 400
+    monkeypatch.setattr(typing_indicator.requests, "post", lambda *a, **k: (n.append(1) or _R()))
+    assert typing_indicator.signal_typing(user.id, "start", wait=True) is False and len(n) == 1
+
+
+def test_the_dots_are_put_back_while_the_reply_is_being_written_and_not_after(db, imessage_on, typing_posts, monkeypatch, released):
+    import threading
+    pause = threading.Event().wait            # a real wait: the suite makes time.sleep instant
+    import config
+    import typing_indicator
+    monkeypatch.setattr(config, "TYPING_REASSERT_S", 0.05)
+    user = make_user(db, preferred_channel="imessage")
+    phone = user.phone
+    monkeypatch.setattr(typing_indicator, "_phone_and_channel", lambda uid: (phone, "imessage"))   # the timer's thread has no test DB
+    typing_indicator.typing_keep(user.id)
+    pause(0.3)
+    kept = [p["json"]["state"] for p in typing_posts]
+    assert len(kept) >= 3 and set(kept) == {"start"}, "asked again and again while the turn runs"
+    typing_indicator.typing_release(user.id)
+    n = len(typing_posts)
+    pause(0.2)
+    assert len(typing_posts) == n, "nothing after the reply is on its way"
+
+
+def test_keeping_gives_up_after_the_limit(db, imessage_on, typing_posts, monkeypatch, released):
+    import threading
+    pause = threading.Event().wait            # a real wait: the suite makes time.sleep instant
+    import config
+    import typing_indicator
+    monkeypatch.setattr(config, "TYPING_REASSERT_S", 0.05)
+    monkeypatch.setattr(config, "TYPING_KEEP_MAX_S", 0.12)
+    user = make_user(db, preferred_channel="imessage")
+    phone = user.phone
+    monkeypatch.setattr(typing_indicator, "_phone_and_channel", lambda uid: (phone, "imessage"))
+    typing_indicator.typing_keep(user.id)
+    pause(0.5)
+    assert 2 <= len(typing_posts) <= 4 and user.id not in typing_indicator._keep
+
+
+def test_a_tapback_mid_reply_puts_the_dots_back_at_once(db, imessage_on, typing_posts, released):
+    import typing_indicator
+    user = make_user(db, preferred_channel="imessage")
+    assert typing_indicator.typing_again_if_kept(user.id) is False and typing_posts == [], "no reply in progress: nothing"
+    typing_indicator.typing_keep(user.id)
+    n = len(typing_posts)
+    typing_indicator.typing_again_if_kept(user.id)
+    assert len(typing_posts) == n + 1 and typing_posts[-1]["json"]["state"] == "start"
+
+
+def test_stopping_also_stops_the_keep(db, imessage_on, typing_posts, released):
+    import typing_indicator
+    user = make_user(db, preferred_channel="imessage")
+    typing_indicator.typing_keep(user.id)
+    typing_indicator.typing_stop(user.id)
+    assert user.id not in typing_indicator._keep and typing_posts[-1]["json"]["state"] == "stop"
+
+
+def test_for_someone_on_sms_nothing_is_kept_up(db, imessage_on, typing_posts, released):
+    import typing_indicator
+    user = make_user(db, preferred_channel="sms")
+    typing_indicator.typing_keep(user.id)
+    assert typing_posts == []
+    typing_indicator.typing_release(user.id)

@@ -611,6 +611,14 @@ def guardrail_reason(user, session, *, now=None) -> str | None:
             return "gone_quiet"
     except Exception as e:  # noqa: BLE001 — a guard must never break the tick
         logger.warning("GONE_QUIET_GUARD_FAILED user=%s err=%s", getattr(user, "id", None), e)
+    # A stretch of their silence already has its one text from the coach (checkin_person.py): the fallback ceiling.
+    try:
+        import checkin_person
+        _held = checkin_person.held(session, user, _naive(_ref(now)) if now else None)
+        if _held:
+            return _held
+    except Exception as e:  # noqa: BLE001 — a guard must never break the tick
+        logger.warning("CHECKIN_PERSON_GUARD_FAILED user=%s err=%s", getattr(user, "id", None), e)
     # A hold the coach set (ping_control.hold_texts: "barre 6:30 to 7:30", "don't text me till 8"): nothing on a
     # clock goes out until it ends. Unlike quiet_until, their own texts do not lift it.
     try:
@@ -2408,6 +2416,18 @@ def decide(user_id: int, *, allow_skip: bool = True) -> tuple[bool, str, dict]:
                 search["stale_detail"] = v.detail
             except Exception as e:  # noqa: BLE001 — fail open: an eval error means "run the model"
                 logger.warning("HEARTBEAT_STALE_EVAL_FAILED user=%s err=%s", user_id, e)
+        # Who it is texting (checkin_person.py): the page on them, their silence counted, which kinds of our texts
+        # they answer. Added after the stale check so that check keeps comparing what it always compared.
+        person_first = False
+        try:
+            import checkin_person
+            if checkin_person.enabled():
+                person_first = True
+                _who = checkin_person.context(user, session)
+                if _who:
+                    context = context + "\n\n" + _who
+        except Exception as e:  # noqa: BLE001 — the decision still runs on what it had
+            logger.warning("CHECKIN_PERSON_CONTEXT_FAILED user=%s err=%s", user_id, e)
     finally:
         session.close()
 
@@ -2432,6 +2452,9 @@ def decide(user_id: int, *, allow_skip: bool = True) -> tuple[bool, str, dict]:
         search["morning_open"] = True
 
     prompt = HEARTBEAT_PROMPT
+    if person_first:
+        import checkin_person
+        prompt = checkin_person.prompt(prompt)
     if config.HEARTBEAT_WEARABLE_AWARE_ENABLED:
         prompt = prompt + "\n\n" + _WEARABLE_GUIDANCE
     # High-load academic tone guidance — appended only when the feature is on, so the

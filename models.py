@@ -1310,6 +1310,21 @@ class OutreachDecision(Base):
     body = Column(Text)
 
 
+class PersonPage(Base):
+    """One page on a person, rewritten each night from their thread (person_page.py): who they are and how to act
+    with them, what not to do, what we got wrong, which unasked texts are welcome, what is not known yet. The
+    newest row is the page; older rows are kept to see how the read changes."""
+    __tablename__ = "person_pages"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None), index=True)
+    body = Column(Text, nullable=False)
+    words = Column(Integer)
+    marks = Column(Integer)                 # how many (said …) / (inferred …) marks the page carries
+    last_message_id = Column(Integer)       # the newest message it was written from
+
+
 class TurnContext(Base):
     """What the coach saw on one reply turn (turn_context.py): the context block as it went to the model,
     zlib-compressed. Kept TURN_CONTEXT_KEEP_DAYS, so a real moment can be frozen exactly for the release check."""
