@@ -149,6 +149,9 @@ _URL_RE = re.compile(r"https?://\S+|\b[\w.-]+\.(?:fit|com|edu|org|net|codes|io|a
 
 # Whole-word swaps. Keys are lowercase; a Capitalized original keeps its capital ("U eat yet"
 # → "You eat yet"); an ALLCAPS word is emphasis or an acronym and is left alone.
+# A key must never be a correct English word. "lets" and "ill" were here: production 2026-12-18 (user 110) "Eating
+# enough is what lets the fat come off" went out as "what let's the fat come off" (and once before, 2026-12-07), and
+# "if you're ill" would have gone out as "if you're I'll". A list cannot tell the verb from the missing apostrophe.
 _WORDS = {
     "u": "you", "r": "are", "rn": "right now", "tmr": "tomorrow", "tmrw": "tomorrow", "tmrrw": "tomorrow",
     "tmmrw": "tomorrow", "ngl": "honestly", "tbh": "honestly", "idk": "I don't know", "ig": "I guess",
@@ -160,11 +163,11 @@ _WORDS = {
     "srsly": "seriously", "pls": "please", "plz": "please", "thx": "thanks", "ppl": "people",
     "msg": "message", "nvm": "never mind", "omw": "on my way", "smth": "something", "ik": "I know",
     "jk": "just kidding", "np": "no problem", "yk": "you know", "ps": "P.S.", "urs": "yours",
-    "im": "I'm", "ive": "I've", "ill": "I'll", "dont": "don't", "cant": "can't", "wont": "won't",
+    "im": "I'm", "ive": "I've", "dont": "don't", "cant": "can't", "wont": "won't",
     "didnt": "didn't", "isnt": "isn't", "wasnt": "wasn't", "doesnt": "doesn't", "havent": "haven't",
     "hasnt": "hasn't", "wouldnt": "wouldn't", "shouldnt": "shouldn't", "couldnt": "couldn't",
     "arent": "aren't", "werent": "weren't", "whats": "what's", "thats": "that's", "theres": "there's",
-    "hows": "how's", "wheres": "where's", "whos": "who's", "lets": "let's", "youre": "you're",
+    "hows": "how's", "wheres": "where's", "whos": "who's", "youre": "you're",
     "theyre": "they're", "youll": "you'll", "youve": "you've", "youd": "you'd", "hes": "he's",
     "shes": "she's", "i": "I",
     "tryna": "trying to", "fs": "for sure", "rq": "real quick", "prob": "probably", "def": "definitely",
