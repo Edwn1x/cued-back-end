@@ -2063,6 +2063,11 @@ PERSON_PAGE_HOUR = int(os.getenv("PERSON_PAGE_HOUR", "4"))      # Pacific; after
 # stretch of silence (days 3-7, 7-14, 14-21) at most one text the coach started goes.
 CHECKIN_READS_PERSON_ENABLED = os.getenv("CHECKIN_READS_PERSON_ENABLED", "false").lower() == "true"
 
+# A tool's how-to lives on the tool (prompt_tool_rules.py; founder 2026-12-17). The voice file's routing list repeats
+# what the tools' own descriptions say; with this on, the bullets named in prompt_tool_rules.DROPS are left out of
+# the voice prompt. Batch 1: a time said with a meal, food not eaten yet, a menu to log from, a body-weight number.
+TOOL_RULES_ON_TOOLS_ENABLED = os.getenv("TOOL_RULES_ON_TOOLS_ENABLED", "false").lower() == "true"
+
 # What the coach saw on each reply turn, kept TURN_CONTEXT_KEEP_DAYS (turn_context.py), so a real moment can be frozen
 # exactly for the release check. Read by nothing that talks to people.
 TURN_CONTEXT_SAVE_ENABLED = os.getenv("TURN_CONTEXT_SAVE_ENABLED", "false").lower() == "true"
