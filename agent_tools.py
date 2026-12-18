@@ -6801,7 +6801,41 @@ def _soft_delete_gcal_copies(user_id: int, google_event_id: str) -> int:
         session.close()
 
 
-def _write_degrade(exc, *, verb: str) -> str | None:
+def _forbidden_facts(user_id, cal_id, verb: str) -> str | None:
+    """What code knows when Google refuses a change: which calendar the event is on and which Google account is
+    connected here. None when either is unknown, or the calendar is the connected account's own.
+
+    Production 2026-12-18 (user 51): "Clear my calendar of all my classes". The classes were on the main calendar
+    of his school Google account; the account connected here was his personal one, which can see that calendar but
+    not change it. The result said only "it's on a calendar they don't own or an event they were only invited to",
+    so the coach guessed "a class schedule someone shared with you" and told him to remove that calendar under
+    "Other calendars", which would have taken his whole school calendar (that night's final included) out of view.
+    Connecting the school account as well was the way through, and the coach was not told."""
+    if not user_id or not cal_id or cal_id == "primary":
+        return None
+    try:
+        from integrations import base as _base
+        session = get_session()
+        try:
+            accounts = [(r.external_id or "").strip() for r in _base.rows_for(session, user_id, "gcal")
+                        if r.status == "connected" and (r.external_id or "").strip()]
+        finally:
+            session.close()
+    except Exception:  # noqa: BLE001 — without the accounts there is nothing to add
+        return None
+    if not accounts or cal_id.lower() in {a.lower() for a in accounts}:
+        return None
+    out = (f"google refused: nothing was {verb}d there. the event is on the calendar '{cal_id}'. the google account "
+           f"connected here is {' and '.join(accounts)}, which can see that calendar but cannot change it.")
+    if "@" in cal_id and "#" not in cal_id and not cal_id.lower().endswith("calendar.google.com"):
+        out += (f" '{cal_id}' is itself a google account, and that calendar is its main one. if that account is "
+                "theirs too (a school or work login), connecting it as well (send_connect_link for gcal, signing in "
+                "with that account; the first one stays connected) is what lets changes to it go through. removing "
+                "that calendar from their google calendar list would take all of it out of view, not only these events.")
+    return out
+
+
+def _write_degrade(exc, *, verb: str, user_id=None, cal_id=None) -> str | None:
     """The honest message for a failed Google write, or None if `exc` isn't one of ours."""
     from integrations import gcal
     if isinstance(exc, gcal.NotConnected):
@@ -6812,6 +6846,9 @@ def _write_degrade(exc, *, verb: str) -> str | None:
                 f"tell them that honestly (\"reconnect and i can {verb} it\") and offer to re-send the "
                 f"connect link (send_connect_link). do NOT say it was {verb}d.")
     if isinstance(exc, gcal.WriteForbidden):
+        facts = _forbidden_facts(user_id, cal_id, verb)
+        if facts:
+            return facts
         return (f"google wouldn't let us {verb} that one — it's on a calendar they don't own or an event "
                 f"they were only invited to. tell them plainly it isn't theirs to {verb} from here; "
                 f"do NOT say it was {verb}d.")
@@ -7165,7 +7202,7 @@ def _delete_on_google(user_id: int, cal_id: str, gid: str, rows: list) -> tuple[
                 continue          # maybe it lives on the other connected Google account
             return True, None     # already gone everywhere we can see — treat as done
         except Exception as e:  # noqa: BLE001 — a write failure must never read as success
-            degrade = _write_degrade(e, verb="delete")
+            degrade = _write_degrade(e, verb="delete", user_id=user_id, cal_id=cal_id)
             if degrade:
                 return gone, degrade
             logger.warning("DELETE_CALENDAR_EVENT_FAILED user=%s err=%s", user_id, e)
@@ -7593,7 +7630,7 @@ def handle_move_calendar_event(user_id: int, tool_input: dict, *, message_id=Non
                         "the phone?). dropped it on my side. offer to add it fresh at the new time "
                         "(create_calendar_event).")
             except Exception as e:  # noqa: BLE001
-                degrade = _write_degrade(e, verb="move")
+                degrade = _write_degrade(e, verb="move", user_id=user_id, cal_id=cal_id)
                 if degrade:
                     return degrade
                 logger.warning("MOVE_CALENDAR_EVENT_FAILED user=%s err=%s", user_id, e)
@@ -7663,7 +7700,7 @@ def _move_series(user_id: int, ti: dict, ev: dict, master_id: str, tz_str: str, 
             return (f"can't move '{ev['title']}' — that repeating event is no longer on their google calendar. "
                     "dropped it on my side. offer to add it fresh (create_calendar_event with repeat).")
         except Exception as e:  # noqa: BLE001
-            degrade = _write_degrade(e, verb="move")
+            degrade = _write_degrade(e, verb="move", user_id=user_id, cal_id=cal_id)
             if degrade:
                 return degrade
             logger.warning("MOVE_SERIES_GET_FAILED user=%s err=%s", user_id, e)
@@ -7762,7 +7799,7 @@ def _move_series(user_id: int, ti: dict, ev: dict, master_id: str, tz_str: str, 
         if dest_id:
             gcal.move_event_calendar(user_id, cal_id, master_id, dest_id, integration_id=rid_used)
     except Exception as e:  # noqa: BLE001
-        degrade = _write_degrade(e, verb="move")
+        degrade = _write_degrade(e, verb="move", user_id=user_id, cal_id=cal_id)
         if degrade:
             return degrade
         logger.warning("MOVE_SERIES_FAILED user=%s err=%s", user_id, e)
