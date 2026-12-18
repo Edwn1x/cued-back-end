@@ -6,26 +6,34 @@ Guidance for Claude Code (and any other agent session) working in this repositor
 
 Merging to `main` deploys to production (Railway, project `athletic-heart`: `web` and `sidecar`).
 
-### Prompt and tool-text changes ship once a day, just before 4pm Pacific (00:00 UTC)
+### The daily batch: prompt text, tool text, the model, reply effort and other reply settings
 
-Founder's rule, 2026-12-17. A change counts as prompt or tool text if it alters anything in the cached part of a model request:
+Founder's rule (2026-12-17). These ship **once a day, at 3:50pm Pacific**, together, and each one gets **one line in `COACH_CHANGELOG.md`** that the founder reads.
+
+A change belongs to the batch if it alters what the model is sent or how it is asked to answer:
 
 - anything under `prompts/`
-- a tool's `description` or `input_schema` (`agent_tools.py`, `handoffs.py`, `heartbeat.py`, and any other `*_TOOL` definition), or the order or set of tools sent
+- a tool's `description` or `input_schema` (`agent_tools.py`, `handoffs.py`, `heartbeat.py`, any other `*_TOOL` definition), or the order or set of tools sent
 - the stable system blocks (`agent_loop._voice_prompt`, `heartbeat.HEARTBEAT_PROMPT`, the routing and training-knowledge blocks)
+- the model (`AGENT_LOOP_MODEL`, `HEARTBEAT_SCREEN_MODEL`, any other model id), reply effort (`AGENT_LOOP_EFFORT`), thinking, max tokens, the web search tool's version or settings, and any other setting of a model call the coach makes
+- switching on a flag whose effect is one of the above (a pull request that is "switched off" changes nothing when merged; its switch is the change)
 
-Hold these and merge them together in one batch just before 4pm Pacific. When you open such a PR, say in it that it is prompt or tool text and is waiting for the daily batch; do not merge it on its own.
+How to ship one:
 
-Two exceptions:
+1. Open the pull request as usual and give it the label **`daily-batch`**.
+2. Put one line in its description that starts with `Changelog:` and says, in plain words a non-engineer can read, what changes for the people texting the coach. Example: `Changelog: reply effort goes from low to medium, so replies think longer before answering`.
+3. Leave it. `.github/workflows/daily-batch.yml` runs `scripts/daily_batch.py` at 3:50pm Pacific: it merges every labelled pull request that is green, merges cleanly and has its line, adds the lines to `COACH_CHANGELOG.md`, and comments on the issue "Daily batch log" with what shipped and what was left out and why. A pull request it leaves out keeps its label and is tried again the next day.
 
-- A real bug fix can go out at any time, prompt text included.
-- Code that leaves those bytes alone can go out at any time.
+Do not merge a batch pull request yourself, and do not change one of these settings with a Railway variable on your own: make the setting's default in `config.py` the change, in a labelled pull request, so it rides the batch and reaches the changelog. If a Railway variable is the only way (a secret, a per-person trial list), flip it in the 3:45 to 3:55pm window and add the changelog line by hand in the same sitting.
 
-Why: tools render before the system prompt, so any such edit makes every cached copy of the ~77k-token prefix be stored again at twice the input price. In the week to 2026-12-17 there were 53 deploys, about 30 of them touching prompt or tool text, and cache writes were 32% of model spend. Every tool-bearing prefix is also stored again once a day just after 00:00 UTC, so a batch that lands just before it pays for one re-store instead of two.
+Two exceptions, both still owing a changelog line when they change any of the things above:
 
-Around the public launch on 2027-01-19, slow prompt changes down further so new users get a stable coach.
+- A real bug fix can go out at any time.
+- Code that leaves those things alone can go out at any time, and needs no line.
 
-**Thursday 2026-12-17 only:** the batch ships by 3:00pm Pacific, and nothing at all merges to `main` between 3:00pm and 4:15pm Pacific. The cache probe at 3:58, 4:02 and 4:10pm (`cache_keepalive.probe`) needs a process that has been up for an hour to read what happens at the reset. From Friday the batch goes back to just before 4pm.
+Why: tools render before the system prompt, so any such edit makes every cached copy of the ~77k-token prefix be stored again at twice the input price; in the week to 2026-12-17 there were 53 deploys, about 30 of them touching prompt or tool text, and cache writes were 32% of model spend. Some cached prompts are also dropped on Anthropic's side once a day at 00:00 UTC (4pm Pacific): on 2026-12-18, four of the seven that carry web search, and not the one without it. A batch that lands just before that pays for those once instead of twice. And a setting changed quietly (reply effort went to medium on 2026-12-17) moves reply time and cost for everyone with no record of when.
+
+Around the public launch on 2027-01-19, slow these changes down further so new users get a stable coach.
 
 ### Avoid trickling merges
 

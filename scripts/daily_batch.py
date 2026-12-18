@@ -1,0 +1,244 @@
+"""The daily batch: merge the green pull requests labelled `daily-batch`, once a day, just before 4pm Pacific.
+
+Run by .github/workflows/daily-batch.yml (and by hand with `python scripts/daily_batch.py --dry-run`).
+
+Why it exists (founder, 2026-12-17): a change to prompt text, tool text, the model, reply effort or another
+reply setting makes every cached copy of the coach's prompt be stored again, so those changes ship together,
+once a day, right before the cache's own daily reset at 4pm Pacific (00:00 UTC). Reminders inside agent
+sessions turned out not to be reliable enough to do it.
+
+What it does, in order:
+  1. On a schedule it acts only in the 3pm Pacific hour (two UTC schedules cover winter and summer time),
+     waits until 3:50pm, and gives up if it was started after 4:30pm.
+  2. Takes every open, non-draft pull request into `main` that carries the label, oldest first.
+  3. Ships one only if: its checks are all green and none is still running, it merges cleanly, and its
+     description has a line starting `Changelog:` (the one line the founder reads).
+  4. After the merges, adds those lines to COACH_CHANGELOG.md in one commit.
+  5. Tells the founder what shipped and what was left out, and why: a comment on the issue titled
+     "Daily batch log" (created the first time), and the run's summary page.
+
+A pull request it leaves out keeps its label and is looked at again tomorrow.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+PACIFIC = ZoneInfo("America/Los_Angeles")
+LABEL = "daily-batch"
+LOG_ISSUE_TITLE = "Daily batch log"
+CHANGELOG = "COACH_CHANGELOG.md"
+SHIP_AT = (15, 50)          # 3:50pm Pacific
+GIVE_UP_AT = (16, 30)       # a schedule GitHub started this late does not ship
+GREEN = {"SUCCESS", "NEUTRAL", "SKIPPED"}
+
+
+# ── the decisions (pure, tested in tests/tier1/test_daily_batch.py) ──────────
+
+def gate(now: datetime, *, scheduled: bool) -> tuple[str, float]:
+    """('wait', seconds) | ('go', 0) | ('skip', 0) for a run that starts at `now` (any timezone).
+    A run started by hand always goes. A scheduled run acts only between 3:00pm and 4:30pm Pacific."""
+    if not scheduled:
+        return ("go", 0.0)
+    local = now.astimezone(PACIFIC)
+    ship = local.replace(hour=SHIP_AT[0], minute=SHIP_AT[1], second=0, microsecond=0)
+    give_up = local.replace(hour=GIVE_UP_AT[0], minute=GIVE_UP_AT[1], second=0, microsecond=0)
+    if local.hour != 15 and not (ship <= local <= give_up):
+        return ("skip", 0.0)
+    if local < ship:
+        return ("wait", (ship - local).total_seconds())
+    return ("go", 0.0)
+
+
+def changelog_line(body: str | None) -> str | None:
+    """The pull request's one line for the founder: the first line of its description that starts with
+    `Changelog:` (any case, a leading `-` or `*` or `**` allowed). None when there is none or it is empty."""
+    for raw in (body or "").splitlines():
+        m = re.match(r"^\s*(?:[-*]\s*)?\**\s*changelog\s*\**\s*:\s*\**\s*(.+?)\s*$", raw, flags=re.I)
+        if m and m.group(1).strip(" *_"):
+            return m.group(1).strip()
+    return None
+
+
+def checks_state(rollup: list | None) -> tuple[bool, str]:
+    """(green, why not). Green = at least one check, none running, none failed."""
+    items = rollup or []
+    if not items:
+        return (False, "no checks have run on it")
+    running, failed = [], []
+    for c in items:
+        name = c.get("name") or c.get("context") or "check"
+        status = (c.get("status") or "").upper()            # check runs: QUEUED | IN_PROGRESS | COMPLETED
+        result = (c.get("conclusion") or c.get("state") or "").upper()   # statuses carry `state`
+        if status and status != "COMPLETED":
+            running.append(name)
+        elif result in ("PENDING", "EXPECTED", ""):
+            running.append(name)
+        elif result not in GREEN:
+            failed.append(name)
+    if failed:
+        return (False, "failing checks: " + ", ".join(sorted(set(failed))))
+    if running:
+        return (False, "checks still running: " + ", ".join(sorted(set(running))))
+    return (True, "")
+
+
+def verdict(pr: dict) -> tuple[bool, str]:
+    """(ship it, why not) for one labelled pull request as `gh pr view --json ...` returns it."""
+    if pr.get("isDraft"):
+        return (False, "it is a draft")
+    if (pr.get("baseRefName") or "main") != "main":
+        return (False, f"it targets {pr.get('baseRefName')}, not main")
+    if not changelog_line(pr.get("body")):
+        return (False, "its description has no `Changelog:` line")
+    green, why = checks_state(pr.get("statusCheckRollup"))
+    if not green:
+        return (False, why)
+    if (pr.get("mergeable") or "").upper() != "MERGEABLE":
+        return (False, "it does not merge cleanly (conflicts with main)" if (pr.get("mergeable") or "").upper() == "CONFLICTING"
+                else "GitHub could not say whether it merges cleanly")
+    return (True, "")
+
+
+def changelog_entry(day: str, pr: dict) -> str:
+    return f"- {day} · {changelog_line(pr.get('body'))} (#{pr['number']})"
+
+
+def add_to_changelog(text: str, entries: list[str]) -> str:
+    """`entries` go in right under the marker line, newest first; a file without the marker gets them at the end."""
+    marker = "<!-- newest first; the daily batch adds lines below this one -->"
+    block = "\n".join(entries)
+    if marker in text:
+        return text.replace(marker, marker + "\n" + block, 1)
+    return text.rstrip("\n") + "\n" + block + "\n"
+
+
+def report(day: str, shipped: list[dict], left: list[tuple[dict, str]], *, late: bool = False, dry: bool = False) -> str:
+    lines = [f"**Daily batch, {day}**" + (" (dry run: nothing was merged)" if dry else "")]
+    if late:
+        lines.append("GitHub started this run late, so it shipped after 3:50pm Pacific.")
+    if shipped:
+        lines.append("")
+        lines.append("Shipped:" if not dry else "Would ship:")
+        lines += [f"- #{p['number']} {changelog_line(p.get('body'))}" for p in shipped]
+    if left:
+        lines.append("")
+        lines.append("Left out (still labelled, looked at again tomorrow):")
+        lines += [f"- #{p['number']} {p.get('title', '')}: {why}" for p, why in left]
+    if not shipped and not left:
+        lines.append("Nothing carried the `daily-batch` label.")
+    return "\n".join(lines)
+
+
+# ── talking to GitHub (the `gh` CLI the runner already has) ──────────────────
+
+FIELDS = "number,title,body,isDraft,baseRefName,mergeable,statusCheckRollup,url"
+
+
+def gh(*args: str, check: bool = True) -> str:
+    out = subprocess.run(["gh", *args], capture_output=True, text=True)
+    if check and out.returncode != 0:
+        raise RuntimeError(f"gh {' '.join(args[:3])} failed: {out.stderr.strip()[:400]}")
+    return out.stdout
+
+
+def labelled() -> list[dict]:
+    nums = json.loads(gh("pr", "list", "--state", "open", "--label", LABEL, "--base", "main", "--limit", "50", "--json", "number"))
+    return [view(n["number"]) for n in sorted(nums, key=lambda n: n["number"])]
+
+
+def view(number: int) -> dict:
+    """One pull request, asked again while GitHub is still working out whether it merges (it does that lazily,
+    and again after every merge into main)."""
+    pr: dict = {}
+    for _ in range(10):
+        pr = json.loads(gh("pr", "view", str(number), "--json", FIELDS))
+        if (pr.get("mergeable") or "").upper() != "UNKNOWN":
+            break
+        time.sleep(4)
+    return pr
+
+
+def tell_the_founder(text: str) -> None:
+    found = json.loads(gh("issue", "list", "--state", "open", "--search", f'"{LOG_ISSUE_TITLE}" in:title', "--json", "number,title"))
+    number = next((i["number"] for i in found if i["title"] == LOG_ISSUE_TITLE), None)
+    if number is None:
+        url = gh("issue", "create", "--title", LOG_ISSUE_TITLE, "--body",
+                 "One comment per day from the daily batch (`scripts/daily_batch.py`): what shipped, what was left out and why.").strip()
+        number = int(url.rsplit("/", 1)[-1])
+    owner = os.environ.get("GITHUB_REPOSITORY_OWNER")
+    gh("issue", "comment", str(number), "--body", text + (f"\n\n@{owner}" if owner else ""))
+
+
+def write_changelog(entries: list[str]) -> None:
+    subprocess.run(["git", "pull", "--quiet", "origin", "main"], check=True)
+    old = open(CHANGELOG).read() if os.path.exists(CHANGELOG) else "# Coach changelog\n"
+    open(CHANGELOG, "w").write(add_to_changelog(old, entries))
+    subprocess.run(["git", "config", "user.name", "github-actions[bot]"], check=True)
+    subprocess.run(["git", "config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com"], check=True)
+    subprocess.run(["git", "add", CHANGELOG], check=True)
+    subprocess.run(["git", "commit", "--quiet", "-m", f"Coach changelog: {len(entries)} line(s) from the daily batch"], check=True)
+    subprocess.run(["git", "push", "--quiet", "origin", "HEAD:main"], check=True)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dry-run", action="store_true", help="say what would ship; merge nothing, comment nowhere")
+    ap.add_argument("--scheduled", action="store_true", help="apply the 3:50pm Pacific gate (the workflow's schedule passes this)")
+    args = ap.parse_args()
+
+    now = datetime.now(tz=PACIFIC)
+    what, wait_s = gate(now, scheduled=args.scheduled)
+    if what == "skip":
+        print(f"Not the batch hour in Pacific time ({now:%H:%M}); nothing to do.")
+        return 0
+    if what == "wait":
+        print(f"Waiting {wait_s / 60:.1f} min for 3:50pm Pacific.")
+        time.sleep(wait_s)
+    started = datetime.now(tz=PACIFIC)
+    late = args.scheduled and started > started.replace(hour=15, minute=58, second=0, microsecond=0)
+    day = started.strftime("%Y-%m-%d")
+
+    shipped: list[dict] = []
+    left: list[tuple[dict, str]] = []
+    for pr in labelled():
+        if shipped:
+            pr = view(pr["number"])                     # main has moved: ask again whether it still merges
+        ok, why = verdict(pr)
+        if not ok:
+            left.append((pr, why))
+            continue
+        if not args.dry_run:
+            try:
+                gh("pr", "merge", str(pr["number"]), "--merge")
+            except RuntimeError as e:
+                left.append((pr, f"the merge was refused ({e})"))
+                continue
+        shipped.append(pr)
+
+    text = report(day, shipped, left, late=late, dry=args.dry_run)
+    print(text)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        open(summary, "a").write(text + "\n")
+    if args.dry_run:
+        return 0
+    if shipped:
+        try:
+            write_changelog([changelog_entry(day, p) for p in shipped])
+        except Exception as e:  # noqa: BLE001 — the merges are done; say that the file was not updated
+            text += f"\n\nThe changelog file could not be updated ({e}); the lines above are the record."
+    if shipped or left:
+        tell_the_founder(text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,47 @@
+name: daily-batch
+
+# Merges the green pull requests labelled `daily-batch`, once a day at 3:50pm Pacific, and tells the
+# founder what shipped (scripts/daily_batch.py has the rules and the reasons).
+#
+# GitHub's schedule is in UTC and has no daylight saving, so there are two: the script acts only on the
+# one that falls in the 3pm Pacific hour, then waits until 3:50. Scheduled runs can start late; started
+# after 4:30pm Pacific the script does nothing.
+
+on:
+  schedule:
+    - cron: "35 22 * * *"   # 3:35pm Pacific in summer (PDT)
+    - cron: "35 23 * * *"   # 3:35pm Pacific in winter (PST)
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Say what would ship; merge nothing"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: daily-batch
+  cancel-in-progress: false
+
+jobs:
+  ship:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Ship the batch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SCHEDULED: ${{ github.event_name == 'schedule' }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          args=""
+          if [ "$SCHEDULED" = "true" ]; then args="$args --scheduled"; fi
+          if [ "$DRY_RUN" = "true" ]; then args="$args --dry-run"; fi
+          python3 scripts/daily_batch.py $args
