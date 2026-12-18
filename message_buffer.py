@@ -287,6 +287,34 @@ def buffer_message(phone: str, body: str, user_id: int, message_type: str,
                     phone, delay, _buffers[phone]["band"], drawn, elapsed)
 
 
+def take_late_texts(turn) -> list:
+    """Plain texts that arrived while `turn` was being answered, AFTER it acted, and are waiting for it
+    to finish (a continuation buffer). They are handed to the turn and removed from the buffer, so they
+    do not also get a turn of their own: the flush waiting behind this turn finds nothing and stops.
+
+    [] when there is nothing to take, when `turn` is not the one being answered for its phone, or when
+    what arrived is more than words (a photo, a poll tap): that keeps its own turn, as before."""
+    with _lock:
+        phone = next((p for p, t in _turns.items() if t is turn), None)
+        if phone is None or turn.done.is_set():
+            return []
+        buf = _buffers.get(phone)
+        if not buf or not buf.get("continuation") or buf.get("merge_of") is not None:
+            return []
+        msgs = buf.get("messages") or []
+        if not msgs or any(m.get("images") or m.get("image_url") or (m.get("message_type") or "freeform") != "freeform"
+                           or not (m.get("body") or "").strip() for m in msgs):
+            return []
+        timer = buf.get("timer")
+        if timer is not None:
+            timer.cancel()
+        _buffers.pop(phone)
+        turn.messages.extend(msgs)
+        turn.last_arrived = buf.get("last_arrived", turn.last_arrived)
+        logger.info("BUFFER_LATE_FOLD phone=%s texts=%d — folded into the turn being answered", phone, len(msgs))
+        return [dict(m) for m in msgs]
+
+
 def _takes_kwarg(fn, name: str) -> bool:
     try:
         import inspect

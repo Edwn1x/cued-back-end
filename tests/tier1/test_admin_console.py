@@ -137,7 +137,7 @@ def test_every_page_shares_the_sidebar_and_search(db, client):
     u = make_user(db, name="Shell Shay")
     db.commit()
     for path in ("/admin", "/admin/people", "/admin/system", "/admin/heartbeat", "/admin/consolidation",
-                 "/admin/adoption", "/admin/insights", "/admin/referrals", f"/admin/user/{u.id}", f"/admin/user/{u.id}/debug"):
+                 "/admin/adoption", "/admin/insights", "/admin/referrals", f"/admin/user/{u.id}"):
         html = client.get(path).get_data(as_text=True)
         assert 'class="side"' in html and 'id="gsearch"' in html and "cued-admin-theme" in html, path
         assert 'href="/admin/retention"' in html and 'href="/admin/costs"' in html, path
@@ -153,7 +153,7 @@ def test_person_page_labels_failed_sends_and_has_the_actions(db, client):
     html = client.get(f"/admin/user/{u.id}").get_data(as_text=True)
     assert html.count("bubble out failed") == 1
     assert "failed (imessage), never reached them" in html
-    assert f'archiveUser({u.id}' in html and f'href="/admin/user/{u.id}/debug"' in html and ">Message<" in html
+    assert f'archiveUser({u.id}' in html and "showTab('brain')" in html and ">Message<" in html
     assert "if (location.hash) showTab(location.hash.slice(1));" in html
 
 
@@ -343,3 +343,49 @@ def test_heartbeat_overnight_quiet_hours_are_not_stale(db, monkeypatch):
         assert hb["health"] == "STALE"
     finally:
         s.close()
+
+
+
+def test_coach_brain_is_a_tab_on_the_person_page(db, client):
+    from models import TokenUsage, Workout
+    u = make_user(db, name="Brainy Bea")
+    db.add(TokenUsage(user_id=u.id, model="sonnet", site="coach.get_coach_response", cost_usd=1.25, created_at=_now()))
+    db.add(TokenUsage(user_id=u.id, model="sonnet", site="coach.get_coach_response", cost_usd=2.00,
+                      created_at=_now() - timedelta(days=45)))
+    db.add(Workout(user_id=u.id, date=_now() - timedelta(days=2), workout_type="push"))
+    db.add(Workout(user_id=u.id, date=_now() - timedelta(days=20), workout_type="legs"))
+    _msg(db, u, "in", "5", 30)                               # used to be counted as a "rating"
+    db.commit()
+    # the old URL lands on the tab
+    r = client.get(f"/admin/user/{u.id}/debug")
+    assert r.status_code == 302 and r.headers["Location"].endswith(f"/admin/user/{u.id}#brain")
+    # the tab's content: the debug body alone, no second shell
+    part = client.get(f"/admin/user/{u.id}/debug?partial=1").get_data(as_text=True)
+    assert "Live Coach State" in part and "Heartbeat Ticks" in part and 'class="side"' not in part and "<html" not in part
+    _scripts_parse(part)
+    page = client.get(f"/admin/user/{u.id}").get_data(as_text=True)
+    assert 'data-tab="brain"' in page and 'id="tab-brain"' in page and f"/admin/user/{u.id}/debug?partial=1" in page
+    assert "showTab('brain')" in page and f'href="/admin/user/{u.id}/debug"' not in page
+    # the two cards that used to mislead
+    assert "Avg Rating" not in page and "Est. Spend" not in page
+    assert "API cost, last 30 days" in page and "$1.25" in page and "$3.25 all time" in page
+    assert ">Workouts<" in page and "1 in the last 7 days" in page
+    _scripts_parse(page)
+    # opening on #brain must not run before loadBrain's state exists (a TDZ ReferenceError left it on "Loading…")
+    assert page.index("let _brainLoaded") < page.index("if (location.hash) showTab(location.hash.slice(1));")
+    assert client.get("/admin/user/999999/debug?partial=1").status_code == 404
+
+
+
+def test_home_messages_meals_and_hours_refresh_in_place_people_does_not(db, client):
+    u = make_user(db, name="Fresh Fiona")
+    _msg(db, u, "in", "hi", 5)
+    db.commit()
+    for path in ("/admin", "/admin/messages", "/admin/meals", "/admin/hours"):
+        html = client.get(path).get_data(as_text=True)
+        assert '<body data-refresh="60">' in html and "refreshes every minute" in html, path
+        assert "DOMParser" in html and "visibilitychange" in html, path
+        _scripts_parse(html)
+    for path in ("/admin/people", "/admin/messages?q=hi", f"/admin/user/{u.id}"):
+        html = client.get(path).get_data(as_text=True)
+        assert "data-refresh=" not in html, path

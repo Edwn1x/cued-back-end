@@ -8,6 +8,13 @@ context block exactly as it went to the model, compressed, and the freeze tool r
   save(user_id, context, incoming, message_id=None)   one row per reply turn; never raises, never slows a reply much
   prune()                                             rows older than TURN_CONTEXT_KEEP_DAYS go (run from save)
   text(row)                                           the context of a saved row
+  finish(row_id, calls, reply)                        what the coach DID on that turn, added once it is over: each
+                                                      model call's tool calls with their inputs, and the reply
+  actions(row)                                        that record of a saved row, or None
+
+The second half exists so a saved turn can be compared with what another model would have done on it (the
+cheaper-model test, 2026-12-17): the food items, amounts and calories the coach logged are in the tool
+inputs, and the server's logs that would otherwise show them are gone after seven days.
 
 It holds nothing the database does not already hold about the person, it is deleted with their account (cascade),
 and it is not read by anything that talks to them.
@@ -42,6 +49,37 @@ def text(row) -> str:
         return zlib.decompress(bytes(row.context)).decode("utf-8")
     except Exception:  # noqa: BLE001
         return ""
+
+
+def finish(row_id, calls, reply, *, model: str | None = None, effort: str | None = None) -> bool:
+    """Add what the coach did to a saved turn. `calls` is one list per model call, each a list of
+    {"name", "input"} for the tools that call asked for (empty for a call that only wrote text).
+    Never raises; False when there is nothing to add it to."""
+    if not row_id or not enabled():
+        return False
+    try:
+        import json
+        from models import TurnContext, get_session
+        blob = zlib.compress(json.dumps({"calls": calls or [], "reply": reply or "", "model": model, "effort": effort},
+                                        default=str, ensure_ascii=False).encode("utf-8"), 6)
+        session = get_session()
+        try:
+            n = session.query(TurnContext).filter(TurnContext.id == row_id).update({"actions": blob})
+            session.commit()
+            return bool(n)
+        finally:
+            session.close()
+    except Exception as e:  # noqa: BLE001 — a record of the turn must never cost the turn
+        logger.warning("TURN_CONTEXT_FINISH_FAILED row=%s err=%s", row_id, e)
+        return False
+
+
+def actions(row) -> dict | None:
+    try:
+        import json
+        return json.loads(zlib.decompress(bytes(row.actions)).decode("utf-8")) if row.actions else None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def prune(session, now: datetime | None = None) -> int:

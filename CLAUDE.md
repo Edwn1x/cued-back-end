@@ -1,0 +1,48 @@
+# CLAUDE.md
+
+Guidance for Claude Code (and any other agent session) working in this repository.
+
+## Deploys
+
+Merging to `main` deploys to production (Railway, project `athletic-heart`: `web` and `sidecar`).
+
+### The daily batch: prompt text, tool text, the model, reply effort and other reply settings
+
+Founder's rule (2026-12-17). These ship **once a day, at 3:50pm Pacific**, together, and each one gets **one line in `COACH_CHANGELOG.md`** that the founder reads.
+
+A change belongs to the batch if it alters what the model is sent or how it is asked to answer:
+
+- anything under `prompts/`
+- a tool's `description` or `input_schema` (`agent_tools.py`, `handoffs.py`, `heartbeat.py`, any other `*_TOOL` definition), or the order or set of tools sent
+- the stable system blocks (`agent_loop._voice_prompt`, `heartbeat.HEARTBEAT_PROMPT`, the routing and training-knowledge blocks)
+- the model (`AGENT_LOOP_MODEL`, `HEARTBEAT_SCREEN_MODEL`, any other model id), reply effort (`AGENT_LOOP_EFFORT`), thinking, max tokens, the web search tool's version or settings, and any other setting of a model call the coach makes
+- switching on a flag whose effect is one of the above (a pull request that is "switched off" changes nothing when merged; its switch is the change)
+
+How to ship one:
+
+1. Open the pull request as usual and give it the label **`daily-batch`**.
+2. Put one line in its description that starts with `Changelog:` and says, in plain words a non-engineer can read, what changes for the people texting the coach. Example: `Changelog: reply effort goes from low to medium, so replies think longer before answering`.
+3. Leave it. `.github/workflows/daily-batch.yml` runs `scripts/daily_batch.py` at 3:50pm Pacific: it merges every labelled pull request that is green, merges cleanly and has its line, adds the lines to `COACH_CHANGELOG.md`, and comments on the issue "Daily batch log" with what shipped and what was left out and why. A pull request it leaves out keeps its label and is tried again the next day.
+
+Do not merge a batch pull request yourself, and do not change one of these settings with a Railway variable on your own: make the setting's default in `config.py` the change, in a labelled pull request, so it rides the batch and reaches the changelog. If a Railway variable is the only way (a secret, a per-person trial list), flip it in the 3:45 to 3:55pm window and add the changelog line by hand in the same sitting.
+
+Two exceptions, both still owing a changelog line when they change any of the things above:
+
+- A real bug fix can go out at any time.
+- Code that leaves those things alone can go out at any time, and needs no line.
+
+Why: tools render before the system prompt, so any such edit makes every cached copy of the ~77k-token prefix be stored again at twice the input price; in the week to 2026-12-17 there were 53 deploys, about 30 of them touching prompt or tool text, and cache writes were 32% of model spend. Some cached prompts are also dropped on Anthropic's side once a day at 00:00 UTC (4pm Pacific): on 2026-12-18, four of the seven that carry web search, and not the one without it. A batch that lands just before that pays for those once instead of twice. And a setting changed quietly (reply effort went to medium on 2026-12-17) moves reply time and cost for everyone with no record of when.
+
+Around the public launch on 2027-01-19, slow these changes down further so new users get a stable coach.
+
+### Avoid trickling merges
+
+Stack related changes into one merge rather than several a few minutes apart. Every deploy restarts the process, and interval jobs count from process start. The check-in sweep and the calendar, Google Health, Canvas and bCourses syncs resume their clocks across a deploy (`job_clock.py`, `scheduler.resumed_job`); the other interval jobs (onboarding re-engagement, the episodic digest, the workout-abandon sweep) still start from zero each time.
+
+## Tests
+
+```bash
+python -m pytest tests/tier1 -q -p no:cacheprovider
+```
+
+Tier 1 runs against a throwaway Postgres with the model stubbed (`tests/_fake_anthropic.py`); it never calls a real API and never texts anyone. CI does not install `time_machine`: pin clocks by passing `now=` or patching the module's own clock helper.

@@ -151,7 +151,9 @@ def test_nothing_code_sends_or_prompts_pushes_food_on_someone_here_for_their_wor
     assert intake_from_logs.ask_due(db, u) is False                         # no "how much do you eat" poll
     assert heartbeat._meal_gap_signal(u, db) is None                        # no "you haven't eaten" prompt
     assert heartbeat._daily_briefing_parts(u, db)["nutrition"] is None      # no totals line in the briefing
-    totals = day_recap.facts(db, u)["totals"]
+    # The day the meal is in, said outright: in the small hours a recap "right now" is about yesterday
+    # (day_recap.day_bounds), and a meal logged at the real clock would not be in it.
+    totals = day_recap.facts(db, u, bounds=(now - timedelta(hours=1), now + timedelta(hours=1)))["totals"]
     assert "620 cal" in totals and "2950" not in totals and "asked for food to be left out" in totals
     ctx = build_loop_context(u, db)
     assert "calories: 620" in ctx and "remaining vs target" not in ctx

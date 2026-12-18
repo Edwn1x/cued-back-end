@@ -370,6 +370,10 @@ HEARTBEAT_SCREEN_SHADOW = os.getenv("HEARTBEAT_SCREEN_SHADOW", "true").lower() =
 HEARTBEAT_SCREEN_MODEL = os.getenv("HEARTBEAT_SCREEN_MODEL", "claude-haiku-5-5")
 TURN_TAIL_CACHE_ENABLED = os.getenv("TURN_TAIL_CACHE_ENABLED", "true").lower() == "true"
 HEARTBEAT_STATIC_CACHE_ENABLED = os.getenv("HEARTBEAT_STATIC_CACHE_ENABLED", "true").lower() == "true"
+# What causes the daily re-store just after 00:00 UTC: a forced look at every held prefix at 23:58, 00:02
+# and 00:10 UTC, and a record whenever a site's cached prefix changes (cache_keepalive.probe / note →
+# cache_events; scripts/cache_midnight_report.py reads them). About 25 cents a day of cache reads.
+CACHE_MIDNIGHT_PROBE_ENABLED = os.getenv("CACHE_MIDNIGHT_PROBE_ENABLED", "true").lower() == "true"
 CACHE_KEEPALIVE_REFRESH_MIN = int(os.getenv("CACHE_KEEPALIVE_REFRESH_MIN", "50"))
 CACHE_KEEPALIVE_IDLE_HOURS = float(os.getenv("CACHE_KEEPALIVE_IDLE_HOURS", "6"))
 CACHE_KEEPALIVE_MAX_ENTRIES = int(os.getenv("CACHE_KEEPALIVE_MAX_ENTRIES", "8"))
@@ -431,6 +435,15 @@ MEMORY_EXTRACTOR_MODEL = os.getenv("MEMORY_EXTRACTOR_MODEL", "claude-sonnet-5")
 # Rollback = AGENT_LOOP_MODEL=claude-opus-4-8 in Railway (no code change). Gate was the
 # tier-2 anchors (heartbeat, daily rhythm, meal routing/estimation, voice, onboarding).
 AGENT_LOOP_MODEL = os.getenv("AGENT_LOOP_MODEL", "claude-opus-5-5")
+# How hard the coach thinks before a reply (output_config.effort: low | medium | high). At low it writes with no
+# thinking at all, and a text that carries a direct question plus something it could look up gets the question
+# answered and the rest ignored (2026-12-17, user 110: asked for dinner portions and named the restaurant; replayed
+# from the saved context it searched 0 of 66 times at low, whatever the prompt, the context or the tools said, and
+# 11 of 12 at medium). Measured on 15 real turns: medium adds about 1.6s and 160 output tokens to a reply. It applies
+# to every call of a reply turn, and the cached prefix (tools and standing prompt) does not depend on it.
+AGENT_LOOP_EFFORT = os.getenv("AGENT_LOOP_EFFORT", "low").strip().lower()
+if AGENT_LOOP_EFFORT not in ("low", "medium", "high"):
+    AGENT_LOOP_EFFORT = "low"
 # Phase 6 Commit C retired the legacy pipeline, so the loop is the sole responder.
 # This flag is kept as a permanently-on lever (many tests toggle it, and turning it
 # off is a deliberate kill-switch that now routes to the safe minimal error reply
@@ -523,6 +536,20 @@ TYPING_ON_ARRIVAL_MAX_S = int(os.getenv("TYPING_ON_ARRIVAL_MAX_S", "20"))
 #                               before the model even started. Of 13 captions measured after a
 #                               bare photo: 7 came within 10s, 8 within 12s, 11 within 16s; a
 #                               caption that misses is a continuation and corrects the log.
+# A text that lands AFTER the turn has acted (a tool is running, the reply is being written). No-wait
+# replies cover the text that lands before: the work is thrown away and redone with both. After, the
+# first reply used to go out unchanged and the second text got a turn of its own (12-13 to 12-17: 18 of
+# 306 turns, 12 of them two replies). With this on, when the coach has a reply ready it asks the buffer
+# for anything that arrived meanwhile; the drafted reply is not sent, the new text goes to the model in
+# the same turn beside what was already done, and one reply covers both (message_buffer.take_late_texts,
+# the loop's `late_texts`). Plain texts only: a photo or a poll tap still gets its own turn.
+#   LATE_TEXT_FOLD_ENABLED  — the switch. Off = exactly as before.
+#   LATE_TEXT_FOLD_USER_IDS — when set, only these user ids get it (a trial on a few people).
+#   LATE_TEXT_FOLD_MAX      — how many times one turn can be folded into before its reply goes anyway.
+LATE_TEXT_FOLD_ENABLED = os.getenv("LATE_TEXT_FOLD_ENABLED", "false").lower() == "true"
+LATE_TEXT_FOLD_USER_IDS = frozenset(
+    int(x) for x in os.getenv("LATE_TEXT_FOLD_USER_IDS", "").replace(" ", "").split(",") if x.isdigit())
+LATE_TEXT_FOLD_MAX = int(os.getenv("LATE_TEXT_FOLD_MAX", "2"))
 NO_WAIT_REPLY_ENABLED = os.getenv("NO_WAIT_REPLY_ENABLED", "false").lower() == "true"
 NO_WAIT_USER_IDS = frozenset(
     int(x) for x in os.getenv("NO_WAIT_USER_IDS", "").replace(" ", "").split(",") if x.isdigit())
@@ -535,9 +562,13 @@ NO_WAIT_PHOTO_FLOOR_S = float(os.getenv("NO_WAIT_PHOTO_FLOOR_S", "12"))
 # bubble just sent per second, clamped to [MIN, MAX]. Was 25 chars/s in [1.0, 3.5] — measured
 # 2026-12-13 (founder: "do the next steps to optimize"), bubbles of one reply landed 5.2s apart
 # (a 3.3s pause + ~1.9s to send), so a three-bubble reply took 12s from first bubble to last.
-BUBBLE_PAUSE_MIN_S = float(os.getenv("BUBBLE_PAUSE_MIN_S", "0.5"))
-BUBBLE_PAUSE_MAX_S = float(os.getenv("BUBBLE_PAUSE_MAX_S", "1.75"))
-BUBBLE_PAUSE_CHARS_PER_S = float(os.getenv("BUBBLE_PAUSE_CHARS_PER_S", "50"))
+# 2026-12-17 (founder, to pay for the reply thinking harder: "yeah do 1 and 2"): was 50 chars/s in [0.5, 1.75]. Measured
+# on 120 bubble gaps over four days, bubbles landed 2.9s apart on average, 1.5s of it this pause (most bubbles are long
+# enough to draw the 1.75 cap) and a median 0.6s the send itself. Now 150 chars/s in [0.25, 0.75]: about 0.85s less per
+# extra bubble. Sends stay one after another, so the order they land in is unchanged.
+BUBBLE_PAUSE_MIN_S = float(os.getenv("BUBBLE_PAUSE_MIN_S", "0.25"))
+BUBBLE_PAUSE_MAX_S = float(os.getenv("BUBBLE_PAUSE_MAX_S", "0.75"))
+BUBBLE_PAUSE_CHARS_PER_S = float(os.getenv("BUBBLE_PAUSE_CHARS_PER_S", "150"))
 AGENT_LOOP_MAX_TOOL_ITERS = int(os.getenv("AGENT_LOOP_MAX_TOOL_ITERS", "8"))
 # NARRATION_SALVAGE_ENABLED (2026-10-02, live incident founder msg 5656): the model sent
 # two paragraphs of planning notes ("They're angry and venting… Best move: brief…") and
@@ -1370,6 +1401,9 @@ LEGACY_SCHEDULER_ENABLED = os.getenv("LEGACY_SCHEDULER_ENABLED", "false").lower(
 HEARTBEAT_ENABLED = os.getenv("HEARTBEAT_ENABLED", "false").lower() == "true"
 HEARTBEAT_ALLOWLIST = [p.strip() for p in os.getenv("HEARTBEAT_ALLOWLIST", "").split(",") if p.strip()]
 HEARTBEAT_TICK_MINUTES = int(os.getenv("HEARTBEAT_TICK_MINUTES", "45"))     # dumb clock interval
+# A new process picks the sweep's clock up from the last sweep on file (job_clock.py) instead of starting
+# it from zero; this is the shortest wait after start-up before an overdue sweep runs.
+HEARTBEAT_STARTUP_DELAY_SECONDS = int(os.getenv("HEARTBEAT_STARTUP_DELAY_SECONDS", "60"))
 HEARTBEAT_JITTER_SECONDS = int(os.getenv("HEARTBEAT_JITTER_SECONDS", "600"))  # 0-10 min offset — kills the :00/:30 tell
 HEARTBEAT_MAX_PER_DAY = int(os.getenv("HEARTBEAT_MAX_PER_DAY", "5"))        # hard cap (guardrail)
 HEARTBEAT_ACTIVE_CONVO_MINUTES = 30    # a recent inbound => obvious-silence pre-gate
@@ -2015,6 +2049,20 @@ GYM_QUIET_ASK_AGAIN_HOURS = float(os.getenv("GYM_QUIET_ASK_AGAIN_HOURS", "3"))
 EATING_DAY_FACT_ENABLED = os.getenv("EATING_DAY_FACT_ENABLED", "false").lower() == "true"
 BRIEFING_WATER_COACH_DECIDES_ENABLED = os.getenv("BRIEFING_WATER_COACH_DECIDES_ENABLED", "false").lower() == "true"
 
+# One page on each person, rewritten every night from their thread (person_page.py; founder 2026-12-17: "its go on
+# the buildings"). PERSON_PAGE_ENABLED writes the pages and shows them in the admin console; nothing that talks to
+# people reads them. PERSON_PAGE_SHOWN_ENABLED puts the page in front of the coach, once a few have been read.
+PERSON_PAGE_ENABLED = os.getenv("PERSON_PAGE_ENABLED", "false").lower() == "true"
+PERSON_PAGE_SHOWN_ENABLED = os.getenv("PERSON_PAGE_SHOWN_ENABLED", "false").lower() == "true"
+PERSON_PAGE_MODEL = os.getenv("PERSON_PAGE_MODEL", "")          # empty: the coach's own model
+PERSON_PAGE_HOUR = int(os.getenv("PERSON_PAGE_HOUR", "4"))      # Pacific; after the night's last texts
+
+# The check-in decision reads who it is texting (checkin_person.py; founder 2026-12-17: "what would a real person,
+# not just a coach do"). The "don't ration yourself" paragraph gives way to one that puts the person first; the
+# decision is given the page on them, their silence counted, and which kinds of our texts they answer; and in a
+# stretch of silence (days 3-7, 7-14, 14-21) at most one text the coach started goes.
+CHECKIN_READS_PERSON_ENABLED = os.getenv("CHECKIN_READS_PERSON_ENABLED", "false").lower() == "true"
+
 # What the coach saw on each reply turn, kept TURN_CONTEXT_KEEP_DAYS (turn_context.py), so a real moment can be frozen
 # exactly for the release check. Read by nothing that talks to people.
 TURN_CONTEXT_SAVE_ENABLED = os.getenv("TURN_CONTEXT_SAVE_ENABLED", "false").lower() == "true"
@@ -2184,6 +2232,20 @@ ONBOARDING_SLEEP_CLAUSE_IN_CODE_ENABLED = os.getenv("ONBOARDING_SLEEP_CLAUSE_IN_
 # The heartbeat is separate and OFF: decide() may choose silence, and a bubble that
 # appears and then nothing arrives reads as a glitch — founder's call after feeling it.
 TYPING_INDICATOR_ENABLED = os.getenv("TYPING_INDICATOR_ENABLED", "true").lower() == "true"
+# Typing dots, made dependable (founder 2026-12-17, his top speed item). Measured 12-13 → 12-17:
+#   - 30% of typing requests "timed out" at 2s, but the sidecar completed every one of them (195 of
+#     195; median 2.2s, max 3.8s). The dots showed; we had only stopped waiting. So: a longer wait
+#     (TYPING_SIGNAL_TIMEOUT_S) and one more try on a real failure (TYPING_SIGNAL_RETRIES).
+#   - the dots were asked for once when a reply began and never again, and iMessage takes them down
+#     when a tapback lands or after a while. So: re-asserted every TYPING_REASSERT_S while the reply is
+#     being written, up to TYPING_KEEP_MAX_S, and right after a tapback; released just before the send.
+#     TYPING_REASSERT_S=0 turns the re-assert off.
+# The sidecar side of the same work (one Photon call per request instead of three; dots started the
+# moment a text arrives) is in spectrum-sidecar/src/index.ts.
+TYPING_SIGNAL_TIMEOUT_S = float(os.getenv("TYPING_SIGNAL_TIMEOUT_S", "4"))
+TYPING_SIGNAL_RETRIES = int(os.getenv("TYPING_SIGNAL_RETRIES", "1"))
+TYPING_REASSERT_S = float(os.getenv("TYPING_REASSERT_S", "8"))
+TYPING_KEEP_MAX_S = float(os.getenv("TYPING_KEEP_MAX_S", "120"))
 # Tapback reactions + threaded replies as coach tools (agent_tools.REACT_TOOL /
 # THREAD_REPLY_TOOL), offered only when the user's resolved channel is iMessage.
 # The WHEN rules live in voice.md; the never-a-strike rule in engagement_tracker.

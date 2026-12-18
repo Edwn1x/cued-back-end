@@ -79,6 +79,9 @@ def compute_cost(model_key: str, usage) -> float:
     ) / 1_000_000
 
 
+COST_ROW_LOCK_TIMEOUT = "2s"
+
+
 def record_usage(user_id, site: str, model_str: str, usage) -> None:
     """
     Persist one Anthropic call to token_usage. Best-effort: any exception
@@ -111,6 +114,13 @@ def record_usage(user_id, site: str, model_str: str, usage) -> None:
                 output_tokens=getattr(usage, "output_tokens", 0) or 0,
                 cost_usd=compute_cost(mk, usage),
             )
+            # A cost row never holds a turn. The row points at the person (a foreign key), so writing it waits on
+            # anyone holding that person's row locked; when the holder is this same thread on its other connection,
+            # that wait never ends and Postgres cannot see it. Production 2026-12-17 (user 110): remember locked her
+            # row, the memory step under it called the model, and this insert waited on that lock for nine minutes
+            # until it was cancelled by hand. Past COST_ROW_LOCK_TIMEOUT the row is given up and the turn goes on.
+            from sqlalchemy import text as _sql
+            session.execute(_sql(f"SET LOCAL lock_timeout = '{COST_ROW_LOCK_TIMEOUT}'"))
             session.add(row)
             session.commit()
         finally:

@@ -2484,7 +2484,7 @@ def _tool_results_not_done(messages: list) -> list[str]:
 
 def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict = None,
                    message_id: str = None, image_data_list: list = None,
-                   continuation: bool = False, commit_gate=None) -> str:
+                   continuation: bool = False, commit_gate=None, late_texts=None) -> str:
     """One agentic turn → the reply text.
     continuation — this text landed while the previous reply was being written (or seconds
     after it flushed) and the buffer waited for that reply: the CONTINUATION block tells
@@ -2493,7 +2493,10 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
     commit_gate — no-wait replies (turn_gate.py): a callable asked ONCE, after the context is
     built and the first model call is back and before anything is written or sent. False
     means a newer text arrived: TurnSuperseded is raised and the caller re-runs the turn with
-    it. (The receipt reader asks earlier, the moment it is about to stock a pantry in code.)"""
+    it. (The receipt reader asks earlier, the moment it is about to stock a pantry in code.)
+    late_texts — a callable asked when a reply is ready (config.LATE_TEXT_FOLD_ENABLED): the plain texts
+    that arrived after this turn acted, taken out of the buffer. When there are any, the drafted reply
+    is not returned; they go to the model in this same turn and one reply covers everything."""
     if commit_gate is not None:
         import turn_gate
         if not turn_gate.is_open():
@@ -2504,7 +2507,8 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
             try:
                 out = run_agent_loop(user, combined_body, message_type, image_data=image_data,
                                      message_id=message_id, image_data_list=image_data_list,
-                                     continuation=continuation, commit_gate=commit_gate)
+                                     continuation=continuation, commit_gate=commit_gate,
+                                     late_texts=late_texts)
                 turn_gate.pass_()                # a reply that never reached a model call still asks
                 return out
             finally:
@@ -2966,6 +2970,7 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
     # phase — 51 sequential queries to a DB a region away — and no log line showed it.
     _st["timing"] = {"context_ms": round((time.perf_counter() - _t_enter) * 1000),
                      "model_ms": [], "tool_ms": 0}
+    _late_folds = 0                       # late texts folded into this turn (config.LATE_TEXT_FOLD_MAX)
     _st["has_image"] = bool(image_data and config.READ_IMAGE_ENABLED)
     if _card_kind:
         # The code-decided stat card rides the same queue the tool uses; app.py flushes it
@@ -2979,7 +2984,7 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
 
     try:
         import turn_context
-        turn_context.save(user.id, context, combined_body, message_id=message_id)      # what the coach saw, for replays
+        _st["turn_context_id"] = turn_context.save(user.id, context, combined_body, message_id=message_id)   # what the coach saw, for replays
     except Exception as e:  # noqa: BLE001
         logger.warning("TURN_CONTEXT_HOOK_FAILED user=%s err=%s", user.id, e)
     messages = [{"role": "user", "content": user_content}]
@@ -2989,7 +2994,7 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
             model=config.AGENT_LOOP_MODEL,
             max_tokens=config.AGENT_LOOP_MAX_TOKENS,  # room for thinking + tool JSON + reply
             thinking={"type": "adaptive"},  # held constant; switching modes breaks the messages cache
-            output_config={"effort": "low"},
+            output_config={"effort": config.AGENT_LOOP_EFFORT},
             system=system,
             messages=messages,
         )
@@ -3032,6 +3037,11 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
 
         stop = getattr(resp, "stop_reason", None)
         block_types = [getattr(b, "type", None) for b in resp.content]
+        # What this call asked for, kept with the saved turn (turn_context.finish, written by app.py once
+        # the reply is out): the tool names and their inputs, client and server tools alike.
+        _st.setdefault("trace", []).append(
+            [{"name": getattr(b, "name", None), "input": getattr(b, "input", None)} for b in resp.content
+             if getattr(b, "type", None) in ("tool_use", "server_tool_use")])
 
         # Every search the model issued this call, logged with the user id
         # (WEB_SEARCH_QUERY) — the line that shows what the coach reaches for.
@@ -3083,6 +3093,29 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
                     text = inner
         if text:
             last_text = text
+
+        # A text that arrived after this turn acted (config.LATE_TEXT_FOLD_ENABLED). The reply above is
+        # a draft until it is returned: if they texted again meanwhile it is not sent. Their new text
+        # goes in beside what this turn already did, and the next call writes one reply for all of it.
+        if (late_texts is not None and text and stop in ("end_turn", "stop_sequence")
+                and _late_folds < int(getattr(config, "LATE_TEXT_FOLD_MAX", 2))):
+            try:
+                _late = late_texts() or []
+            except Exception as e:  # noqa: BLE001 — never lose the reply to this check
+                logger.warning("AGENT_LOOP_LATE_TEXT_CHECK_FAILED user=%s err=%s", user.id, e)
+                _late = []
+            _late_bodies = [(m.get("body") or "").strip() for m in _late if (m.get("body") or "").strip()]
+            if _late_bodies:
+                _late_folds += 1
+                _st.setdefault("folded_texts", []).extend(_late_bodies)
+                combined_body = "\n".join([combined_body or ""] + _late_bodies).strip()
+                messages.append({"role": "assistant", "content": resp.content})
+                messages.append({"role": "user", "content": (
+                    "[They texted again before your reply above was sent. That reply did not go out. "
+                    "Anything you logged or saved this turn is done. Their new text:]\n" + "\n".join(_late_bodies))})
+                logger.info("AGENT_LOOP_LATE_TEXT_FOLDED user=%s iter=%d texts=%d wrote=%s",
+                            user.id, i, len(_late_bodies), bool(_st.get("wrote")))
+                continue
 
         # Truncation is its OWN branch: the output cap was hit (thinking + tools + reply
         # didn't fit). Log it BY NAME with the blocks we actually got — the observability

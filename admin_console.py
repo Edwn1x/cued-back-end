@@ -465,7 +465,7 @@ def home():
         d["hourly"] = _today_chart(today_by_hour(session, now)) + '<p class="muted" style="font-size:12.5px;margin-top:8px"><a href="/admin/hours">every hour pattern →</a></p>'
         body = _render_home(d, now)
         return page("Home", "home", body, subtitle=f'{_pt(now, "%A, %B %-d")} · what needs you, then the numbers',
-                    stamp=f'updated {_pt(now, "%-I:%M %p").lower()}', counts=_counts(session), extra_css=HOME_CSS + HOURS_CSS)
+                    stamp=f'updated {_pt(now, "%-I:%M %p").lower()} · refreshes every minute', counts=_counts(session), extra_css=HOME_CSS + HOURS_CSS, refresh=60)
     finally:
         session.close()
 
@@ -875,6 +875,6 @@ def hours():
         now = _now()
         body = _render_hours(hours_data(session, days=days, now=now), today_by_hour(session, now))
         return page("By hour", "hours", body, subtitle="when people text, log and answer us, so pings can go out when they land",
-                    stamp=f'updated {_pt(now, "%-I:%M %p").lower()}', counts=_counts(session), extra_css=HOURS_CSS)
+                    stamp=f'updated {_pt(now, "%-I:%M %p").lower()} · refreshes every minute', counts=_counts(session), extra_css=HOURS_CSS, refresh=60)
     finally:
         session.close()

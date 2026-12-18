@@ -56,6 +56,50 @@ def user_local_to_utc(hour: int, minute: int, tz_str: str) -> tuple[int, int]:
 from engagement_tracker import has_unanswered_outbound
 
 
+def heartbeat_trigger(*, now=None):
+    """The check-in sweep's timer: every HEARTBEAT_TICK_MINUTES, FIRST at heartbeat.first_sweep_at, i.e.
+    continuing from the last sweep on file. A plain IntervalTrigger first fires one interval after the
+    process starts, so every deploy pushed the sweep back and a run of deploys stopped it (2026-12-17)."""
+    from apscheduler.triggers.interval import IntervalTrigger
+    from heartbeat import first_sweep_at
+    return IntervalTrigger(minutes=config.HEARTBEAT_TICK_MINUTES, start_date=first_sweep_at(now=now))
+
+
+def heartbeat_sweep():
+    """What the timer runs: claim this slot, then sweep. During a deploy the outgoing and the incoming
+    process can both reach the same slot; the claim lets one through (job_clock.claim)."""
+    import heartbeat
+    import job_clock
+    gap = timedelta(minutes=config.HEARTBEAT_TICK_MINUTES) / 2
+    if not job_clock.claim(heartbeat.SWEEP_JOB_ID, gap):
+        logger.info("HEARTBEAT_SWEEP_SKIPPED another process started one in the last %s", gap)
+        return
+    heartbeat.heartbeat_all()
+
+
+def resumed_job(job_id: str, fn, interval: timedelta, *, startup_delay_s: int = 60):
+    """(trigger, runner) for an interval job whose clock survives a deploy (job_clock.py).
+
+    A plain IntervalTrigger counts from process start, so every deploy pushed these jobs back by a whole
+    interval. Counted from the scheduler's own log lines for the week to 2026-12-17 (53 deploys): the
+    30-minute syncs ran 308 times of 329, longest gap 2h24m; the 6-hour bCourses feed sync ran 18 times
+    of 27, once 22 hours apart. The trigger first fires when the
+    last start on file is one interval old (after `startup_delay_s` when it already is, or when nothing
+    is on file yet); the runner claims its slot first, so the outgoing and incoming process of a deploy
+    cannot both run it."""
+    from apscheduler.triggers.interval import IntervalTrigger
+    import job_clock
+    first = job_clock.first_run_at(job_id, interval, startup_delay=timedelta(seconds=startup_delay_s))
+
+    def run():
+        if not job_clock.claim(job_id, interval / 2):
+            logger.info("JOB_SKIPPED job=%s another process started it in the last %s", job_id, interval / 2)
+            return None
+        return fn()
+    run.__name__ = f"{job_id}_resumed"
+    return IntervalTrigger(seconds=int(interval.total_seconds()), start_date=first), run
+
+
 def start_scheduler():
     """Initialize and start the scheduler."""
 
@@ -167,9 +211,10 @@ def start_scheduler():
     # (pure API + DB, no model). Flag-gated OFF; no-op when no gcal users are connected.
     if config.GCAL_ENABLED:
         from integrations.gcal_sync import sync_all as gcal_sync_all
+        _trig, _run = resumed_job("gcal_sync", gcal_sync_all, timedelta(minutes=30), startup_delay_s=60)
         scheduler.add_job(
-            gcal_sync_all,
-            trigger=_IT(minutes=30),
+            _run,
+            trigger=_trig,
             id="gcal_sync",
             replace_existing=True,
             coalesce=True,
@@ -182,9 +227,10 @@ def start_scheduler():
     # this is the floor.
     if config.GOOGLE_HEALTH_ENABLED:
         from integrations.google_health_sync import sync_all as google_health_sync_all
+        _trig, _run = resumed_job("google_health_sync", google_health_sync_all, timedelta(minutes=30), startup_delay_s=90)
         scheduler.add_job(
-            google_health_sync_all,
-            trigger=_IT(minutes=30),
+            _run,
+            trigger=_trig,
             id="google_health_sync",
             replace_existing=True,
             coalesce=True,
@@ -196,9 +242,10 @@ def start_scheduler():
     # (pure HTTP + DB, no model). Flag-gated OFF; no-op when no feeds are on file.
     if config.BCOURSES_ENABLED:
         from integrations.bcourses import sync_all as bcourses_sync_all
+        _trig, _run = resumed_job("bcourses_sync", bcourses_sync_all, timedelta(hours=6), startup_delay_s=150)
         scheduler.add_job(
-            bcourses_sync_all,
-            trigger=_IT(hours=6),
+            _run,
+            trigger=_trig,
             id="bcourses_sync",
             replace_existing=True,
             coalesce=True,
@@ -210,9 +257,10 @@ def start_scheduler():
     # (submission freshness matters — a nag about turned-in homework is the failure).
     if config.CANVAS_ENABLED:
         from integrations.canvas import sync_all as canvas_sync_all
+        _trig, _run = resumed_job("canvas_sync", canvas_sync_all, timedelta(minutes=30), startup_delay_s=120)
         scheduler.add_job(
-            canvas_sync_all,
-            trigger=_IT(minutes=30),
+            _run,
+            trigger=_trig,
             id="canvas_sync",
             replace_existing=True,
             coalesce=True,
@@ -305,6 +353,15 @@ def start_scheduler():
     scheduler.add_job(cache_keepalive_run_due, trigger=_IT3(minutes=config.CACHE_KEEPALIVE_SWEEP_MINUTES),
                       id="cache_keepalive", replace_existing=True, coalesce=True, max_instances=1)
 
+    # What causes the daily re-store after 00:00 UTC: a forced look at every held prefix just before and
+    # just after it (cache_keepalive.probe → cache_events; scripts/cache_midnight_report.py).
+    if getattr(config, "CACHE_MIDNIGHT_PROBE_ENABLED", False):
+        from cache_keepalive import probe as cache_probe
+        for label, hour, minute in (("before", 23, 58), ("after", 0, 2), ("later", 0, 10)):
+            scheduler.add_job(cache_probe, trigger=CronTrigger(hour=hour, minute=minute, timezone=timezone.utc),
+                              args=[label], id=f"cache_probe_{label}", replace_existing=True, coalesce=True,
+                              max_instances=1)
+
     # Phase 4 — heartbeat. A dumb interval clock; each fire runs a per-user
     # decision (default silent) with guardrails in code. Jitter the interval so
     # ticks never land on a predictable :00/:45 boundary — the message-shape tell
@@ -312,18 +369,21 @@ def start_scheduler():
     # call only runs after code guardrails pass.
     if config.HEARTBEAT_ENABLED:
         from apscheduler.triggers.interval import IntervalTrigger
-        from heartbeat import heartbeat_all
+        hb_trigger = heartbeat_trigger()
+        # NOTE: `jitter` here has never applied. add_job only passes extra keyword arguments to a trigger
+        # it builds itself from a name; given a trigger instance it drops them. Sweeps are an exact
+        # interval apart. Left as it was (2026-12-17): turning it on would stretch the average interval.
         scheduler.add_job(
-            heartbeat_all,
-            trigger=IntervalTrigger(minutes=config.HEARTBEAT_TICK_MINUTES),
+            heartbeat_sweep,
+            trigger=hb_trigger,
             id="global_heartbeat",
             jitter=config.HEARTBEAT_JITTER_SECONDS,
             replace_existing=True,
             coalesce=True,
             max_instances=1,
         )
-        logger.info("Heartbeat scheduled: every %s min (+/- %ss jitter).",
-                    config.HEARTBEAT_TICK_MINUTES, config.HEARTBEAT_JITTER_SECONDS)
+        logger.info("Heartbeat scheduled: every %s min, first sweep at %s (continuing from the last one on file).",
+                    config.HEARTBEAT_TICK_MINUTES, hb_trigger.start_date)
 
     # Phase 5 — nightly consolidation (off-peak; single-tz user base) + episodic
     # digest sweep (fires when a conversation has gone quiet). Both flag-gated.
@@ -337,6 +397,17 @@ def start_scheduler():
             coalesce=True, max_instances=1,
         )
         logger.info("Consolidation scheduled: daily at %02d:00 Pacific.", config.CONSOLIDATION_HOUR)
+
+    if getattr(config, "PERSON_PAGE_ENABLED", False):
+        from person_page import write_all as write_person_pages
+        scheduler.add_job(
+            write_person_pages,
+            trigger=CronTrigger(hour=config.PERSON_PAGE_HOUR, minute=20,
+                                timezone=ZoneInfo("America/Los_Angeles")),
+            id="nightly_person_pages", replace_existing=True,
+            coalesce=True, max_instances=1,
+        )
+        logger.info("Person pages scheduled: daily at %02d:20 Pacific.", config.PERSON_PAGE_HOUR)
 
     if config.EPISODIC_ENABLED:
         from apscheduler.triggers.interval import IntervalTrigger

@@ -24,7 +24,7 @@ from markupsafe import Markup
 from datetime import datetime, timedelta, timezone
 
 import pytz
-from flask import Blueprint, Response, render_template_string, request
+from flask import Blueprint, Response, redirect, render_template_string, request
 from sqlalchemy import DateTime, func, select
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -1096,9 +1096,8 @@ def referrals_page():
 # ─── /admin/user/<id>/debug ────────────────────────────────────────────────
 
 _USER_DEBUG_BODY = """
-<div style="margin:-14px 0 20px;font-size:13px">
-  <a href="/admin/user/{{ u.id }}">← standard user page</a>
-</div>
+<p class="explain" style="margin:0 0 20px">Everything the coach can see and has decided about {{ u.name }}: its live state, what it
+remembers, the heartbeat's recent decisions and the memory jobs. The buttons run the real jobs now, and every correction is logged.</p>
 
 <div class="section">
   <div class="section-title">Actions — manual job runs &amp; audited corrections</div>
@@ -1177,6 +1176,19 @@ _USER_DEBUG_BODY = """
 <div class="section">
   <div class="section-title">Legacy Memory Blob</div>
   <div class="info-card"><div class="prewrap" style="font-size:12.5px;color:var(--text2)">{{ u.memory }}</div></div>
+</div>
+{% endif %}
+
+{% if person_page %}
+<div class="section">
+  <div class="section-title">The coach's page on them · written {{ person_page_written }} · {{ person_page.words }} words ·
+    {% if person_page_shown %}the coach reads this{% else %}not shown to the coach yet{% endif %}</div>
+  <div class="info-card"><div class="prewrap" style="font-size:13px">{{ person_page.body }}</div></div>
+  {% if person_page_before %}
+  <details style="margin-top:8px"><summary style="font-size:12.5px;color:var(--text2);cursor:pointer">The page before this one</summary>
+    <div class="info-card"><div class="prewrap" style="font-size:12.5px;color:var(--text2)">{{ person_page_before.body }}</div></div>
+  </details>
+  {% endif %}
 </div>
 {% endif %}
 
@@ -1407,6 +1419,11 @@ def _memory_categories(profile):
 
 @admin_system_bp.route("/admin/user/<int:user_id>/debug")
 def user_debug(user_id):
+    """The coach-brain view. Since 2026-12-17 it lives as the person page's "Coach brain" tab,
+    which fetches ?partial=1 (this body alone) when the tab is first opened; a plain GET goes
+    to that tab so old links keep working."""
+    if not request.args.get("partial"):
+        return redirect(f"/admin/user/{user_id}#brain", code=302)
     session = get_session()
     try:
         u = session.get(User, user_id)
@@ -1437,10 +1454,17 @@ def user_debug(user_id):
                  .group_by(TokenUsage.site, TokenUsage.model)
                  .order_by(func.sum(TokenUsage.cost_usd).desc()).all())
 
-        return _render("system", f"Debug: {u.name}",
-                       f"User #{u.id} · {u.phone} · full coach-visible state",
-                       _USER_DEBUG_BODY,
+        from models import PersonPage
+        pages = (session.query(PersonPage).filter(PersonPage.user_id == user_id)
+                 .order_by(PersonPage.id.desc()).limit(2).all())
+        import person_page as _pp
+
+        return render_template_string(_USER_DEBUG_BODY,
                        u=u,
+                       person_page=(pages[0] if pages else None),
+                       person_page_before=(pages[1] if len(pages) > 1 else None),
+                       person_page_written=(_fmt(pages[0].created_at) if pages else ""),
+                       person_page_shown=_pp.shown(),
                        state={
                            "session_state": json.dumps(u.session_state) if u.session_state else "—",
                            "quiet_until": _fmt(u.quiet_until),

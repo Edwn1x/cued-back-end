@@ -34,5 +34,7 @@ def test_the_fold_sees_local_times_and_the_no_schedule_rule(db, anthropic_stub):
     app.maybe_update_coaching_summary(user.id)
     p = seen["prompt"]
     assert "[Dec 16 09:28 AM] Coach: 53°" in p
-    assert "05:28 PM" not in p
+    # The one line, not the bare time: the other seeded messages are stamped now, so at 5:28pm Pacific the bare
+    # "05:28 PM" is in the prompt honestly (CI, 2026-12-17 5:29pm).
+    assert "05:28 PM] Coach: 53°" not in p
     assert "NEVER record what goes out on a schedule" in p and "If the existing summary has such a line, drop it" in p

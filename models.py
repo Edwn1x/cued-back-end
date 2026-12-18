@@ -818,6 +818,31 @@ class HeartbeatTick(Base):
     screen_verdict = Column(String(12))
 
 
+class CacheEvent(Base):
+    """Evidence about the prompt cache that has to outlive a deploy (cache_keepalive.py): a site sending a
+    different cached prefix than before (`prefix_changed`), and the forced looks at every held prefix around
+    00:00 UTC (`probe`). Read by scripts/cache_midnight_report.py. No user, no message text."""
+    __tablename__ = "cache_events"
+
+    id = Column(Integer, primary_key=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None), index=True)
+    kind = Column(String(20))            # prefix_changed | probe
+    site = Column(String(60))
+    server_tools = Column(Boolean)       # the prefix carries a server tool (web search)
+    read_tokens = Column(Integer)
+    write_tokens = Column(Integer)
+    detail = Column(String(200))
+
+
+class SchedulerRun(Base):
+    """When each long-interval job last STARTED (job_clock.py), so a new process resumes the job's clock
+    instead of starting it from zero. One row per APScheduler job id."""
+    __tablename__ = "scheduler_runs"
+
+    job_id = Column(String(60), primary_key=True)
+    last_started_at = Column(DateTime)
+
+
 class ConsolidationRun(Base):
     """One row per nightly consolidation attempt per user. Home for the three
     audit guarantees: the JSON diff, the human-readable summary (founder's daily
@@ -1285,6 +1310,21 @@ class OutreachDecision(Base):
     body = Column(Text)
 
 
+class PersonPage(Base):
+    """One page on a person, rewritten each night from their thread (person_page.py): who they are and how to act
+    with them, what not to do, what we got wrong, which unasked texts are welcome, what is not known yet. The
+    newest row is the page; older rows are kept to see how the read changes."""
+    __tablename__ = "person_pages"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None), index=True)
+    body = Column(Text, nullable=False)
+    words = Column(Integer)
+    marks = Column(Integer)                 # how many (said …) / (inferred …) marks the page carries
+    last_message_id = Column(Integer)       # the newest message it was written from
+
+
 class TurnContext(Base):
     """What the coach saw on one reply turn (turn_context.py): the context block as it went to the model,
     zlib-compressed. Kept TURN_CONTEXT_KEEP_DAYS, so a real moment can be frozen exactly for the release check."""
@@ -1298,6 +1338,9 @@ class TurnContext(Base):
     incoming = Column(Text)
     chars = Column(Integer)
     context = Column(LargeBinary, nullable=False)
+    # What the coach DID on the turn (turn_context.finish): every tool call of every model call with its
+    # input, and the reply, zlib-compressed JSON. NULL until the turn finishes (or when it never did).
+    actions = Column(LargeBinary)
 
 
 class Reminder(Base):

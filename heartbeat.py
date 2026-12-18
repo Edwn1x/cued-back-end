@@ -611,6 +611,14 @@ def guardrail_reason(user, session, *, now=None) -> str | None:
             return "gone_quiet"
     except Exception as e:  # noqa: BLE001 — a guard must never break the tick
         logger.warning("GONE_QUIET_GUARD_FAILED user=%s err=%s", getattr(user, "id", None), e)
+    # A stretch of their silence already has its one text from the coach (checkin_person.py): the fallback ceiling.
+    try:
+        import checkin_person
+        _held = checkin_person.held(session, user, _naive(_ref(now)) if now else None)
+        if _held:
+            return _held
+    except Exception as e:  # noqa: BLE001 — a guard must never break the tick
+        logger.warning("CHECKIN_PERSON_GUARD_FAILED user=%s err=%s", getattr(user, "id", None), e)
     # A hold the coach set (ping_control.hold_texts: "barre 6:30 to 7:30", "don't text me till 8"): nothing on a
     # clock goes out until it ends. Unlike quiet_until, their own texts do not lift it.
     try:
@@ -2408,6 +2416,18 @@ def decide(user_id: int, *, allow_skip: bool = True) -> tuple[bool, str, dict]:
                 search["stale_detail"] = v.detail
             except Exception as e:  # noqa: BLE001 — fail open: an eval error means "run the model"
                 logger.warning("HEARTBEAT_STALE_EVAL_FAILED user=%s err=%s", user_id, e)
+        # Who it is texting (checkin_person.py): the page on them, their silence counted, which kinds of our texts
+        # they answer. Added after the stale check so that check keeps comparing what it always compared.
+        person_first = False
+        try:
+            import checkin_person
+            if checkin_person.enabled():
+                person_first = True
+                _who = checkin_person.context(user, session)
+                if _who:
+                    context = context + "\n\n" + _who
+        except Exception as e:  # noqa: BLE001 — the decision still runs on what it had
+            logger.warning("CHECKIN_PERSON_CONTEXT_FAILED user=%s err=%s", user_id, e)
     finally:
         session.close()
 
@@ -2432,6 +2452,9 @@ def decide(user_id: int, *, allow_skip: bool = True) -> tuple[bool, str, dict]:
         search["morning_open"] = True
 
     prompt = HEARTBEAT_PROMPT
+    if person_first:
+        import checkin_person
+        prompt = checkin_person.prompt(prompt)
     if config.HEARTBEAT_WEARABLE_AWARE_ENABLED:
         prompt = prompt + "\n\n" + _WEARABLE_GUIDANCE
     # High-load academic tone guidance — appended only when the feature is on, so the
@@ -2733,6 +2756,28 @@ def heartbeat_tick(user_id: int):
             from typing_indicator import typing_stop
             typing_stop(user_id)  # chose silence — never leave dots with no message
         _log_tick(user_id, False, payload, search=search)
+
+
+SWEEP_JOB_ID = "global_heartbeat"
+
+
+def first_sweep_at(*, now=None) -> datetime:
+    """When a new process should run its first check-in sweep: as soon as the last sweep on file is one
+    interval old, never sooner than the start-up pause (job_clock). Until a sweep has been stamped (the
+    first deploy of this), the newest check-in tick on file stands in for it."""
+    import job_clock
+    newest = None
+    try:
+        from sqlalchemy import func
+        session = get_session()
+        try:
+            newest = session.query(func.max(HeartbeatTick.decided_at)).scalar()
+        finally:
+            session.close()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("HEARTBEAT_LAST_TICK_READ_FAILED err=%s", e)
+    return job_clock.first_run_at(SWEEP_JOB_ID, timedelta(minutes=config.HEARTBEAT_TICK_MINUTES),
+                                  now=now, fallback=newest)
 
 
 def heartbeat_all():

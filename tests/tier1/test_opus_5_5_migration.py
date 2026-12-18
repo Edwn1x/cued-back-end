@@ -69,6 +69,28 @@ def test_request_surface_is_5_5_compatible(db, monkeypatch, anthropic_stub):
         assert kw.get("tool_choice") in (None, {"type": "auto"})
 
 
+def test_reply_effort_is_a_setting(db, monkeypatch, anthropic_stub):
+    """How hard the coach thinks before a reply comes from config.AGENT_LOOP_EFFORT, on every call of the turn
+    (2026-12-17: at low it answered a portion question and never looked up the restaurant named beside it)."""
+    from tests.factories import make_user
+    from tests._fake_anthropic import ToolUse
+    from agent_loop import run_agent_loop
+    import config
+    assert config.AGENT_LOOP_EFFORT in ("low", "medium", "high")
+    for effort in ("low", "medium"):
+        monkeypatch.setattr(config, "AGENT_LOOP_EFFORT", effort)
+        user = make_user(db)
+        seen = []
+
+        def handler(kw):
+            seen.append(kw)
+            return ToolUse("remember", {"content": "likes fish", "category": "food_preferences"}) if len(seen) == 1 else "ok"
+        anthropic_stub.reply_with(handler)
+        run_agent_loop(user, "hey", "freeform")
+        assert len(seen) >= 2, "a tool call makes a second request in the same turn"
+        assert all(kw["output_config"] == {"effort": effort} for kw in seen)
+
+
 def test_heartbeat_names_a_refusal(db, monkeypatch, anthropic_stub):
     import heartbeat, config
     from tests.factories import make_user
