@@ -536,6 +536,20 @@ TYPING_ON_ARRIVAL_MAX_S = int(os.getenv("TYPING_ON_ARRIVAL_MAX_S", "20"))
 #                               before the model even started. Of 13 captions measured after a
 #                               bare photo: 7 came within 10s, 8 within 12s, 11 within 16s; a
 #                               caption that misses is a continuation and corrects the log.
+# A text that lands AFTER the turn has acted (a tool is running, the reply is being written). No-wait
+# replies cover the text that lands before: the work is thrown away and redone with both. After, the
+# first reply used to go out unchanged and the second text got a turn of its own (12-13 to 12-17: 18 of
+# 306 turns, 12 of them two replies). With this on, when the coach has a reply ready it asks the buffer
+# for anything that arrived meanwhile; the drafted reply is not sent, the new text goes to the model in
+# the same turn beside what was already done, and one reply covers both (message_buffer.take_late_texts,
+# the loop's `late_texts`). Plain texts only: a photo or a poll tap still gets its own turn.
+#   LATE_TEXT_FOLD_ENABLED  — the switch. Off = exactly as before.
+#   LATE_TEXT_FOLD_USER_IDS — when set, only these user ids get it (a trial on a few people).
+#   LATE_TEXT_FOLD_MAX      — how many times one turn can be folded into before its reply goes anyway.
+LATE_TEXT_FOLD_ENABLED = os.getenv("LATE_TEXT_FOLD_ENABLED", "false").lower() == "true"
+LATE_TEXT_FOLD_USER_IDS = frozenset(
+    int(x) for x in os.getenv("LATE_TEXT_FOLD_USER_IDS", "").replace(" ", "").split(",") if x.isdigit())
+LATE_TEXT_FOLD_MAX = int(os.getenv("LATE_TEXT_FOLD_MAX", "2"))
 NO_WAIT_REPLY_ENABLED = os.getenv("NO_WAIT_REPLY_ENABLED", "false").lower() == "true"
 NO_WAIT_USER_IDS = frozenset(
     int(x) for x in os.getenv("NO_WAIT_USER_IDS", "").replace(" ", "").split(",") if x.isdigit())

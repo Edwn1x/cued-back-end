@@ -1323,6 +1323,9 @@ class TurnContext(Base):
     incoming = Column(Text)
     chars = Column(Integer)
     context = Column(LargeBinary, nullable=False)
+    # What the coach DID on the turn (turn_context.finish): every tool call of every model call with its
+    # input, and the reply, zlib-compressed JSON. NULL until the turn finishes (or when it never did).
+    actions = Column(LargeBinary)
 
 
 class Reminder(Base):

@@ -632,6 +632,8 @@ MIGRATIONS = [
     # Dormant-user backoff (stale_skip.backoff_verdict, 2026-10-22): shadow verdict per tick.
     "ALTER TABLE heartbeat_ticks ADD COLUMN IF NOT EXISTS backoff_would_skip BOOLEAN DEFAULT FALSE",
     "ALTER TABLE heartbeat_ticks ADD COLUMN IF NOT EXISTS screen_verdict VARCHAR(12)",
+    # turn_context.finish: what the coach did on a saved turn (tool calls + reply), beside what it saw.
+    "ALTER TABLE turn_contexts ADD COLUMN IF NOT EXISTS actions BYTEA",
     # job_clock.py: when each long-interval job last started, so a deploy resumes its timer.
     # cache_keepalive.py: prefix changes and the midnight-UTC probes (scripts/cache_midnight_report.py).
     """CREATE TABLE IF NOT EXISTS cache_events (
