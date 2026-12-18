@@ -3139,6 +3139,17 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         # drifts to): then the tapback WAS the reply and nothing is sent.
         from agent_tools import is_reaction_only_text, is_single_emoji_text
         state = peek_turn_state(user.id)
+        # A code check never costs them the reply. Some checks below ask for one more action and leave the reply
+        # itself alone; the coach, taking that reply as already sent, has answered such a check with silence.
+        # Production 2026-12-18 (user 133): back after four quiet days, "I am done with finals can you reset my
+        # schedule and I'll start actually tomorrow morning at 8:00 am". The coach set the week and wrote a reply;
+        # the deliverable check read "finals … tomorrow morning" as something due and asked for a calendar entry;
+        # the coach answered [silent], and he got a thumbs-up and no words. The reply that was written goes out.
+        _held = state.get("draft_before_check")
+        if _held and (not text or is_reaction_only_text(text, state.get("reacted"))):
+            logger.warning("AGENT_LOOP_DRAFT_RESTORED user=%s iter=%d after=%r draft=%r", user.id, i, (text or "")[:40], _held[:80])
+            text = last_text = _held
+        state["draft_before_check"] = None
         if text and is_reaction_only_text(text, state.get("reacted")):
             # Silence is not an answer to a correction. ONE forced follow-up (live
             # 2026-10-09 20:31: "it's the third time i tell you" → a lesson was saved and
@@ -3250,6 +3261,7 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
                 open_id = None
             if open_id and not turn_called(user.id, "start_workout_session"):
                 state["recard_nudged"] = True
+                state["draft_before_check"] = text      # the check asks for an action; the reply itself stands
                 logger.info("AGENT_LOOP_RECARD_NUDGE user=%s session=%s", user.id, open_id)
                 messages.append({"role": "assistant", "content": resp.content})
                 messages.append({"role": "user", "content": (
@@ -3269,6 +3281,7 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
             _dn = _DELIVERABLE_NOTES.get(user.id)
             if (_dn and _dn.get("when_said") and not any(turn_called(user.id, t) for t in ("log_event", "schedule_task", "remember"))):
                 state["deliverable_nudged"] = True
+                state["draft_before_check"] = text      # the check asks for an action; the reply itself stands
                 logger.info("AGENT_LOOP_DELIVERABLE_NUDGE user=%s what=%r", user.id, _dn.get("what"))
                 messages.append({"role": "assistant", "content": resp.content})
                 messages.append({"role": "user", "content": (
