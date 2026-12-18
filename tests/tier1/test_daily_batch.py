@@ -1,0 +1,118 @@
+"""
+The daily batch (scripts/daily_batch.py, .github/workflows/daily-batch.yml; founder 2026-12-17).
+
+Prompt text, tool text, the model, reply effort and other reply settings ship once a day, just before the
+prompt cache's 4pm Pacific reset. Reminders inside agent sessions did not hold (the first day's never ran),
+so a scheduled GitHub Action does it: green pull requests labelled `daily-batch`, merged at 3:50pm Pacific,
+each with one `Changelog:` line the founder reads. These are the rules it decides by.
+"""
+from __future__ import annotations
+
+import importlib.util
+import pathlib
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location("daily_batch", ROOT / "scripts" / "daily_batch.py")
+db_ = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(db_)
+
+UTC = ZoneInfo("UTC")
+PT = ZoneInfo("America/Los_Angeles")
+OK = [{"name": "tier1", "status": "COMPLETED", "conclusion": "SUCCESS"}, {"name": "sidecar", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+
+
+def _pr(**over):
+    pr = {"number": 520, "title": "Tool rules on tools", "isDraft": False, "baseRefName": "main", "mergeable": "MERGEABLE",
+          "statusCheckRollup": OK, "body": "What changed...\n\nChangelog: four food rules now sit on the tools they belong to\n"}
+    pr.update(over)
+    return pr
+
+
+# ── when it runs ─────────────────────────────────────────────────────────────
+
+def test_winter_the_2335_utc_schedule_waits_for_ten_to_four_and_the_other_one_does_nothing():
+    assert db_.gate(datetime(2026, 12, 18, 23, 35, tzinfo=UTC), scheduled=True) == ("wait", 15 * 60)
+    assert db_.gate(datetime(2026, 12, 18, 22, 35, tzinfo=UTC), scheduled=True)[0] == "skip"
+
+
+def test_summer_it_is_the_other_way_round():
+    assert db_.gate(datetime(2027, 7, 1, 22, 35, tzinfo=UTC), scheduled=True) == ("wait", 15 * 60)
+    assert db_.gate(datetime(2027, 7, 1, 23, 35, tzinfo=UTC), scheduled=True)[0] == "skip"
+
+
+def test_a_schedule_github_started_late_still_ships_until_half_past_four():
+    assert db_.gate(datetime(2026, 12, 18, 15, 56, tzinfo=PT), scheduled=True) == ("go", 0.0)
+    assert db_.gate(datetime(2026, 12, 18, 16, 20, tzinfo=PT), scheduled=True) == ("go", 0.0)
+    assert db_.gate(datetime(2026, 12, 18, 16, 31, tzinfo=PT), scheduled=True)[0] == "skip"
+
+
+def test_a_run_started_by_hand_goes_at_once():
+    assert db_.gate(datetime(2026, 12, 18, 9, 0, tzinfo=PT), scheduled=False) == ("go", 0.0)
+
+
+# ── what ships ───────────────────────────────────────────────────────────────
+
+def test_a_green_clean_pull_request_with_its_line_ships():
+    assert db_.verdict(_pr()) == (True, "")
+
+
+@pytest.mark.parametrize("over, why", [
+    ({"isDraft": True}, "draft"),
+    ({"baseRefName": "some-branch"}, "not main"),
+    ({"body": "no line for the founder here"}, "Changelog"),
+    ({"body": "Changelog:   "}, "Changelog"),
+    ({"statusCheckRollup": []}, "no checks"),
+    ({"statusCheckRollup": [OK[0], {"name": "sidecar", "status": "IN_PROGRESS", "conclusion": ""}]}, "still running: sidecar"),
+    ({"statusCheckRollup": [{"name": "tier1", "status": "COMPLETED", "conclusion": "FAILURE"}, OK[1]]}, "failing checks: tier1"),
+    ({"statusCheckRollup": [{"context": "athletic-heart - web", "state": "PENDING"}]}, "still running"),
+    ({"mergeable": "CONFLICTING"}, "conflicts"),
+    ({"mergeable": "UNKNOWN"}, "could not say"),
+])
+def test_anything_else_is_left_out_with_the_reason(over, why):
+    ok, reason = db_.verdict(_pr(**over))
+    assert ok is False and why in reason
+
+
+def test_a_commit_status_counts_as_a_check_too():
+    assert db_.checks_state([{"context": "athletic-heart - web", "state": "SUCCESS"}]) == (True, "")
+
+
+@pytest.mark.parametrize("body, line", [
+    ("Changelog: reply effort is medium for everyone", "reply effort is medium for everyone"),
+    ("intro\n- changelog: the check-in reads who it is texting\nmore", "the check-in reads who it is texting"),
+    ("**Changelog:** tool rules moved onto their tools", "tool rules moved onto their tools"),
+    ("## Changelog\nnot on the same line", None),
+    (None, None),
+])
+def test_the_founders_line_is_read_from_the_description(body, line):
+    assert db_.changelog_line(body) == line
+
+
+# ── what the founder is told, and the file ───────────────────────────────────
+
+def test_the_report_names_what_shipped_and_what_was_left_out_and_why():
+    text = db_.report("2026-12-18", [_pr()], [(_pr(number=514, title="The check-in reads who it is texting"), "failing checks: tier1")])
+    assert "Shipped:" in text and "#520 four food rules now sit on the tools they belong to" in text
+    assert "Left out" in text and "#514 The check-in reads who it is texting: failing checks: tier1" in text
+
+
+def test_a_dry_run_says_so():
+    assert "nothing was merged" in db_.report("2026-12-18", [_pr()], [], dry=True)
+
+
+def test_the_changelog_gets_the_lines_newest_first_under_its_marker():
+    marker = "<!-- newest first; the daily batch adds lines below this one -->"
+    before = f"# Coach changelog\n\nintro\n\n{marker}\n- 2026-12-17 · older line (#512)\n"
+    after = db_.add_to_changelog(before, [db_.changelog_entry("2026-12-18", _pr())])
+    assert after.index("#520") < after.index("#512") and after.count(marker) == 1
+    assert "- 2026-12-18 · four food rules now sit on the tools they belong to (#520)" in after
+
+
+def test_the_workflow_runs_the_script_on_both_schedules_and_by_hand():
+    wf = (ROOT / ".github" / "workflows" / "daily-batch.yml").read_text()
+    assert '"35 22 * * *"' in wf and '"35 23 * * *"' in wf and "workflow_dispatch" in wf
+    assert "scripts/daily_batch.py" in wf and "contents: write" in wf and "pull-requests: write" in wf

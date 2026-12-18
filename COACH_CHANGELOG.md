@@ -1,0 +1,11 @@
+# Coach changelog
+
+One line per change to what the coach is sent or how it is asked to answer: prompt text, tool text, the model, reply effort and other reply settings. Written for the founder, newest first. The daily batch (`scripts/daily_batch.py`) adds a line for every pull request it ships, taken from the `Changelog:` line in that pull request's description; a change made any other way (a real bug fix, a Railway variable) gets its line added by hand. `CLAUDE.md` has the rule.
+
+<!-- newest first; the daily batch adds lines below this one -->
+- 2026-12-17 · A text that lands after the coach has started acting is folded into the same reply instead of getting a second one. On for the founder's number only (Railway: LATE_TEXT_FOLD_ENABLED, LATE_TEXT_FOLD_USER_IDS). (#517)
+- 2026-12-17 · Reply effort went from low to medium for everyone, so the coach thinks before answering; replies got slower (Railway: AGENT_LOOP_EFFORT=medium; founder approved). (#512)
+- 2026-12-17 · The pause between the bubbles of one reply is shorter: 0.25 to 0.75s, was 0.5 to 1.75s. (#512)
+- 2026-12-17 · "Facts, not orders", batch 1: five places in the prompt state the fact and drop the instruction. (#507)
+- 2026-12-17 · No check-in decision between midnight and 6am their time unless they texted in the last 90 minutes; a cheaper model's opinion is recorded beside each check-in decision without being used. (#506)
+- 2026-12-17 · Billing only, same words: the reply's context is cached within a turn, and the check-in's fixed instructions are cached for everyone. (#503)
