@@ -398,6 +398,17 @@ def start_scheduler():
         )
         logger.info("Consolidation scheduled: daily at %02d:00 Pacific.", config.CONSOLIDATION_HOUR)
 
+    if getattr(config, "PERSON_PAGE_ENABLED", False):
+        from person_page import write_all as write_person_pages
+        scheduler.add_job(
+            write_person_pages,
+            trigger=CronTrigger(hour=config.PERSON_PAGE_HOUR, minute=20,
+                                timezone=ZoneInfo("America/Los_Angeles")),
+            id="nightly_person_pages", replace_existing=True,
+            coalesce=True, max_instances=1,
+        )
+        logger.info("Person pages scheduled: daily at %02d:20 Pacific.", config.PERSON_PAGE_HOUR)
+
     if config.EPISODIC_ENABLED:
         from apscheduler.triggers.interval import IntervalTrigger
         from episodic import digest_all

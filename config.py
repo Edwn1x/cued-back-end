@@ -2049,6 +2049,20 @@ GYM_QUIET_ASK_AGAIN_HOURS = float(os.getenv("GYM_QUIET_ASK_AGAIN_HOURS", "3"))
 EATING_DAY_FACT_ENABLED = os.getenv("EATING_DAY_FACT_ENABLED", "false").lower() == "true"
 BRIEFING_WATER_COACH_DECIDES_ENABLED = os.getenv("BRIEFING_WATER_COACH_DECIDES_ENABLED", "false").lower() == "true"
 
+# One page on each person, rewritten every night from their thread (person_page.py; founder 2026-12-17: "its go on
+# the buildings"). PERSON_PAGE_ENABLED writes the pages and shows them in the admin console; nothing that talks to
+# people reads them. PERSON_PAGE_SHOWN_ENABLED puts the page in front of the coach, once a few have been read.
+PERSON_PAGE_ENABLED = os.getenv("PERSON_PAGE_ENABLED", "false").lower() == "true"
+PERSON_PAGE_SHOWN_ENABLED = os.getenv("PERSON_PAGE_SHOWN_ENABLED", "false").lower() == "true"
+PERSON_PAGE_MODEL = os.getenv("PERSON_PAGE_MODEL", "")          # empty: the coach's own model
+PERSON_PAGE_HOUR = int(os.getenv("PERSON_PAGE_HOUR", "4"))      # Pacific; after the night's last texts
+
+# The check-in decision reads who it is texting (checkin_person.py; founder 2026-12-17: "what would a real person,
+# not just a coach do"). The "don't ration yourself" paragraph gives way to one that puts the person first; the
+# decision is given the page on them, their silence counted, and which kinds of our texts they answer; and in a
+# stretch of silence (days 3-7, 7-14, 14-21) at most one text the coach started goes.
+CHECKIN_READS_PERSON_ENABLED = os.getenv("CHECKIN_READS_PERSON_ENABLED", "false").lower() == "true"
+
 # What the coach saw on each reply turn, kept TURN_CONTEXT_KEEP_DAYS (turn_context.py), so a real moment can be frozen
 # exactly for the release check. Read by nothing that talks to people.
 TURN_CONTEXT_SAVE_ENABLED = os.getenv("TURN_CONTEXT_SAVE_ENABLED", "false").lower() == "true"

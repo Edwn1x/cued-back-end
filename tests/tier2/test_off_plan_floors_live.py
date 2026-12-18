@@ -48,7 +48,10 @@ def _kate(db, today=((300, 12),)):
     from models import Meal, Message
     from tests.factories import make_user
     from timefmt import local_day_bounds
-    u = make_user(db, **KATE)
+    # Their clock reads about 8pm whenever this runs. The texts say "dinner"; run at 4am Pacific (release check,
+    # 2026-12-17) every reply ended "It's almost 4am, go to sleep" and skipped the fix the test is about.
+    from tests.tier2.clock import tz_where_it_is
+    u = make_user(db, **{**KATE, "user_timezone": tz_where_it_is(20)})
     start_today, _ = local_day_bounds(u)
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     for days_ago, cal, pro in ((3, 1502, 63), (2, 1330, 53), (1, 1020, 62)):
