@@ -53,6 +53,20 @@ def is_open(now: datetime | None = None) -> bool:
     return o <= now.hour < c
 
 
+DEFAULT_HOURS_READ = "September 14"      # when DEFAULT_HOURS was read off the hours page
+HOURS_FRESH_DAYS = 8
+
+
+def hours_confirmed(now: datetime | None = None) -> bool:
+    """The hours in use were read from the gym's hours page within the last HOURS_FRESH_DAYS days. False when they
+    are the built-in regular-semester hours: the page has not parsed since 2026-12-07 (its hours moved out of the
+    HTML), and the last good read is lost on every restart."""
+    at = _state.get("hours_refreshed")
+    if not at:
+        return False
+    return ((now or datetime.now(TZ)) - at).days < HOURS_FRESH_DAYS
+
+
 def hours_for(weekday: int) -> tuple[int, int]:
     return _state["hours"].get(weekday, (7, 23))
 
