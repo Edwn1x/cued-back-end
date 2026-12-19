@@ -24,9 +24,17 @@ def on(monkeypatch):
     monkeypatch.setattr(config, "REMINDERS_ENABLED", True)
 
 
+def _midday_zone() -> str:
+    """A zone where it is about noon right now, so "two hours ago" and "thirty minutes ago" are on their current day
+    whatever hour this runs at. With New York fixed, the test failed every evening from 9pm to 11pm Pacific (just
+    after midnight there, the meal and the texts were yesterday's). No clock is pinned: CI has no time_machine."""
+    n = datetime.now(timezone.utc).hour - 12          # Etc/GMT+N is UTC minus N hours
+    return f"Etc/GMT{n:+d}" if n else "Etc/GMT"
+
+
 def _sue(db):
     from models import Meal, Message
-    u = make_user(db, onboarding_step=3, user_timezone="America/New_York", name="Sue")
+    u = make_user(db, onboarding_step=3, user_timezone=_midday_zone(), name="Sue")
     t = _now() - timedelta(hours=2)
     db.add(Message(user_id=u.id, direction="in", created_at=t, message_type="freeform",
                    body="I packed 300g pulled pork, 100g kidney beans, 150g squash and a banana. I will have it for the day"))

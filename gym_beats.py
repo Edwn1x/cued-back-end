@@ -193,6 +193,13 @@ def rsf_hours_line(user, now_local: datetime) -> str | None:
     else:
         line += ", closed right now"
     line += f"; tomorrow ({tmrw_dt.strftime('%a').lower()}): {rsf.hours_text(tmrw_dt.weekday())}"
+    if not rsf.hours_confirmed(now_local):
+        # Say where these come from. Production 2026-12-18 (user 120), the Friday of finals week: "RSF is open till
+        # 11 tonight and 8 to 6 tomorrow", stated as fact from the regular-semester hours, with no lookup; break hours
+        # started that Saturday. (And 2026-09-18, the founder's thread: a closing time stated wrong.)
+        line += (f". These are the regular-semester hours, read off the gym's page on {rsf.DEFAULT_HOURS_READ}; the "
+                 "page has not been readable since, so they are not confirmed for today or tomorrow, and finals week, "
+                 "breaks and holidays run different hours")
     return (f"## RSF HOURS\n{line}. A session needs {lead} min before close — never propose, confirm "
             f"or ask about a start time the doors are shut for; say the closing time instead.")
 

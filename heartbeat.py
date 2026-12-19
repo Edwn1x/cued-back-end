@@ -1112,7 +1112,12 @@ def _second_look(user_id: int, text: str) -> str:
     California — clear one —" (user 42). Founder: "there seems to be a lot of problems with wording and claims"."""
     try:
         import second_look
-        return second_look.check(user_id, text, "check-in") or text
+        out = second_look.check(user_id, text, "check-in") or text
+        if second_look.hollowed(text, out):
+            # Nothing is left to say: an unprompted text with no content is not sent ("" to the caller).
+            logger.warning("HEARTBEAT_SECOND_LOOK_HOLLOWED user=%s before=%r after=%r", user_id, text[:160], out[:40])
+            return ""
+        return out
     except Exception as e:  # noqa: BLE001 — the text goes as written
         logger.warning("HEARTBEAT_SECOND_LOOK_FAILED user=%s err=%s", user_id, e)
         return text
@@ -2546,7 +2551,8 @@ def decide(user_id: int, *, allow_skip: bool = True) -> tuple[bool, str, dict]:
                 if msg:
                     msg = _guard_schedule_claims(_enforce_briefing(msg, briefing, user_id), user_id)
                     msg = _second_look(user_id, msg)
-                    send_sms(phone, msg, user_id=user_id, message_type="heartbeat")
+                    if msg:                                   # "" = the look left nothing to say; the poll still asks
+                        send_sms(phone, msg, user_id=user_id, message_type="heartbeat")
                 inp = poll_tool.input or {}
                 out = send_poll_to_user(user_id, inp.get("title"), inp.get("options"),
                                         topic=inp.get("topic"), source="heartbeat")
@@ -2731,9 +2737,16 @@ def heartbeat_tick(user_id: int):
         else:
             logger.info("HEARTBEAT_BACKOFF_SHADOW_HIT user=%s detail=%s reason=%r",
                         user_id, search.get("stale_detail"), payload[:120])
+    if spoke and not search.get("sent_inline"):
+        looked = _second_look(user_id, payload)
+        if not looked:
+            # The look took out everything the check-in said (second_look.hollowed): staying silent is the honest
+            # outcome, and the tick records why.
+            spoke, payload = False, "second look left nothing to say: " + payload[:200]
+        else:
+            payload = looked
     if spoke:
         if not search.get("sent_inline"):
-            payload = _second_look(user_id, payload)
             send_sms(phone, payload, user_id=user_id, message_type="heartbeat")
         # sent_inline: the text and/or poll already went out inside decide (text first, then
         # the question bubble, then the poll); the tick still records it as spoken.

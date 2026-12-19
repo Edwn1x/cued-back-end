@@ -2084,6 +2084,12 @@ GYM_PING_COACH_DECIDES_ENABLED = os.getenv("GYM_PING_COACH_DECIDES_ENABLED", "fa
 # A workout card with no set logged on it is not closed by the 6-hour sweep; it waits up to
 # session_ops.UNTOUCHED_KEEP_DAYS for them, and a new card replaces it (live 2026-12-15, user 120).
 UNOPENED_CARD_KEEPS_ENABLED = os.getenv("UNOPENED_CARD_KEEPS_ENABLED", "false").lower() == "true"
+# A session left open with sets logged on it is a workout that happened: the sweep closes it as done at the time of
+# its last set instead of abandoning it. Production, 30 days to 2026-12-18: 3 of 7 sessions with sets on them were
+# never closed (the person texted their numbers or tapped some sets and never slid the card shut). User 119 logged
+# all 13 sets of a lower day by text on 12-14; it was abandoned six hours later, no workout was on record, and on
+# 12-18 he was told "Your last lift was upper, so today is lower".
+STALE_SESSION_WITH_SETS_COUNTS_ENABLED = os.getenv("STALE_SESSION_WITH_SETS_COUNTS_ENABLED", "true").lower() == "true"
 
 # Lower activity factors for training days listed on the form (macro_calculator.training_day_factor):
 # 1.3 / 1.35 / 1.4 / 1.45 / 1.5 instead of 1.375 / 1.55 / 1.65 / 1.75. New targets only; stored

@@ -295,6 +295,33 @@ def _left_out(user) -> str:
         return ""
 
 
+def tomorrow_training(user, now: datetime | None = None) -> str:
+    """What their program has for tomorrow, as one fact for the recap writer; "" when they have no program or
+    training is not part of what they are doing. It is the same line the coach's own context carries, worked out
+    from what they have logged, so the cycle has already rolled past a day done out of order.
+
+    Production 2026-12-17 (user 103, push / pull / legs on Mon / Wed / Fri, legs done on Tuesday): the 8:04pm recap
+    said "TOMORROW: legs at the gym" because Friday is the legs slot; three minutes later a check-in, which does see
+    this line, sent "Correction: tomorrow is push, not legs."."""
+    try:
+        import goals
+        from workouts import program
+        if not goals.trains_now(user):
+            return ""
+        prog = program.build_program(user)
+        at = (now or datetime.now(timezone.utc))
+        at = at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+        ctx = program.program_context(user, prog, now=at + timedelta(days=1))
+        line = next((l for l in ctx.splitlines() if l.startswith("- today ")), "")
+        if not line:
+            return ""
+        return ("Tomorrow in their program (worked out in code from what they have logged): "
+                + line[len("- today "):].split("; next:")[0].strip() + ".")
+    except Exception as e:  # noqa: BLE001 — a missing fact never stops the recap
+        logger.info("NIGHTLY_RECAP_TOMORROW_UNKNOWN user=%s err=%s", getattr(user, "id", None), e)
+        return ""
+
+
 def write_line(user, progress: dict, today_note: str) -> str | None:
     """The coach's one line for tonight's card. None when the model gives nothing usable."""
     import goals
@@ -355,6 +382,7 @@ def write_recap(user, progress: dict, today_note: str) -> str | None:
         f"Their goal: \"{g.get('destination')}\". This week's target: {((g.get('week') or {}).get('text')) or 'none set'}.\n"
         f"So far this week: {week_progress.line(progress)}.\n\n"
         f"Their day, from the log:\n{today_note}\n"
+        + (lambda t: t + "\n" if t else "")(tomorrow_training(user))
         + _left_out(user) + "\n"
         + day_recap.how_text(totals="text") + "\n"
         "A day with no food logged is unknown, not a miss: leave the food line out, never tell them off for it, never "

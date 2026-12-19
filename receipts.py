@@ -810,13 +810,28 @@ def inventory_line(user_id: int) -> str:
 
 # ─── 1.5 context ────────────────────────────────────────────────────────────
 
+
+def _on_hand_since(item, now: datetime | None = None) -> str:
+    """How long ago this went on the list, as a fact beside the item: " (on the list for 6 days)"; nothing on day one.
+    Cooked leftovers do not keep; the coach cannot weigh that without the age. Production 2026-12-18 (user 128):
+    "leftover pan-seared chicken thighs", photographed 12-12, were offered as a meal on 12-14, 12-15, 12-16 and
+    again on 12-18 ("the leftover chicken thighs would make a good first meal")."""
+    added = getattr(item, "added_at", None)
+    if not added:
+        return ""
+    days = ((now or datetime.now(timezone.utc).replace(tzinfo=None)) - added).days
+    if days <= 0:
+        return ""                      # today's shopping needs no note
+    return f" (on the list for {days} day{'s' if days != 1 else ''})"
+
+
 def pantry_context(user_id: int, limit: int = 12) -> str:
     if not config.RECEIPTS_ENABLED:
         return ""
     session = get_session()
     try:
         items = _ranked(_active_items(session, user_id))[:limit]
-        lines = [f"[id {it.id}] {_fmt_qty(it)}{_if_eaten(it)}" for it in items]
+        lines = [f"[id {it.id}] {_fmt_qty(it)}{_if_eaten(it)}{_on_hand_since(it)}" for it in items]
     finally:
         session.close()
     if not lines:

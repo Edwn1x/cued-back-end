@@ -429,7 +429,7 @@ def apply_tapback(user_id: int, target_message_id: str, emoji: str) -> bool:
         session.close()
 
 
-def mirror_to_legacy(session_id: int) -> int | None:
+def mirror_to_legacy(session_id: int, *, confirm_today: bool = True) -> int | None:
     """The rest of the system (RECENT WORKOUTS, profile page, split pointer,
     training-day inference) reads the legacy `workouts` table. A closed session
     writes one completed row there and advances the pointer — sessions are the
@@ -465,7 +465,8 @@ def mirror_to_legacy(session_id: int) -> int | None:
         split = user.current_split or user.confirmed_training_split
     finally:
         session.close()
-    confirm_workout_today(uid)
+    if confirm_today:              # not when a session from an earlier day is being closed after the fact
+        confirm_workout_today(uid)
     cycle = SPLIT_CYCLES.get(_normalize_system(split or "")) or []
     advance_split_pointer(uid, named_day=key if key in cycle else None)
     logger.info("WORKOUT_MIRRORED user=%s session=%s workout_id=%s", uid, session_id, wid)
@@ -560,6 +561,7 @@ def abandon_stale(now: datetime | None = None) -> int:
     now = now or _utcnow()
     cutoff = now - timedelta(hours=ABANDON_AFTER_H)
     session = get_session()
+    happened = []
     try:
         n = 0
         import config as _cfg
@@ -575,12 +577,55 @@ def abandon_stale(now: datetime | None = None) -> int:
                     logger.info("WORKOUT_ABANDONED user=%s session=%s started=%s untouched=1", ws.user_id, ws.id, anchor)
                 continue
             if anchor and anchor < cutoff:
+                if (getattr(_cfg, "STALE_SESSION_WITH_SETS_COUNTS_ENABLED", True)
+                        and _has_logged_set(session, ws.id)):
+                    happened.append((ws.id, ws.user_id, anchor))      # closed below, as the workout it was
+                    continue
                 ws.status = "abandoned"; ws.closed_via = "stale"; ws.finished_at = now; n += 1
                 logger.info("WORKOUT_ABANDONED user=%s session=%s started=%s", ws.user_id, ws.id, anchor)
         session.commit()
-        return n
     finally:
         session.close()
+    for sid, uid, anchor in happened:
+        try:
+            _close_as_happened(sid, uid, anchor, now)
+            n += 1
+        except Exception as e:  # noqa: BLE001 — one session must not stop the sweep
+            logger.warning("WORKOUT_STALE_CLOSE_FAILED user=%s session=%s err=%s", uid, sid, e)
+    return n
+
+
+def _has_logged_set(session, session_id: int) -> bool:
+    """A done set with a weight and reps on it: what the workouts table can hold (mirror_to_legacy)."""
+    return (session.query(SetLog.id).filter(SetLog.session_id == session_id, SetLog.done.is_(True),
+                                            SetLog.actual_weight.isnot(None), SetLog.actual_reps.isnot(None))
+            .first() is not None)
+
+
+def _close_as_happened(session_id: int, user_id: int, last_set_at: datetime, now: datetime) -> None:
+    """A session left open with sets on it: done, as of its last set. No text, no card refresh, no review (the sweep
+    never messages anyone). The workouts row and the split pointer follow, as for any closed session; "trained
+    today" is marked only when the last set was on their current day."""
+    from workouts.summary import finish_session
+    from models import User
+    session = get_session()
+    try:
+        ws = session.get(WorkoutSession, session_id)
+        if not ws or ws.status not in ("planned", "active"):
+            return
+        ws.closed_via = "stale"
+        tz_name = getattr(session.get(User, user_id), "user_timezone", None) or "America/Los_Angeles"
+        session.commit()
+    finally:
+        session.close()
+    s = finish_session(session_id, now=last_set_at)
+    from zoneinfo import ZoneInfo
+    tz = ZoneInfo(tz_name)
+    same_day = (last_set_at.replace(tzinfo=timezone.utc).astimezone(tz).date()
+                == now.replace(tzinfo=timezone.utc).astimezone(tz).date())
+    wid = mirror_to_legacy(session_id, confirm_today=same_day)
+    logger.info("WORKOUT_CLOSED_STALE user=%s session=%s workout_id=%s volume=%s sets_at=%s", user_id, session_id, wid,
+                s.get("volume_lb"), last_set_at)
 
 
 # --- reconstruct a routine from logged history (READ-ONLY) --------------------

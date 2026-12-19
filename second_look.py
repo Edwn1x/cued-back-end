@@ -142,6 +142,20 @@ def _same_shape(before: str, after: str) -> bool:
     return has >= 1 if had >= 1 else True
 
 
+HOLLOW_MAX_WORDS = 3          # what is left of a text after the look, when the look took out everything it said
+HOLLOW_MIN_WORDS_BEFORE = 8
+
+
+def hollowed(before: str, after: str) -> bool:
+    """The look took the content out and left a shell: a text of some length came back as a word or three.
+
+    Production 2026-12-18 (user 128): "Morning. If you're training today, the leftover chicken thighs would make a
+    good first meal before you go. That's 36g of protein before noon." came back as "Morning." (the chicken was six
+    days old), and "Morning." is what she was sent at 11:06am. Judged by size only, not by wording."""
+    b, a = (before or "").split(), (after or "").split()
+    return len(b) >= HOLLOW_MIN_WORDS_BEFORE and len(a) <= HOLLOW_MAX_WORDS and len(a) < len(b)
+
+
 def check(user_id: int, text: str, kind: str = "text") -> str:
     """The text to send. Never raises; any failure sends the original."""
     if not enabled() or not (text or "").strip():
