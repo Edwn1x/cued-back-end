@@ -288,7 +288,7 @@ def one_off_templates(rows: list[dict]) -> list:
     """The coach's ad-hoc exercise list → ExerciseTemplates for ONE session. Each row:
     name (required), sets, reps, weight (optional: a library default for a known movement,
     else 0 = bodyweight / whatever they pick on the card). Nothing is saved."""
-    from workouts.templates import ExerciseTemplate, slug_for_name, _all_templates
+    from workouts.templates import ExerciseTemplate, slug_for_name, their_label, _all_templates
     import re as _re
     known = {}
     for group in _all_templates():          # yields each day's LIST of templates
@@ -318,7 +318,7 @@ def one_off_templates(rows: list[dict]) -> list:
             weight = base.default_weight if base else 0.0
         step = base.plate_step if base else (5.0 if weight else 0.0)
         rep_step = base.rep_step if base else (2 if not weight else 0)
-        out.append(ExerciseTemplate(slug, (base.label if base and base.label else name.lower())[:60], sets, reps, weight, step, rep_step))
+        out.append(ExerciseTemplate(slug, their_label(name, slug)[:60], sets, reps, weight, step, rep_step))
     return out
 
 
@@ -338,6 +338,7 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
     per-exercise fallback. `replan_from` = the day key of an untouched setup card being
     re-planned in place after they reported today's session (replan_setup_card): the intro
     says so, and the extension line / tour offer don't repeat."""
+    blank = one_off is not None and len(one_off) == 0      # an empty list = a card they fill in themselves
     session = get_session()
     try:
         user = session.get(User, user_id)
@@ -386,7 +387,7 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
         first = _is_first_card(session, user_id)
         estimated = first and not has_any_lift_evidence(session, user)
         # No second ask when they already answered it for the card being replaced.
-        if estimated and not no_anchors and not reuse_from and _wants_anchor_ask(session, user, key):
+        if estimated and not no_anchors and not blank and not reuse_from and _wants_anchor_ask(session, user, key):
             logger.info("WORKOUT_SESSION_NEEDS_ANCHORS user=%s key=%s setup=%s", user_id, key, setup)
             from workouts.calibrate import set_pending_card
             set_pending_card(user_id, key, setup=setup)   # the answer (set_lift_anchors) sends this day's card in code
@@ -424,15 +425,18 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
     finally:
         session.close()
 
+    if blank and _resolve_channel(user_id) != "imessage":
+        raise ValueError("a blank card needs iMessage and they're on SMS: have them text each lift with its sets as "
+                         "they go and log it")
     adhoc = one_off_templates(one_off) if one_off else []
     if one_off and not adhoc:
         raise ValueError("the one-off plan had no usable exercises (each needs a name)")
-    if adhoc:
+    if adhoc or blank:
         used_default = False                    # a plan they just got is not "generic defaults"
         logger.info("WORKOUT_SESSION_ONE_OFF user=%s key=%s exercises=%s", user_id, key, [t.slug for t in adhoc])
     from workouts.calibrate import pop_pending_card
     pop_pending_card(user_id)                   # a card is going out; any parked ask is moot
-    ws = build_session(user, key, exercises=adhoc or None)
+    ws = build_session(user, key, exercises=[] if blank else (adhoc or None))
     session = get_session()
     try:
         row = session.get(WorkoutSession, ws.id)
@@ -455,7 +459,9 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
         # Extension framing (once in full, then a one-liner) until the card has ever been opened.
         if not replan_from:
             card_setup.send_extension_intro_if_due(user_id, phone)
-        if not setup:
+        if blank:
+            intro = f"here's a blank {day_label(key)} card. add each lift as u go"
+        elif not setup:
             from workouts.review import pre_session_plan
             intro = pre_session_plan(ws.id, first=first, estimated=estimated)
         send_sms(phone, intro or intro_line(state["exercises"], key, first=first, estimated=estimated,
@@ -470,6 +476,16 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
                            "setup: one line, no exercise texts" if setup else "per-exercise messages instead")
         if surface == "card" and not replan_from:
             card_setup.send_breakdown_if_due(user_id, phone, setup=setup)   # the tour offer, once ever
+    if surface == "messages" and blank:
+        # Refused (their phone, the line): with no lifts there is nothing to send one by one.
+        session = get_session()
+        try:
+            row = session.get(WorkoutSession, ws.id)
+            row.status, row.closed_via = "abandoned", "replaced"
+            session.commit()
+        finally:
+            session.close()
+        raise ValueError("the blank card could not be sent; have them text each lift with its sets and log it")
     if surface == "messages":
         if setup:
             from workouts import card_setup
@@ -483,12 +499,12 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
     return {"session_id": ws.id, "template_key": key, "surface": surface, "sets": state["set_count"],
             "first": first, "estimated": estimated, "setup": setup, "used_default": used_default,
             "defaults_noted_today": defaults_noted_today and not adhoc,
-            "one_off": bool(adhoc), "has_routine": has_routine(_user_row(user_id)),
+            "one_off": bool(adhoc), "blank": blank, "has_routine": has_routine(_user_row(user_id)),
             "novice": is_novice(_user_row(user_id)),
             # The coach's own plan text (workouts/review.pre_session_plan) went out with this card —
             # the tool result tells the model so it adds nothing (live 2026-10-22, user 40: the plan
             # said leg press 175, the model's extra line said 165).
-            "plan_text": bool(intro), "card": card_numbers(state)}
+            "plan_text": bool(intro) and not blank, "card": card_numbers(state)}
 
 
 def planned_untouched_session(user_id: int) -> tuple[int, str] | None:

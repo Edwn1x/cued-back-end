@@ -92,7 +92,12 @@ def facts(user, session, now: datetime | None = None) -> dict | None:
                 .filter(Workout.date >= since, Workout.date < start_today + timedelta(days=1)).all())
     sessions = (session.query(WorkoutSession).filter(WorkoutSession.user_id == user.id, WorkoutSession.status == "done",
                                                      WorkoutSession.finished_at >= since).all())
-    training = [(w.workout_type or "workout") for w in workouts] + [(s.template_key or "session").replace("_", " ") for s in sessions]
+    # A finished card is one session: closing it also writes a `workouts` row that points back at it. Production
+    # 2026-12-20 (user 115): both were counted, and they were told four sessions after doing three.
+    mirrored = {w.user_notes for w in workouts if w.user_notes}
+    training = ([(w.workout_type or "workout") for w in workouts]
+                + [(s.template_key or "session").replace("_", " ") for s in sessions
+                   if f"card session #{s.id}" not in mirrored])
     weighins = session.query(WeightLog).filter(WeightLog.user_id == user.id).order_by(WeightLog.weighed_at).all()
     span = (weighins[-1].weighed_at - weighins[0].weighed_at).days if len(weighins) > 1 else 0
     all_meals = active(session, Meal, user_id=user.id).filter(Meal.eaten_at < start_today).all()
@@ -167,12 +172,52 @@ def eating_day_line(user, session, now: datetime | None = None) -> str | None:
     return line
 
 
+NEAR_TARGET = 0.10               # within a tenth of the target is on it
+LEAN_MIN_DAYS = 3                # fewer logged days than this is not a pattern
+
+
+def against_targets(days: list[dict], user) -> str | None:
+    """The logged days put against their targets, in either direction: '- Against their targets, over the 5 days with
+    food logged: calories averaged 1,010 of 1,500 (under on 5) …'. None with too few days or no targets.
+
+    Production 2026-12-20: one person had logged about 1,000 calories a day against 1,500 all week and another 3,250
+    against 1,650, and the coach talked to both about single meals. Each day was in front of it; the lean was not."""
+    logged = [d for d in days if d["logged"]]
+    if len(logged) < LEAN_MIN_DAYS:
+        return None
+    bits = []
+    for key, name, unit, target in (("calories", "calories", "", getattr(user, "calorie_target", None)),
+                                    ("protein", "protein", "g", getattr(user, "protein_target", None))):
+        if not target:
+            continue
+        under = sum(1 for d in logged if d[key] < target * (1 - NEAR_TARGET))
+        over = sum(1 for d in logged if d[key] > target * (1 + NEAR_TARGET))
+        avg = sum(d[key] for d in logged) / len(logged)
+        lean = ", ".join(x for x in (f"under on {under}" if under else "", f"over on {over}" if over else "") if x) or "on it every day"
+        bits.append(f"{name} averaged {avg:,.0f}{unit} of {target:,.0f}{unit} ({lean})")
+    if not bits:
+        return None
+    return (f"- Against their targets, over the {len(logged)} days with food logged: " + "; ".join(bits)
+            + ". When most of those days lean one way, that is the thing to talk about, more than any one meal, and it "
+              "cuts both ways: too little is as real as too much. It can mean food that wasn't logged, a target that "
+              "doesn't fit them, or how they are really eating: you don't know which until you ask.")
+
+
 def _day_line(d: dict) -> str:
     if not d["items"]:
         return f"{d['label']} nothing logged"
     when = d["first"] if d["first"] == d["last"] else f"{d['first']}–{d['last']}"
     thin = "" if d["logged"] else " (barely logged)"
     return f"{d['label']} {d['calories']:,} cal / {d['protein']}g, {d['items']} items, {when}{thin}"
+
+
+def _numbers_held(user) -> bool:
+    """Their targets have not been shared with them yet (day_one.py): then no target goes beside a total."""
+    try:
+        import day_one
+        return day_one.is_open(user)
+    except Exception:  # noqa: BLE001
+        return True
 
 
 def context_block(user, session, now: datetime | None = None) -> str | None:
@@ -187,6 +232,9 @@ def context_block(user, session, now: datetime | None = None) -> str | None:
         return None
     lines = ["## THE LAST 7 DAYS, AND HOW MUCH YOU ACTUALLY KNOW (code-computed from their log; today not included)",
              "- Days: " + " · ".join(_day_line(d) for d in f["days"]) + "."]
+    lean = None if _numbers_held(user) else against_targets(f["days"], user)
+    if lean:
+        lines.append(lean)
     if f["staples"]:
         lines.append("- On 3 or more of those days: " + ", ".join(
             f"{n} ({k} days" + (f", about {per:g} a day" if per >= 2 else "") + ")" for n, k, per in f["staples"]) + ".")

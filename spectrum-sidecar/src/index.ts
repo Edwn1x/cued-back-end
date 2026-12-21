@@ -534,6 +534,9 @@ export type InboundPayload = {
    *  words; this is the structured copy. `poll_id` = the poll's Photon message id (the
    *  prefix of the vote's id before `:<sender>:`), null if the id didn't carry one. */
   poll?: { poll_id: string | null; title: string; option: string; selected: boolean; options: string[] };
+  /** Set when they long-pressed one of the texts in the thread and replied to THAT one: its message id
+   *  (one of ours, or their own). Flask looks the text up; the words themselves stay in `text`. */
+  reply_to?: string;
 };
 export type InboundFile = { name: string; mimeType: string; bytes: Uint8Array };
 export type BuildInboundOpts = {
@@ -574,11 +577,17 @@ export async function buildInbound(
   const sender = message.sender as (typeof message.sender & { address?: string; service?: string }) | undefined;
   if (!sender?.id) return null;
 
-  // Threaded replies wrap the real content; unwrap one level.
+  // Threaded replies wrap the real content; unwrap one level, keeping WHICH text they replied to
+  // (dropped until 2026-12-21: "this one" on the third of five bubbles reached the coach as "this one").
   let content: unknown = message.content;
-  if ((content as { type?: string }).type === "reply") {
-    content = (content as { content: unknown }).content;
-  }
+  let replyTo: string | undefined;
+  const unwrap = (node: unknown): unknown => {
+    if ((node as { type?: string } | undefined)?.type !== "reply") return node;
+    const r = node as { content: unknown; target?: { id?: unknown } };
+    if (!replyTo && typeof r.target?.id === "string" && r.target.id) replyTo = r.target.id;
+    return r.content;
+  };
+  content = unwrap(content);
   const c = content as
     | { type: "text"; text: string }
     | { type: "attachment"; id: string; name: string; mimeType: string; size?: number; read: () => Promise<Uint8Array> }
@@ -695,8 +704,7 @@ export async function buildInbound(
     // with a caption, then two photos at once; all vanished because "group" hit the skip path.)
     const items = ((content as { items?: unknown }).items as Array<{ content?: unknown }> | undefined) ?? [];
     for (const it of items) {
-      let ic: unknown = it?.content;
-      if ((ic as { type?: string } | undefined)?.type === "reply") ic = (ic as { content: unknown }).content;
+      const ic: unknown = unwrap(it?.content);
       if (ic && typeof (ic as { type?: string }).type === "string") {
         took = (await take(ic as { type?: string } & Record<string, unknown>)) || took;
       }
@@ -740,6 +748,7 @@ export async function buildInbound(
       ...(unavailable ? { attachments_unavailable: unavailable } : {}),
       ...(kinds.size ? { kinds: [...kinds].sort() } : {}),
       ...(acc.poll ? { poll: acc.poll } : {}),
+      ...(replyTo ? { reply_to: replyTo } : {}),
     },
     files,
   };

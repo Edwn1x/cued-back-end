@@ -167,61 +167,35 @@ init_db()
 
 # ─── Decision Extractor ──────────────────────────────
 def extract_and_store_decisions(user_id: int, user_message: str, coach_response: str):
-    """After each exchange, check if any decisions or profile data were confirmed and store them."""
-    import anthropic
-    import json
+    """After each exchange, fill profile fields that are still empty from what they said about themselves
+    (profile_from_chat.py: every value needs their own words, and has to be about them in general)."""
+    import profile_from_chat as pfc
 
-    client = make_client()
-
-    prompt = f"""Analyze this SMS coaching exchange and extract any CONFIRMED settings, decisions, or profile data that should be stored permanently.
-
-Extract a value if EITHER:
-1. The user explicitly stated it in this exchange, OR
-2. The coach is treating it as a settled fact (referencing it confidently without asking the user to confirm)
-
-For example:
-- Coach says "you're at 1050/2200 cal" → calorie_target is 2200
-- Coach says "we're targeting 145g protein" → protein_target is 145
-- Coach mentions "at 146lbs" → weight_lbs is 146
-- User says "I'm 5'6"" → height_ft is 5, height_in is 6
-- User says "I'm 20" → age is 20
-- User says "lets do cutting" → goal_priority is "cutting"
-- Coach says "since you're cutting" → goal_priority is "cutting"
-- User says "I walk around campus" → activity_level is "lightly_active"
-- User describes their meals/eating habits → food_context captures the summary
-- User says "I usually wake up at 7" → wake_time is "07:00"
-- User says "I try to sleep by 11" → sleep_time is "23:00"
-
-User said: "{user_message}"
-Coach said: "{coach_response}"
-
-Return ONLY valid JSON with these fields (use null for anything not mentioned or confirmed):
-{{
-  "age": number or null,
-  "goal_priority": "cutting" or "building" or "recomp" or null,
-  "calorie_target": number or null,
-  "protein_target": number or null,
-  "training_split": "ppl" or "upper_lower" or "full_body" or "bro_split" or null,
-  "workout_time": "HH:MM" or null,
-  "height_ft": number or null,
-  "height_in": number or null,
-  "weight_lbs": number or null,
-  "activity_level": "sedentary" or "lightly_active" or "active" or "very_active" or null,
-  "wake_time": "HH:MM" or null,
-  "sleep_time": "HH:MM" or null,
-  "food_context": "brief description of what they eat/cook/order, or null"
-}}
-
-If nothing can be extracted, return all null."""
+    session = get_session()
+    try:
+        user = session.get(User, user_id)
+        fields = pfc.missing(user) if user else []
+        before = ""
+        if fields:
+            # What the coach had just asked: "around 1" only means a bedtime next to its question.
+            from models import Message
+            last_in = (session.query(Message.id).filter(Message.user_id == user_id, Message.direction == "in")
+                       .order_by(Message.id.desc()).first())
+            if last_in:
+                row = (session.query(Message.body)
+                       .filter(Message.user_id == user_id, Message.direction == "out", Message.id < last_in[0])
+                       .order_by(Message.id.desc()).first())
+                before = (row[0] or "")[:1000] if row else ""
+    finally:
+        session.close()
+    if not fields or not (user_message or "").strip():
+        return
 
     try:
-        response = client.messages.create(
+        response = make_client().messages.create(
             model="claude-haiku-4-5-20251001",
-            # 2000: all 14 fields populated + fences + a free-text food_context is
-            # ~300-400 tokens; the old 250 cap truncated live (Aug 7-8 stop= lines).
-            # Doubled headroom — truncation here discards the whole extraction.
             max_tokens=2000,
-            messages=[{"role": "user", "content": prompt}],
+            messages=[{"role": "user", "content": pfc.prompt(fields, before, user_message, coach_response)}],
         )
         track_usage(user_id, "extract_and_store_decisions",
                     "claude-haiku-4-5-20251001", response)
@@ -231,65 +205,24 @@ If nothing can be extracted, return all null."""
             logger.warning("BG_JOB_TRUNCATED site=extract_and_store_decisions user=%s "
                            "max_tokens=%d — discarding, nothing stored", user_id, 2000)
             return
-        text = response.content[0].text.strip().replace("```json", "").replace("```", "").strip()
-        if "}" in text:
-            text = text[:text.rindex("}") + 1]
-        data = json.loads(text)
-
+        keep, dropped = pfc.accept(pfc.parse(response.content[0].text), fields, user_message)
+        if dropped:
+            logger.info("PROFILE_FROM_CHAT_DROPPED user=%s %s", user_id, "; ".join(dropped))
+        if not keep:
+            return
         session = get_session()
         try:
             user = session.get(User, user_id)
             if not user:
                 return
-
-            changed = False
-            if data.get("age") and not user.age:
-                user.age = data["age"]
-                changed = True
-            if data.get("goal_priority") and not user.confirmed_goal_priority:
-                user.confirmed_goal_priority = data["goal_priority"]
-                changed = True
-            if data.get("calorie_target") and not user.calorie_target:
-                user.calorie_target = data["calorie_target"]
-                changed = True
-            if data.get("protein_target") and not user.protein_target:
-                user.protein_target = data["protein_target"]
-                changed = True
-            if data.get("training_split") and not user.confirmed_training_split:
-                user.confirmed_training_split = data["training_split"]
-                changed = True
-            if data.get("workout_time") and not user.confirmed_workout_time:
-                user.confirmed_workout_time = data["workout_time"]
-                changed = True
-            # training_days is no longer read from here: twice a passing mention went on file as
-            # their schedule ("I can't go till Wednesday", 10-19, user 40; "Ok, Sundays it is" about a
-            # weekly check-in, 12-13, user 108). Their days come from setup, the program brief and the
-            # coach's own tools (adjust_program, set_profile_fact).
-            if data.get("height_ft") and not user.height_ft:
-                user.height_ft = data["height_ft"]
-                changed = True
-            if data.get("height_in") is not None and user.height_in is None:
-                user.height_in = data["height_in"]
-                changed = True
-            if data.get("weight_lbs") and not user.weight_lbs:
-                user.weight_lbs = data["weight_lbs"]
-                changed = True
-            if data.get("activity_level") and not user.activity_level:
-                user.activity_level = data["activity_level"]
-                changed = True
-            if data.get("wake_time") and not user.wake_time:
-                user.wake_time = data["wake_time"]
-                changed = True
-            if data.get("sleep_time") and not user.sleep_time:
-                user.sleep_time = data["sleep_time"]
-                changed = True
-            if data.get("food_context") and not user.food_context:
-                user.food_context = data["food_context"]
-                changed = True
-
-            if changed:
+            # Still empty: something else may have written it since.
+            still = {pfc.FIELDS[f][0] for f in pfc.missing(user)}
+            keep = {c: v for c, v in keep.items() if c in still}
+            for column, value in keep.items():
+                setattr(user, column, value)
+            if keep:
                 session.commit()
-                logger.info(f"Stored profile data for {user.name}: {data}")
+                logger.info("PROFILE_FROM_CHAT_STORED user=%s %s", user_id, keep)
         finally:
             session.close()
     except Exception as e:
@@ -1574,7 +1507,7 @@ def is_goodnight_signal(body: str, *, local_hour: int = None) -> bool:
 # ─── Twilio Webhook (incoming SMS) ──────────────────
 def _process_inbound(session, user, from_number, body, message_sid, image_url, image_data,
                      channel="sms", provider_sid=None, image_list=None, has_voice=False,
-                     instant=False, arrived_at=None):
+                     instant=False, arrived_at=None, reply_to_sid=None):
     """The inbound pipeline, from the idempotency claim through the buffer arm.
 
     Extracted verbatim from the Twilio webhook (Photon migration Phase 4B) so
@@ -1665,7 +1598,7 @@ def _process_inbound(session, user, from_number, body, message_sid, image_url, i
     # never persists), or the window can't distinguish "no image ever came" from
     # "image came, detail not saved" — the tenders-confabulation gap.
     log_incoming(user.id, body, has_image=image_url is not None,
-                     channel=channel, provider_sid=provider_sid)
+                     channel=channel, provider_sid=provider_sid, reply_to_sid=reply_to_sid)
 
     # "Read" the moment it lands (founder 2026-09-22: "read receipt as soon as they
     # send their message, then the typing animation"). Every branch below — ack 👍,
@@ -2240,7 +2173,8 @@ def internal_inbound():
                     " [voice memo]" if has_voice else "")
         _process_inbound(session, user, handle, body, provider_message_id, image_name, image_data,
                          channel="imessage", provider_sid=provider_message_id, image_list=image_list,
-                         has_voice=has_voice, arrived_at=arrived_at)
+                         has_voice=has_voice, arrived_at=arrived_at,
+                         reply_to_sid=str(payload.get("reply_to") or "") or None)
         return jsonify({"ok": True, "known": True}), 200
     except Exception as e:
         # Unlike Twilio, the sidecar DOES retry 5xx (3 attempts). Release the claim

@@ -483,6 +483,8 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
     one_off = tool_input.get("exercises")
     if one_off is not None and not isinstance(one_off, list):
         return "error: exercises must be a list of {name, sets, reps, weight}"
+    # An empty list is an answer, not a missing one: a blank card. Production 2026-12-20 (user 51) asked for a blank
+    # upper card, the coach passed exercises=[], and the app's default pull day went out.
     # Going, not mentioning going (founder 2026-10-22): a statement hours before their usual
     # start parks the card instead of sending it; an ask / arrival line always sends.
     if config.CARD_EARLY_SEND_GATE_ENABLED and message_id:
@@ -508,7 +510,7 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
         if reason:
             key = (tool_input.get("template_key") or "").strip() or None
             park.park(user_id, template_key=key, no_anchors=bool(tool_input.get("no_anchors")),
-                      exercises=one_off or None, reason=reason)
+                      exercises=one_off, reason=reason)
             return (f"NOT sent — {reason}. The card is parked and goes out BY ITSELF when they say they're "
                     f"heading out / at the gym / about to start, or if they ask for it. Reply with ONE short line "
                     f"that nods at the plan (no exercise list, no weights, don't say a card is coming) — e.g. "
@@ -516,7 +518,7 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
     try:
         r = start_workout_session(user_id, (tool_input.get("template_key") or "").strip() or None,
                                   no_anchors=bool(tool_input.get("no_anchors")),
-                                  one_off=one_off or None)
+                                  one_off=one_off)
     except ValueError as e:
         return f"error: {e}"
     except Exception as e:  # noqa: BLE001 — a send failure must not crash the turn
@@ -530,6 +532,10 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
     if r.get("first"):
         first = (" First card: the intro already told them the weights are a guess from their stats they can edit."
                  if r.get("estimated") else " First card: the intro already said the weights are from what they told you.")
+    if r.get("blank"):
+        return (f"ok: a BLANK {r['template_key']} card (session #{r['session_id']}) went out: nothing on it, they add each "
+                f"lift as they go. NOT saved as their routine. If they had named a different day, call this again with "
+                f"that template_key. Otherwise reply with exactly [silent].")
     if r.get("one_off"):
         return (f"ok: {r['template_key']} session #{r['session_id']} sent as a {how} ({r['sets']} sets) from your "
                 f"one-off list — NOT saved as their routine (their usual {r['template_key']} day is untouched).{first} "
@@ -3124,6 +3130,41 @@ def _restore_log_entry(user_id: int, entity: str, entry_id) -> str:
         session.close()
 
 
+LIST_MEALS_DAYS = 14        # how far back the listing goes …
+LIST_MEALS_MAX = 80         # … and the most rows it carries
+
+
+def _meal_listing(user, meals: list) -> list[str]:
+    """Their logged food, newest day first: each of THEIR nutrition days with its total, then its rows with the time.
+
+    Production 2026-12-20 (user 128): asked to move a pasta from one day to another, the coach listed the log, got
+    the newest 15 rows with no day on any of them, could not find it, and said it was not there. A row without its
+    day cannot be moved to another one."""
+    from timefmt import local_day_bounds, resolve_tz
+    if not meals:
+        return []
+    tz = resolve_tz(user)
+    start_today, _ = local_day_bounds(user)
+    since = start_today - timedelta(days=LIST_MEALS_DAYS)
+    days: dict = {}
+    for m in meals:
+        if m.eaten_at is not None and m.eaten_at >= since:
+            days.setdefault(local_day_bounds(user, now=m.eaten_at)[0], []).append(m)
+    # The cap can cut the oldest day in half, and half a day's total would be a wrong number.
+    if len(meals) >= LIST_MEALS_MAX and len(days) > 1 and meals[-1].eaten_at >= since:
+        days.pop(min(days))
+    lines = []
+    for start, ms in sorted(days.items(), key=lambda kv: kv[0], reverse=True):
+        label = start.replace(tzinfo=timezone.utc).astimezone(tz).strftime("%a %b %-d")
+        if start == start_today:
+            label = f"TODAY, {label}"
+        lines.append(f"{label}: {sum(m.calories or 0 for m in ms):,} cal / {sum(m.protein_g or 0 for m in ms)}g")
+        for m in ms:
+            at = m.eaten_at.replace(tzinfo=timezone.utc).astimezone(tz).strftime("%a %-I:%M%p").lower()
+            lines.append(f"  meal [id {m.id}] {m.description} — {m.calories or 0}cal/{m.protein_g or 0}g, {at}")
+    return lines
+
+
 def handle_manage_log(user_id: int, tool_input: dict, *, message_id=None) -> str:
     """List / edit / soft-delete the user's records by short id. Deletes are soft;
     meal changes recompute today's totals. Returns 'ok:...' ONLY on real success —
@@ -3133,11 +3174,11 @@ def handle_manage_log(user_id: int, tool_input: dict, *, message_id=None) -> str
     if action == "list":
         session = get_session()
         try:
-            meals = active(session, Meal, user_id=user_id).order_by(Meal.eaten_at.desc()).limit(15).all()
+            meals = (active(session, Meal, user_id=user_id).order_by(Meal.eaten_at.desc())
+                     .limit(LIST_MEALS_MAX).all())
             workouts = active(session, Workout, user_id=user_id).order_by(Workout.date.desc()).limit(10).all()
             events = active(session, Event, user_id=user_id).order_by(Event.occurred_at.desc()).limit(10).all()
-            lines = [f"meal [id {m.id}] {m.description} — {m.calories or 0}cal/{m.protein_g or 0}g"
-                     for m in meals]
+            lines = _meal_listing(session.get(User, user_id), meals)
             tz = _user_tz(session, user_id)
             lines += [f"workout [id {w.id}] {_workout_line(w, tz)}" for w in workouts]
             lines += [f"event [id {e.id}] {(e.raw_text or e.event_type or '').strip()}"
@@ -4664,6 +4705,17 @@ def handle_send_poll(user_id: int, tool_input: dict, *, message_id=None) -> str:
     if not send_poll_enabled_for(user_id):
         return "error: sending polls is not enabled — ask in words"
     ti = tool_input or {}
+    if not get_turn_note(user_id, "poll_answer_shown"):       # once a turn: its second word is final
+        from polls import already_answered, record_note
+        try:
+            answered = already_answered(user_id, ti.get("title"), ti.get("topic"))
+        except Exception as e:  # noqa: BLE001 — a look back never costs the poll
+            logger.warning("POLL_ANSWERED_CHECK_FAILED user=%s err=%s", user_id, e)
+            answered = None
+        if answered:
+            set_turn_note(user_id, "poll_answer_shown", True)
+            record_note(user_id, "coach", ti.get("title"), answered)
+            return answered
     out = send_poll_to_user(user_id, ti.get("title"), ti.get("options"), topic=ti.get("topic"), source="coach")
     logger.info("SEND_POLL user=%s ok=%s title=%r", user_id, out.startswith("ok:"), str(ti.get("title") or "")[:60])
     return out

@@ -164,12 +164,20 @@ def test_topic_defaults_to_the_title(db, poll_ok):
     assert polls.poll_topic(row.body) == polls.normalize_topic("gym time today?")
 
 
+def _asks_again(user_id, ask):
+    """The gate is open again after a pick. The asker is first shown the answer, once, and then it goes out."""
+    import agent_tools
+    agent_tools.begin_turn(user_id)
+    assert agent_tools.dispatch_tool("send_poll", ask, user_id).startswith("not sent yet: they already answered")
+    assert agent_tools.dispatch_tool("send_poll", ask, user_id).startswith("ok:")
+
+
 def test_a_pick_or_the_lifetime_closes_a_topic(db, poll_ok):
     import agent_tools
     u = make_user(db, preferred_channel="imessage", onboarding_step=3)
     assert agent_tools.dispatch_tool("send_poll", {**ASK, "topic": "gym time"}, u.id).startswith("ok:")
     _vote(db, u, "gym time today?", "5:30")
-    assert agent_tools.dispatch_tool("send_poll", {**ASK, "topic": "gym time"}, u.id).startswith("ok:")
+    _asks_again(u.id, {**ASK, "topic": "gym time"})
     _age(db, [r for r in _rows(db, u.id, "out") if r.message_type == "poll"][-1], config.POLL_LIFETIME_HOURS + 1)
     assert agent_tools.dispatch_tool("send_poll", {**ASK, "topic": "gym time"}, u.id).startswith("ok:")
     assert len(poll_ok) == 3
@@ -291,7 +299,7 @@ def test_a_vote_is_stored_and_answered_like_a_reply(db, client, driver, anthropi
     assert [m.body for m in _rows(db, u.id, "in")] == [text]
     assert seen and seen[0][0]["content"] == text, "the model sees the pick as the user's message"
     # and that topic is no longer open — the same ask can go out again
-    assert agent_tools.dispatch_tool("send_poll", ASK, u.id).startswith("ok:")
+    _asks_again(u.id, ASK)
 
 
 def test_a_titleless_vote_takes_its_title_from_our_row(db, client, driver, anthropic_stub, poll_ok):
@@ -309,7 +317,7 @@ def test_a_titleless_vote_takes_its_title_from_our_row(db, client, driver, anthr
     driver.flush(u.phone)
     assert [m.body for m in _rows(db, u.id, "in")] == ['[picked "5:30" on the poll "gym time today?"]']
     # …and the gate sees that poll as answered
-    assert agent_tools.dispatch_tool("send_poll", ASK, u.id).startswith("ok:")
+    _asks_again(u.id, ASK)
 
 
 def test_a_real_length_vote_id_fits_the_row_and_the_idempotency_claim(db):
@@ -938,3 +946,62 @@ def test_a_did_you_check_with_no_question_mark_gets_the_look_back(db, monkeypatc
     assert len(calls) == 2
     assert poll_ok == [(u.phone, "u eat anything since the oats", ["yeah", "not yet", "about to"])]
     assert [r.message_type for r in _rows(db, u.id, "out")] == ["poll_question", "poll"]
+
+
+# ─── a question they already answered (production 2026-12-19, user 51) ───────
+# "How'd CS 70 go?" answered Friday night, asked again Saturday afternoon: the gate only knew open polls. Not a block:
+# the asker is shown the answer once and decides ("not sure yet" can be worth asking again).
+
+def _answered(db, u, title, topic, pick, hours_ago):
+    from datetime import datetime, timedelta, timezone
+    from models import Message
+    from polls import poll_row_body
+    at = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=hours_ago)
+    for d, body, kind in (("out", poll_row_body(title, [pick, "other"], topic), "poll"),
+                          ("in", f'[picked "{pick}" on the poll "{title}"]', "freeform")):
+        db.add(Message(user_id=u.id, direction=d, body=body, message_type=kind, channel="imessage",
+                       provider_sid=f"p{title}{hours_ago}" if d == "out" else None, created_at=at + timedelta(minutes=d == "in")))
+        db.commit()
+
+
+def test_a_question_they_answered_comes_back_once_with_the_answer(db, poll_ok):
+    from agent_tools import begin_turn, handle_send_poll
+    u = make_user(db, preferred_channel="imessage")
+    _answered(db, u, "How'd CS 70 go?", "cs70 final", "Not sure yet", 17)
+    ask = {"title": "CS 70 feel alright?", "options": ["Yeah", "Rough"], "topic": "cs70 final"}
+    begin_turn(u.id)
+    first = handle_send_poll(u.id, ask)
+    assert first.startswith("not sent yet") and 'picked "Not sure yet"' in first and "How'd CS 70 go?" in first and not poll_ok
+    assert handle_send_poll(u.id, ask).startswith("ok:") and len(poll_ok) == 1        # its second word is final
+
+
+def test_a_daily_question_and_an_unrelated_one_go_straight_out(db, poll_ok):
+    from polls import already_answered
+    u = make_user(db, preferred_channel="imessage")
+    for h in (30, 54, 78):
+        _answered(db, u, "Gym time today?", "gym time", "5pm", h)
+    assert already_answered(u.id, "Gym time today?", "gym time") is None
+    assert already_answered(u.id, "Eaten yet?", "lunch") is None
+    v = make_user(db, preferred_channel="imessage")
+    for h in (0.01, 48, 72):                                        # … but not when today's is already in
+        _answered(db, v, "Gym time today?", "gym time", "5pm", h)
+    assert "already answered" in already_answered(v.id, "Gym time today?", "gym time")
+
+
+def test_the_heartbeat_is_shown_the_answer_before_anything_goes_out(db, monkeypatch, anthropic_stub, poll_ok, imessage_sends):
+    import heartbeat
+    from tests._fake_anthropic import ToolUse
+    u = _hb_user(db, monkeypatch)
+    _answered(db, u, "How'd CS 70 go?", "cs70 final", "Fine", 17)
+    got = {"calls": 0}
+
+    def handler(kw):
+        got["calls"] += 1
+        last = (kw.get("messages") or [])[-1]["content"]
+        if isinstance(last, list) and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in last):
+            got["result"] = next(b["content"] for b in last if b.get("type") == "tool_result")
+            return ToolUse("stay_silent", {"reason": "they said it went fine"})
+        return ToolUse("send_poll", {"title": "How'd CS 70 go?", "options": ["good", "bad"], "topic": "cs70 final"})
+    anthropic_stub.reply_with(handler)
+    heartbeat.heartbeat_tick(u.id)
+    assert got["calls"] == 2 and 'picked "Fine"' in got["result"] and not poll_ok and not imessage_sends

@@ -1408,7 +1408,7 @@ def _clip_blocks_to_gym_hours(user, blocks: list) -> list:
             lo_local = to_local(b.start, user)
             if (lo_local.month, lo_local.day) in rsf.CLOSED_DATES:
                 continue
-            o, c = rsf.hours_for(lo_local.weekday())
+            o, c = rsf.hours_for(lo_local.weekday(), lo_local.date())
             open_local = lo_local.replace(hour=o, minute=0, second=0, microsecond=0)
             close_local = lo_local.replace(hour=c, minute=0, second=0, microsecond=0)
             lo = max(b.start, open_local.astimezone(timezone.utc).replace(tzinfo=None))
@@ -2472,6 +2472,7 @@ def decide(user_id: int, *, allow_skip: bool = True) -> tuple[bool, str, dict]:
     from polls import proactive_ok as _poll_ok
     polls_on = _poll_ok(user_id)
     poll_nudged = False
+    poll_answer_shown = False
     poll_guidance = (_POLL_GUIDANCE + ("\n" + _POLL_GUIDANCE_FIT if _polls_fit() else "")) if polls_on else ""
     if config.PROMPT_CACHING_ENABLED and getattr(config, "HEARTBEAT_STATIC_CACHE_ENABLED", False):
         # The fixed instructions are their own 1-hour block, the same for everyone (2026-12-17: ~3k tokens
@@ -2540,6 +2541,27 @@ def decide(user_id: int, *, allow_skip: bool = True) -> tuple[bool, str, dict]:
                                if getattr(b, "type", None) == "tool_use" and b.name == "send_text"), None)
             poll_tool = next((b for b in resp.content
                               if getattr(b, "type", None) == "tool_use" and b.name == "send_poll"), None)
+            if poll_tool is not None and polls_on and not poll_answer_shown:
+                # About to ask something they answered in the last few days: show it the answer, once, before
+                # anything goes out. Its next decision is final (polls.already_answered).
+                from polls import already_answered, record_note
+                poll_answer_shown = True
+                _pi = poll_tool.input or {}
+                try:
+                    answered = already_answered(user_id, _pi.get("title"), _pi.get("topic"))
+                except Exception as e:  # noqa: BLE001 — a look back never costs the tick
+                    logger.warning("POLL_ANSWERED_CHECK_FAILED user=%s err=%s", user_id, e)
+                    answered = None
+                if answered:
+                    logger.info("HEARTBEAT_POLL_ALREADY_ANSWERED user=%s title=%r", user_id, str(_pi.get("title") or "")[:60])
+                    record_note(user_id, "heartbeat", _pi.get("title"), answered)
+                    messages.append({"role": "assistant", "content": resp.content})
+                    messages.append({"role": "user", "content": [
+                        {"type": "tool_result", "tool_use_id": b.id,
+                         "content": answered if b.id == poll_tool.id else "not sent yet: decide again with the poll's answer"}
+                        for b in resp.content if getattr(b, "type", None) == "tool_use"
+                    ]})
+                    continue
             if spoke_tool is not None and poll_tool is not None and polls_on:
                 # Briefing + the day's poll in ONE tick (2026-11-18 watch: the morning text was
                 # where "legs after c104?" belonged and the tick had to choose). The text goes

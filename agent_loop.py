@@ -1040,12 +1040,15 @@ def build_loop_context(user, session) -> str:
             .all())
     msgs.reverse()
     if msgs:
+        from reply_target import notes as _reply_notes
+        answers = _reply_notes(session, user.id, msgs)
+
         def _line(m):
             if m.direction == "out":
                 return f"Coach: {m.body}"
             # Their iMessages carry a ref the react/reply tools can target.
             tag = f" [m{m.id}]" if (m.channel == "imessage" and m.provider_sid) else ""
-            return f"{user.name}{tag}: {m.body}"
+            return f"{user.name}{tag}{answers.get(m.id, '')}: {m.body}"
         window = "\n".join(_line(m) for m in msgs)
         parts.append(f"## RECENT CONVERSATION\n{window}")
 
