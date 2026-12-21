@@ -371,6 +371,9 @@ class Message(Base):
     delivery_status = Column(String(12), default="sent")   # 'sent' | 'failed' | 'delivered'
     # Inbound: the provider_sid of the text they long-pressed and replied to, when they did (reply_target.py).
     reply_to_sid = Column(String(200))
+    # Outbound: the tapback they put on this text, the latest one if they changed it (tapbacks.py).
+    tapback = Column(String(16))
+    tapback_at = Column(DateTime)
 
     user = relationship("User", back_populates="messages")
 

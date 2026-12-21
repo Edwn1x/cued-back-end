@@ -116,7 +116,7 @@ def no_wait_for(user_id) -> bool:
 
 def act_floor(text: str, *, bare_photo_last: bool = False) -> float:
     """Seconds after the newest text before a no-wait turn may act. A poll vote (polls.py:
-    '[picked "…" on the poll "…"]') is a tap, a whole answer by construction: no floor.
+    '[picked "…" on the poll "…"]') or a tapback is a tap, a whole answer by construction: no floor.
     bare_photo_last — the newest message is a photo with no words: its caption usually
     follows, so the turn holds at least NO_WAIT_PHOTO_FLOOR_S (the model reads the photo
     meanwhile)."""
@@ -124,7 +124,7 @@ def act_floor(text: str, *, bare_photo_last: bool = False) -> float:
         return max(float(getattr(config, "NO_WAIT_ACT_FLOOR_S", 0.0)),
                    float(getattr(config, "NO_WAIT_PHOTO_FLOOR_S", 0.0)))
     t = (text or "").strip()
-    if t.startswith('[picked "') and t.endswith("]") and "\n" not in t:
+    if t.startswith(('[picked "', "[reacted ")) and t.endswith("]") and "\n" not in t:
         return 0.0
     floor = float(getattr(config, "NO_WAIT_ACT_FLOOR_S", 0.0))
     if looks_unfinished(text):

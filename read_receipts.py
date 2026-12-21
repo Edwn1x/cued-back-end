@@ -44,7 +44,8 @@ def _latest_inbound_sid(user_id: int):
         m = (session.query(Message.provider_sid)
              .filter(Message.user_id == user_id, Message.direction == "in",
                      Message.channel == "imessage", Message.provider_sid.isnot(None),
-                     Message.provider_sid.notlike("%:selected:%"))
+                     Message.provider_sid.notlike("%:selected:%"),
+                     Message.provider_sid.notlike("%:reaction:%"))
              .order_by(Message.id.desc()).first())
     finally:
         session.close()

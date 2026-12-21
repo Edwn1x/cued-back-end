@@ -2256,6 +2256,8 @@ TYPING_KEEP_MAX_S = float(os.getenv("TYPING_KEEP_MAX_S", "120"))
 # THREAD_REPLY_TOOL), offered only when the user's resolved channel is iMessage.
 # The WHEN rules live in voice.md; the never-a-strike rule in engagement_tracker.
 IMESSAGE_REACTIONS_ENABLED = os.getenv("IMESSAGE_REACTIONS_ENABLED", "true").lower() == "true"
+# Their tapbacks on our texts: kept on the text, and a turn when one answers something (tapbacks.py).
+TAPBACKS_ENABLED = os.getenv("TAPBACKS_ENABLED", "true").lower() == "true"
 TYPING_INDICATOR_HEARTBEAT = os.getenv("TYPING_INDICATOR_HEARTBEAT", "false").lower() == "true"
 # "Read 11:04" on the user's message the moment it is logged (read_receipts.py),
 # re-asserted when generation begins. ON by default; every reactive path incl. the ack 👍.
