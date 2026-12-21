@@ -190,6 +190,9 @@ def rsf_hours_line(user, now_local: datetime) -> str | None:
     elif rsf.is_open(now_local):
         left = minutes_to_close(now_local)
         line += f", closes in {left // 60}h {left % 60:02d}m" if left >= 60 else f", closes in {left} min"
+    elif rsf.looks_closed(now_local):
+        line += (f", but the room's people counter has read empty for {rsf.EMPTY_FOR_MIN} minutes, so it looks closed right "
+                 "now (a broken counter would read the same: if they say it's open or they're in there, they're right)")
     else:
         line += ", closed right now"
     line += f"; tomorrow ({tmrw_dt.strftime('%a').lower()}): {rsf.hours_text(tmrw_dt.weekday(), tmrw_dt.date())}"

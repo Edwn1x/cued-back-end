@@ -236,6 +236,41 @@ def test_a_day_the_meter_was_down_teaches_nothing(meter):
     assert rsf.read_meter(_at(SUN, 9))["short"] is None
 
 
+def test_with_the_meter_down_what_it_last_showed_runs_out(meter):
+    """Sunday ran 10 to 4, then no readings at all. That is good for three days, not for the seven it is still on file."""
+    import gym_beats
+    from integrations import rsf
+    meter(SUN, 8, 23, used=(10, 16))
+    told = {}
+    for d in (21, 22, 23, 26, 28):
+        day = date(2026, 12, d)
+        rsf.read_meter(_at(day, 12))
+        told[d] = rsf.hours_on(day)
+    assert told == {21: (10, 16), 22: (10, 16), 23: (10, 16), 26: (8, 18), 28: (7, 23)}
+    rsf.read_meter(_at(date(2026, 12, 28), 12))
+    line = gym_beats.rsf_hours_line(SimpleNamespace(id=1, which_gym="rsf"), _at(date(2026, 12, 28), 12))
+    assert "not confirmed for today" in line and "looks closed" not in line
+
+
+def test_the_days_the_gym_is_shut_anyway_do_not_use_up_what_was_learned(meter):
+    from integrations import rsf
+    wed = date(2026, 12, 23)
+    meter(wed, 7, 23, used=(10, 16))
+    rsf.read_meter(_at(date(2026, 12, 26), 9))                       # the 24th and 25th are never read
+    assert rsf.hours_on(date(2026, 12, 26)) == (10, 16) and rsf.hours_on(date(2026, 12, 28)) == (10, 16)
+    assert rsf.hours_on(date(2026, 12, 29)) == (7, 23)
+
+
+def test_an_empty_room_is_said_as_what_it_looks_like_and_they_outrank_the_counter(meter):
+    import gym_beats
+    from integrations import rsf
+    tue = date(2026, 12, 8)
+    meter(tue, 7, 14, used=(7, 13))
+    rsf.read_meter(_at(tue, 13, 58))
+    line = gym_beats.rsf_hours_line(SimpleNamespace(id=1, which_gym="rsf"), _at(tue, 13, 58))
+    assert "looks closed right now" in line and "they're right" in line and ", closed right now" not in line
+
+
 def test_an_empty_room_for_most_of_an_hour_is_a_closed_gym(meter):
     from integrations import rsf
     import stat_cards
