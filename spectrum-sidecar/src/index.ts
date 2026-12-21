@@ -16,7 +16,7 @@
  */
 
 import { Emoji, Spectrum, app as appCard, attachment, edit, poll, reaction, reply, text, type Message, type Space } from "spectrum-ts";
-import { imessage } from "spectrum-ts/providers/imessage";
+import { effect as withEffect, imessage } from "spectrum-ts/providers/imessage";
 
 // ─── small helpers ───────────────────────────────────────────────────────────
 
@@ -151,8 +151,11 @@ export type Deps = {
   connected: () => boolean;
   /** Open (or reuse) the DM with `phone` and send one text — as a threaded iMessage
    *  reply to `replyTo` (a Photon message id we stored on the inbound row) when given.
-   *  Throws on failure, including an unknown `replyTo`. */
-  send: (phone: string, body: string, replyTo?: string) => Promise<{ provider_message_id: string | null; send_ms?: number }>;
+   *  Throws on failure, including an unknown `replyTo`. `effect` is one of EFFECTS by name: the
+   *  words matter more than the effect, so an effect Photon refuses goes out as a plain text. */
+  send: (phone: string, body: string, replyTo?: string, effect?: string) => Promise<{ provider_message_id: string | null; send_ms?: number; effect?: string }>;
+  /** Change the words of a text WE sent, in place (Apple: within 15 minutes, 5 times). Throws on failure. */
+  editText: (phone: string, messageId: string, body: string) => Promise<void>;
   /** Tapback / emoji reaction on the message `messageId` in the DM with `phone`.
    *  `emoji` is a tapback key (love|like|dislike|laugh|emphasize|question) or a raw
    *  emoji. Throws on failure, including an unknown message id. */
@@ -271,6 +274,28 @@ export function resolveEmoji(v: string): string {
   return TAPBACKS[v.trim().toLowerCase()] ?? v.trim();
 }
 
+/** Full-screen and bubble effects by plain name (Flask sends the name; `imessage.effect.message` has the ids). */
+export const EFFECTS: Record<string, Parameters<typeof withEffect>[1]> = { ...imessage.effect.message };
+
+/** `attempt` with the effect, then without it when Photon refused it outright. A dispatch that MAY have
+ *  landed is never repeated: a second copy is worse than an unknown one. */
+export async function sendWithEffect<T>(attempt: (effect?: string) => Promise<T>, effect?: string): Promise<{ sent: T; effect?: string }> {
+  if (!effect) return { sent: await attempt() };
+  try {
+    return { sent: await attempt(effect), effect };
+  } catch (err) {
+    if (/may have completed|timed? ?out|deadline/i.test(String(err))) throw err;
+    log("warn", "effect refused; sending the text plain", { effect, error: String(err) });
+    return { sent: await attempt() };
+  }
+}
+
+/** The target `edit()` needs for one of our own texts, from its stored id alone. */
+export const ownTextTarget = (id: string): Message => rebuildCardTarget({ id });
+
+/** What /send-attachment accepts: pictures, and a calendar file (opens in their own calendar app). */
+export const ATTACHMENT_MIME = /^(image\/(gif|png|jpeg|webp)|text\/calendar)$/;
+
 async function readJson(req: Request): Promise<Record<string, unknown> | null> {
   try {
     const v = await req.json();
@@ -298,7 +323,7 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
     if (req.method === "POST" && pathname === "/send") {
       const body = await readJson(req);
       if (!body || !isNonEmptyString(body.phone) || !isNonEmptyString(body.text)) {
-        return json(400, { ok: false, error: "expected JSON {phone, text, reply_to?}" });
+        return json(400, { ok: false, error: "expected JSON {phone, text, reply_to?, effect?}" });
       }
       if (body.reply_to !== undefined && body.reply_to !== null && !isNonEmptyString(body.reply_to)) {
         return json(400, { ok: false, error: "reply_to must be a message id string" });
@@ -307,14 +332,33 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
       try {
         const replyTo = isNonEmptyString(body.reply_to) ? body.reply_to : undefined;
         const t0 = performance.now();
-        const { provider_message_id, send_ms } = await deps.send(body.phone, body.text, replyTo);
+        // An unknown effect name is dropped, never a refused text.
+        const wanted = isNonEmptyString(body.effect) && Object.hasOwn(EFFECTS, body.effect) ? body.effect : undefined;
+        const { provider_message_id, send_ms, effect } = await deps.send(body.phone, body.text, replyTo, wanted);
         // ms = the whole handler (open the DM, the reply target, the send); send_ms = Photon's send alone.
         const ms = Math.round(performance.now() - t0);
         log("info", "send ok", { to: last4(body.phone), provider_message_id, chars: body.text.length, ms,
-                                 ...(send_ms !== undefined ? { send_ms } : {}), ...(replyTo ? { reply_to: replyTo } : {}) });
-        return json(200, { ok: true, provider_message_id });
+                                 ...(send_ms !== undefined ? { send_ms } : {}), ...(replyTo ? { reply_to: replyTo } : {}), ...(effect ? { effect } : {}) });
+        return json(200, { ok: true, provider_message_id, ...(effect ? { effect } : {}) });
       } catch (err) {
         log("error", "send failed", { to: last4(body.phone), error: String(err) });
+        return json(502, { ok: false, error: String(err) });
+      }
+    }
+
+    if (req.method === "POST" && pathname === "/edit") {
+      // The coach fixing a slip in a text it just sent, in place. Which text and what it should say is Flask's.
+      const body = await readJson(req);
+      if (!body || !isNonEmptyString(body.phone) || !isNonEmptyString(body.message_id) || !isNonEmptyString(body.text)) {
+        return json(400, { ok: false, error: "expected JSON {phone, message_id, text}" });
+      }
+      if (!deps.connected()) return json(503, { ok: false, error: "spectrum stream not connected" });
+      try {
+        await deps.editText(body.phone, body.message_id, body.text);
+        log("info", "edit ok", { to: last4(body.phone), id: body.message_id, chars: body.text.length });
+        return json(200, { ok: true });
+      } catch (err) {
+        log("error", "edit failed", { to: last4(body.phone), id: body.message_id, error: String(err) });
         return json(502, { ok: false, error: String(err) });
       }
     }
@@ -439,15 +483,15 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
 
     if (req.method === "POST" && pathname === "/send-attachment") {
       // A file as its own bubble (water-break GIF). JSON can't carry bytes, so the
-      // body is base64; the sidecar decodes and hands the SDK a Buffer. Images only —
-      // this route exists for one thing and shouldn't quietly become a file pipe.
+      // body is base64; the sidecar decodes and hands the SDK a Buffer. Pictures and
+      // calendar files only (ATTACHMENT_MIME) — it shouldn't quietly become a file pipe.
       const body = await readJson(req);
       if (!body || !isNonEmptyString(body.phone) || !isNonEmptyString(body.name)
           || !isNonEmptyString(body.mime_type) || !isNonEmptyString(body.data_base64)) {
         return json(400, { ok: false, error: "expected JSON {phone, name, mime_type, data_base64}" });
       }
-      if (!/^image\/(gif|png|jpeg|webp)$/.test(body.mime_type)) {
-        return json(400, { ok: false, error: "mime_type must be image/gif|png|jpeg|webp" });
+      if (!ATTACHMENT_MIME.test(body.mime_type)) {
+        return json(400, { ok: false, error: "mime_type must be image/gif|png|jpeg|webp or text/calendar" });
       }
       if (body.data_base64.length > MAX_ATTACHMENT_B64) {
         return json(400, { ok: false, error: `data_base64 over ${MAX_ATTACHMENT_B64} chars` });
@@ -937,23 +981,29 @@ async function main() {
   const deps: Deps = {
     secret,
     connected: () => current !== null,
-    send: async (phone, body, replyTo) => {
+    send: async (phone, body, replyTo, effectName) => {
       const app = current;
       if (!app) throw new Error("spectrum stream not connected");
       const dm = await dmFor(app, phone);
-      let content = text(body);
-      if (replyTo) {
-        const target = await dm.getMessage(replyTo);
-        if (!target) throw new Error(`reply_to message not found: ${replyTo}`);
-        content = reply(content, target);
-      }
+      const target = replyTo ? await dm.getMessage(replyTo) : undefined;
+      if (replyTo && !target) throw new Error(`reply_to message not found: ${replyTo}`);
       const t0 = performance.now();
-      const sent = await dm.send(content);
+      const { sent, effect } = await sendWithEffect((name) => {
+        const id = name ? EFFECTS[name] : undefined;
+        const content = id ? withEffect(body, id) : text(body);
+        return dm.send(target ? reply(content, target) : content);
+      }, effectName);
       const send_ms = Math.round(performance.now() - t0);
       // iMessage clears the typing bubble when a message lands; this is the belt
       // to that suspenders — never let a stale "typing…" outlive the reply.
       clearTypingInBackground(dm);
-      return { provider_message_id: (Array.isArray(sent) ? sent[0]?.id : sent?.id) ?? null, send_ms };
+      return { provider_message_id: (Array.isArray(sent) ? sent[0]?.id : sent?.id) ?? null, send_ms, effect };
+    },
+    editText: async (phone, messageId, body) => {
+      const app = current;
+      if (!app) throw new Error("spectrum stream not connected");
+      const dm = await dmFor(app, phone);
+      await dm.send(edit(text(body), ownTextTarget(messageId)));
     },
     react: async (phone, messageId, emoji) => {
       const app = current;

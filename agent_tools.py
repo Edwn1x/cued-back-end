@@ -2783,7 +2783,7 @@ def handle_log_event(user_id: int, tool_input: dict, *, message_id=None) -> str:
         # the coach's read of what they said.
         where = (" — saved on your side only. It is NOT on the calendar on their phone (none is connected). If what "
                  "they said means they want it on THEIR calendar, call calendar_link now with the same title, time and "
-                 "place and send that link in this reply; a reaction alone would leave them thinking it is there. If "
+                 "place, in this same turn; a reaction alone would leave them thinking it is there. If "
                  "they were only telling you about it, 'noted' is enough")
     wk = ""
     if weekly:
@@ -3962,7 +3962,7 @@ def handle_usda_food_lookup(user_id: int, tool_input: dict, *, message_id=None) 
 
 # name -> handler. The loop consults this after checking the tool is enabled.
 # ─── iMessage tapbacks + threaded replies (offered only on the iMessage channel) ─
-# The WHEN is prompt (voice.md "Reactions and threaded replies"); this is the HOW.
+# The WHEN is the guide (imessage_guide.py); this is the HOW.
 # Message refs: the RECENT CONVERSATION block tags each of THEIR iMessages with
 # [m<id>]; the tools take that ref and code maps it to the stored Photon id.
 REACT_TOOL = {
@@ -5757,6 +5757,9 @@ def flush_after_reply(user_id: int, turn: dict) -> int:
             elif message_type == "chart":
                 import charts
                 charts.send(user_id, body)
+            elif message_type == "calendar_file":
+                import handoffs
+                handoffs.send_calendar_file(user_id, body)
             elif isinstance(body, dict):                  # in_thread.queue_page: one of our pages
                 in_thread.send_page(user_id, body["url"], caption=body.get("caption") or "open",
                                     subcaption=body.get("subcaption"), message_type=message_type)
@@ -8132,6 +8135,8 @@ _HANDLERS = {
     "move_to_imessage": handle_move_to_imessage,
     "set_google_account": handle_set_google_account,
     "reply_in_thread": handle_reply_in_thread,
+    "edit_my_text": lambda user_id, tool_input, **kw: __import__("own_texts").handle_edit_my_text(user_id, tool_input, **kw),
+    "send_with_effect": lambda user_id, tool_input, **kw: __import__("own_texts").handle_send_with_effect(user_id, tool_input, **kw),
     "remember": handle_remember,
     "log_workout": handle_log_workout,
     "manage_log": handle_manage_log,
@@ -8192,7 +8197,7 @@ _HANDLERS = {
 READ_ONLY_TOOLS = frozenset({
     "get_weather", "lookup_events", "schedule_rundown", "get_dining_menu",
     "match_meal_history", "match_dining_item", "usda_food_lookup", "find_study_space",
-    "react_to_message", "reply_in_thread",
+    "react_to_message", "reply_in_thread", "send_with_effect",
 })
 
 

@@ -27,6 +27,14 @@ def _template_anchors() -> dict:
 TEMPLATE_ANCHORS = _template_anchors()
 
 
+def midday_tz() -> str:
+    """A timezone where it is about noon right now, for a test that needs "earlier today" to be today. Written
+    against Pacific time, such a test fails for the few minutes around midnight there (CI, 2026-12-20 23:57)."""
+    from datetime import datetime, timezone
+    ahead = 12 - datetime.now(timezone.utc).hour
+    return f"Etc/GMT{'-' if ahead >= 0 else '+'}{abs(ahead)}"       # the Etc names count the other way round
+
+
 def make_user(session, **overrides):
     """Create + commit a post-onboarding User. Override any column via kwargs."""
     from models import User

@@ -1120,8 +1120,12 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
             flush_stat_cards(user.id, turn, before_reply=True)
         typing_release(user.id)       # the reply is going out now: no more re-asserts behind it
         if response_text:
+            # An effect was asked for the coach's own words: never for a glitch reply that isn't them (own_texts.py).
+            from agent_loop import _LOOP_DEGRADE_REPLY
+            _fx = {"effect": turn["effect"]} if (turn.get("effect") and not loop_raised
+                                                 and response_text != _LOOP_DEGRADE_REPLY) else {}
             send_sms(user.phone, response_text, user_id=user.id, message_type=message_type,
-                     reply_to_sid=turn.get("reply_to"))
+                     reply_to_sid=turn.get("reply_to"), **_fx)
         else:
             logger.info("REACTION_ONLY_TURN user=%s — no text sent", user.id)
             typing_stop(user.id)

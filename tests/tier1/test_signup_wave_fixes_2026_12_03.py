@@ -141,7 +141,8 @@ def test_vote_on_yesterdays_poll_says_asked_yesterday(db):
 
 def test_vote_on_a_poll_from_today_is_unchanged(db):
     import polls
-    u = make_user(db, user_timezone="America/Los_Angeles")
+    from tests.factories import midday_tz
+    u = make_user(db, user_timezone=midday_tz())
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     sent = now - timedelta(minutes=3)
     row = _poll_row(db, u, "gym time today?", sent_at=sent)

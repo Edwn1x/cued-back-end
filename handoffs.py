@@ -38,6 +38,8 @@ handoff_bp = Blueprint("handoffs", __name__)
 
 KINDS = ("page", "email", "event")
 PAGE_MESSAGE_TYPE = "handoff_page"
+FILE_MESSAGE_TYPE = "calendar_file"
+DATES_MAX = 12                  # in one calendar file: a finals week or a season of appointments, not a semester
 TITLE_MAX = 120
 CONTENT_MAX = 12000             # a long study plan fits; a book does not
 PER_DAY_MAX = 12                # per person: a runaway loop cannot fill the table
@@ -139,16 +141,22 @@ DRAFT_EMAIL_TOOL = {
 CALENDAR_LINK_TOOL = {
     "name": "calendar_link",
     "description": (
-        "Give them ONE link that adds an event to their own calendar app (Apple Calendar, Google, Outlook). Use it "
-        "for someone whose calendar is NOT connected, when a dated thing comes up they should not lose: an exam, a "
-        "due date, an appointment, office hours, a session they planned. If their Google Calendar IS connected, "
-        "use create_calendar_event instead. Times are in THEIR local time. Then send ONE short line with the link."),
+        "Get a dated thing onto their OWN calendar app (Apple Calendar, Google, Outlook) with a tap. In iMessage it "
+        "goes out as the calendar file itself, right after your reply; otherwise you get a link to send. The result "
+        "says which. Use it for someone whose calendar is NOT connected, when a dated thing comes up they should not "
+        "lose: an exam, a due date, an appointment, office hours, a session they planned. Several at once (a finals "
+        "week) go in one call, the rest in `also`. If their Google Calendar IS connected, use create_calendar_event "
+        "instead. Times are in THEIR local time; a bare hour with no am or pm is a question to ask first."),
     "input_schema": {"type": "object", "properties": {
         "title": {"type": "string", "description": "the event's name, as it should read on a calendar"},
         "start_local": {"type": "string", "description": "YYYY-MM-DDTHH:MM in their local time, or YYYY-MM-DD for an all-day item (a due date)"},
         "end_local": {"type": "string", "description": "same format; left out, a timed event is one hour"},
         "location": {"type": "string"},
-        "notes": {"type": "string", "description": "anything worth having on the event: the room, what to bring"}},
+        "notes": {"type": "string", "description": "anything worth having on the event: the room, what to bring"},
+        "also": {"type": "array", "maxItems": DATES_MAX - 1, "description": "more dates for the same file, each with its own title and start_local",
+                 "items": {"type": "object", "properties": {
+                     "title": {"type": "string"}, "start_local": {"type": "string"}, "end_local": {"type": "string"},
+                     "location": {"type": "string"}, "notes": {"type": "string"}}, "required": ["title", "start_local"]}}},
         "required": ["title", "start_local"]},
 }
 
@@ -308,6 +316,12 @@ def _event_of(row):
     return None
 
 
+def _events_of(row) -> list[tuple[str, dict]]:
+    """Every (title, event) on the row: the one it is for, then the others that share its file."""
+    title, p = _event_of(row)
+    return [(title, p)] + [(x.get("title") or "", x) for x in p.get("also") or []]
+
+
 def handle_calendar_link(user_id: int, tool_input: dict, **_kw) -> str:
     if not enabled():
         return "error: not switched on"
@@ -327,10 +341,72 @@ def handle_calendar_link(user_id: int, tool_input: dict, **_kw) -> str:
     if isinstance(payload, str):
         return f"error: {payload}"
     payload.pop("title", None)                       # an event row's title is the row's own
+    also = [x for x in (ti.get("also") or []) if isinstance(x, dict)][:DATES_MAX - 1]
+    if also:
+        if can_add_direct(user_id):
+            return "error: their Google Calendar is connected: add each one with create_calendar_event"
+        payload["also"] = [_event_payload(x, tz) for x in also]
+        for x, got in zip(also, payload["also"]):
+            if isinstance(got, str):
+                return f"error: '{x.get('title') or 'one of the dates'}': {got}. Nothing was made: fix it and call again with all of them"
     r = create(user_id, "event", title, payload)
     if "error" in r:
         return f"error: {r['error']}"
+    if _as_file(user_id):
+        from agent_tools import _TURN_STATE
+        st = _TURN_STATE.setdefault(user_id, {"reacted": False, "reply_to": None})
+        st.setdefault("after_reply", []).append((r["token"], FILE_MESSAGE_TYPE))
+        dates = "; ".join(f"{t}, {_when(p)}" for t, p in [(title, payload)] + [(p["title"], p) for p in payload.get("also") or []])
+        return (f"ok: a calendar file goes out as its own bubble right after your reply, with: {dates}. They tap it and "
+                "choose Add. Nothing is on their calendar until they do, so don't say it is added. Your reply is one "
+                "short line saying what it is; no link")
     return (f"ok: the add-to-calendar link is ready at {r['url']} . {_button_fact(user_id)} {_SEND_IT}")
+
+
+# ── the calendar file, in the thread ─────────────────────────────────────────
+# Founder, 2026-12-20: frictionless. A link was three steps (open the page, tap the button, tap Add) and in the two
+# weeks it existed nobody got one. In iMessage the file itself is the bubble: tap, Add.
+
+def _as_file(user_id: int) -> bool:
+    """The file, when their thread can carry one and their own calendar is the only way in. Mid-setup nothing is
+    queued behind a reply (app.py sends setup turns on their own path), so there it stays a link."""
+    if not config.CALENDAR_FILE_ENABLED or can_add_direct(user_id):
+        return False
+    import sms
+    session = get_session()
+    try:
+        user = session.get(User, user_id)
+        ready = user is not None and (user.onboarding_step or 0) >= 3
+    finally:
+        session.close()
+    return ready and sms._resolve_channel(user_id) == "imessage"
+
+
+def send_calendar_file(user_id: int, token: str) -> bool:
+    """The file as its own bubble; the link in words when the file can't go (the reply already said one is coming)."""
+    import sms
+    session = get_session()
+    try:
+        row = session.query(Handoff).filter(Handoff.token == token, Handoff.user_id == user_id).first()
+        user = session.get(User, user_id)
+        if row is None or user is None or not user.phone:
+            return False
+        phone, data, events = user.phone, ics_for(row).encode("utf-8"), _events_of(row)
+    finally:
+        session.close()
+    name = (re.sub(r"[^A-Za-z0-9]+", "-", events[0][0]).strip("-")[:40] or "event") + ".ics"
+    try:
+        sid = sms._send_imessage_attachment(phone, data, name, "text/calendar")
+    except Exception as e:  # noqa: BLE001
+        if "dispatch may have completed" not in str(e).lower():
+            logger.warning("CALENDAR_FILE_SEND_FAILED user=%s err=%s — link instead", user_id, e)
+            sms.send_sms(phone, url_for(token), user_id=user_id, message_type=PAGE_MESSAGE_TYPE)
+            return False
+        sid = None                                   # it usually landed: a second copy is worse
+    sms._log_message(user_id, "[sent calendar file: " + "; ".join(f"{t}, {_when(p)}" for t, p in events) + "]",
+                     FILE_MESSAGE_TYPE, channel="imessage", provider_sid=sid, delivery_status="sent")
+    logger.info("CALENDAR_FILE_SENT user=%s dates=%d", user_id, len(events))
+    return True
 
 
 # ── the .ics file ────────────────────────────────────────────────────────────
@@ -353,10 +429,16 @@ def _fold(line: str) -> str:
 
 
 def ics_for(row) -> str:
-    title, p = _event_of(row)
     stamp = (row.created_at or _utcnow()).strftime("%Y%m%dT%H%M%SZ")
-    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Cued//Coach//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
-             "BEGIN:VEVENT", f"UID:{row.token}@cued.fit", f"DTSTAMP:{stamp}"]
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Cued//Coach//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH"]
+    for i, (title, p) in enumerate(_events_of(row)):
+        lines += _vevent(row.token + (f"-{i}" if i else ""), stamp, title, p)
+    lines.append("END:VCALENDAR")
+    return "\r\n".join(_fold(x) for x in lines) + "\r\n"
+
+
+def _vevent(uid: str, stamp: str, title: str, p: dict) -> list[str]:
+    lines = ["BEGIN:VEVENT", f"UID:{uid}@cued.fit", f"DTSTAMP:{stamp}"]
     if p.get("all_day"):
         lines += [f"DTSTART;VALUE=DATE:{p['start'].replace('-', '')}", f"DTEND;VALUE=DATE:{p['end'].replace('-', '')}"]
     else:
@@ -367,8 +449,7 @@ def ics_for(row) -> str:
         lines.append(f"LOCATION:{_ics_text(p['location'])}")
     if p.get("notes"):
         lines.append(f"DESCRIPTION:{_ics_text(p['notes'])}")
-    lines += ["END:VEVENT", "END:VCALENDAR"]
-    return "\r\n".join(_fold(x) for x in lines) + "\r\n"
+    return lines + ["END:VEVENT"]
 
 
 def google_link(row) -> str:
@@ -392,7 +473,10 @@ def mailto_link(payload: dict) -> str:
 
 
 def when_text(row) -> str:
-    _title, p = _event_of(row)
+    return _when(_event_of(row)[1])
+
+
+def _when(p: dict) -> str:
     if p.get("all_day"):
         from datetime import date
         s, e = date.fromisoformat(p["start"]), date.fromisoformat(p["end"]) - timedelta(days=1)
@@ -493,9 +577,10 @@ def _event_html(row) -> str:
     _title, p = _event_of(row)
     box = (f"<div class=\"box\">{html.escape(when_text(row))}"
            + (f"\n{html.escape(p['location'])}" if p.get("location") else "")
-           + (f"\n\n{html.escape(p['notes'])}" if p.get("notes") else "") + "</div>")
+           + (f"\n\n{html.escape(p['notes'])}" if p.get("notes") else "")
+           + "".join(f"\n\n{html.escape(t)}\n{html.escape(_when(x))}" for t, x in _events_of(row)[1:]) + "</div>")
     handoff = (f"<a class=\"btn primary\" href=\"{html.escape(url_for(row.token), quote=True)}.ics\">Add to Calendar</a>"
-               f"<a class=\"btn plain\" href=\"{html.escape(google_link(row), quote=True)}\">Google Calendar</a>")
+               + ("" if p.get("also") else f"<a class=\"btn plain\" href=\"{html.escape(google_link(row), quote=True)}\">Google Calendar</a>"))
     if (p.get("added") or {}).get("id"):
         return box + "<p class=\"added\">Added to your calendar ✓</p>"
     if can_add_direct(row.user_id):

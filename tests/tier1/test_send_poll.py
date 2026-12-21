@@ -253,8 +253,9 @@ def test_loop_offers_the_tool_only_when_on_and_the_rules_are_pinned():
     desc = agent_tools.SEND_POLL_TOOL["description"]
     assert "2" in desc and "4" in desc and "never" in desc.lower()
     assert "prescribe" in desc.lower()
-    voice = open("prompts/voice.md").read()
-    assert "send_poll" in voice and "you don't poll" in voice
+    from imessage_guide import build
+    guide = build("Sam", ["send_poll"])
+    assert "send_poll" in guide and "you don't poll" in guide and "Never during setup" in guide
 
 
 # ── inbound: the vote ─────────────────────────────────────────────────────────────
@@ -456,8 +457,9 @@ def test_polls_are_the_default_for_the_recurring_asks_in_both_paths():
     import agent_tools, heartbeat
     desc = agent_tools.SEND_POLL_TOOL["description"]
     assert "a poll, not a sentence" in desc and "gym time" in desc and "run day" in desc and "which dish" in desc
-    voice = open("prompts/voice.md").read()
-    assert "a poll, not a sentence" in voice
+    from imessage_guide import build
+    guide = build("Sam", ["send_poll"])
+    assert "a poll, not a sentence" in guide and "Gym time" in guide
     assert "a poll, not a sentence" in heartbeat._POLL_GUIDANCE
     assert "send_text AND send_poll" in heartbeat._POLL_GUIDANCE and "briefing" in heartbeat._POLL_GUIDANCE
 
@@ -509,8 +511,9 @@ def test_reminder_times_and_yes_no_confirmations_are_poll_shaped_too():
     import agent_tools, heartbeat
     desc = agent_tools.SEND_POLL_TOOL["description"]
     assert "reminder" in desc and "every week" in desc and "yes-or-no" in desc
-    voice = open("prompts/voice.md").read()
-    assert "what time works" in voice and "yes-or-no" in voice
+    from imessage_guide import build
+    guide = build("Sam", ["send_poll"])
+    assert "what time a reminder should go" in guide and "yes or no to something you offered" in guide
 
 
 def test_did_you_checks_are_polls_too():
@@ -518,9 +521,9 @@ def test_did_you_checks_are_polls_too():
     "u submit it yet", "u eat anything since chipotle", "push happen after the quiz") — the
     concrete yes/no the founder named on day one — and none was a poll, because the default list
     never named them. Shape: done / not yet / skipping it."""
-    import agent_tools, heartbeat
+    import agent_tools, heartbeat, imessage_guide
     for text, where in ((agent_tools.SEND_POLL_TOOL["description"], "tool"),
-                        (open("prompts/voice.md").read(), "voice.md"),
+                        (imessage_guide.build("Sam", ["send_poll"]), "guide"),
                         (heartbeat._POLL_GUIDANCE, "heartbeat")):
         assert "did-you" in text, where
         assert "done / not yet / skipping it" in text, where
@@ -982,7 +985,8 @@ def test_a_daily_question_and_an_unrelated_one_go_straight_out(db, poll_ok):
         _answered(db, u, "Gym time today?", "gym time", "5pm", h)
     assert already_answered(u.id, "Gym time today?", "gym time") is None
     assert already_answered(u.id, "Eaten yet?", "lunch") is None
-    v = make_user(db, preferred_channel="imessage")
+    from tests.factories import midday_tz
+    v = make_user(db, preferred_channel="imessage", user_timezone=midday_tz())
     for h in (0.01, 48, 72):                                        # … but not when today's is already in
         _answered(db, v, "Gym time today?", "gym time", "5pm", h)
     assert "already answered" in already_answered(v.id, "Gym time today?", "gym time")

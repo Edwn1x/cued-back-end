@@ -1271,6 +1271,14 @@ DAY_CARD_FIRST_ENABLED = os.getenv("DAY_CARD_FIRST_ENABLED", "false").lower() ==
 STAT_CARD_TOOL_ENABLED = os.getenv("STAT_CARD_TOOL_ENABLED", "true").lower() == "true"
 # The coach's send_chart tool (charts.py): anything on file with a number a day, over any stretch of days, as a picture.
 CHARTS_ENABLED = os.getenv("CHARTS_ENABLED", "true").lower() == "true"
+# The coach can put its own wrong words right inside iMessage's 15 minutes (own_texts.py); 14 leaves time for the call.
+TEXT_EDIT_ENABLED = os.getenv("TEXT_EDIT_ENABLED", "true").lower() == "true"
+TEXT_EDIT_WINDOW_MIN = int(os.getenv("TEXT_EDIT_WINDOW_MIN", "14"))
+# A text sent with confetti or fireworks, for a real moment; at most one per this many days for a person.
+TEXT_EFFECTS_ENABLED = os.getenv("TEXT_EFFECTS_ENABLED", "true").lower() == "true"
+EFFECT_GAP_DAYS = int(os.getenv("EFFECT_GAP_DAYS", "7"))
+# calendar_link on iMessage puts the calendar file itself in the thread instead of a link to a page (handoffs.py).
+CALENDAR_FILE_ENABLED = os.getenv("CALENDAR_FILE_ENABLED", "true").lower() == "true"
 # An outright ask for a card ("send me my macros", "how packed is rsf", "what's my week
 # look like") queues it in CODE before the model turn (agent_loop._stat_card_ask) — live
 # 2026-10-08 the model answered two such asks in text and never called the tool. Same

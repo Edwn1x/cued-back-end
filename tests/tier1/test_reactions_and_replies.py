@@ -261,13 +261,14 @@ def test_bad_refs_and_emoji_are_refused_cleanly(db, imessage_on, sidecar):
     assert sidecar == []
 
 
-def test_voice_carries_the_rules():
-    from agent_loop import _voice_prompt
-    v = " ".join(_voice_prompt().split())
-    for phrase in ("React INSTEAD of texting", "END YOUR TURN WITH NO TEXT", "‼️ is the hype tapback",
-                   "participation trophy", "never the action", "At most ONE reaction per user turn",
-                   "No tapback is banned", "no warm-up period", "never for a coaching call-out",
-                   "A reaction never counts against them"):
+def test_the_guide_carries_the_rules():
+    """They moved out of the voice file on 2026-12-21: one guide, only for the tools in hand (imessage_guide.py)."""
+    from imessage_guide import build
+    v = build("Sam", ["react_to_message", "reply_in_thread"])
+    for phrase in ("a tapback and no text", "your whole reply is exactly `[silent]`", "‼️ for hype",
+                   "participation trophy", "never the action", "At most ONE reaction a turn",
+                   "Never 👎 their text", "any question mark", "never for a coaching call-out",
+                   "FIRST TEXT FROM THEM IN N DAYS", "It never counts against them"):
         assert phrase in v, phrase
 
 

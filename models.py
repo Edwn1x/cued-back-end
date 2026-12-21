@@ -364,6 +364,9 @@ class Message(Base):
     # increment_unanswered): a message we KNOW didn't land is never an unanswered
     # strike, so a relay outage can't masquerade as user churn.
     channel = Column(String(10), default="sms")            # 'sms' | 'imessage'
+    # Outbound: the iMessage effect it was sent with, and the first wording when the coach edited it (own_texts.py).
+    effect = Column(String(16))
+    edited_from = Column(Text)
     # Twilio SID or Photon message id. 200, not 80: a poll vote's Photon id is
     # `${pollGuid}:${phone}:${optionUUID}:selected:${ms}` ≈ 120 chars (live 2026-11-14: the first
     # vote 500'd on StringDataRightTruncation and never got a reply).

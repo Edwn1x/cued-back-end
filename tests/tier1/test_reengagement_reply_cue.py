@@ -114,10 +114,9 @@ def test_study_room_offer_follows_campus_flag(db, monkeypatch):
     assert "send_study_room_link" not in _ctx(u.id)
 
 
-def test_voice_prompt_carries_the_exception():
-    from pathlib import Path
-    voice = Path("prompts/voice.md").read_text()
-    assert "FIRST TEXT FROM THEM IN N DAYS" in voice
+def test_the_tapback_rule_carries_the_exception():
+    from imessage_guide import build
+    assert "FIRST TEXT FROM THEM IN N DAYS" in build("Sam", ["react_to_message"])
 
 
 # ---- burst-safe dating, no repeat on the second turn, real-ask wording ----------
