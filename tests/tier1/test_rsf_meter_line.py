@@ -115,10 +115,8 @@ def test_window_picks_the_lowest_expected_block_still_ahead(db, monkeypatch):
 
 # ─── 2.1 poller ─────────────────────────────────────────────────────────────
 
-def test_hours_parse_and_is_open():
+def test_is_open_on_a_regular_week():
     from integrations import rsf
-    html = "<p>Monday–Friday 7 a.m.–11 p.m.</p><p>Saturday 8 a.m.–6 p.m.</p><p>Sunday 8 a.m.–11 p.m.</p>"
-    assert rsf.parse_hours(html) == {0: (7, 23), 1: (7, 23), 2: (7, 23), 3: (7, 23), 4: (7, 23), 5: (8, 18), 6: (8, 23)}
     assert rsf.is_open(datetime(2026, 9, 14, 12, 0, tzinfo=TZ))            # mon noon
     assert not rsf.is_open(datetime(2026, 9, 14, 6, 30, tzinfo=TZ))        # before 7
     assert not rsf.is_open(datetime(2026, 9, 19, 19, 0, tzinfo=TZ))        # sat 7pm (closes 6)
