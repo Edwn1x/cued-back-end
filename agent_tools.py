@@ -5702,6 +5702,9 @@ def flush_after_reply(user_id: int, turn: dict) -> int:
         for body, message_type in items:
             if message_type == profile_page.PROFILE_MESSAGE_TYPE:
                 profile_page.send_profile(user_id)        # a card or the link, decided at send time
+            elif message_type == "chart":
+                import charts
+                charts.send(user_id, body)
             elif isinstance(body, dict):                  # in_thread.queue_page: one of our pages
                 in_thread.send_page(user_id, body["url"], caption=body.get("caption") or "open",
                                     subcaption=body.get("subcaption"), message_type=message_type)
@@ -5910,6 +5913,11 @@ SEND_STAT_CARD_TOOL = {
         "required": ["kind"],
     },
 }
+
+def handle_send_chart(user_id: int, tool_input: dict, *, message_id=None) -> str:
+    import charts
+    return charts.handle_send_chart(user_id, tool_input, message_id=message_id)
+
 
 STAT_CARD_REPEAT_MIN = 20     # the same card again within this window is refused (nagging)
 STAT_CARD_MAX_PER_TURN = 2
@@ -8015,6 +8023,7 @@ _HANDLERS = {
     "find_study_space": handle_find_study_space,
     "send_study_room_link": handle_send_study_room_link,
     "send_stat_card": handle_send_stat_card,
+    "send_chart": handle_send_chart,
     "set_day_reset": handle_set_day_reset,
     "save_menu": handle_save_menu,
     "stock_pantry": handle_stock_pantry,

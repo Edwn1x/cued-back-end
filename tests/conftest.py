@@ -120,6 +120,10 @@ def _truncate(_appmod):
             if "deadlock detected" not in str(e).lower() or attempt == 5:
                 raise
             time.sleep(0.2 * (attempt + 1))
+    # User ids restart at 1 with the tables, so a turn a test left open (a tool handler called on its own) would
+    # read as "this person is mid-reply" to the next test's user 1, and hold back anything that waits for a quiet moment.
+    import agent_tools
+    agent_tools._TURN_STATE.clear()
     yield
 
 
