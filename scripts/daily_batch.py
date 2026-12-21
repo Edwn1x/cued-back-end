@@ -8,8 +8,9 @@ once a day, right before the cache's own daily reset at 4pm Pacific (00:00 UTC).
 sessions turned out not to be reliable enough to do it.
 
 What it does, in order:
-  1. On a schedule it acts only in the 3pm Pacific hour (two UTC schedules cover winter and summer time),
-     waits until 3:50pm, and gives up if it was started after 4:30pm.
+  1. GitHub starts it many times an afternoon, often hours late. The first run that is really going between
+     3:00 and 4:30pm Pacific waits until 3:50pm and ships; the others do nothing. One that comes after 4:30
+     on a day when something was waiting and nothing ran says so (no silent missed day).
   2. Takes every open, non-draft pull request into `main` that carries the label, oldest first.
   3. Ships one only if: its checks are all green and none is still running, it merges cleanly, and its
      description has a line starting `Changelog:` (the one line the founder reads).
@@ -55,6 +56,28 @@ def gate(now: datetime, *, scheduled: bool) -> tuple[str, float]:
     if local < ship:
         return ("wait", (ship - local).total_seconds())
     return ("go", 0.0)
+
+
+def missed(now: datetime, waiting_since: list[datetime], reported: bool) -> bool:
+    """Whether today's batch was missed: the window is over, nothing was reported for today, and at least one
+    pull request had its label before 3:50pm Pacific (one labelled this evening is simply tomorrow's)."""
+    local = now.astimezone(PACIFIC)
+    if reported or (local.hour, local.minute) <= GIVE_UP_AT:
+        return False
+    ship = local.replace(hour=SHIP_AT[0], minute=SHIP_AT[1], second=0, microsecond=0)
+    return any(t.astimezone(PACIFIC) < ship for t in waiting_since)
+
+
+def missed_report(day: str, prs: list[dict]) -> str:
+    return "\n".join([heading(day), "Nothing shipped: GitHub did not start a run between 3:00 and 4:30pm Pacific today.", "",
+                      "Still waiting (they go tomorrow at 3:50pm):"]
+                     + [f"- #{p['number']} {p.get('title', '')}" for p in prs]
+                     + ["", "To ship them now instead: `gh workflow run daily-batch.yml -f dry_run=false`."])
+
+
+def heading(day: str) -> str:
+    """The first line of a day's comment. Also how a later run sees that the day is done."""
+    return f"**Daily batch, {day}**"
 
 
 def changelog_line(body: str | None) -> str | None:
@@ -121,7 +144,7 @@ def add_to_changelog(text: str, entries: list[str]) -> str:
 
 
 def report(day: str, shipped: list[dict], left: list[tuple[dict, str]], *, late: bool = False, dry: bool = False) -> str:
-    lines = [f"**Daily batch, {day}**" + (" (dry run: nothing was merged)" if dry else "")]
+    lines = [heading(day) + (" (dry run: nothing was merged)" if dry else "")]
     if late:
         lines.append("GitHub started this run late, so it shipped after 3:50pm Pacific.")
     if shipped:
@@ -166,9 +189,30 @@ def view(number: int) -> dict:
     return pr
 
 
-def tell_the_founder(text: str) -> None:
+def log_issue() -> int | None:
     found = json.loads(gh("issue", "list", "--state", "open", "--search", f'"{LOG_ISSUE_TITLE}" in:title', "--json", "number,title"))
-    number = next((i["number"] for i in found if i["title"] == LOG_ISSUE_TITLE), None)
+    return next((i["number"] for i in found if i["title"] == LOG_ISSUE_TITLE), None)
+
+
+def reported_today(day: str) -> bool:
+    """Whether a run already wrote today's comment (shipped, left out, or missed)."""
+    number = log_issue()
+    if number is None:
+        return False
+    comments = json.loads(gh("issue", "view", str(number), "--json", "comments")).get("comments") or []
+    return any((c.get("body") or "").startswith(heading(day)) for c in comments[-20:])
+
+
+def labelled_at(number: int) -> datetime:
+    """When the pull request last got the label."""
+    repo = os.environ.get("GITHUB_REPOSITORY") or gh("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner").strip()
+    events = json.loads(gh("api", f"repos/{repo}/issues/{number}/events?per_page=100"))
+    times = [e["created_at"] for e in events if e.get("event") == "labeled" and (e.get("label") or {}).get("name") == LABEL]
+    return datetime.fromisoformat((times or ["1970-01-01T00:00:00Z"])[-1].replace("Z", "+00:00"))
+
+
+def tell_the_founder(text: str) -> None:
+    number = log_issue()
     if number is None:
         url = gh("issue", "create", "--title", LOG_ISSUE_TITLE, "--body",
                  "One comment per day from the daily batch (`scripts/daily_batch.py`): what shipped, what was left out and why.").strip()
@@ -196,12 +240,23 @@ def main() -> int:
 
     now = datetime.now(tz=PACIFIC)
     what, wait_s = gate(now, scheduled=args.scheduled)
+    if what == "skip" and not args.dry_run:
+        waiting = labelled()
+        today = now.strftime("%Y-%m-%d")
+        if waiting and missed(now, [labelled_at(p["number"]) for p in waiting], reported_today(today)):
+            text = missed_report(today, waiting)
+            print(text)
+            tell_the_founder(text)
+            return 0
     if what == "skip":
         print(f"Not the batch hour in Pacific time ({now:%H:%M}); nothing to do.")
         return 0
     if what == "wait":
         print(f"Waiting {wait_s / 60:.1f} min for 3:50pm Pacific.")
         time.sleep(wait_s)
+    if args.scheduled and reported_today(datetime.now(tz=PACIFIC).strftime("%Y-%m-%d")):
+        print("Today's batch already ran; nothing to do.")
+        return 0
     started = datetime.now(tz=PACIFIC)
     late = args.scheduled and started > started.replace(hour=15, minute=58, second=0, microsecond=0)
     day = started.strftime("%Y-%m-%d")

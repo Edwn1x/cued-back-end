@@ -217,3 +217,23 @@ def test_their_own_words_put_the_rsf_on_file_once(db, driver, anthropic_stub, mo
     driver.send(third, "rsf's dead")
     db.expire_all()
     assert db.get(User, third.id).which_gym is None
+
+
+def test_hours_that_were_not_re_read_say_where_they_come_from(db, default_hours, monkeypatch):
+    """Production 2026-12-18 (user 120), the Friday of finals week: "RSF is open till 11 tonight and 8 to 6 tomorrow",
+    stated as fact with no lookup. Those were the regular-semester hours read in September; the hours page has not
+    parsed since 2026-12-07 and a good read is lost on every restart. The line now says so; hours read from the page
+    in the last week are given plainly."""
+    from gym_beats import rsf_hours_line
+    from integrations import rsf
+    u = make_user(db, **CAMPUS)
+    at = _local(2026, 12, 18, 17)
+    monkeypatch.setitem(rsf._state, "hours_refreshed", None)
+    line = rsf_hours_line(u, at)
+    assert "today (fri): 7am–11pm" in line and "tomorrow (sat): 8am–6pm" in line
+    assert "regular-semester hours" in line and "September 14" in line and "not confirmed for today or tomorrow" in line
+    monkeypatch.setitem(rsf._state, "hours_refreshed", at - timedelta(days=2))
+    fresh = rsf_hours_line(u, at)
+    assert "regular-semester hours" not in fresh and "not confirmed" not in fresh
+    monkeypatch.setitem(rsf._state, "hours_refreshed", at - timedelta(days=20))
+    assert "not confirmed" in rsf_hours_line(u, at), "a read from weeks ago is not a confirmation"

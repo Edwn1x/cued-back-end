@@ -166,3 +166,47 @@ def test_the_instructions_put_the_days_totals_in_the_text_only_when_no_day_card_
     assert "close the food line with the day's totals" in day_recap.how_text(totals="text")
     assert "send_stat_card" in day_recap.how_text(totals="card") and "close the food line" not in day_recap.how_text(totals="card")
     assert "send_stat_card" not in day_recap.how_text(totals="none")
+
+
+def test_the_recap_writer_is_told_what_tomorrow_is_in_their_program(db, anthropic_stub, monkeypatch):
+    """Production 2026-12-17 (user 103): push / pull / legs on Mon / Wed / Fri, legs done on Tuesday. The 8:04pm recap
+    said "TOMORROW: legs at the gym" (Friday is the legs slot); three minutes later a check-in sent "Correction:
+    tomorrow is push, not legs." The writer was never told what the program has next; now it is, with the cycle
+    already rolled past the day done out of order.
+
+    No date is fixed here: they train every day, legs was the last session logged, so whatever day this runs on,
+    tomorrow is push."""
+    import nightly_recap as nr
+    import week_progress
+    from agent_tools import handle_log_workout
+    from models import User, get_session
+    every_day = "mon,tue,wed,thu,fri,sat,sun"
+    u = make_user(db, confirmed_training_split="ppl", confirmed_training_days=every_day, workout_days=every_day,
+                  workout_time="08:00", user_timezone="America/Los_Angeles")
+    assert handle_log_workout(u.id, {"split_day": "legs", "already_done": True,
+                                     "exercises": [{"name": "leg press", "sets": 3, "reps": 10}]}).startswith("ok")
+    s = get_session()
+    try:
+        user = s.get(User, u.id)
+        fact = nr.tomorrow_training(user)
+        assert fact.startswith("Tomorrow in their program") and "push day" in fact, fact
+        assert "legs day" not in fact and "next:" not in fact, fact
+        seen = []
+        anthropic_stub.reply_with(lambda kw: (seen.append(kw["messages"][-1]["content"]), RAW)[1])
+        nr.write_recap(user, week_progress.progress(user, s), "food logged (1,295 cal, 90g protein in all)")
+        assert fact in str(seen[0]), "the fact is in what the writer reads"
+    finally:
+        s.close()
+
+
+def test_no_program_fact_for_someone_who_left_training_out(db, monkeypatch):
+    import goals
+    import nightly_recap as nr
+    from models import User, get_session
+    u = make_user(db, confirmed_training_split="ppl", confirmed_training_days="mon,wed,fri", workout_days="mon,wed,fri")
+    monkeypatch.setattr(goals, "trains_now", lambda user: False)        # training is not part of what they are doing
+    s = get_session()
+    try:
+        assert nr.tomorrow_training(s.get(User, u.id)) == ""
+    finally:
+        s.close()

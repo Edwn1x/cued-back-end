@@ -369,6 +369,8 @@ class Message(Base):
     # vote 500'd on StringDataRightTruncation and never got a reply).
     provider_sid = Column(String(200), index=True)
     delivery_status = Column(String(12), default="sent")   # 'sent' | 'failed' | 'delivered'
+    # Inbound: the provider_sid of the text they long-pressed and replied to, when they did (reply_target.py).
+    reply_to_sid = Column(String(200))
 
     user = relationship("User", back_populates="messages")
 

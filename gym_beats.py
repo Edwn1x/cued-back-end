@@ -158,7 +158,7 @@ OPTIN_ASK = ("rsf line's on. want me to handle the queue for you from now on whe
 
 def minutes_to_close(now_local: datetime) -> int:
     """Minutes until today's RSF close (hours_for, weekday-aware); 0 when already closed."""
-    _o, c = hours_for(now_local.weekday())
+    _o, c = hours_for(now_local.weekday(), now_local.date())
     left = c * 60 - (now_local.hour * 60 + now_local.minute)
     return max(0, left)
 
@@ -184,15 +184,31 @@ def rsf_hours_line(user, now_local: datetime) -> str | None:
     lead = int(getattr(config, "GYM_SESSION_MIN_BEFORE_CLOSE_MIN", 90))
     today = now_local.strftime("%a").lower()
     tmrw_dt = now_local + timedelta(days=1)
-    line = f"today ({today}): {rsf.hours_text(now_local.weekday())}"
+    line = f"today ({today}): {rsf.hours_text(now_local.weekday(), now_local.date())}"
     if (now_local.month, now_local.day) in rsf.CLOSED_DATES:
         line = f"today ({today}): closed"
     elif rsf.is_open(now_local):
         left = minutes_to_close(now_local)
         line += f", closes in {left // 60}h {left % 60:02d}m" if left >= 60 else f", closes in {left} min"
+    elif rsf.looks_closed(now_local):
+        line += (f", but the room's people counter has read empty for {rsf.EMPTY_FOR_MIN} minutes, so it looks closed right "
+                 "now (a broken counter would read the same: if they say it's open or they're in there, they're right)")
     else:
         line += ", closed right now"
-    line += f"; tomorrow ({tmrw_dt.strftime('%a').lower()}): {rsf.hours_text(tmrw_dt.weekday())}"
+    line += f"; tomorrow ({tmrw_dt.strftime('%a').lower()}): {rsf.hours_text(tmrw_dt.weekday(), tmrw_dt.date())}"
+    if "meter" in (rsf.hours_source(now_local.date()), rsf.hours_source(tmrw_dt.date())):
+        # Learned from the room itself (integrations/rsf.read_meter), so it can be used, but it is not a posted hour.
+        line += (f". These are not posted hours: they are when people were actually in the weight room on "
+                 f"{rsf.meter_basis()}, which ran shorter than a regular day there (a break or a holiday, most likely). Plan "
+                 "with them, and say it that way if hours come up (\"it's only been busy 10 to 4 lately\"), not as the "
+                 "official schedule")
+    elif not rsf.hours_confirmed(now_local):
+        # Say where these come from. Production 2026-12-18 (user 120), the Friday of finals week: "RSF is open till
+        # 11 tonight and 8 to 6 tomorrow", stated as fact from the regular-semester hours, with no lookup; break hours
+        # started that Saturday. (And 2026-09-18, the founder's thread: a closing time stated wrong.)
+        line += (f". These are the regular-semester hours, read off the gym's page on {rsf.DEFAULT_HOURS_READ}; the "
+                 "page has not been readable since, so they are not confirmed for today or tomorrow, and finals week, "
+                 "breaks and holidays run different hours")
     return (f"## RSF HOURS\n{line}. A session needs {lead} min before close — never propose, confirm "
             f"or ask about a start time the doors are shut for; say the closing time instead.")
 

@@ -296,6 +296,77 @@ def unanswered_into_silence(session, user_id: int, topic: str):
     return None if heard else last
 
 
+ANSWERED_LOOKBACK_DAYS = 7
+
+
+def _pick_on(session, user_id: int, row, before_id: int | None):
+    """(option, when) of the newest pick on this poll row, or None. A pick names its poll by title, so for a question
+    asked again and again only the picks up to the next poll with that title (`before_id`) are this one's."""
+    from models import Message
+    title = poll_title(row.body)
+    q = (session.query(Message.body, Message.created_at)
+         .filter(Message.user_id == user_id, Message.direction == "in", Message.id > row.id,
+                 Message.body.contains(f'{PICK_MARKER}"{title}"' if title else PICK_MARKER)))
+    if before_id is not None:
+        q = q.filter(Message.id < before_id)
+    hit = q.order_by(Message.id.desc()).first()
+    if not hit:
+        return None
+    m = re.match(r'^\[picked "(.*?)" on the poll ', hit[0] or "")
+    return (m.group(1) if m else "", hit[1])
+
+
+def _same_question(a: str, b: str) -> bool:
+    """'cs70 final' and 'cs70 final how did it go': every word of the shorter one is in the longer. Loose on purpose:
+    all it leads to is one look back by the coach, who decides."""
+    wa, wb = set((a or "").split()), set((b or "").split())
+    return bool(wa and wb) and (wa <= wb or wb <= wa)
+
+
+def already_answered(user_id: int, title, topic=None, *, now: datetime | None = None) -> str | None:
+    """What to hand the coach, once, when it is about to ask something they answered in the last few days: the
+    question, their pick and when. None when there is nothing to say.
+
+    Production 2026-12-19 (user 51): "How'd CS 70 go?" was answered on Friday night and asked again on Saturday
+    afternoon. The gate only knew about polls still waiting for a tap. This is not a block: asking again can be right
+    ("not sure yet" yesterday is worth another ask today), so the coach gets the answer and decides. A question they
+    answer day after day (gym time) is a routine and passes without a word, unless today's is already in."""
+    from models import get_session, Message, User
+    from timefmt import resolve_tz
+    now = now or datetime.now(timezone.utc).replace(tzinfo=None)
+    want = normalize_topic(topic) or normalize_topic(title)
+    if not want:
+        return None
+    session = get_session()
+    try:
+        rows = (session.query(Message)
+                .filter(Message.user_id == user_id, Message.direction == "out", Message.message_type == POLL_MESSAGE_TYPE,
+                        Message.created_at >= now - timedelta(days=ANSWERED_LOOKBACK_DAYS))
+                .order_by(Message.id.desc()).limit(40).all())
+        picks, next_with_title = [], {}
+        for r in rows:                                    # newest first
+            upto = next_with_title.get(poll_title(r.body))
+            next_with_title[poll_title(r.body)] = r.id
+            if (_same_question(want, row_question(session, user_id, r))
+                    or normalize_topic(title) == normalize_topic(poll_title(r.body))):
+                p = _pick_on(session, user_id, r, upto)
+                if p:
+                    picks.append((poll_title(r.body) or "", *p))
+        if not picks:
+            return None
+        tz = resolve_tz(session.get(User, user_id))
+    finally:
+        session.close()
+    local = lambda t: t.replace(tzinfo=timezone.utc).astimezone(tz)      # noqa: E731
+    days = {local(t).date() for _q, _o, t in picks}
+    if len(days) >= 2 and local(now).date() not in days:
+        return None
+    q, option, at = picks[0]
+    return (f'not sent yet: they already answered this. "{q}" → they picked "{option}" ({local(at).strftime("%a %-I:%M%p")}). '
+            "If that still stands, use the answer and don't ask again. If you mean a different day or something has "
+            "changed since, send the same poll again and it goes out.")
+
+
 def gate(session, user_id: int, topic: str, *, source: str = "coach") -> str | None:
     """The reason this poll can't go out now, or None. Same topic open → the re-ask; a
     reminder whose last poll of this question met silence → words; too many open → they aren't

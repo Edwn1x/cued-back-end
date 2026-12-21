@@ -170,6 +170,51 @@ def reset_active_session(user_id: int) -> dict:
     return {"status": "abandoned", "session_id": ws_id, "template_key": key, "sets_logged": 0}
 
 
+def _set_text(weight, reps) -> str:
+    """'45×8', or '12 reps' with no load."""
+    return f"{float(weight):g}×{reps}" if weight else f"{reps} reps"
+
+
+def _run_lengths(items: list[str]) -> str:
+    """['45×8', '45×8', '35×15'] → '2 of 45×8, 35×15': order kept, equal neighbours together."""
+    out: list[list] = []
+    for it in items:
+        if out and out[-1][0] == it:
+            out[-1][1] += 1
+        else:
+            out.append([it, 1])
+    return ", ".join(f"{n} of {it}" if n > 1 else it for it, n in out)
+
+
+def card_lines(session, ws_id: int) -> str:
+    """Every lift on a card as it stands: the sets they DID with the numbers they did, and what is still only a
+    plan. An untouched lift reads as before ('bench press 3×8 @ 135').
+
+    Production 2026-12-20 (user 51): the block carried only the plan and a count of finished sets, so the coach told
+    them they had done 4×8 at 45 when the card held 35×15, 35×10, 45×7 and 45×6."""
+    lifts: dict[str, dict] = {}
+    for s in session.query(SetLog).filter(SetLog.session_id == ws_id).order_by(SetLog.id):
+        e = lifts.setdefault(s.exercise, {"label": s.exercise_label or s.exercise.replace("_", " "),
+                                          "done": [], "todo": []})
+        if s.done:
+            w = s.actual_weight if s.actual_weight is not None else s.planned_weight
+            r = s.actual_reps if s.actual_reps is not None else s.planned_reps
+            e["done"].append(_set_text(w, r))
+        else:
+            e["todo"].append((s.planned_weight, s.planned_reps))
+    out = []
+    for e in lifts.values():
+        plan = ""
+        if e["todo"]:
+            w, r = e["todo"][0]
+            plan = f"{len(e['todo'])}×{r}" + (f" @ {w:g}" if w else "")
+        if not e["done"]:
+            out.append(f"{e['label']} {plan}")
+        else:
+            out.append(f"{e['label']} DID {_run_lengths(e['done'])}" + (f" (still planned: {plan})" if plan else ""))
+    return ("; " if any(e["done"] for e in lifts.values()) else ", ").join(out)
+
+
 def active_session_brief(user) -> str | None:
     """A compact loop-context block naming the CURRENT in-progress session's REAL type,
     start time, and logged-set count — so the coach stops confabulating the day (it called
@@ -187,15 +232,10 @@ def active_session_brief(user) -> str | None:
         key = ws.template_key
         started = ws.started_at or ws.date
         # The card's actual lifts (live 2026-10-28: the coach said "dumbbell rows" — its own promise —
-        # while the card it had built said barbell row 100 lb).
-        lifts: dict[str, list] = {}
-        for slug, label, w, r in (session.query(SetLog.exercise, SetLog.exercise_label, SetLog.planned_weight,
-                                                SetLog.planned_reps)
-                                  .filter(SetLog.session_id == ws_id).order_by(SetLog.id)):
-            lifts.setdefault(slug, [label or slug.replace("_", " "), 0, w, r])[1] += 1
+        # while the card it had built said barbell row 100 lb), and what they actually did on each.
+        on_card = card_lines(session, ws_id)
     finally:
         session.close()
-    on_card = ", ".join(f"{lbl} {k}×{r}" + (f" @ {w:g}" if w else "") for lbl, k, w, r in lifts.values())
     when = ""
     try:
         import config as _cfg
@@ -211,7 +251,9 @@ def active_session_brief(user) -> str | None:
                 "swap_card_exercise — not reset_workout_session.")
     return ("## ACTIVE WORKOUT SESSION\n"
             f"{day_label(key)} day (session #{ws_id}){when} — {logged}."
-            + (f" on the card: {on_card}." if on_card else "")
+            + (f" on the card: {on_card}." if on_card else " The card is blank: they add the lifts as they go.")
+            + (" DID is what they really lifted (weight×reps, set by set): use those numbers, never the plan's, when "
+               "you talk about a set they have done." if n else "")
             + f" This is the in-progress "
             f"session RIGHT NOW; refer to it as {day_label(key)}, never a different day. To send a "
             f"fresh card you must clear it first with reset_workout_session (it finalizes the session "
@@ -249,6 +291,7 @@ def recent_close_brief(user, *, now=None) -> str | None:
             return None
         n = session.query(SetLog.id).filter(SetLog.session_id == ws.id, SetLog.done.is_(True)).count()
         sid, key, via, fin, vol = ws.id, ws.template_key, ws.closed_via, ws.finished_at, ws.total_volume_lb
+        did = card_lines(session, ws.id) if n else ""
     finally:
         session.close()
     how = CLOSE_REASON.get(via or "", "it was closed")
@@ -260,7 +303,8 @@ def recent_close_brief(user, *, now=None) -> str | None:
             when = f" at {render_time(fin, user, relative=False)}"
     except Exception:  # noqa: BLE001 — a time-format hiccup must not drop the block
         when = ""
-    logged = f"{n} set{'s' if n != 1 else ''} logged" + (f", {vol:,} lb" if vol else "")
+    logged = (f"{n} set{'s' if n != 1 else ''} logged" + (f", {vol:,} lb" if vol else "")
+              + (f" ({did})" if did else ""))
     return ("## LAST WORKOUT SESSION (just closed)\n"
             f"{day_label(key)} day (session #{sid}) closed{when} — {how}; {logged}. If they ask why "
             "it ended or stopped, THIS is the reason — say it plainly and offer a fresh card; never "
@@ -429,7 +473,7 @@ def apply_tapback(user_id: int, target_message_id: str, emoji: str) -> bool:
         session.close()
 
 
-def mirror_to_legacy(session_id: int) -> int | None:
+def mirror_to_legacy(session_id: int, *, confirm_today: bool = True) -> int | None:
     """The rest of the system (RECENT WORKOUTS, profile page, split pointer,
     training-day inference) reads the legacy `workouts` table. A closed session
     writes one completed row there and advances the pointer — sessions are the
@@ -465,7 +509,8 @@ def mirror_to_legacy(session_id: int) -> int | None:
         split = user.current_split or user.confirmed_training_split
     finally:
         session.close()
-    confirm_workout_today(uid)
+    if confirm_today:              # not when a session from an earlier day is being closed after the fact
+        confirm_workout_today(uid)
     cycle = SPLIT_CYCLES.get(_normalize_system(split or "")) or []
     advance_split_pointer(uid, named_day=key if key in cycle else None)
     logger.info("WORKOUT_MIRRORED user=%s session=%s workout_id=%s", uid, session_id, wid)
@@ -560,6 +605,7 @@ def abandon_stale(now: datetime | None = None) -> int:
     now = now or _utcnow()
     cutoff = now - timedelta(hours=ABANDON_AFTER_H)
     session = get_session()
+    happened = []
     try:
         n = 0
         import config as _cfg
@@ -575,12 +621,55 @@ def abandon_stale(now: datetime | None = None) -> int:
                     logger.info("WORKOUT_ABANDONED user=%s session=%s started=%s untouched=1", ws.user_id, ws.id, anchor)
                 continue
             if anchor and anchor < cutoff:
+                if (getattr(_cfg, "STALE_SESSION_WITH_SETS_COUNTS_ENABLED", True)
+                        and _has_logged_set(session, ws.id)):
+                    happened.append((ws.id, ws.user_id, anchor))      # closed below, as the workout it was
+                    continue
                 ws.status = "abandoned"; ws.closed_via = "stale"; ws.finished_at = now; n += 1
                 logger.info("WORKOUT_ABANDONED user=%s session=%s started=%s", ws.user_id, ws.id, anchor)
         session.commit()
-        return n
     finally:
         session.close()
+    for sid, uid, anchor in happened:
+        try:
+            _close_as_happened(sid, uid, anchor, now)
+            n += 1
+        except Exception as e:  # noqa: BLE001 — one session must not stop the sweep
+            logger.warning("WORKOUT_STALE_CLOSE_FAILED user=%s session=%s err=%s", uid, sid, e)
+    return n
+
+
+def _has_logged_set(session, session_id: int) -> bool:
+    """A done set with a weight and reps on it: what the workouts table can hold (mirror_to_legacy)."""
+    return (session.query(SetLog.id).filter(SetLog.session_id == session_id, SetLog.done.is_(True),
+                                            SetLog.actual_weight.isnot(None), SetLog.actual_reps.isnot(None))
+            .first() is not None)
+
+
+def _close_as_happened(session_id: int, user_id: int, last_set_at: datetime, now: datetime) -> None:
+    """A session left open with sets on it: done, as of its last set. No text, no card refresh, no review (the sweep
+    never messages anyone). The workouts row and the split pointer follow, as for any closed session; "trained
+    today" is marked only when the last set was on their current day."""
+    from workouts.summary import finish_session
+    from models import User
+    session = get_session()
+    try:
+        ws = session.get(WorkoutSession, session_id)
+        if not ws or ws.status not in ("planned", "active"):
+            return
+        ws.closed_via = "stale"
+        tz_name = getattr(session.get(User, user_id), "user_timezone", None) or "America/Los_Angeles"
+        session.commit()
+    finally:
+        session.close()
+    s = finish_session(session_id, now=last_set_at)
+    from zoneinfo import ZoneInfo
+    tz = ZoneInfo(tz_name)
+    same_day = (last_set_at.replace(tzinfo=timezone.utc).astimezone(tz).date()
+                == now.replace(tzinfo=timezone.utc).astimezone(tz).date())
+    wid = mirror_to_legacy(session_id, confirm_today=same_day)
+    logger.info("WORKOUT_CLOSED_STALE user=%s session=%s workout_id=%s volume=%s sets_at=%s", user_id, session_id, wid,
+                s.get("volume_lb"), last_set_at)
 
 
 # --- reconstruct a routine from logged history (READ-ONLY) --------------------
