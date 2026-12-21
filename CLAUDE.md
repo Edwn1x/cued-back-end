@@ -22,7 +22,7 @@ How to ship one:
 
 1. Open the pull request as usual and give it the label **`daily-batch`**.
 2. Put one line in its description that starts with `Changelog:` and says, in plain words a non-engineer can read, what changes for the people texting the coach. Example: `Changelog: reply effort goes from low to medium, so replies think longer before answering`.
-3. Leave it. `.github/workflows/daily-batch.yml` runs `scripts/daily_batch.py` at 3:50pm Pacific: it merges every labelled pull request that is green, merges cleanly and has its line, adds the lines to `COACH_CHANGELOG.md`, and comments on the issue "Daily batch log" with what shipped and what was left out and why. A pull request it leaves out keeps its label and is tried again the next day.
+3. Leave it. `.github/workflows/daily-batch.yml` runs `scripts/daily_batch.py` at 3:50pm Pacific (GitHub starts scheduled runs hours late, so it is started many times an afternoon and the script picks the one in the window; a missed day is said on the log issue): it merges every labelled pull request that is green, merges cleanly and has its line, adds the lines to `COACH_CHANGELOG.md`, and comments on the issue "Daily batch log" with what shipped and what was left out and why. A pull request it leaves out keeps its label and is tried again the next day.
 
 Do not merge a batch pull request yourself, and do not change one of these settings with a Railway variable on your own: make the setting's default in `config.py` the change, in a labelled pull request, so it rides the batch and reaches the changelog. If a Railway variable is the only way (a secret, a per-person trial list), flip it in the 3:45 to 3:55pm window and add the changelog line by hand in the same sitting.
 

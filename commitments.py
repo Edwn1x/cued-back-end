@@ -406,7 +406,9 @@ def write_followup(user, items: list[dict], *, light: bool) -> str | None:
                      "you'd ask a client you like. Missing data is unknown, not a miss: do not assume they didn't.")
     if yours:
         parts.append("You said you'd come back to: " + "; ".join(yours) + ". Do that now, with what you can see in the "
-                     "context (their week, what they logged). If it needs their answer, ask the one question.")
+                     "context (their week, what they logged). If it needs their answer, ask the one question. You can only text "
+                     "from here: if the promise was to change or fix something and the context does not show it done, do "
+                     "not say it is. Say it is still to do and get the one thing you need from them to do it.")
     if light:
         parts.append("Your last follow-up got no answer. Make this one lighter: ONE short line, no pressure, nothing "
                      "that reads as checking up on them, and it must be fine for them not to answer.")

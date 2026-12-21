@@ -147,7 +147,9 @@ def test_clean_decisions_still_store(db, anthropic_stub):
     from app import extract_and_store_decisions
 
     user = make_user(db)
-    anthropic_stub.reply_with(lambda kw: '{"age": 30, "goal_priority": "cutting"}')
+    anthropic_stub.reply_with(lambda kw: (
+        '{"facts": [{"field": "age", "value": 30, "said": "I\'m 30", "holds": "usually"}, '
+        '{"field": "goal_priority", "value": "cutting", "said": "let\'s cut", "holds": "usually"}]}'))
     extract_and_store_decisions(user.id, "I'm 30, let's cut", "on it")
 
     user = _refetch(db, user.id)

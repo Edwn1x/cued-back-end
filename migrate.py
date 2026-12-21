@@ -701,6 +701,7 @@ MIGRATIONS = [
     # idempotency claim on processed_messages.message_sid VARCHAR(64) failed open. Widening a
     # varchar is a catalog-only change in Postgres (no table rewrite).
     "ALTER TABLE messages ALTER COLUMN provider_sid TYPE VARCHAR(200)",
+    "ALTER TABLE messages ADD COLUMN IF NOT EXISTS reply_to_sid VARCHAR(200)",
     "ALTER TABLE processed_messages ALTER COLUMN message_sid TYPE VARCHAR(200)",
     "ALTER TABLE held_outbound ALTER COLUMN reply_to_sid TYPE VARCHAR(200)",
     # Polls: every send_poll attempt + the gate's answer (2026-11-18 watch — refusals were log-only).

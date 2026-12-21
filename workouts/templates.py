@@ -483,6 +483,8 @@ _MOVEMENT_RE = re.compile(
 _IMPLEMENT_RE = re.compile(r"\b(barbell|dumbbells?|db|cable|machine|kettlebell|kb|smith|band(?:ed)?|landmine|"
                            r"t ?bar|trap bar)\b")
 _SETUP_RE = re.compile(r"\b(incline|decline|chest supported|seal|preacher|spider|concentration|pendlay)\b")
+_VERSION_RE = re.compile(r"\b(seated|standing|incline|decline|single|one arm|one leg|close grip|wide grip|neutral grip|"
+                         r"paused?|tempo|deficit|sumo|front|goblet|hammer)\b")
 _IMPLEMENT_CANON = {"dumbbells": "dumbbell", "db": "dumbbell", "kb": "kettlebell", "banded": "band", "tbar": "t bar"}
 
 
@@ -521,6 +523,21 @@ def slug_for_name(name: str | None) -> str | None:
         if (hint in raw or hint in n) and _same_lift(n, slug):
             return slug
     return None
+
+
+def their_label(name: str, slug: str) -> str:
+    """What to call `slug` on a card when they (or the coach) called it `name`: the template's label, or their own
+    words when those say which version of the lift it is and the label doesn't.
+
+    Production 2026-12-20 (user 51): "seated dumbbell shoulder press" went on the card as "overhead press" (one lift
+    in the library, so its history stays in one place), and the review cued a barbell press."""
+    label = label_for_slug(slug)
+    n = re.sub(r"[\s\-]+", " ", (name or "").strip().lower())
+    if not n:
+        return label
+    has = re.sub(r"[\s\-]+", " ", label.lower())
+    more = (_implements(n) - _implements(has)) or (set(_VERSION_RE.findall(n)) - set(_VERSION_RE.findall(has)))
+    return n if more else label
 
 
 def label_for_slug(slug: str) -> str:

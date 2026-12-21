@@ -197,3 +197,15 @@ def test_hand_set_override_beats_age(db):
     old_slang = make_user(db, name="Sam", age=55, plain_voice=False)
     assert "PLAIN ENGLISH" in build_loop_context(young_plain, db)
     assert "PLAIN ENGLISH" not in build_loop_context(old_slang, db)
+
+
+def test_correct_english_words_are_not_rewritten():
+    """Production 2026-12-18 (user 110): "Eating enough is what lets the fat come off" went out as "what let's the
+    fat come off". The swap list held "lets" and "ill", which are also correct words."""
+    import plain_voice
+    for line in ("Eating enough is what lets the fat come off without the muscle going with it.",
+                 "If you're ill, skip the session and rest.",
+                 "Let's go. That lets you train tomorrow."):
+        assert plain_voice.plainify(line) == line
+    assert plain_voice.plainify("ur gonna love it, lmk") == "You're going to love it, let me know"
+    assert not {"lets", "ill", "its", "were", "well", "wed", "shell", "hell", "id"} & set(plain_voice._WORDS)

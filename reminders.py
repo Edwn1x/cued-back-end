@@ -265,7 +265,7 @@ def gym_hours_note(fire_utc_naive: datetime, local_time: str, tz: ZoneInfo) -> s
     if local.strftime("%H:%M") == _norm_hhmm(local_time):
         return None
     from integrations import rsf
-    return (f"rsf closes at {rsf.closing_text(local.weekday())} {local.strftime('%a').lower()}, "
+    return (f"rsf closes at {rsf.closing_text(local.weekday(), local.date())} {local.strftime('%a').lower()}, "
             f"so it's set for {_fmt_time(local.strftime('%H:%M'))}")
 
 
@@ -357,7 +357,7 @@ def create_reminder(user_id: int, text: str, local_time: str | None = None, *, d
                 from integrations import rsf
                 probe = next_fire_at(tz, local_norm, recur, date_str=date_str).replace(tzinfo=timezone.utc).astimezone(tz)
                 return {"error": f"the rsf is closed then ({probe.strftime('%a').lower()} hours "
-                                 f"{rsf.hours_text(probe.weekday())}) — pick a time inside its hours or another day"}
+                                 f"{rsf.hours_text(probe.weekday(), probe.date())}) — pick a time inside its hours or another day"}
         if fire is None:
             return {"error": "could not compute a next time"}
         note = gym_hours_note(fire, local_norm, tz) if (not interval and adjust is not None) else None

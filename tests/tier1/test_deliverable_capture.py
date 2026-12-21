@@ -195,3 +195,37 @@ def test_live_midterm_burst_gets_the_not_on_calendar_block_with_a_day(db, monkey
     assert block and block.startswith("## DELIVERABLE NOT ON THE CALENDAR: \"midterms\"")
     note = _DELIVERABLE_NOTES.get(user.id)
     assert note and note["what"] == "midterms" and note["when_said"] is True
+
+
+def test_a_check_answered_with_silence_still_sends_the_reply_that_was_written(db, anthropic_stub, monkeypatch):
+    """Production 2026-12-18 (user 133): "I am done with finals can you reset my schedule and I'll start actually
+    tomorrow morning at 8:00 am". The coach wrote a reply; this check asked for a calendar entry; the coach, taking its
+    reply as sent, answered [silent]; he got a thumbs-up and no words. The reply that was written goes out."""
+    import agent_loop, config
+    monkeypatch.setattr(config, "LOG_EVENT_TOOL_ENABLED", True)
+    u = make_user(db)
+    seen = []
+
+    def _h(kw):
+        seen.append(kw["messages"][-1]["content"])
+        return "You're reset. First lift is tomorrow at 8." if len(seen) == 1 else "[silent]"
+    anthropic_stub.reply_with(_h)
+    out = agent_loop.run_agent_loop(u, "I am done with finals can you reset my schedule and I'll start actually "
+                                       "tomorrow morning at 8:00 am", "freeform")
+    assert len(seen) == 2 and "Call log_event NOW" in str(seen[1]), "the check still runs"
+    assert out.lower() == "you're reset. first lift is tomorrow at 8."      # (the test user's voice lowercases)
+
+
+def test_a_new_reply_after_the_check_replaces_the_draft_and_silence_alone_stays_silence(db, anthropic_stub, monkeypatch):
+    import agent_loop, config
+    monkeypatch.setattr(config, "LOG_EVENT_TOOL_ENABLED", True)
+    u = make_user(db)
+    n = []
+
+    def _h(kw):
+        n.append(1)
+        return "head down then" if len(n) == 1 else "logged it, head down"
+    anthropic_stub.reply_with(_h)
+    assert agent_loop.run_agent_loop(u, "gotta submit my lab report tonight", "freeform") == "logged it, head down"
+    anthropic_stub.reply_with(lambda kw: "[silent]")          # no check fired, nothing was drafted: silence is silence
+    assert agent_loop.run_agent_loop(u, "ok", "freeform") == ""

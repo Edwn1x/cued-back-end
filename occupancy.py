@@ -85,7 +85,7 @@ def window(hours_ahead: int = 6, at: datetime | None = None) -> dict | None:
     """Lowest-expected 90-min block starting on a half hour, still ahead and open
     today. None when no expectation data yet."""
     at_local = (at or datetime.now(timezone.utc)).astimezone(TZ) if (at and at.tzinfo) else datetime.now(TZ)
-    o, c = hours_for(at_local.weekday())
+    o, c = hours_for(at_local.weekday(), at_local.date())
     best = None
     start = at_local.replace(minute=0 if at_local.minute < 30 else 30, second=0, microsecond=0) + timedelta(minutes=30)
     end_limit = min(at_local + timedelta(hours=hours_ahead), at_local.replace(hour=c, minute=0, second=0, microsecond=0))

@@ -711,7 +711,8 @@ def send_sms(phone: str, body: str, user_id: int = None, message_type: str = "fr
 
 
 def log_incoming(user_id: int, body: str, message_type: str = "freeform",
-                 has_image: bool = False, channel: str = "sms", provider_sid: str | None = None):
+                 has_image: bool = False, channel: str = "sms", provider_sid: str | None = None,
+                 reply_to_sid: str | None = None):
     """Log an incoming SMS to the database. `has_image` appends IMAGE_MARKER so the
     stored row (the only thing the conversation window ever sees) records that media
     was attached — a captionless MMS logs the marker alone, never an empty body."""
@@ -727,6 +728,7 @@ def log_incoming(user_id: int, body: str, message_type: str = "freeform",
             channel=channel,
             provider_sid=provider_sid,
             delivery_status="delivered",  # an inbound we hold is, by definition, delivered to us
+            reply_to_sid=(reply_to_sid or None) and reply_to_sid[:200],
         )
         session.add(msg)
         session.commit()

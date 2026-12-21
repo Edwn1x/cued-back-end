@@ -46,8 +46,10 @@ Your only job is to keep the coach's commitments ledger true, using the two tool
 Open a commitment (open_commitment) when the conversation contains one that is not already on the list:
 - who="user": they said they would do a specific thing at a specific time ("I'll meal prep Sunday night", "gym tomorrow at 7"). \
 Set it due shortly AFTER the thing would be done.
-- who="coach": the coach SAID it would come back to something or check on something ("I'll check in Monday", \
-"I'll text you tonight"). Set it due when the coach said.
+- who="coach": the coach SAID it would do something later, or come back to something ("I'll check in Monday", \
+"I'll sort that out", "I'll text you tonight"). Set it due when the coach said, or within a day if it gave no time. \
+Advice, encouragement and a plan for THEM ("we'll build up slowly") are not promises, and neither is something the \
+coach had already done by the end of the conversation.
 Every open_commitment needs `said`: the exact words from the conversation that make it a commitment (theirs for \
 who="user", the coach's for who="coach"). No quote, no commitment.
 Close one of THEIRS (close_commitment) only when THEY said how it went, or that it is off. Quote them in `said`. \
@@ -180,31 +182,39 @@ def _create(**kw):
     return make_client().messages.create(**kw)
 
 
-_PROMISE_RE = None
-
-
-def _is_promise(text: str) -> bool:
-    """The coach saying it will come back: "I'll check in Monday", "I will text you tonight", "let me get back to you"."""
+def _words(s: str) -> str:
+    """For comparing a quote with a text: lowercase, no punctuation, spaces collapsed."""
     import re
-    global _PROMISE_RE
-    if _PROMISE_RE is None:
-        _PROMISE_RE = re.compile(
-            r"\b(?:i'?ll|i will|i'?m going to|i am going to|i'?m gonna|ima|imma|let me|we'?ll|we will)\b[^.?!]{0,60}"
-            r"\b(?:check|text|ping|remind|follow|circle|come back|get back|ask|look|send|tell|update|revisit|touch base)\b", re.I)
-    t = (text or "").replace("’", "'")
-    return bool(_PROMISE_RE.search(t)) and not t.strip().endswith("?")
+    return " ".join(re.sub(r"[^a-z0-9 ]", "", (s or "").lower().replace("’", "'").replace("\n", " ")).split())
+
+
+_QUESTION_OPENERS = frozenset("how what whats when where who why which did do does are is was were want".split())
+
+
+def _is_question(source: str, quote: str) -> bool:
+    """Whether the quoted words are a question where they stand in the text.
+
+    This is the whole of what code decides about a promise of the coach's; which statements are promises is the
+    reader's call. It used to be a list of verbs (check, text, remind …) matched against the whole message:
+    "I'll sort that out" was refused because "sort" was not on it (production 2026-12-20), and any promise was
+    refused when the same text ended on a question."""
+    import re
+    q = _words(quote)
+    for sentence in re.split(r"(?<=[.?!])\s+|\n+", source or ""):
+        s = _words(sentence)
+        if s and (q in s or s in q):
+            if sentence.strip().endswith("?") or s.split()[0] in _QUESTION_OPENERS:
+                return True
+    return False
 
 
 def _said_in(msgs: list, quote: str, direction: str) -> str | None:
     """The message of that direction that contains the quote (compared without case or punctuation), or None."""
-    import re
-    norm = lambda s: re.sub(r"[^a-z0-9 ]", "", (s or "").lower().replace("’", "'")).split()
-    want = norm(quote)
-    if len(want) < 3:
+    w = _words(quote)
+    if len(w.split()) < 3:
         return None
-    w = " ".join(want)
     for m in msgs:
-        if m["direction"] == direction and w in " ".join(norm(m["body"])):
+        if m["direction"] == direction and w in _words(m["body"]):
             return m["body"]
     return None
 
@@ -223,7 +233,7 @@ def _dispatch(user_id: int, name: str, tool_input: dict, msgs: list | None = Non
         source = _said_in(msgs or [], quote, "in" if who == "user" else "out")
         if source is None:
             return "error: that quote is not in the conversation (from the right speaker). Open nothing for it."
-        if who == "coach" and not _is_promise(source):
+        if who == "coach" and _is_question(source, quote):
             return ("error: that line is not a promise to come back (a question the coach asked is not one). "
                     "Open nothing for it.")
         return commitments.handle_open_commitment(user_id, {k: v for k, v in ti.items() if k != "said"}, source="lookback")

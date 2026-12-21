@@ -347,6 +347,21 @@ describe("buildInbound", () => {
     const msg = fakeMessage({ content: { type: "reply", content: { type: "text", text: "yes that one" }, target: {} } });
     const out = await buildInbound(fakeSpace, msg);
     expect(out!.payload.text).toBe("yes that one");
+    expect("reply_to" in out!.payload).toBe(false);
+  });
+
+  test("a threaded reply says which text it answers, alone or inside a photo + caption bundle", async () => {
+    const one = fakeMessage({ content: { type: "reply", content: { type: "text", text: "this one" }, target: { id: "ours-3" } } });
+    expect((await buildInbound(fakeSpace, one))!.payload.reply_to).toBe("ours-3");
+    const bundle = fakeMessage({
+      content: { type: "group", items: [
+        { content: { type: "reply", content: { type: "text", text: "and this" }, target: { id: "ours-4" } } },
+        { content: { type: "text", text: "ok" } },
+      ] },
+    });
+    const out = await buildInbound(fakeSpace, bundle);
+    expect(out!.payload.reply_to).toBe("ours-4");
+    expect(out!.payload.text).toBe("and this\nok");
   });
 
   test("group bundle: a photo sent WITH a caption → one inbound, caption text + the image", async () => {

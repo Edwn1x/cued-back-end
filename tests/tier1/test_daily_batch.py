@@ -34,7 +34,7 @@ def _pr(**over):
 
 # ── when it runs ─────────────────────────────────────────────────────────────
 
-def test_winter_the_2335_utc_schedule_waits_for_ten_to_four_and_the_other_one_does_nothing():
+def test_winter_a_run_in_the_window_waits_for_ten_to_four_and_an_earlier_one_does_nothing():
     assert db_.gate(datetime(2026, 12, 18, 23, 35, tzinfo=UTC), scheduled=True) == ("wait", 15 * 60)
     assert db_.gate(datetime(2026, 12, 18, 22, 35, tzinfo=UTC), scheduled=True)[0] == "skip"
 
@@ -112,7 +112,49 @@ def test_the_changelog_gets_the_lines_newest_first_under_its_marker():
     assert "- 2026-12-18 · four food rules now sit on the tools they belong to (#520)" in after
 
 
-def test_the_workflow_runs_the_script_on_both_schedules_and_by_hand():
+def _starts():
+    """Every scheduled start in the workflow, as minutes after 00:00 UTC (after midnight counts on into the next day)."""
+    import re
     wf = (ROOT / ".github" / "workflows" / "daily-batch.yml").read_text()
-    assert '"35 22 * * *"' in wf and '"35 23 * * *"' in wf and "workflow_dispatch" in wf
+    out = []
+    for mins, hours in re.findall(r'cron: "([\d,]+) ([\d\-]+) \* \* \*"', wf):
+        lo, _, hi = hours.partition("-")
+        for h in range(int(lo), int(hi or lo) + 1):
+            out += [(h + (24 if h < 12 else 0)) * 60 + int(m) for m in mins.split(",")]
+    return sorted(out)
+
+
+@pytest.mark.parametrize("day,utc_offset", [(datetime(2026, 12, 21), 8), (datetime(2027, 7, 1), 7)])
+def test_some_run_lands_in_the_window_however_late_github_is(day, utc_offset):
+    """2026-12-18 to 20: two schedules, both started about three hours late, nothing shipped. Any lateness up to
+    four hours, summer or winter, has to leave at least one run inside the window."""
+    from datetime import timedelta
+    for late in range(0, 241, 5):
+        local = [(day + timedelta(minutes=s + late - utc_offset * 60)).replace(tzinfo=PT) for s in _starts()]
+        assert any(db_.gate(t, scheduled=True)[0] != "skip" for t in local), f"{late} minutes late: no run in the window"
+
+
+def test_a_missed_day_is_said_once_and_only_when_something_was_waiting():
+    evening = datetime(2026, 12, 20, 18, 10, tzinfo=PT)
+    morning, just_now = datetime(2026, 12, 20, 9, 0, tzinfo=PT), datetime(2026, 12, 20, 17, 30, tzinfo=PT)
+    assert db_.missed(evening, [morning], reported=False)
+    assert not db_.missed(evening, [morning], reported=True)
+    assert not db_.missed(evening, [], reported=False)
+    assert not db_.missed(evening, [just_now], reported=False)            # labelled after the window: tomorrow's
+    assert not db_.missed(datetime(2026, 12, 20, 13, 0, tzinfo=PT), [morning], reported=False)   # too early to say
+    text = db_.missed_report("2026-12-20", [_pr()])
+    assert text.startswith(db_.heading("2026-12-20")) and "#520" in text and "gh workflow run" in text
+
+
+def test_a_second_run_in_the_window_sees_that_the_day_is_done(monkeypatch):
+    import json
+    body = db_.report("2026-12-20", [_pr()], [])
+    monkeypatch.setattr(db_, "log_issue", lambda: 7)
+    monkeypatch.setattr(db_, "gh", lambda *a, **k: json.dumps({"comments": [{"body": body}]}))
+    assert db_.reported_today("2026-12-20") and not db_.reported_today("2026-12-21")
+
+
+def test_the_workflow_runs_the_script_on_a_schedule_and_by_hand():
+    wf = (ROOT / ".github" / "workflows" / "daily-batch.yml").read_text()
+    assert "workflow_dispatch" in wf
     assert "scripts/daily_batch.py" in wf and "contents: write" in wf and "pull-requests: write" in wf

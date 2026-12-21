@@ -34,27 +34,197 @@ DEFAULT_HOURS = {0: (7, 23), 1: (7, 23), 2: (7, 23), 3: (7, 23), 4: (7, 23), 5: 
 CLOSED_DATES = {(11, 26), (12, 24), (12, 25), (1, 1)}   # Thanksgiving (approx), Xmas eve/day, New Year's
 
 _state = {"hours": dict(DEFAULT_HOURS), "hours_refreshed": None, "failures": 0, "stopped_for": None,
-          "token": None, "token_at": 0.0}
+          "token": None, "token_at": 0.0, "meter": None}
 
 
 def user_agent() -> str:
     return f"Cued/1.0 (contact: {config.RSF_CONTACT_EMAIL})"
 
 
-def is_open(now: datetime | None = None) -> bool:
-    now = now or datetime.now(TZ)
-    if now.tzinfo is None:
-        now = now.replace(tzinfo=timezone.utc).astimezone(TZ)
-    else:
-        now = now.astimezone(TZ)
+def open_by_the_book(now: datetime | None = None) -> bool:
+    """Open going by the hours on file alone. The meter is read whenever THESE say open, so a change of hours shows
+    up in the readings whichever way it goes."""
+    now = _to_local(now) if now else datetime.now(TZ)
     if (now.month, now.day) in CLOSED_DATES:
         return False
     o, c = _state["hours"].get(now.weekday(), (7, 23))
     return o <= now.hour < c
 
 
-def hours_for(weekday: int) -> tuple[int, int]:
-    return _state["hours"].get(weekday, (7, 23))
+def is_open(now: datetime | None = None) -> bool:
+    """Open right now: the hours on file, corrected by what the crowd meter shows (see read_meter)."""
+    now = _to_local(now) if now else datetime.now(TZ)
+    if not open_by_the_book(now):
+        return False
+    m = _meter(now)
+    live = m.get("live") if m and abs((now - m["at"]).total_seconds()) <= LIVE_FOR_MIN * 60 else None
+    if live:                                    # people in the room, or nobody for a long while: that settles it
+        return live == "in_use"
+    o, c = hours_on(now.date())
+    return o <= now.hour < c
+
+
+# ── hours, as the crowd meter shows them ─────────────────────────────────────
+#
+# Production 2026-12-19/20: winter break started, the hours page no longer carries hours a program can read, and the
+# coach went on saying 8am to 11pm. The meter knew all along: on both days the room was in use from 10:04 to 15:59
+# and stood at zero for the other hours. Thanksgiving weekend looks the same in the readings. On every regular day
+# since September the room was in use within ten minutes of opening and until half an hour before closing, so "nobody
+# has been in there for 45 minutes" and "yesterday it was only in use from 10 to 4" are both good evidence. Nothing
+# here knows about breaks or holidays: it compares what the room did with what the hours on file say.
+
+IN_USE_PCT = 3              # an empty room reads 0 to 2
+EMPTY_FOR_MIN = 45          # nobody in there for this long, while the hours say open = closed
+LIVE_FOR_MIN = 20           # how long a reading speaks for "right now"
+SHORT_BY_H = 2              # a day in use for this many hours less than its hours on file ran short hours
+METER_DAYS = 8              # how far back to look
+HOLDS_FOR_DAYS = 3          # what a day showed is taken to hold for this many days after it
+
+
+def _meter(now: datetime) -> dict | None:
+    """The last read_meter result; worked out now if this process has not done it yet. Never raises."""
+    m = _state.get("meter")
+    if m is None:
+        try:
+            m = read_meter(now)
+        except Exception as e:  # noqa: BLE001 — no readings = the hours on file
+            logger.warning("RSF_METER_HOURS_FAILED err=%s", e)
+            m = {"at": now, "live": None, "short": None, "short_day": None, "days": [], "seen": None}
+            _state["meter"] = m
+    return m if abs((now - m["at"]).days) <= 1 else None
+
+
+def read_meter(now: datetime | None = None) -> dict:
+    """What the readings say about the hours, kept in _state["meter"] (refreshed on every poll):
+      live    "in_use" / "empty" / None (not enough recent readings to say)
+      short   (open_hour, close_hour) when the last full day ran clearly shorter than the hours on file, else None;
+              the newest such day that had anyone in the room (short_day)
+      days    the unbroken run of such days, newest first
+      seen    the newest day the meter was read right through. With the meter down this stops moving, and what it
+              showed runs out HOLDS_FOR_DAYS later: old readings must not go on speaking for a gym nobody is counting"""
+    now = _to_local(now) if now else datetime.now(TZ)
+    today = now.date()
+    since = (now - timedelta(days=METER_DAYS)).astimezone(timezone.utc).replace(tzinfo=None)
+    until = now.astimezone(timezone.utc).replace(tzinfo=None)
+    session = get_session()
+    try:
+        rows = (session.query(GymOccupancy.ts, GymOccupancy.pct)
+                .filter(GymOccupancy.facility == FACILITY, GymOccupancy.pct.isnot(None),
+                        GymOccupancy.ts >= since, GymOccupancy.ts <= until).order_by(GymOccupancy.ts).all())
+    finally:
+        session.close()
+    by_day: dict = {}
+    for ts, pct in rows:
+        local = _to_local(ts)
+        by_day.setdefault(local.date(), []).append((local, int(pct)))
+
+    live = None
+    recent = [(t, p) for t, p in by_day.get(today, []) if (now - t).total_seconds() <= EMPTY_FOR_MIN * 60]
+    if recent and (now - recent[-1][0]).total_seconds() <= LIVE_FOR_MIN * 60:
+        if recent[-1][1] >= IN_USE_PCT:
+            live = "in_use"
+        elif (all(p < IN_USE_PCT for _t, p in recent)
+              and (recent[-1][0] - recent[0][0]).total_seconds() >= (EMPTY_FOR_MIN - 10) * 60):
+            live = "empty"
+
+    short, short_day, days, seen = None, None, [], None
+    for back in range(1, METER_DAYS):
+        d = today - timedelta(days=back)
+        o, c = _state["hours"].get(d.weekday(), (7, 23))
+        readings = by_day.get(d, [])
+        if (d.month, d.day) in CLOSED_DATES or not readings:
+            continue
+        # Only a day the meter was read right through says anything about when it closed.
+        if readings[0][0].hour > o or readings[-1][0].hour < c - 1 or len(readings) < (c - o) * 60 / config.RSF_POLL_MINUTES * 0.6:
+            continue
+        seen = seen or d
+        used = [t for t, p in readings if p >= IN_USE_PCT]
+        if not used:
+            days.append(d)                      # nobody all day: closed, with no hours to learn from it
+            continue
+        first, last = used[0].hour, used[-1].hour + 1
+        if (last - first) > (c - o) - SHORT_BY_H:
+            break                               # a normal day: whatever came before it is over
+        days.append(d)
+        if short is None:                       # the newest one speaks: a half day before a break is not the break
+            short, short_day = (first, last), d
+    # Today already going outside those hours means they are over too.
+    if short and any(p >= IN_USE_PCT and not short[0] <= t.hour < short[1] for t, p in by_day.get(today, [])):
+        short, short_day, days = None, None, []
+    m = {"at": now, "live": live, "short": short, "short_day": short_day, "days": days, "seen": seen}
+    if (_state.get("meter") or {}).get("short") != short:
+        logger.info("RSF_METER_HOURS short=%s days=%s", short, [d.isoformat() for d in days])
+    _state["meter"] = m
+    return m
+
+
+def _still_holds(m: dict, day: date) -> bool:
+    """Is `day` close enough to the last day the meter was read for it to say anything? Dates the gym is closed
+    anyway are not counted."""
+    seen = m.get("seen")
+    if not seen or day < m["at"].date():
+        return False
+    since = [seen + timedelta(days=i) for i in range(1, (day - seen).days + 1)]
+    return sum((d.month, d.day) not in CLOSED_DATES for d in since) <= HOLDS_FOR_DAYS
+
+
+def looks_closed(now: datetime | None = None) -> bool:
+    """The hours say open and the room has been empty for a while. Good evidence, not proof: a counter that has
+    broken and reads zero looks the same."""
+    now = _to_local(now) if now else datetime.now(TZ)
+    o, c = hours_on(now.date())
+    return open_by_the_book(now) and o <= now.hour < c and not is_open(now)
+
+
+def hours_on(day: date) -> tuple[int, int]:
+    """(open_hour, close_hour) for a date: the hours on file, or what the room has been doing when that is clearly
+    shorter and the date is close enough for it to still hold."""
+    book = _state["hours"].get(day.weekday(), (7, 23))
+    now = datetime.now(TZ)
+    m = _state.get("meter") or _meter(now)
+    if not m or not m.get("short") or not _still_holds(m, day):
+        return book
+    o, c = max(book[0], m["short"][0]), min(book[1], m["short"][1])
+    return (o, c) if o < c else book
+
+
+def hours_source(day: date) -> str:
+    """'meter' when hours_on(day) comes from the crowd readings, 'page' when the gym's page confirmed them this week,
+    'regular' for the built-in regular-semester hours."""
+    if hours_on(day) != _state["hours"].get(day.weekday(), (7, 23)):
+        return "meter"
+    return "page" if hours_confirmed() else "regular"
+
+
+def meter_basis() -> str:
+    """'Sat': the day the learned hours come from."""
+    d = (_state.get("meter") or {}).get("short_day")
+    return d.strftime("%a") if d else ""
+
+
+DEFAULT_HOURS_READ = "September 14"      # when DEFAULT_HOURS was read off the hours page
+HOURS_FRESH_DAYS = 8
+
+
+def hours_confirmed(now: datetime | None = None) -> bool:
+    """The hours in use were read from the gym's hours page within the last HOURS_FRESH_DAYS days. False when they
+    are the built-in regular-semester hours: the page has not parsed since 2026-12-07 (its hours moved out of the
+    HTML), and the last good read is lost on every restart."""
+    at = _state.get("hours_refreshed")
+    if not at:
+        return False
+    return ((now or datetime.now(TZ)) - at).days < HOURS_FRESH_DAYS
+
+
+def _next(weekday: int) -> date:
+    """The next date that is this weekday, today included."""
+    today = datetime.now(TZ).date()
+    return today + timedelta(days=(weekday - today.weekday()) % 7)
+
+
+def hours_for(weekday: int, on: date | None = None) -> tuple[int, int]:
+    """(open_hour, close_hour). Pass the date when there is one; a bare weekday means the next one of those."""
+    return hours_on(on or _next(weekday))
 
 
 def _to_local(dt: datetime) -> datetime:
@@ -69,14 +239,14 @@ def _clock(h: int, m: int = 0) -> str:
     return f"{hh}:{m:02d}{suffix}" if m else f"{hh}{suffix}"
 
 
-def hours_text(weekday: int) -> str:
-    """'8am–6pm' for the weekday (Mon=0)."""
-    o, c = hours_for(weekday)
+def hours_text(weekday: int, on: date | None = None) -> str:
+    """'8am–6pm' for the weekday (Mon=0), or for that date."""
+    o, c = hours_for(weekday, on)
     return f"{_clock(o)}–{_clock(c)}"
 
 
-def closing_text(weekday: int) -> str:
-    return _clock(hours_for(weekday)[1])
+def closing_text(weekday: int, on: date | None = None) -> str:
+    return _clock(hours_for(weekday, on)[1])
 
 
 def fit_session_start(local_dt: datetime, lead_min: int) -> datetime | None:
@@ -88,7 +258,7 @@ def fit_session_start(local_dt: datetime, lead_min: int) -> datetime | None:
     local = _to_local(local_dt)
     if (local.month, local.day) in CLOSED_DATES:
         return None
-    o, c = hours_for(local.weekday())
+    o, c = hours_on(local.date())
     opening = local.replace(hour=o, minute=0, second=0, microsecond=0)
     latest = local.replace(hour=c, minute=0, second=0, microsecond=0) - timedelta(minutes=int(lead_min))
     if latest < opening:
@@ -171,9 +341,13 @@ def poll_once(now: datetime | None = None) -> dict | None:
         return None
     now = now or datetime.now(TZ)
     today = now.astimezone(TZ).date() if now.tzinfo else now.date()
+    try:
+        read_meter(now)                         # also before opening: the morning's first text needs yesterday
+    except Exception as e:  # noqa: BLE001
+        logger.warning("RSF_METER_HOURS_FAILED err=%s", e)
     if _state["stopped_for"] == today:
         return None
-    if not is_open(now):
+    if not open_by_the_book(now):
         return None
     try:
         reading = fetch_reading()
@@ -194,6 +368,10 @@ def poll_once(now: datetime | None = None) -> dict | None:
         session.commit()
     finally:
         session.close()
+    try:
+        read_meter(now)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("RSF_METER_HOURS_FAILED err=%s", e)
     logger.info("RSF_POLL pct=%s count=%s/%s", reading["pct"], reading["count"], reading["capacity"])
     return reading
 
