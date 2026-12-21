@@ -24,7 +24,7 @@ The proactive paths (heartbeat, reminders) offer a poll only where it can land a
 an SMS numbered list is the reactive coach's call, never an unprompted format.
 
 The judgement rule — logistics and self-report only, never a programming decision for a
-beginner — lives in voice.md ("you prescribe; you don't poll") and the tool description.
+beginner — lives in imessage_guide.py ("you prescribe; you don't poll") and the tool description.
 
 Inbound: a vote lands on /internal/inbound as text naming the pick ('[picked "5:30" on the
 poll "gym time today?"]') plus a structured `poll` field; it is stored and answered like any

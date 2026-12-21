@@ -732,7 +732,7 @@ SEND_IMAGE_MAX_PER_TURN = int(os.getenv("SEND_IMAGE_MAX_PER_TURN", "2"))
 SEND_IMAGE_REPEAT_MIN = int(os.getenv("SEND_IMAGE_REPEAT_MIN", "30"))
 # send_poll — inbound kinds steps 7+8 (2026-11-14): the coach puts an iMessage poll (iOS 26) in
 # the thread via the sidecar's /poll (polls.py); SMS users get the same ask as a numbered list.
-# Logistics / self-report only (voice.md: "you prescribe; you don't poll"), never mid-setup. The
+# Logistics / self-report only (imessage_guide.py: "you prescribe; you don't poll"), never mid-setup. The
 # gate keys on the QUESTION, not on "a poll exists" (founder 2026-11-14: an unanswered poll must
 # not block unrelated ones): a poll carries a free-form `topic` (defaults to its title); the same
 # topic still open → blocked; POLL_MAX_OUTSTANDING unanswered polls → ask in words; every poll

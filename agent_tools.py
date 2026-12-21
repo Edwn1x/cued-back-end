@@ -4658,7 +4658,7 @@ def handle_send_image(user_id: int, tool_input: dict, *, message_id=None) -> str
 
 
 # send_poll — a native iMessage poll in the thread (polls.py). Logistics and self-report
-# only; the coach never polls a beginner on a programming decision (voice.md).
+# only; the coach never polls a beginner on a programming decision (imessage_guide.py).
 SEND_POLL_TOOL = {
     "name": "send_poll",
     "description": (
