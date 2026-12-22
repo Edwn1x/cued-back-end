@@ -1327,6 +1327,23 @@ class PersonPage(Base):
     last_message_id = Column(Integer)       # the newest message it was written from
 
 
+class School(Base):
+    """One school, shared by every student there (school_terms.py): its term dates, read once on its own .edu site.
+    Keyed by that site's domain; aliases are every spelling students wrote that led here."""
+    __tablename__ = "schools"
+
+    id = Column(Integer, primary_key=True)
+    domain = Column(String(120), unique=True, nullable=False)   # ucmerced.edu; 'unknown:<name>' while not found
+    name = Column(String(120))
+    aliases = Column(JSON, default=list)                       # school_terms.name_key of each spelling
+    academic_calendar = Column(JSON, default=None)             # same shape as a place profile's academic_calendar
+    source_url = Column(String(500))
+    status = Column(String(20), default="ok")                  # ok | not_found
+    note = Column(String(300))
+    checked_at = Column(DateTime)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+
+
 class TurnContext(Base):
     """What the coach saw on one reply turn (turn_context.py): the context block as it went to the model,
     zlib-compressed. Kept TURN_CONTEXT_KEEP_DAYS, so a real moment can be frozen exactly for the release check."""

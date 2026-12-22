@@ -703,6 +703,19 @@ MIGRATIONS = [
     "ALTER TABLE messages ALTER COLUMN provider_sid TYPE VARCHAR(200)",
     "ALTER TABLE reminders ADD COLUMN IF NOT EXISTS held_reason VARCHAR(160)",
     "ALTER TABLE reminders ADD COLUMN IF NOT EXISTS held_until TIMESTAMP",
+    # A school's own term dates, shared by its students (school_terms.py). Matches models.School.
+    """CREATE TABLE IF NOT EXISTS schools (
+        id SERIAL PRIMARY KEY,
+        domain VARCHAR(120) NOT NULL UNIQUE,
+        name VARCHAR(120),
+        aliases JSON,
+        academic_calendar JSON,
+        source_url VARCHAR(500),
+        status VARCHAR(20) DEFAULT 'ok',
+        note VARCHAR(300),
+        checked_at TIMESTAMP,
+        created_at TIMESTAMP
+    )""",
     "ALTER TABLE messages ADD COLUMN IF NOT EXISTS reply_to_sid VARCHAR(200)",
     "ALTER TABLE processed_messages ALTER COLUMN message_sid TYPE VARCHAR(200)",
     "ALTER TABLE held_outbound ALTER COLUMN reply_to_sid TYPE VARCHAR(200)",
