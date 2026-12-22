@@ -242,8 +242,10 @@ def test_voice_prompt_pins_image_fact_routing_and_honesty():
     # the drop instruction is gone
     assert "store nothing structured" not in low, \
         "the 'store nothing structured' bucket is the tenders bug — must not return"
-    # pre-consumption branch exists and points at remember
-    assert "not yet eaten" in low or "not eaten yet" in low
+    # pre-consumption branch exists: on the pantry tool since 2026-12-23 (prompt_tool_rules.py)
+    from agent_tools import STOCK_PANTRY_TOOL
+    pantry = STOCK_PANTRY_TOOL["description"]
+    assert "have NOT eaten" in pantry and "INSTEAD of log_meal" in pantry and "A reply alone saves nothing" in pantry
     # the load-bearing principle is stated
     assert "read" in low and "not saved" in low or "is not saved" in low
     # retrieval-gap honesty: the banned delivery-failure claim is named

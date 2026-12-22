@@ -36,6 +36,7 @@ def _file(name):
 def test_switched_off_both_files_are_the_old_ones(prompts, monkeypatch):
     monkeypatch.setattr(config, "PROMPTS_V2_ENABLED", False)
     monkeypatch.setattr(config, "COACHING_PRINCIPLES_ENABLED", False)
+    monkeypatch.setattr(config, "TOOL_RULES_ON_TOOLS_ENABLED", False)    # the files as they are on disk
     assert prompts.identity_prompt() == _file("identity.md")
     assert prompts._voice_prompt() == _file("identity.md") + "\n\n---\n\n" + _file("voice.md")
 
@@ -43,6 +44,7 @@ def test_switched_off_both_files_are_the_old_ones(prompts, monkeypatch):
 def test_switched_on_every_surface_gets_the_new_pair(prompts, monkeypatch, db):
     monkeypatch.setattr(config, "PROMPTS_V2_ENABLED", True)
     monkeypatch.setattr(config, "COACHING_PRINCIPLES_ENABLED", True)     # already in v2: not appended a second time
+    monkeypatch.setattr(config, "TOOL_RULES_ON_TOOLS_ENABLED", False)    # the files as they are on disk
     ident = prompts.identity_prompt()
     assert ident == _file("identity_v2.md") and ident.count("## How you coach") == 1
     assert prompts._voice_prompt() == ident + "\n\n---\n\n" + _file("voice_v2.md")

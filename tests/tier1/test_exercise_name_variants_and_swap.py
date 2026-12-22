@@ -197,10 +197,10 @@ def test_the_loop_offers_it_behind_the_flag(db, anthropic_stub, monkeypatch):
 
 
 def test_voice_says_swap_on_the_card_never_close_and_rebuild():
-    import re
-    from agent_loop import _voice_prompt
-    v = re.sub(r"\s+", " ", _voice_prompt())
-    assert "swap_card_exercise" in v and "never close the card and send a new one to swap a lift" in v
+    # On the tool since 2026-12-23 (prompt_tool_rules.py): the voice file's bullet said the same and is left out.
+    from agent_tools import SWAP_CARD_EXERCISE_TOOL
+    d = SWAP_CARD_EXERCISE_TOOL["description"]
+    assert "in place" in d and "Never close the card and send a new one to swap a lift" in d
 
 
 def test_the_open_card_block_lists_the_lifts_and_points_at_swap(db, open_card):
