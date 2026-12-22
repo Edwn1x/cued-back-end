@@ -606,7 +606,8 @@ def _evict_one(profile: dict, *, prefer_category: str = None, user_id=None,
     grace = float(getattr(config, "MEMORY_EVICT_FRESH_GRACE_DAYS", 0) or 0) if config.MEMORY_EVICT_PROTECT_FRESH_ENABLED else 0
     cutoff = (datetime.now(timezone.utc) - timedelta(days=grace)).isoformat() if grace > 0 else None
     primary = []    # (uses, ts, category, idx, entry) — non-protected
-    fallback = []   # protected: only touched if nothing else is evictable
+    recent = []     # written in the grace window, not in this pass: next, when nothing older is left
+    fallback = []   # written in THIS pass: only touched if nothing else is evictable
     targets = ([prefer_category] if prefer_category
                else [c for c in profile.keys() if c != HISTORY_KEY])
     for cat in targets:
@@ -616,8 +617,13 @@ def _evict_one(profile: dict, *, prefer_category: str = None, user_id=None,
                 continue
             row = (e.get("uses", 0), e.get("ts", ""), cat, i, e)
             fresh = bool(cutoff) and (e.get("ts") or "") > cutoff
-            (fallback if (e.get("id") in protect or fresh) else primary).append(row)
-    candidates = primary or fallback
+            (fallback if e.get("id") in protect else recent if fresh else primary).append(row)
+    # Three tiers, not two. With one tier for "protected or fresh", a list whose every entry was written inside the
+    # grace window had nothing in `primary`, and the lowest `uses` among the rest is always the entry being written
+    # right now. Production 2026-12-22 (user 51, nine lessons, all under 14 days old): three lessons the coach wrote
+    # that morning were each archived in the same second they were saved, and a restore the coach asked for by id
+    # was archived again at once.
+    candidates = primary or recent or fallback
     if not candidates:
         return False
     candidates.sort(key=lambda t: (t[0], t[1]))
