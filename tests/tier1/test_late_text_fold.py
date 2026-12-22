@@ -294,8 +294,17 @@ def test_what_was_folded_in_reaches_the_memory_pass_with_the_first_text(db, monk
     assert seen["memory_body"] == "had a burrito\nand a coke"
 
 
-def test_the_shipped_default_is_off():
+def test_it_is_on_for_everyone_and_the_old_trial_variable_no_longer_limits_it(monkeypatch):
+    """2026-12-18: on by default. The server still carries LATE_TEXT_FOLD_USER_IDS=51 from the one-number
+    trial; it must not keep everyone else out."""
     import importlib
-    import os
-    assert os.getenv("LATE_TEXT_FOLD_ENABLED") in (None, "false")
-    assert "LATE_TEXT_FOLD_ENABLED = os.getenv(\"LATE_TEXT_FOLD_ENABLED\", \"false\")" in open(config.__file__).read()
+    monkeypatch.delenv("LATE_TEXT_FOLD_ENABLED", raising=False)
+    monkeypatch.setenv("LATE_TEXT_FOLD_USER_IDS", "51")
+    fresh = importlib.reload(config)
+    try:
+        assert fresh.LATE_TEXT_FOLD_ENABLED is True and fresh.LATE_TEXT_FOLD_USER_IDS == frozenset()
+        monkeypatch.setenv("LATE_TEXT_FOLD_ENABLED", "false")
+        assert importlib.reload(config).LATE_TEXT_FOLD_ENABLED is False, "the kill switch still works"
+    finally:
+        monkeypatch.undo()
+        importlib.reload(config)
