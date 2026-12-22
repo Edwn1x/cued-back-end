@@ -63,6 +63,12 @@ def _calendar(user) -> dict | None:
             cal = school_calendar.stored(user)
         except Exception:  # noqa: BLE001
             cal = None
+    if not (isinstance(cal, dict) and cal.get("terms")):
+        try:
+            import school_terms              # dates read once on their school's own site, shared by its students
+            cal = school_terms.calendar_for(user)
+        except Exception:  # noqa: BLE001
+            cal = None
     return cal if isinstance(cal, dict) and cal.get("terms") else None
 
 

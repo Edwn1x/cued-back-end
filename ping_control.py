@@ -192,6 +192,8 @@ UPDATE_REMINDER_TOOL_FULL = {
         "same turn; do not just warn them.\n"
         "  time / days: the STANDING time ('HH:MM') or days from now on. For the program's gym ping the standing "
         "schedule is adjust_program; `once` works on it here.\n"
+        "  resume: true brings back one that is ON HOLD (paused because its reason was over, e.g. a school routine "
+        "over the break) right away.\n"
         "Stopping one for good is cancel_reminder."),
     "input_schema": {"type": "object", "properties": {
         "reminder_id": {"type": "integer"},
@@ -201,6 +203,7 @@ UPDATE_REMINDER_TOOL_FULL = {
                                 "skip": {"type": "boolean"}}},
         "time": {"type": "string", "description": "new standing local time 'HH:MM' (24h)"},
         "days": {"type": "array", "items": {"type": "string"}, "description": "new standing days, e.g. ['mon','wed']"},
+        "resume": {"type": "boolean", "description": "true: bring back a reminder that is ON HOLD"},
     }, "required": ["reminder_id"]},
 }
 
