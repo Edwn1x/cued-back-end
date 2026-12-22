@@ -2116,8 +2116,8 @@ def internal_inbound():
             record_unknown_inbound(handle, "imessage", body)
             return jsonify({"ok": True, "known": False}), 200
         if reaction:
-            # Phase 5: a 👍 on a per-exercise message marks its sets done. Any other
-            # inbound reaction is acknowledged and dropped (not coaching input).
+            # Phase 5: a 👍 on a per-exercise message marks its sets done. Any other one is kept on the text it
+            # is on, and becomes a turn when it answers something (tapbacks.py).
             from workouts.session_ops import apply_tapback
             hit = apply_tapback(user.id, str(reaction.get("target_id") or ""), str(reaction.get("emoji") or ""))
             logger.info("IMESSAGE_REACTION_IN user=%s emoji=%s target=%s workout_hit=%s",
@@ -2131,12 +2131,20 @@ def internal_inbound():
                 pass
             # A tapback on a setup step is the answer to it: advance the sequence (live
             # 2026-10-13: 👍 on "connected…" → nothing until his quiet hours ended).
+            stepped = None
             if not hit:
                 try:
                     from setup_sequence import on_reaction as _setup_on_reaction
-                    _setup_on_reaction(user.id)
+                    stepped = _setup_on_reaction(user.id)
                 except Exception as e:  # noqa: BLE001 — never break the webhook
                     logger.warning("SETUP_SEQUENCE_REACTION_FAILED user=%s err=%s", user.id, e)
+            import tapbacks
+            answer = tapbacks.record(session, user.id, str(reaction.get("target_id") or ""), str(reaction.get("emoji") or ""))
+            if answer and not hit and not stepped:
+                logger.info("TAPBACK_TURN user=%s emoji=%s", user.id, reaction.get("emoji"))
+                _process_inbound(session, user, handle, answer, provider_message_id, None, None,
+                                 channel="imessage", provider_sid=provider_message_id, image_list=[],
+                                 instant=True, arrived_at=arrived_at)
             return jsonify({"ok": True, "known": True, "reaction": True, "workout_hit": hit}), 200
         if poll_vote is not None:
             if poll_vote.get("selected") is False:

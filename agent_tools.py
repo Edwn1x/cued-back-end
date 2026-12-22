@@ -6734,6 +6734,11 @@ def reads_as(text: str) -> str:
         t = pick.group("option").strip()
         if not t:
             return "other"
+    from tapbacks import emoji_in
+    tapped = emoji_in(t)                               # the words in it are ours; what they said is the emoji
+    if tapped:
+        tapped = tapped.replace("\ufe0f", "")
+        return "yes" if tapped in ("👍", "❤") else "no" if tapped == "👎" else "other"
     if _YES_TAPBACK_RE.match(t):
         return "yes"
     if _NO_RE.search(t):

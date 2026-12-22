@@ -1048,13 +1048,14 @@ def build_loop_context(user, session) -> str:
     msgs.reverse()
     if msgs:
         from reply_target import notes as _reply_notes
+        from tapbacks import is_event_id as _is_event_id
         answers = _reply_notes(session, user.id, msgs)
 
         def _line(m):
             if m.direction == "out":
-                return f"Coach: {m.body}"
+                return f"Coach{f' [they reacted {m.tapback}]' if m.tapback else ''}: {m.body}"
             # Their iMessages carry a ref the react/reply tools can target.
-            tag = f" [m{m.id}]" if (m.channel == "imessage" and m.provider_sid) else ""
+            tag = f" [m{m.id}]" if (m.channel == "imessage" and m.provider_sid and not _is_event_id(m.provider_sid)) else ""
             return f"{user.name}{tag}{answers.get(m.id, '')}: {m.body}"
         window = "\n".join(_line(m) for m in msgs)
         parts.append(f"## RECENT CONVERSATION\n{window}")
@@ -2722,6 +2723,10 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         user_content = f"{text_body}\n{voice_note}".strip()
     else:
         user_content = combined_body
+        import tapbacks as _tapbacks
+        tap_note = _tapbacks.note(combined_body)
+        if tap_note:
+            user_content = f"{combined_body}\n{tap_note}"
 
     # Assemble the enabled tool set (each behind its own flag, added one at a time).
     tools = []
