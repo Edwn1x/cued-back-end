@@ -178,7 +178,7 @@ def meter(db, monkeypatch):
     from integrations import rsf
     from models import GymOccupancy
     monkeypatch.setitem(rsf._state, "hours", dict(rsf.DEFAULT_HOURS))
-    monkeypatch.setitem(rsf._state, "hours_refreshed", None)
+    monkeypatch.setitem(rsf._state, "posted", {})
     monkeypatch.setitem(rsf._state, "meter", None)
 
     def fill(day, start, end, used=None):

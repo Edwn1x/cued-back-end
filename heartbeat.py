@@ -1406,7 +1406,7 @@ def _clip_blocks_to_gym_hours(user, blocks: list) -> list:
         out = []
         for b in blocks:
             lo_local = to_local(b.start, user)
-            if (lo_local.month, lo_local.day) in rsf.CLOSED_DATES:
+            if rsf.closed_on(lo_local.date()):
                 continue
             o, c = rsf.hours_for(lo_local.weekday(), lo_local.date())
             open_local = lo_local.replace(hour=o, minute=0, second=0, microsecond=0)

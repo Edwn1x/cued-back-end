@@ -5,13 +5,13 @@ short-lived access token, then the display endpoint returns
 `dedicated_space.current_count / capacity`. Verified live 2026-09-14
 (141 / 150 = 94%). One request pair per poll, a real User-Agent, exponential
 backoff on any non-2xx, and a stop-for-the-day after 5 consecutive failures.
-Never polls when RSF is closed (hours page parsed weekly; defaults below).
+Never polls when RSF is closed. Hours: the gym's posted calendar, then what the
+meter shows, then the regular week below.
 """
 
 from __future__ import annotations
 
 import logging
-import re
 import time
 from datetime import datetime, timezone, date, timedelta
 from zoneinfo import ZoneInfo
@@ -26,14 +26,16 @@ logger = logging.getLogger("cued.rsf")
 TZ = ZoneInfo("America/Los_Angeles")
 IDENTITY_URL = "https://identity.density.io/oauth/wayfinding/exchange"
 DISPLAY_URL = "https://api.density.io/app/v2/safe-display-core/displays/{display_id}"
-HOURS_URL = "https://recwell.berkeley.edu/facilities/recreational-sports-facility-rsf/rsf-hours/"
+# The gym's hours page has held no hours since 2026-12-07: it draws them in the browser from the campus events calendar,
+# one entry per date, about six weeks ahead. This is that calendar, so breaks, finals and holidays come as posted.
+POSTED_URL = "https://events.berkeley.edu/live/json/events/tag/RSF"
 FACILITY = "rsf_weights"
 
-# (open_hour, close_hour) by weekday, Mon=0. RSF hours page, read 2026-09-14.
+# (open_hour, close_hour) by weekday, Mon=0, for a regular semester week. RSF hours page, read 2026-09-14.
 DEFAULT_HOURS = {0: (7, 23), 1: (7, 23), 2: (7, 23), 3: (7, 23), 4: (7, 23), 5: (8, 18), 6: (8, 23)}
 CLOSED_DATES = {(11, 26), (12, 24), (12, 25), (1, 1)}   # Thanksgiving (approx), Xmas eve/day, New Year's
 
-_state = {"hours": dict(DEFAULT_HOURS), "hours_refreshed": None, "failures": 0, "stopped_for": None,
+_state = {"hours": dict(DEFAULT_HOURS), "posted": {}, "posted_at": None, "failures": 0, "stopped_for": None,
           "token": None, "token_at": 0.0, "meter": None}
 
 
@@ -41,21 +43,41 @@ def user_agent() -> str:
     return f"Cued/1.0 (contact: {config.RSF_CONTACT_EMAIL})"
 
 
+def posted_on(day: date) -> tuple[int, int] | None:
+    """The hours the gym has posted for that date, or None when it has posted none (or they were last read too long
+    ago to stand on)."""
+    at = _state.get("posted_at")
+    if not at or (datetime.now(TZ) - at).days >= POSTED_FRESH_DAYS:
+        return None
+    return (_state.get("posted") or {}).get(day)
+
+
+def closed_on(day: date) -> bool:
+    """A date the gym is shut all day. Posted hours win over the list of usual holidays."""
+    return posted_on(day) is None and (day.month, day.day) in CLOSED_DATES
+
+
 def open_by_the_book(now: datetime | None = None) -> bool:
-    """Open going by the hours on file alone. The meter is read whenever THESE say open, so a change of hours shows
-    up in the readings whichever way it goes."""
+    """Open going by the posted hours or the regular ones, whichever is wider. The meter is read whenever THIS says
+    open, so a change of hours shows up in the readings whichever way it goes."""
     now = _to_local(now) if now else datetime.now(TZ)
-    if (now.month, now.day) in CLOSED_DATES:
+    if closed_on(now.date()):
         return False
+    posted = posted_on(now.date())
+    if posted and posted[0] <= now.hour < posted[1]:
+        return True
     o, c = _state["hours"].get(now.weekday(), (7, 23))
     return o <= now.hour < c
 
 
 def is_open(now: datetime | None = None) -> bool:
-    """Open right now: the hours on file, corrected by what the crowd meter shows (see read_meter)."""
+    """Open right now: the posted hours, or the hours on file corrected by what the crowd meter shows (see read_meter)."""
     now = _to_local(now) if now else datetime.now(TZ)
     if not open_by_the_book(now):
         return False
+    posted = posted_on(now.date())
+    if posted and not posted[0] <= now.hour < posted[1]:
+        return False                            # a few people on their way out do not make it open
     m = _meter(now)
     live = m.get("live") if m and abs((now - m["at"]).total_seconds()) <= LIVE_FOR_MIN * 60 else None
     if live:                                    # people in the room, or nobody for a long while: that settles it
@@ -66,6 +88,7 @@ def is_open(now: datetime | None = None) -> bool:
 
 # ── hours, as the crowd meter shows them ─────────────────────────────────────
 #
+# The second source, for a date with nothing posted (posted_on).
 # Production 2026-12-19/20: winter break started, the hours page no longer carries hours a program can read, and the
 # coach went on saying 8am to 11pm. The meter knew all along: on both days the room was in use from 10:04 to 15:59
 # and stood at zero for the other hours. Thanksgiving weekend looks the same in the readings. On every regular day
@@ -119,7 +142,9 @@ def read_meter(now: datetime | None = None) -> dict:
         by_day.setdefault(local.date(), []).append((local, int(pct)))
 
     live = None
-    recent = [(t, p) for t, p in by_day.get(today, []) if (now - t).total_seconds() <= EMPTY_FOR_MIN * 60]
+    opens = (posted_on(today) or (0, 0))[0]     # empty before the posted opening says nothing about after it
+    recent = [(t, p) for t, p in by_day.get(today, [])
+              if (now - t).total_seconds() <= EMPTY_FOR_MIN * 60 and t.hour >= opens]
     if recent and (now - recent[-1][0]).total_seconds() <= LIVE_FOR_MIN * 60:
         if recent[-1][1] >= IN_USE_PCT:
             live = "in_use"
@@ -132,7 +157,7 @@ def read_meter(now: datetime | None = None) -> dict:
         d = today - timedelta(days=back)
         o, c = _state["hours"].get(d.weekday(), (7, 23))
         readings = by_day.get(d, [])
-        if (d.month, d.day) in CLOSED_DATES or not readings:
+        if closed_on(d) or not readings:
             continue
         # Only a day the meter was read right through says anything about when it closed.
         if readings[0][0].hour > o or readings[-1][0].hour < c - 1 or len(readings) < (c - o) * 60 / config.RSF_POLL_MINUTES * 0.6:
@@ -165,7 +190,7 @@ def _still_holds(m: dict, day: date) -> bool:
     if not seen or day < m["at"].date():
         return False
     since = [seen + timedelta(days=i) for i in range(1, (day - seen).days + 1)]
-    return sum((d.month, d.day) not in CLOSED_DATES for d in since) <= HOLDS_FOR_DAYS
+    return sum(not closed_on(d) for d in since) <= HOLDS_FOR_DAYS
 
 
 def looks_closed(now: datetime | None = None) -> bool:
@@ -177,8 +202,11 @@ def looks_closed(now: datetime | None = None) -> bool:
 
 
 def hours_on(day: date) -> tuple[int, int]:
-    """(open_hour, close_hour) for a date: the hours on file, or what the room has been doing when that is clearly
-    shorter and the date is close enough for it to still hold."""
+    """(open_hour, close_hour) for a date. The posted hours; with none, what the room has been doing when that is
+    clearly shorter than the hours on file and the date is close enough for it to still hold; else the hours on file."""
+    posted = posted_on(day)
+    if posted:
+        return posted
     book = _state["hours"].get(day.weekday(), (7, 23))
     now = datetime.now(TZ)
     m = _state.get("meter") or _meter(now)
@@ -189,11 +217,11 @@ def hours_on(day: date) -> tuple[int, int]:
 
 
 def hours_source(day: date) -> str:
-    """'meter' when hours_on(day) comes from the crowd readings, 'page' when the gym's page confirmed them this week,
-    'regular' for the built-in regular-semester hours."""
-    if hours_on(day) != _state["hours"].get(day.weekday(), (7, 23)):
-        return "meter"
-    return "page" if hours_confirmed() else "regular"
+    """'posted' when the gym's calendar has that date, 'meter' when hours_on(day) comes from the crowd readings,
+    'regular' for the built-in regular-semester hours, which nobody has confirmed for that date."""
+    if posted_on(day) or closed_on(day):
+        return "posted"
+    return "meter" if hours_on(day) != _state["hours"].get(day.weekday(), (7, 23)) else "regular"
 
 
 def meter_basis() -> str:
@@ -203,17 +231,7 @@ def meter_basis() -> str:
 
 
 DEFAULT_HOURS_READ = "September 14"      # when DEFAULT_HOURS was read off the hours page
-HOURS_FRESH_DAYS = 8
-
-
-def hours_confirmed(now: datetime | None = None) -> bool:
-    """The hours in use were read from the gym's hours page within the last HOURS_FRESH_DAYS days. False when they
-    are the built-in regular-semester hours: the page has not parsed since 2026-12-07 (its hours moved out of the
-    HTML), and the last good read is lost on every restart."""
-    at = _state.get("hours_refreshed")
-    if not at:
-        return False
-    return ((now or datetime.now(TZ)) - at).days < HOURS_FRESH_DAYS
+POSTED_FRESH_DAYS = 8
 
 
 def _next(weekday: int) -> date:
@@ -240,9 +258,27 @@ def _clock(h: int, m: int = 0) -> str:
 
 
 def hours_text(weekday: int, on: date | None = None) -> str:
-    """'8am–6pm' for the weekday (Mon=0), or for that date."""
+    """'8am–6pm' for the weekday (Mon=0), or for that date ('closed' when it is shut)."""
+    if on and closed_on(on):
+        return "closed"
     o, c = hours_for(weekday, on)
     return f"{_clock(o)}–{_clock(c)}"
+
+
+def days_ahead_text(start: date, n: int = 7) -> str:
+    """The posted hours of the days from `start`, runs of the same hours together: 'Tue-Wed 10am–4pm, Thu-Fri closed'.
+    Stops at the first date with nothing posted."""
+    runs: list = []
+    for i in range(n):
+        d = start + timedelta(days=i)
+        if hours_source(d) != "posted":
+            break
+        h = hours_text(d.weekday(), d)
+        if runs and runs[-1][2] == h:
+            runs[-1][1] = d
+        else:
+            runs.append([d, d, h])
+    return ", ".join(f"{a:%a}" + (f"-{b:%a}" if b != a else "") + f" {h}" for a, b, h in runs)
 
 
 def closing_text(weekday: int, on: date | None = None) -> str:
@@ -256,7 +292,7 @@ def fit_session_start(local_dt: datetime, lead_min: int) -> datetime | None:
     a 6pm pull proposed on a day the RSF closes at 6). None on a closed date. Aware or
     naive-UTC input; aware America/Los_Angeles output."""
     local = _to_local(local_dt)
-    if (local.month, local.day) in CLOSED_DATES:
+    if closed_on(local.date()):
         return None
     o, c = hours_on(local.date())
     opening = local.replace(hour=o, minute=0, second=0, microsecond=0)
@@ -270,39 +306,41 @@ def fit_session_start(local_dt: datetime, lead_min: int) -> datetime | None:
     return local
 
 
-_HOURS_RE = re.compile(r"(monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s*[–-]\s*(monday|tuesday|wednesday|thursday|friday|saturday|sunday))?\s*[:\s]\s*(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)\s*[–-]\s*(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)", re.I)
-_DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
-
-
-def parse_hours(html_text: str) -> dict:
-    """Weekly refresh: parse 'Monday–Friday 7 a.m.–11 p.m.' lines into {weekday: (open, close)}."""
-    text = re.sub(r"<[^>]+>", " ", html_text)
-    out = {}
-    for m in _HOURS_RE.finditer(text):
-        d1, d2, h1, _m1, ap1, h2, _m2, ap2 = m.groups()
-        def to24(h, ap):
-            h = int(h) % 12
-            return h + (12 if ap.lower().startswith("p") else 0)
-        o, c = to24(h1, ap1), to24(h2, ap2)
-        i1 = _DAYS.index(d1.lower()); i2 = _DAYS.index(d2.lower()) if d2 else i1
-        for d in range(i1, i2 + 1):
-            out[d] = (o, c)
+def parse_posted(events: list, today: date) -> dict:
+    """The gym's own calendar, as {date: (open_hour, close_hour)}. Whole hours, rounded inwards, so a half hour never
+    puts someone at a locked door. Several blocks in a day (closed over lunch) read as first door to last."""
+    out: dict = {}
+    for e in events:
+        if e.get("is_canceled") or "hours" not in str(e.get("title") or "").lower():
+            continue
+        try:
+            start = datetime.fromisoformat(e["date_iso"]).astimezone(TZ)
+            end = datetime.fromisoformat(e["date2_iso"]).astimezone(TZ)
+        except (KeyError, TypeError, ValueError):
+            continue
+        day = start.date()
+        o = start.hour + (1 if start.minute else 0)
+        c = 23 if end.date() > day else end.hour       # past midnight: 23 is the last hour a day here has
+        if day < today or not o < c:
+            continue
+        was = out.get(day)
+        out[day] = (min(o, was[0]), max(c, was[1])) if was else (o, c)
     return out
 
 
 def refresh_hours() -> bool:
+    """Read the posted hours. On a failure the last good read stands until it is POSTED_FRESH_DAYS old."""
     try:
-        r = requests.get(HOURS_URL, headers={"User-Agent": user_agent()}, timeout=15)
+        r = requests.get(POSTED_URL, headers={"User-Agent": user_agent()}, timeout=15)
         r.raise_for_status()
-        parsed = parse_hours(r.text)
-        if len(parsed) >= 5:
-            _state["hours"] = {**DEFAULT_HOURS, **parsed}
-            _state["hours_refreshed"] = datetime.now(TZ)
-            logger.info("RSF_HOURS_REFRESHED hours=%s", _state["hours"])
+        posted = parse_posted(r.json().get("data") or [], datetime.now(TZ).date())
+        if posted:
+            _state["posted"], _state["posted_at"] = posted, datetime.now(TZ)
+            logger.info("RSF_HOURS_REFRESHED days=%d until=%s", len(posted), max(posted))
             return True
-        logger.warning("RSF_HOURS_PARSE_THIN parsed=%s — keeping current", parsed)
+        logger.warning("RSF_HOURS_EMPTY — keeping what is there")
     except Exception as e:  # noqa: BLE001
-        logger.warning("RSF_HOURS_REFRESH_FAILED err=%s — keeping current", e)
+        logger.warning("RSF_HOURS_REFRESH_FAILED err=%s — keeping what is there", e)
     return False
 
 

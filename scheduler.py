@@ -295,8 +295,9 @@ def start_scheduler():
     from gym_beats import sweep as gym_beats_sweep, poll_open_tickets
     scheduler.add_job(rsf_poll_once, trigger=_IT3(minutes=config.RSF_POLL_MINUTES), id="rsf_meter_poll",
                       replace_existing=True, coalesce=True, max_instances=1)
-    scheduler.add_job(rsf_refresh_hours, trigger=CronTrigger(day_of_week="mon", hour=6, minute=0, timezone=ZoneInfo("America/Los_Angeles")),
-                      id="rsf_hours_refresh", replace_existing=True)
+    # The posted hours live in memory, so read them as the process starts, then twice a day (they do get changed).
+    scheduler.add_job(rsf_refresh_hours, trigger=_IT3(hours=12), id="rsf_hours_refresh", replace_existing=True,
+                      next_run_time=datetime.now(timezone.utc), coalesce=True, max_instances=1)
     # Campus libraries: weekly room-directory refresh (unions over the seeds; flag-gated
     # inside). Availability + hours are fetched on demand with TTL caches, no job.
     from integrations.campus_libraries import refresh_rooms as library_rooms_refresh

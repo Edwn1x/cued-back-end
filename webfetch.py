@@ -239,6 +239,30 @@ def _node_text(node) -> str:
     return text.strip()
 
 
+SHELL_MAX_CHARS = 2000        # a page with this much text of its own is not a shell
+
+BROWSER_HINT = "your own browser can open it (use_computer, if you have it)"
+
+
+def drawn_in_browser(html: str, text: str) -> bool:
+    """A page whose content is put there by its scripts, so what we fetched has a hole where the answer would be.
+    The sign: little text, and an element in the page's body that is empty but carries settings for a script (data-…).
+    Production 2026-12: the campus gym's hours page reads as a title, a menu and nothing else; the hours are drawn in."""
+    if len(text or "") > SHELL_MAX_CHARS:
+        return False
+    try:
+        from bs4 import BeautifulSoup
+        soup = BeautifulSoup(html or "", "lxml")
+        root = soup.find("main") or soup.find(attrs={"role": "main"}) or soup.find("article") or soup.body
+        if root is None:
+            return False
+        return any(not el.get_text(strip=True) and not el.find(["img", "svg", "input", "iframe", "video"])
+                   and any(k.startswith("data-") for k in el.attrs)
+                   for el in root.find_all(["div", "section", "table", "ul"]))
+    except Exception:  # noqa: BLE001 — a hint, never a reason to lose the page
+        return False
+
+
 def extract_text(html: str, *, base_url: str = "") -> tuple[str, str]:
     """(title, text) from an HTML document. Prefers <main>/<article>/[role=main]; falls
     back to <body>. Never raises — a hopeless document yields ('', '')."""
@@ -624,7 +648,11 @@ def _fetch_uncached(url: str, *, focus: str, cap: int) -> FetchResult:
         if not text and not media_links:
             return FetchResult(ok=False, url=url, final_url=cur, status=status, content_type=ctype,
                                title=title, notes=notes,
-                               error="the page loaded but had no readable text (probably a script-rendered app)")
+                               error="the page loaded but had no readable text: it draws itself in a browser, and "
+                                     + BROWSER_HINT)
+        if not ctype.startswith("text/plain") and drawn_in_browser(raw, text):
+            notes.append("part of this page is drawn by its scripts and is missing below. If what they need isn't here, "
+                         "that doesn't mean it isn't on the page: " + BROWSER_HINT)
         if not text:
             text = "(no readable text on the page — what it carries is the pictures / files listed below)"
         total = len(text)
