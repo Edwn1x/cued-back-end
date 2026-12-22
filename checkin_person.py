@@ -157,7 +157,7 @@ def context(user, session, now: datetime | None = None) -> str:
     import person_page
     parts = []
     try:
-        page = person_page.latest(session, user.id)
+        page = None if person_page.shown() else person_page.latest(session, user.id)   # shown: already in the context
         if page is not None and (page.body or "").strip():
             parts.append("## YOUR PAGE ON THEM (your own read, rewritten nightly; what they say now wins over it)\n"
                          + page.body.strip())

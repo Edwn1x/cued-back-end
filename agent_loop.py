@@ -630,6 +630,17 @@ def build_loop_context(user, session) -> str:
     if mem_text:
         parts.append(f"## WHAT YOU REMEMBER ABOUT {user.name.upper()}\n{mem_text}")
 
+    # 1a. The page on them (person_page.py), rewritten nightly from their thread: who they are, what not to do with
+    # them, what we got wrong, which texts they welcome. Empty until PERSON_PAGE_SHOWN_ENABLED. It reaches the
+    # heartbeat too, whose _proactive_context begins with this builder (checkin_person leaves its own copy out then).
+    try:
+        import person_page as _person_page
+        _pg = _person_page.context_block(user, session)
+        if _pg:
+            parts.append(_pg)
+    except Exception as e:  # noqa: BLE001 — never break a turn over the page
+        logger.warning("PERSON_PAGE_CONTEXT_FAILED user=%s err=%s", user.id, e)
+
     # 1b. Lessons from coaching them (lessons.py) — flag-gated, fail-open; also reaches
     # the heartbeat, whose _proactive_context begins with this builder.
     try:
