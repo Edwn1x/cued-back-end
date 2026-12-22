@@ -1,9 +1,9 @@
 """
 The daily batch (scripts/daily_batch.py, .github/workflows/daily-batch.yml; founder 2026-12-17).
 
-Prompt text, tool text, the model, reply effort and other reply settings ship once a day, just before the
-prompt cache's 4pm Pacific reset. Reminders inside agent sessions did not hold (the first day's never ran),
-so a scheduled GitHub Action does it: green pull requests labelled `daily-batch`, merged at 3:50pm Pacific,
+Prompt text, tool text, the model, reply effort and other reply settings ship once a day, at the quietest time
+(founder 2026-12-21). Reminders inside agent sessions did not hold (the first day's never ran),
+so a scheduled GitHub Action does it: green pull requests labelled `daily-batch`, merged at 4:50am Pacific,
 each with one `Changelog:` line the founder reads. These are the rules it decides by.
 """
 from __future__ import annotations
@@ -34,20 +34,27 @@ def _pr(**over):
 
 # ── when it runs ─────────────────────────────────────────────────────────────
 
-def test_winter_a_run_in_the_window_waits_for_ten_to_four_and_an_earlier_one_does_nothing():
-    assert db_.gate(datetime(2026, 12, 18, 23, 35, tzinfo=UTC), scheduled=True) == ("wait", 15 * 60)
-    assert db_.gate(datetime(2026, 12, 18, 22, 35, tzinfo=UTC), scheduled=True)[0] == "skip"
+def test_it_ships_at_ten_to_five_in_the_morning_the_quietest_half_hour():
+    assert (db_.OPEN_AT, db_.SHIP_AT, db_.GIVE_UP_AT) == ((4, 0), (4, 50), (5, 20))
+    assert db_.clock(db_.SHIP_AT) == "4:50am" and db_.clock((15, 50)) == "3:50pm" and db_.clock((0, 5)) == "12:05am"
+
+
+def test_winter_a_run_in_the_window_waits_for_ten_to_five_and_an_earlier_one_does_nothing():
+    assert db_.gate(datetime(2026, 12, 18, 12, 35, tzinfo=UTC), scheduled=True) == ("wait", 15 * 60)
+    assert db_.gate(datetime(2026, 12, 18, 11, 35, tzinfo=UTC), scheduled=True)[0] == "skip"
+    assert db_.gate(datetime(2026, 12, 18, 15, 35, tzinfo=PT), scheduled=True)[0] == "skip"     # the old afternoon slot
 
 
 def test_summer_it_is_the_other_way_round():
-    assert db_.gate(datetime(2027, 7, 1, 22, 35, tzinfo=UTC), scheduled=True) == ("wait", 15 * 60)
-    assert db_.gate(datetime(2027, 7, 1, 23, 35, tzinfo=UTC), scheduled=True)[0] == "skip"
+    assert db_.gate(datetime(2027, 7, 1, 11, 35, tzinfo=UTC), scheduled=True) == ("wait", 15 * 60)
+    assert db_.gate(datetime(2027, 7, 1, 12, 15, tzinfo=UTC), scheduled=True)[0] == "go"
+    assert db_.gate(datetime(2027, 7, 1, 10, 35, tzinfo=UTC), scheduled=True)[0] == "skip"
 
 
-def test_a_schedule_github_started_late_still_ships_until_half_past_four():
-    assert db_.gate(datetime(2026, 12, 18, 15, 56, tzinfo=PT), scheduled=True) == ("go", 0.0)
-    assert db_.gate(datetime(2026, 12, 18, 16, 20, tzinfo=PT), scheduled=True) == ("go", 0.0)
-    assert db_.gate(datetime(2026, 12, 18, 16, 31, tzinfo=PT), scheduled=True)[0] == "skip"
+def test_a_schedule_github_started_late_still_ships_until_twenty_past_five():
+    assert db_.gate(datetime(2026, 12, 18, 4, 56, tzinfo=PT), scheduled=True) == ("go", 0.0)
+    assert db_.gate(datetime(2026, 12, 18, 5, 20, tzinfo=PT), scheduled=True) == ("go", 0.0)
+    assert db_.gate(datetime(2026, 12, 18, 5, 21, tzinfo=PT), scheduled=True)[0] == "skip"
 
 
 def test_a_run_started_by_hand_goes_at_once():
@@ -113,14 +120,14 @@ def test_the_changelog_gets_the_lines_newest_first_under_its_marker():
 
 
 def _starts():
-    """Every scheduled start in the workflow, as minutes after 00:00 UTC (after midnight counts on into the next day)."""
+    """Every scheduled start in the workflow, as minutes after 00:00 UTC."""
     import re
     wf = (ROOT / ".github" / "workflows" / "daily-batch.yml").read_text()
     out = []
     for mins, hours in re.findall(r'cron: "([\d,]+) ([\d\-]+) \* \* \*"', wf):
         lo, _, hi = hours.partition("-")
         for h in range(int(lo), int(hi or lo) + 1):
-            out += [(h + (24 if h < 12 else 0)) * 60 + int(m) for m in mins.split(",")]
+            out += [h * 60 + int(m) for m in mins.split(",")]
     return sorted(out)
 
 
@@ -135,13 +142,13 @@ def test_some_run_lands_in_the_window_however_late_github_is(day, utc_offset):
 
 
 def test_a_missed_day_is_said_once_and_only_when_something_was_waiting():
-    evening = datetime(2026, 12, 20, 18, 10, tzinfo=PT)
-    morning, just_now = datetime(2026, 12, 20, 9, 0, tzinfo=PT), datetime(2026, 12, 20, 17, 30, tzinfo=PT)
+    evening = datetime(2026, 12, 20, 7, 10, tzinfo=PT)                     # after the window
+    morning, just_now = datetime(2026, 12, 20, 1, 0, tzinfo=PT), datetime(2026, 12, 20, 6, 30, tzinfo=PT)
     assert db_.missed(evening, [morning], reported=False)
     assert not db_.missed(evening, [morning], reported=True)
     assert not db_.missed(evening, [], reported=False)
     assert not db_.missed(evening, [just_now], reported=False)            # labelled after the window: tomorrow's
-    assert not db_.missed(datetime(2026, 12, 20, 13, 0, tzinfo=PT), [morning], reported=False)   # too early to say
+    assert not db_.missed(datetime(2026, 12, 20, 4, 30, tzinfo=PT), [morning], reported=False)   # too early to say
     text = db_.missed_report("2026-12-20", [_pr()])
     assert text.startswith(db_.heading("2026-12-20")) and "#520" in text and "gh workflow run" in text
 
