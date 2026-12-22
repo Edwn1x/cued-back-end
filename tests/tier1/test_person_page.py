@@ -316,3 +316,78 @@ def test_shown_without_enabled_is_still_off(db, monkeypatch):
     monkeypatch.setattr(config, "PERSON_PAGE_ENABLED", False)
     monkeypatch.setattr(config, "PERSON_PAGE_SHOWN_ENABLED", True)
     assert person_page.shown() is False
+
+
+# ── the rewrite stays a rewrite ──────────────────────────────────────────────────────────────────────────────────
+
+def test_a_page_that_ran_long_is_told_so_on_the_next_rewrite(db, on, monkeypatch):
+    import person_page
+    from models import PersonPage
+    u = make_user(db)
+    first = _msg(db, u, "in", "hi", NOW - timedelta(days=1, hours=8))
+    db.add(PersonPage(user_id=u.id, body=PAGE, words=342, last_message_id=first.id, created_at=NOW - timedelta(days=1)))
+    db.commit()
+    _msg(db, u, "in", "back", NOW - timedelta(hours=3))
+    seen = []
+    _coach(monkeypatch, PAGE, seen)
+    assert person_page.write(u.id, NOW)
+    assert "Yesterday's page ran to 342 words. Rewriting is not adding: tonight's page is 280 words or fewer." in seen[0]
+    assert "takes the place of what now matters least" in seen[0]
+
+
+def test_a_page_within_its_length_gets_no_such_line(db, on, monkeypatch):
+    import person_page
+    u = make_user(db)
+    _msg(db, u, "in", "hi", NOW - timedelta(days=1, hours=8))
+    seen = []
+    _coach(monkeypatch, PAGE, seen)
+    person_page.write(u.id, NOW - timedelta(days=1))          # PAGE is far under 280 words
+    _msg(db, u, "in", "back", NOW - timedelta(hours=3))
+    person_page.write(u.id, NOW)
+    assert "Rewriting is not adding" not in seen[1]
+
+
+# ── the coach reads it (PERSON_PAGE_SHOWN_ENABLED) ───────────────────────────────────────────────────────────────
+
+def _context(db, u):
+    from agent_loop import build_loop_context
+    from models import User
+    db.expire_all()
+    return build_loop_context(db.get(User, u.id), db)
+
+
+def test_the_reply_context_carries_the_page_only_when_shown(db, on, monkeypatch):
+    import person_page
+    u = make_user(db, name="Sam")
+    _msg(db, u, "in", "hi", NOW - timedelta(hours=2))
+    _coach(monkeypatch, PAGE)
+    person_page.write(u.id, NOW)
+    assert "YOUR PAGE ON THEM" not in _context(db, u)
+    monkeypatch.setattr(config, "PERSON_PAGE_SHOWN_ENABLED", True)
+    ctx = _context(db, u)
+    assert ctx.count("## YOUR PAGE ON THEM (your own read, rewritten ") == 1 and "- Don't ask about dinner (said, 12-16)." in ctx
+
+
+def test_shown_with_no_page_yet_adds_nothing(db, on, monkeypatch):
+    monkeypatch.setattr(config, "PERSON_PAGE_SHOWN_ENABLED", True)
+    u = make_user(db, name="Sam")
+    assert "YOUR PAGE ON THEM" not in _context(db, u)
+
+
+def test_the_check_in_does_not_get_the_page_twice(db, on, monkeypatch):
+    import checkin_person
+    import heartbeat
+    import person_page
+    from models import User
+    monkeypatch.setattr(config, "CHECKIN_READS_PERSON_ENABLED", True)
+    u = make_user(db, name="Sam")
+    _msg(db, u, "in", "hi", NOW - timedelta(hours=2))
+    _coach(monkeypatch, PAGE)
+    person_page.write(u.id, NOW)
+    for shown in (False, True):
+        monkeypatch.setattr(config, "PERSON_PAGE_SHOWN_ENABLED", shown)
+        db.expire_all()
+        user = db.get(User, u.id)
+        whole = heartbeat._proactive_context(user, db) + "\n\n" + checkin_person.context(user, db)
+        assert whole.count("YOUR PAGE ON THEM") == 1, f"shown={shown}"
+        assert "## THEIR SILENCE (counted by code)" in whole

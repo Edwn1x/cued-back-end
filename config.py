@@ -2101,7 +2101,8 @@ BRIEFING_WATER_COACH_DECIDES_ENABLED = os.getenv("BRIEFING_WATER_COACH_DECIDES_E
 
 # One page on each person, rewritten every night from their thread (person_page.py; founder 2026-12-17: "its go on
 # the buildings"). PERSON_PAGE_ENABLED writes the pages and shows them in the admin console; nothing that talks to
-# people reads them. PERSON_PAGE_SHOWN_ENABLED puts the page in front of the coach, once a few have been read.
+# people reads them. PERSON_PAGE_SHOWN_ENABLED puts the page in front of the coach on every reply and every check-in
+# (agent_loop.build_loop_context), beside the notes it already has, once a few have been read.
 PERSON_PAGE_ENABLED = os.getenv("PERSON_PAGE_ENABLED", "false").lower() == "true"
 PERSON_PAGE_SHOWN_ENABLED = os.getenv("PERSON_PAGE_SHOWN_ENABLED", "false").lower() == "true"
 PERSON_PAGE_MODEL = os.getenv("PERSON_PAGE_MODEL", "")          # empty: the coach's own model

@@ -45,6 +45,7 @@ import config
 logger = logging.getLogger(__name__)
 
 SECTIONS = ("HOW TO COACH THEM", "BOUNDARIES", "WHAT WE GOT WRONG", "TEXTS THEY DIDN'T ASK FOR", "NOT KNOWN YET")
+TARGET_WORDS = 280         # what the page is asked for
 MAX_WORDS = 400            # asked for 280 (real pages come back near 330); over this it is asked once to cut
 FIRST_THREAD = 300         # messages read for a first page
 OVERLAP = 30               # earlier messages re-read on a rewrite, for context
@@ -233,6 +234,13 @@ def _ask(user, session, page, now: datetime) -> tuple[str, int | None]:
     head = ("## THE THREAD SINCE THEN (oldest first, with a little from before)" if page is not None
             else "## THE THREAD (oldest first)")
     parts.append(f"{head}\n{text}")
+    if page is not None and (page.words or 0) > TARGET_WORDS:
+        # Five nights in production, 2026-12-18 to 12-22: the average page went from 314 to 342 words and its marks
+        # from 4.6 to 7.9. A rewrite was adding more than it dropped.
+        parts.append(f"Yesterday's page ran to {page.words} words. Rewriting is not adding: tonight's page is "
+                     f"{TARGET_WORDS} words or fewer. Whatever is new takes the place of what now matters least: "
+                     "a miss already fixed, a detail that would not change how you act, a line that says twice what "
+                     "another says. One mark per line is enough.")
     parts.append("Write the page.")
     return "\n\n".join(parts), last_id
 
