@@ -543,12 +543,14 @@ TYPING_ON_ARRIVAL_MAX_S = int(os.getenv("TYPING_ON_ARRIVAL_MAX_S", "20"))
 # for anything that arrived meanwhile; the drafted reply is not sent, the new text goes to the model in
 # the same turn beside what was already done, and one reply covers both (message_buffer.take_late_texts,
 # the loop's `late_texts`). Plain texts only: a photo or a poll tap still gets its own turn.
-#   LATE_TEXT_FOLD_ENABLED  — the switch. Off = exactly as before.
-#   LATE_TEXT_FOLD_USER_IDS — when set, only these user ids get it (a trial on a few people).
+#   LATE_TEXT_FOLD_ENABLED  — the switch. ON for everyone since 2026-12-18 (the founder tried it on his own
+#                             number the night before). LATE_TEXT_FOLD_ENABLED=false puts it back as before.
+#   LATE_TEXT_FOLD_USER_IDS — a trial list, when one is wanted again: only these user ids get it. The
+#                             2026-12-17 trial read it from the environment; that variable is no longer read,
+#                             so the value left on the server (51) does not hold everyone else back.
 #   LATE_TEXT_FOLD_MAX      — how many times one turn can be folded into before its reply goes anyway.
-LATE_TEXT_FOLD_ENABLED = os.getenv("LATE_TEXT_FOLD_ENABLED", "false").lower() == "true"
-LATE_TEXT_FOLD_USER_IDS = frozenset(
-    int(x) for x in os.getenv("LATE_TEXT_FOLD_USER_IDS", "").replace(" ", "").split(",") if x.isdigit())
+LATE_TEXT_FOLD_ENABLED = os.getenv("LATE_TEXT_FOLD_ENABLED", "true").lower() == "true"
+LATE_TEXT_FOLD_USER_IDS: frozenset = frozenset()
 LATE_TEXT_FOLD_MAX = int(os.getenv("LATE_TEXT_FOLD_MAX", "2"))
 NO_WAIT_REPLY_ENABLED = os.getenv("NO_WAIT_REPLY_ENABLED", "false").lower() == "true"
 NO_WAIT_USER_IDS = frozenset(
@@ -2072,6 +2074,11 @@ PERSON_PAGE_HOUR = int(os.getenv("PERSON_PAGE_HOUR", "4"))      # Pacific; after
 # decision is given the page on them, their silence counted, and which kinds of our texts they answer; and in a
 # stretch of silence (days 3-7, 7-14, 14-21) at most one text the coach started goes.
 CHECKIN_READS_PERSON_ENABLED = os.getenv("CHECKIN_READS_PERSON_ENABLED", "false").lower() == "true"
+
+# A tool's how-to lives on the tool (prompt_tool_rules.py; founder 2026-12-17). The voice file's routing list repeats
+# what the tools' own descriptions say; with this on, the bullets named in prompt_tool_rules.DROPS are left out of
+# the voice prompt. Batch 1: a time said with a meal, food not eaten yet, a menu to log from, a body-weight number.
+TOOL_RULES_ON_TOOLS_ENABLED = os.getenv("TOOL_RULES_ON_TOOLS_ENABLED", "false").lower() == "true"
 
 # What the coach saw on each reply turn, kept TURN_CONTEXT_KEEP_DAYS (turn_context.py), so a real moment can be frozen
 # exactly for the release check. Read by nothing that talks to people.
