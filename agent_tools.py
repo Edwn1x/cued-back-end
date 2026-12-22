@@ -2639,6 +2639,13 @@ def handle_update_reminder(user_id: int, tool_input: dict, *, message_id=None) -
         rid = int(tool_input.get("reminder_id"))
     except (TypeError, ValueError):
         return "error: reminder_id required"
+    if tool_input.get("resume"):
+        import reminder_season
+        r = reminder_season.resume(user_id, rid)
+        if "error" in r:
+            return f"error: {r['error']}"
+        if not (tool_input.get("text") or tool_input.get("once") or tool_input.get("time") or tool_input.get("days")):
+            return f"ok: it's back on: {r['ok']}"
     import ping_control
     notes = []
     if ping_control.enabled():

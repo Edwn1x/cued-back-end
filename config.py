@@ -661,6 +661,9 @@ SCHOOL_WEEK_FACT_ENABLED = os.getenv("SCHOOL_WEEK_FACT_ENABLED", "false").lower(
 
 # Term dates for schools other than Berkeley (school_calendar.py, build plan step 6.5): the coach looks them up
 # once, the person confirms, they are stored and the goal date helper reads them. Off = no tool, nothing read.
+# A standing reminder stops when the reason it was set is over (a school routine after the term), and they are
+# told once (reminder_season.py). It comes back on the next term's first day, or when they ask.
+REMINDER_SEASON_HOLD_ENABLED = os.getenv("REMINDER_SEASON_HOLD_ENABLED", "true").lower() == "true"
 SCHOOL_CALENDAR_ENABLED = os.getenv("SCHOOL_CALENDAR_ENABLED", "false").lower() == "true"
 REMEMBER_TOOL_ENABLED = os.getenv("REMEMBER_TOOL_ENABLED", "false").lower() == "true"
 LOG_WORKOUT_TOOL_ENABLED = os.getenv("LOG_WORKOUT_TOOL_ENABLED", "false").lower() == "true"

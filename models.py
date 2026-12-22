@@ -1367,6 +1367,9 @@ class Reminder(Base):
     every_hours = Column(Integer, default=None)
     window_start = Column(String(5), default=None)
     window_end = Column(String(5), default=None)
+    # On hold because the reason it was set is over (reminder_season.py): why, and when it comes back (None = when they ask).
+    held_reason = Column(String(160))
+    held_until = Column(DateTime)
     deferred_since = Column(DateTime, default=None)   # first gate of the CURRENT slide; cleared on send (reminders._interval_gate max-defer)
 
 

@@ -466,8 +466,11 @@ def context_block(user, session) -> str | None:
     if not rows and not sent:
         return None
     lines = ["## REMINDERS (code sends these at the named time — do NOT pre-empt or duplicate them)"]
+    import reminder_season
     for r in rows:
-        lines.append(f"- pending: {describe(r, tz, user)}")
+        if not reminder_season.is_held(r):
+            lines.append(f"- pending: {describe(r, tz, user)}")
+    lines.extend(reminder_season.context_lines(user, rows, tz))
     if any(r.source == "program" for r in rows) and getattr(config, "GYM_PING_FACT_ENABLED", True):
         # What the gym ping IS. Live 2026-12-10 (user 128): the coach told a new person "At 2 I'll send today's
         # upper workout"; at 2 the ping went and no card did, because a card is only sent when they say they
@@ -584,7 +587,7 @@ def _compose(user, row: Reminder) -> str:
         from cost_tracking import track
         from llm_client import make_client
         tz = _tz(user.user_timezone)
-        now_local = datetime.now(tz).strftime("%A %-I:%M%p").replace("AM", "am").replace("PM", "pm")
+        now_local = datetime.now(tz).strftime("%A %b %-d, %-I:%M%p").replace("AM", "am").replace("PM", "pm")
         # The SAME bytes as every other site (_voice_prompt already starts with identity)
         # so a water ping reads the warm voice-prompt entry instead of writing its own.
         system = [
@@ -598,6 +601,15 @@ def _compose(user, row: Reminder) -> str:
         day = _day_context(user, row)
         if day:
             system.append({"type": "text", "text": "## THEIR DAY SO FAR (from the log and the thread)\n" + day})
+        import reminder_season
+        _season = (reminder_season.season_line(user, datetime.now(tz).date())
+                   if reminder_season.enabled() and (row.recur_days or row.every_hours) else None)
+        if _season:
+            system.append({"type": "text", "text": "## THEIR SCHOOL YEAR\n" + _season})
+        _origin = (reminder_season.origin(user, row)
+                   if reminder_season.enabled() and (row.recur_days or row.every_hours) else None)
+        if _origin:
+            system.append({"type": "text", "text": "## WHERE THIS REMINDER CAME FROM\n" + _origin})
         try:
             import coaching_scope
             _scope = coaching_scope.note(user).strip()
@@ -633,6 +645,8 @@ def _compose(user, row: Reminder) -> str:
                     f" This is a repeating reminder. If today it is plainly moot (they already did it, ate that meal, or "
                     f"told you they won't or can't today), send nothing: reply with exactly `{SKIP_PREFIX} <the reason, "
                     "a few words>` and it is skipped this once. When in doubt, send it.")
+                if reminder_season.enabled():
+                    instruction += reminder_season.INSTRUCTION
         if row.every_hours:
             instruction += (
                 f" This one is a standing ping they get every {row.every_hours} hours, not a one-off: "
@@ -679,7 +693,7 @@ def _compose(user, row: Reminder) -> str:
                 return fallback
         if not poll_ok and _POLL_LINE_RE.search(text or ""):
             text = _split_poll(text)[0]
-        if text and not text.startswith(SKIP_PREFIX) and not _POLL_LINE_RE.search(text):
+        if text and not text.startswith(SKIP_PREFIX) and not text.upper().startswith("HOLD:") and not _POLL_LINE_RE.search(text):
             # Read once more against what the coach knows (second_look.py). Live 2026-12-15 (user 128): "Gym time:
             # chicken thighs first, then a 30-minute pull session before English at 3:30", English being 19 entries on
             # her calendar she has never mentioned.
@@ -1151,6 +1165,14 @@ def _fire_one(rid: int, now: datetime) -> bool:
             row.fire_at, row.active = (nxt, True) if nxt else (row.fire_at, False)
             session.commit()
             return False
+        # On hold because its reason is over (reminder_season.py): it waits for its date, then goes as usual.
+        import reminder_season
+        if reminder_season.is_held(row) and not reminder_season.release_due(row, now):
+            nxt = _next_for_row(user, row, tz, after=max(now, row.held_until or now))
+            row.fire_at = nxt or row.fire_at
+            session.commit()
+            logger.info("REMINDER_GATED user=%s id=%s reason=held next=%s", row.user_id, rid, row.fire_at)
+            return False
         if not user or not user.active or getattr(user, "opted_out", False):
             logger.info("REMINDER_SKIPPED id=%s user=%s reason=%s", rid, row.user_id,
                         "opted_out" if user and getattr(user, "opted_out", False) else "inactive")
@@ -1338,6 +1360,14 @@ def _fire_one(rid: int, now: datetime) -> bool:
             # A POLL line never reaches a phone: the line splits into (question, options) and
             # goes out as a poll when it can; refused or failed → the question in words.
             composed = _compose(user, row)
+            why_over = reminder_season.parse_hold(composed) if (row.recur_days or row.every_hours) else None
+            if why_over and reminder_season.enabled():
+                reminder_season.hold_for(user, row, why_over, session, now)
+                row.fire_at = _next_for_row(user, row, tz, after=max(now, row.held_until or now)) or row.fire_at
+                session.commit()
+                return True
+            if (composed or "").strip().upper().startswith("HOLD:"):
+                composed = f"reminder: {row.text}"          # a one-off always goes
             if (composed or "").strip().upper().startswith(SKIP_PREFIX):
                 why = composed.strip()[len(SKIP_PREFIX):].strip()[:160]
                 if row.recur_days or row.every_hours:
