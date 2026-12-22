@@ -234,3 +234,12 @@ def test_one_bad_date_makes_nothing(db, imessage_on, sidecar):
     out = _tool(user, "calendar_link", {**FINALS, "also": [{"title": "Math final", "start_local": "wednesday"}]})
     assert out.startswith("error: 'Math final'") and "Nothing was made" in out
     assert db.query(Handoff).filter_by(user_id=user.id).count() == 0 and _flush(user) == 0
+
+
+def test_guessing_as_options_is_told_only_to_a_coach_that_can_send_a_poll():
+    """Founder, 2026-12-22: guess from what you know and let them tap, with a way out. It is part of the poll's guide,
+    so a coach with no poll in hand never reads it."""
+    from imessage_guide import GUESS, build
+    with_poll = build("Sam", ["send_poll", "react_to_message"])
+    assert GUESS in with_poll and "somewhere else" in GUESS and "looking it up this turn" in GUESS
+    assert GUESS not in build("Sam", ["react_to_message", "edit_my_text"])
