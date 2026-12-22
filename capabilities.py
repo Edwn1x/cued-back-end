@@ -71,6 +71,11 @@ def _is_imessage(user):
         return False
 
 
+def _used_charts(session, user):
+    from models import Message
+    return session.query(Message.id).filter(Message.user_id == user.id, Message.message_type == "chart").first() is not None
+
+
 def _meals_logged(session, user):
     from models import Meal, active
     return active(session, Meal, user_id=user.id).first() is not None
@@ -281,6 +286,16 @@ CAPABILITIES: list[Capability] = [
             __import__("models").Message.message_type.like("stat_card_%")).first() is not None,
         reveal_when="they ask how packed the gym is, how today's numbers look, or what their week looks like",
         section="workouts", rundown="ask 'how am i doing today' and i drop a quick card in the chat",
+    ),
+    Capability(
+        id="charts",
+        what="i can chart your numbers over time: food against your targets, weight, sleep, steps, a lift",
+        how="just ask, like 'chart my protein for the last two weeks'",
+        tools=("send_chart",),
+        enabled=lambda u: config.CHARTS_ENABLED and _is_imessage(u),
+        relevance=lambda u: 4,
+        used=_used_charts,
+        reveal_when="they ask how the last days or weeks went, or whether something is moving",
     ),
     Capability(
         id="campus_lookup",

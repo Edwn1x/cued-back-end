@@ -1271,6 +1271,8 @@ WEEK_REVIEW_FACTS_ENABLED = os.getenv("WEEK_REVIEW_FACTS_ENABLED", "false").lowe
 DAY_CARD_FIRST_ENABLED = os.getenv("DAY_CARD_FIRST_ENABLED", "false").lower() == "true"
 # The coach's send_stat_card tool: queues a card that goes out right after its reply.
 STAT_CARD_TOOL_ENABLED = os.getenv("STAT_CARD_TOOL_ENABLED", "true").lower() == "true"
+# The coach's send_chart tool (charts.py): anything on file with a number a day, over any stretch of days, as a picture.
+CHARTS_ENABLED = os.getenv("CHARTS_ENABLED", "true").lower() == "true"
 # An outright ask for a card ("send me my macros", "how packed is rsf", "what's my week
 # look like") queues it in CODE before the model turn (agent_loop._stat_card_ask) — live
 # 2026-10-08 the model answered two such asks in text and never called the tool. Same
