@@ -99,7 +99,7 @@ ROWS: list[dict] = [
     _r("weather", "lookup", "weather"),
     _r("pages", "talk", "a long answer as a page", tools=("make_page",), flag="HANDOFFS_ENABLED"),
     _r("email_drafts", "talk", "an email draft they send", tools=("draft_email",), flag="HANDOFFS_ENABLED"),
-    _r("calendar_links", "week", "add-to-calendar link", tools=("calendar_link",), flag="HANDOFFS_ENABLED"),
+    _r("calendar_links", "week", "dates they tap to add to their calendar", tools=("calendar_link",), flag="HANDOFFS_ENABLED"),
     _r("remembers", "memory", "remember things about them"),
     _r("connect_accounts", "account", "connect calendar or course site"),
     _r("move_to_imessage", "account", "move this thread to iMessage", tools=("move_to_imessage",),
@@ -109,7 +109,8 @@ ROWS: list[dict] = [
     _r("wearable", "account", "sleep and steps from a watch", needs="wearable", tools=()),
     _r("referral_code", "account", "their referral code"),
     _r("profile_page", "account", "their profile page"),
-    _r("talk", "talk", "reactions, threaded replies, polls", tools=("react_to_message", "reply_in_thread", "send_poll")),
+    _r("talk", "talk", "tapbacks, polls, text edits, effects",
+       tools=("react_to_message", "reply_in_thread", "send_poll", "edit_my_text", "send_with_effect")),
 ]
 
 # A tool whose tier differs from its row's.

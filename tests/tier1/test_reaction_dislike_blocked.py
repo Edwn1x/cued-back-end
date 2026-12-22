@@ -40,7 +40,6 @@ def test_flag_off_allows_dislike(db, imessage_on, sidecar, monkeypatch):
     assert handle_react_to_message(user.id, {"message_ref": f"m{mid}", "emoji": "dislike"}).startswith("ok:")
 
 
-def test_voice_carries_the_rule():
-    from agent_loop import _voice_prompt
-    v = " ".join(_voice_prompt().split())
-    assert "Never 👎 their message." in v and "no situation where 👎 on THEIR text is the move" in v
+def test_the_guide_carries_the_rule():
+    from imessage_guide import build
+    assert "Never 👎 their text" in build("Sam", ["react_to_message"])

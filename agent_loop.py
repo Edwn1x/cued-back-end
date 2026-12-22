@@ -2844,6 +2844,8 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         if _resolve_channel(user.id) == "imessage":
             from agent_tools import REACT_TOOL, THREAD_REPLY_TOOL
             tools.extend([REACT_TOOL, THREAD_REPLY_TOOL])
+            import own_texts
+            tools.extend(own_texts.tools("imessage"))    # its own bubbles: put one right, or send one with an effect
     if config.WEB_SEARCH_TOOL_ENABLED:
         # Server-side tool: Anthropic runs the search inline and returns results as
         # content blocks; no client handler. When-to-search + output/query hygiene
@@ -2973,6 +2975,15 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         tools = _intake_tools.filter_tools(user.id, tools)
     except Exception as e:  # noqa: BLE001 — never cost a turn
         logger.warning("INTAKE_TOOL_FILTER_FAILED user=%s err=%s", user.id, e)
+    # What this thread can do and how to choose, for the tools they ended up with (imessage_guide.py).
+    import imessage_guide
+    _guide = imessage_guide.for_turn(user, tools)
+    if _guide:
+        if isinstance(system, list):                     # after their context, before a photo turn's own block
+            system.insert(len(system) - (1 if estimation else 0), {"type": "text", "text": _guide})
+        else:
+            system += f"\n\n{_guide}"
+        context = f"{context}\n\n{_guide}"              # what the coach saw, for replays (turn_context)
     from agent_tools import begin_turn, peek_turn_state
     begin_turn(user.id)  # react/reply_in_thread record into this; the caller pops it
     # Source provenance for log_meal (photo vs text) — the turn knows, the tool doesn't.

@@ -17,8 +17,13 @@ import {
   createDmCache,
   pickLayout,
   resolveEmoji,
+  EFFECTS,
+  ownTextTarget,
+  sendWithEffect,
   type Deps,
 } from "./index.ts";
+import { edit, text } from "spectrum-ts";
+import { effect } from "spectrum-ts/providers/imessage";
 
 const SECRET = "devsecret";
 
@@ -27,9 +32,9 @@ function deps(overrides: Partial<Deps> = {}): Deps & { calls: unknown[][] } {
   return {
     secret: SECRET,
     connected: () => true,
-    send: async (phone, body, replyTo) => {
-      calls.push(replyTo ? ["send", phone, body, replyTo] : ["send", phone, body]);
-      return { provider_message_id: "photon-msg-1" };
+    send: async (phone, body, replyTo, effectName) => {
+      calls.push(effectName ? ["send", phone, body, replyTo, effectName] : replyTo ? ["send", phone, body, replyTo] : ["send", phone, body]);
+      return { provider_message_id: "photon-msg-1", effect: effectName };
     },
     react: async (phone, messageId, emoji) => {
       calls.push(["react", phone, messageId, emoji]);
@@ -56,6 +61,9 @@ function deps(overrides: Partial<Deps> = {}): Deps & { calls: unknown[][] } {
       calls.push(["sendAttachment", phone, bytes.length, name, mimeType]);
       return { provider_message_id: "photon-att-1" };
     },
+    editText: async (phone, messageId, body) => {
+      calls.push(["editText", phone, messageId, body]);
+    },
     sendPoll: async (phone, title, options) => {
       calls.push(["sendPoll", phone, title, options]);
       return { provider_message_id: "photon-poll-1" };
@@ -78,7 +86,7 @@ function req(path: string, init: RequestInit & { secret?: string | null } = {}) 
 describe("auth", () => {
   test("every route 401s without the shared secret", async () => {
     const h = createHandler(deps());
-    for (const [m, p] of [["GET", "/health"], ["POST", "/send"], ["POST", "/contact-card"], ["POST", "/typing"], ["POST", "/react"], ["POST", "/read"], ["POST", "/send-attachment"], ["POST", "/poll"]] as const) {
+    for (const [m, p] of [["GET", "/health"], ["POST", "/send"], ["POST", "/contact-card"], ["POST", "/typing"], ["POST", "/react"], ["POST", "/read"], ["POST", "/send-attachment"], ["POST", "/poll"], ["POST", "/edit"]] as const) {
       const res = await h(req(p, { method: m, secret: null, body: m === "POST" ? "{}" : undefined }));
       expect(res.status).toBe(401);
       expect(await res.json()).toEqual({ ok: false, error: "unauthorized" });
@@ -559,6 +567,59 @@ describe("POST /send-card", () => {
       method: "POST", body: JSON.stringify({ phone: "+1555", url: "https://x/y" }),
     }));
     expect(res.status).toBe(503);
+  });
+});
+
+describe("effects, edits and calendar files", () => {
+  const post = (path: string, body: unknown, d = deps()) =>
+    createHandler(d)(req(path, { method: "POST", body: JSON.stringify(body) })).then((res) => ({ res, d }));
+
+  test("a known effect goes through and is reported back; an unknown one never costs them the text", async () => {
+    const ok = await post("/send", { phone: "+1555", text: "185 for 3!", effect: "confetti" });
+    expect(ok.d.calls).toEqual([["send", "+1555", "185 for 3!", undefined, "confetti"]]);
+    expect(await ok.res.json()).toEqual({ ok: true, provider_message_id: "photon-msg-1", effect: "confetti" });
+    for (const bad of ["glitter", "toString", "", 7]) {
+      const r = await post("/send", { phone: "+1555", text: "hi", effect: bad });
+      expect(r.res.status).toBe(200);
+      expect(r.d.calls).toEqual([["send", "+1555", "hi"]]);
+    }
+  });
+
+  test("every effect name builds with the real SDK", async () => {
+    expect(Object.keys(EFFECTS)).toContain("fireworks");
+    for (const id of Object.values(EFFECTS)) expect((await effect("hi", id).build() as { effect: string }).effect).toBe(id);
+  });
+
+  test("a refused effect is sent again plain; a maybe-delivered one is not", async () => {
+    const seen: (string | undefined)[] = [];
+    const out = await sendWithEffect(async (e) => { seen.push(e); if (e) throw new Error("effects not supported"); return "sent"; }, "confetti");
+    expect(out).toEqual({ sent: "sent", effect: undefined });
+    expect(seen).toEqual(["confetti", undefined]);
+    let tries = 0;
+    await expect(sendWithEffect(async () => { tries++; throw new Error("dispatch may have completed"); }, "confetti")).rejects.toThrow("may have completed");
+    expect(tries).toBe(1);
+  });
+
+  test("an edit names the text and its new words; the SDK accepts a target rebuilt from the id", async () => {
+    const { res, d } = await post("/edit", { phone: "+1555", message_id: "guid-1", text: "Tomorrow is push." });
+    expect(res.status).toBe(200);
+    expect(d.calls).toEqual([["editText", "+1555", "guid-1", "Tomorrow is push."]]);
+    const built = await edit(text("Tomorrow is push."), ownTextTarget("guid-1")).build() as { type: string; target: { id: string } };
+    expect([built.type, built.target.id]).toEqual(["edit", "guid-1"]);
+  });
+
+  test("a bad edit is a 400, a refused one (too old) a 502", async () => {
+    expect((await post("/edit", { phone: "+1555", message_id: "guid-1" })).res.status).toBe(400);
+    const late = await post("/edit", { phone: "+1555", message_id: "guid-1", text: "x" },
+      deps({ editText: async () => { throw new Error("message can no longer be edited"); } }));
+    expect(late.res.status).toBe(502);
+  });
+
+  test("a calendar file is accepted as an attachment", async () => {
+    const { res, d } = await post("/send-attachment", { phone: "+1555", name: "finals.ics", mime_type: "text/calendar",
+      data_base64: Buffer.from("BEGIN:VCALENDAR").toString("base64") });
+    expect(res.status).toBe(200);
+    expect(d.calls).toEqual([["sendAttachment", "+1555", 15, "finals.ics", "text/calendar"]]);
   });
 });
 

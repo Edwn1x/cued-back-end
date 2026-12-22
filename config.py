@@ -734,7 +734,7 @@ SEND_IMAGE_MAX_PER_TURN = int(os.getenv("SEND_IMAGE_MAX_PER_TURN", "2"))
 SEND_IMAGE_REPEAT_MIN = int(os.getenv("SEND_IMAGE_REPEAT_MIN", "30"))
 # send_poll — inbound kinds steps 7+8 (2026-11-14): the coach puts an iMessage poll (iOS 26) in
 # the thread via the sidecar's /poll (polls.py); SMS users get the same ask as a numbered list.
-# Logistics / self-report only (voice.md: "you prescribe; you don't poll"), never mid-setup. The
+# Logistics / self-report only (imessage_guide.py: "you prescribe; you don't poll"), never mid-setup. The
 # gate keys on the QUESTION, not on "a poll exists" (founder 2026-11-14: an unanswered poll must
 # not block unrelated ones): a poll carries a free-form `topic` (defaults to its title); the same
 # topic still open → blocked; POLL_MAX_OUTSTANDING unanswered polls → ask in words; every poll
@@ -1273,6 +1273,14 @@ DAY_CARD_FIRST_ENABLED = os.getenv("DAY_CARD_FIRST_ENABLED", "false").lower() ==
 STAT_CARD_TOOL_ENABLED = os.getenv("STAT_CARD_TOOL_ENABLED", "true").lower() == "true"
 # The coach's send_chart tool (charts.py): anything on file with a number a day, over any stretch of days, as a picture.
 CHARTS_ENABLED = os.getenv("CHARTS_ENABLED", "true").lower() == "true"
+# The coach can put its own wrong words right inside iMessage's 15 minutes (own_texts.py); 14 leaves time for the call.
+TEXT_EDIT_ENABLED = os.getenv("TEXT_EDIT_ENABLED", "true").lower() == "true"
+TEXT_EDIT_WINDOW_MIN = int(os.getenv("TEXT_EDIT_WINDOW_MIN", "14"))
+# A text sent with confetti or fireworks, for a real moment; at most one per this many days for a person.
+TEXT_EFFECTS_ENABLED = os.getenv("TEXT_EFFECTS_ENABLED", "true").lower() == "true"
+EFFECT_GAP_DAYS = int(os.getenv("EFFECT_GAP_DAYS", "7"))
+# calendar_link on iMessage puts the calendar file itself in the thread instead of a link to a page (handoffs.py).
+CALENDAR_FILE_ENABLED = os.getenv("CALENDAR_FILE_ENABLED", "true").lower() == "true"
 # An outright ask for a card ("send me my macros", "how packed is rsf", "what's my week
 # look like") queues it in CODE before the model turn (agent_loop._stat_card_ask) — live
 # 2026-10-08 the model answered two such asks in text and never called the tool. Same

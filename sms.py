@@ -168,7 +168,7 @@ def _send_imessage_poll(phone: str, title: str, options: list[str]) -> str | Non
 
 def _log_message(user_id: int, body: str, message_type: str,
                  channel: str = "sms", provider_sid: str | None = None,
-                 delivery_status: str = "sent"):
+                 delivery_status: str = "sent", effect: str | None = None):
     """Log an outbound message to the database, stamped with which pipe carried it
     and whether it landed. `delivery_status='failed'` rows are what the keystone
     (engagement_tracker.increment_unanswered) reads — write them, never skip them."""
@@ -176,7 +176,7 @@ def _log_message(user_id: int, body: str, message_type: str,
     try:
         row = Message(
             user_id=user_id, direction="out", body=body, message_type=message_type,
-            channel=channel, provider_sid=provider_sid, delivery_status=delivery_status,
+            channel=channel, provider_sid=provider_sid, delivery_status=delivery_status, effect=effect,
         )
         session.add(row)
         session.commit()
@@ -206,7 +206,7 @@ def _resolve_channel(user_id) -> str:
     return "sms"
 
 
-def _send_imessage(phone: str, body: str, reply_to: str = None) -> str:
+def _send_imessage(phone: str, body: str, reply_to: str = None, effect: str = None) -> str:
     """POST {phone, text[, reply_to]} to the sidecar's /send. `reply_to` is the
     Photon id of one of THEIR messages → a threaded iMessage reply quoting it.
     Returns the Photon message id. Raises on non-2xx, on ok=false, or on any
@@ -214,6 +214,8 @@ def _send_imessage(phone: str, body: str, reply_to: str = None) -> str:
     payload = {"phone": phone, "text": body}
     if reply_to:
         payload["reply_to"] = reply_to
+    if effect:
+        payload["effect"] = effect
     resp = requests.post(
         config.SIDECAR_URL.rstrip("/") + "/send",
         json=payload,
@@ -226,6 +228,22 @@ def _send_imessage(phone: str, body: str, reply_to: str = None) -> str:
     if not isinstance(data, dict) or not data.get("ok"):
         raise RuntimeError(f"sidecar /send not ok: {resp.text[:200]}")
     return data.get("provider_message_id")
+
+
+def _edit_imessage(phone: str, message_id: str, body: str) -> None:
+    """POST {phone, message_id, text} to the sidecar's /edit: one of OUR texts, changed in place. Raises when it
+    didn't happen (too old, too many edits, transport) — the caller corrects in words instead."""
+    resp = requests.post(
+        config.SIDECAR_URL.rstrip("/") + "/edit",
+        json={"phone": phone, "message_id": message_id, "text": body},
+        headers={"X-Internal-Secret": config.INTERNAL_SHARED_SECRET},
+        timeout=config.SIDECAR_TIMEOUT_S,
+    )
+    if resp.status_code >= 300:
+        raise RuntimeError(f"sidecar /edit {resp.status_code}: {resp.text[:200]}")
+    data = resp.json()
+    if not isinstance(data, dict) or not data.get("ok"):
+        raise RuntimeError(f"sidecar /edit not ok: {resp.text[:200]}")
 
 
 def _mark_failed_over(user_id: int):
@@ -423,8 +441,8 @@ def _hold_eligible(user_id) -> bool:
 
 
 def _send_bubbles(phone: str, bubbles: list[str], reply_to_sid, user_id, message_type: str,
-                  row_ids: list | None = None):
-    """Send each bubble in order, threading the first on `reply_to_sid`. Returns
+                  row_ids: list | None = None, effect: str | None = None):
+    """Send each bubble in order, threading the first on `reply_to_sid` (and giving it `effect`). Returns
     (first_sid, first_err, first_err_is_read_timeout).
 
     Rows: a landed bubble is logged 'sent' (or, with `row_ids`, the pre-written
@@ -437,13 +455,14 @@ def _send_bubbles(phone: str, bubbles: list[str], reply_to_sid, user_id, message
     for i, part in enumerate(bubbles):
         rid = row_ids[i] if row_ids and i < len(row_ids) else None
         try:
-            sid = (_send_imessage(phone, part, reply_to_sid) if (i == 0 and reply_to_sid)
-                   else _send_imessage(phone, part))
+            _fx = {"effect": effect} if (effect and i == 0) else {}
+            sid = (_send_imessage(phone, part, reply_to_sid, **_fx) if (i == 0 and reply_to_sid)
+                   else _send_imessage(phone, part, **_fx))
             if rid:
                 _flip_row(rid, provider_sid=sid, delivery_status="sent")
             else:
                 _log_message(user_id, part, message_type,
-                             channel="imessage", provider_sid=sid, delivery_status="sent")
+                             channel="imessage", provider_sid=sid, delivery_status="sent", **_fx)
             if i == 0:
                 first_sid = sid
             if i < len(bubbles) - 1:
@@ -519,7 +538,7 @@ _LAYOUT_TYPES = ("workout_summary_layout",)
 
 
 def send_sms(phone: str, body: str, user_id: int = None, message_type: str = "freeform",
-             reply_to_sid: str = None):
+             reply_to_sid: str = None, effect: str = None):
     """Send an SMS, splitting longer messages into sequential texts with a delay.
 
     Body is normalized to GSM-7 here (before split + dispatch) so the carrier
@@ -610,7 +629,8 @@ def send_sms(phone: str, body: str, user_id: int = None, message_type: str = "fr
                      reason="queued_behind")
                 return None
 
-        first_sid, e, is_timeout = _send_bubbles(phone, bubbles, reply_to_sid, user_id, message_type)
+        first_sid, e, is_timeout = _send_bubbles(phone, bubbles, reply_to_sid, user_id, message_type,
+                                                 **({"effect": effect} if effect else {}))
         if e is None:
             return first_sid
         # First bubble failed → clear the dots.

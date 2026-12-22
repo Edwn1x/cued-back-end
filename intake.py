@@ -52,7 +52,7 @@ EXCLUDED_TOOLS = frozenset({
     "set_targets", "start_workout_session", "reset_workout_session", "swap_card_exercise",
     "set_lift_anchors", "adjust_program", "save_routine", "reconstruct_routine_from_history",
     "pause_training", "set_checkin_level", "set_food_logger", "set_day_reset",
-    "send_stat_card", "send_chart", "schedule_rundown",
+    "send_stat_card", "send_chart", "schedule_rundown", "send_with_effect",
 })
 
 _turns: dict[int, dict] = {}     # user id → this turn's intake state (mode, unknowns, notes)
