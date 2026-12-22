@@ -3203,6 +3203,15 @@ def handle_onboarding_reply(user, incoming_message: str, *, continuation: bool =
     return False
 
 
+def _lifting_program_assumed(user) -> bool:
+    """A lifting program may be assumed for them (what_they_train.lifting, fail-open to today's behaviour)."""
+    try:
+        import what_they_train
+        return what_they_train.lifting(user)
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def _finalize_onboarding_profile(user_row):
     """
     Copy profile fields to their confirmed counterparts at onboarding completion.
@@ -3227,7 +3236,7 @@ def _finalize_onboarding_profile(user_row):
     if not user_row.confirmed_training_split:
         if user_row.current_split and user_row.current_split != "none":
             user_row.confirmed_training_split = user_row.current_split
-        elif user_row.workout_days:
+        elif user_row.workout_days and _lifting_program_assumed(user_row):
             try:
                 import re
                 nums = re.findall(r'\d+', user_row.workout_days)

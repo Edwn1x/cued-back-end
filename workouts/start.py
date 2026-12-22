@@ -198,6 +198,12 @@ def is_novice(user) -> bool:
     """They have NEVER trained (experience 'none' / unknown): there is nothing to ask them
     for — the card is the program you prescribe. An intermediate lifter with no split on
     file is a different case: they run something, they just haven't told us (ask)."""
+    try:
+        import what_they_train
+        if what_they_train.experienced(user) is True:
+            return False       # the form's "none" was about lifting; they have said they are experienced at what they do
+    except Exception:  # noqa: BLE001
+        pass
     exp = (getattr(user, "experience", None) or "").strip().lower()
     return exp in ("", "none")
 

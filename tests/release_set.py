@@ -16,6 +16,8 @@ T2 = "tests/tier2/"
 # (file, core?, what it guards)
 RELEASE_SET: list[tuple[str, bool, str]] = [
     # ── this month's misses ──────────────────────────────────────────────────────────────
+    ("test_what_they_train_live.py", True,
+     "12-22 a climber with a +60 lb pull-up was set up as a beginner lifter: 'BEGINNER following you', a default lifting split, 'weighted pull-ups come after strict bodyweight ones'"),
     ("test_second_look_live.py", True,
      "12-14 a late eater's 10pm recap said 'protein 90g short'; 12-13 a recap asked for food pics after food was left out"),
     ("test_claims_live.py", True,

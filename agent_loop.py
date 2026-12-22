@@ -192,12 +192,21 @@ def _meal_routing_prompt() -> str:
     return _meal_routing_cache
 
 
+def _lifts(user) -> bool:
+    """Code may assume a lifting program for them (what_they_train.lifting, fail-open to today's behaviour)."""
+    try:
+        import what_they_train
+        return what_they_train.lifting(user)
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def _known_gaps(user) -> list[str]:
     """What the coach does NOT know — models ask good follow-ups when they see gaps."""
     gaps = []
     if not (user.confirmed_workout_time or user.workout_time):
         gaps.append("workout time is unconfirmed")
-    if not get_split_pointer(user.id):
+    if not get_split_pointer(user.id) and _lifts(user):
         gaps.append("no known split day yet — hasn't logged a workout")
     from food_logger import known_gap_line
     fl = known_gap_line(user)
@@ -554,6 +563,14 @@ def build_loop_context(user, session) -> str:
         _wb = None
     if _wb:
         parts.append(_wb)
+    # WHAT THEY TRAIN (what_they_train.py): the activity and the place, in their words, once they have said it.
+    try:
+        import what_they_train as _wtt
+        _tb = _wtt.context_block(user)
+    except Exception:  # noqa: BLE001
+        _tb = None
+    if _tb:
+        parts.append(_tb)
     # OPEN COMMITMENTS (commitments.py): what they said they'd do, what the coach said it would come back to.
     try:
         import commitments as _commitments
@@ -841,6 +858,8 @@ def build_loop_context(user, session) -> str:
     if routine_desc:
         parts.append("## THEIR ROUTINE (on their workout cards — the real exercises; don't re-ask)\n"
                      + routine_desc)
+    elif not _lifts(user):
+        pass    # a lifting program is not what they came for (what_they_train.py): no routine is missing
     elif config.ROUTINE_CAPTURE_OFFER_ENABLED and config.START_WORKOUT_TOOL_ENABLED:
         from workouts.start import is_novice as _is_novice
         if _is_novice(user):
@@ -2963,6 +2982,8 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         tools.extend(_setup_close_tools.tools(user))      # finish_setup on a setup turn, send_card_setup after
         import coaching_scope as _coaching_scope_tools
         tools.extend(_coaching_scope_tools.tools())       # what they asked to be left out, in their words
+        import what_they_train as _what_they_train_tools
+        tools.extend(_what_they_train_tools.tools())      # what they train and where, in their words
         import calendar_use as _calendar_use_tools
         tools.extend(_calendar_use_tools.tools())         # which of their Google calendars are read
         import calendar_not_theirs as _calendar_not_theirs_tools

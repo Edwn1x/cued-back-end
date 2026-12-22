@@ -2320,6 +2320,13 @@ def _proactive_context(user, session, *, state: dict | None = None) -> str:
     except Exception as e:  # noqa: BLE001
         logger.warning("REMINDER_CONTEXT_FAILED user=%s err=%s", user.id, e)
     try:
+        import what_they_train
+        tb = what_they_train.context_block(user)
+        if tb:
+            parts.append(tb)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("WHAT_THEY_TRAIN_CONTEXT_FAILED user=%s err=%s", user.id, e)
+    try:
         from workouts.program import program_context
         pb = program_context(user)
         if pb:

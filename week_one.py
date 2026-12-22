@@ -225,6 +225,12 @@ def send_close(user_id: int, targets: dict, *, clamp_note: str | None, reaction:
             send_sms(phone, b1, user_id=user_id, message_type="onboarding")
     wants_program = bool(user.workout_days) and not _is_nutrition_only(user) \
         and (getattr(user, "coaching_branch", None) or "") != "nutrition_only"
+    try:
+        import what_they_train
+        # Their training is something else (what_they_train.py): no lifting week is built or recited at the close.
+        wants_program = wants_program and what_they_train.lifting(user)
+    except Exception:  # noqa: BLE001
+        pass
     # What week one starts with (goals.py). Training not in it: no week of sessions is recited and no
     # program is built now; it comes when training joins the plan.
     start = _start(user)
