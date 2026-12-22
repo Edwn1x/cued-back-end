@@ -111,11 +111,18 @@ def _voice_prompt() -> str:
     global _voice_cache
     if _voice_cache is None:
         v2 = getattr(config, "PROMPTS_V2_ENABLED", False)
-        if getattr(config, "PLACE_PROMPTS_ENABLED", False):
-            # prompt_places: the same rules with no campus in them, so one prefix serves every place.
-            import prompt_places
+        import prompt_tool_rules
+        places = getattr(config, "PLACE_PROMPTS_ENABLED", False)
+        if places or prompt_tool_rules.enabled():
+            # Built from voice.md itself: prompt_tool_rules takes out the routing bullets whose tool now says the
+            # same thing; prompt_places gives the same rules with no campus in them, so one prefix serves every place.
             with open(_VOICE_PATH, "r", encoding="utf-8") as f:
-                body = prompt_places.shared(f.read())
+                body = f.read()
+            if prompt_tool_rules.enabled():
+                body = prompt_tool_rules.without(body)
+            if places:
+                import prompt_places
+                body = prompt_places.shared(body)
             if v2:
                 from plain_voice import respell_prompt
                 body = respell_prompt(body)
