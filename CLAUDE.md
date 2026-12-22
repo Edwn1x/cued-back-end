@@ -8,7 +8,7 @@ Merging to `main` deploys to production (Railway, project `athletic-heart`: `web
 
 ### The daily batch: prompt text, tool text, the model, reply effort and other reply settings
 
-Founder's rule (2026-12-17). These ship **once a day, at 3:50pm Pacific**, together, and each one gets **one line in `COACH_CHANGELOG.md`** that the founder reads.
+Founder's rule (2026-12-17; moved to the night on 2026-12-21). These ship **once a day, at 4:50am Pacific**, together, and each one gets **one line in `COACH_CHANGELOG.md`** that the founder reads.
 
 A change belongs to the batch if it alters what the model is sent or how it is asked to answer:
 
@@ -22,16 +22,16 @@ How to ship one:
 
 1. Open the pull request as usual and give it the label **`daily-batch`**.
 2. Put one line in its description that starts with `Changelog:` and says, in plain words a non-engineer can read, what changes for the people texting the coach. Example: `Changelog: reply effort goes from low to medium, so replies think longer before answering`.
-3. Leave it. `.github/workflows/daily-batch.yml` runs `scripts/daily_batch.py` at 3:50pm Pacific (GitHub starts scheduled runs hours late, so it is started many times an afternoon and the script picks the one in the window; a missed day is said on the log issue): it merges every labelled pull request that is green, merges cleanly and has its line, adds the lines to `COACH_CHANGELOG.md`, and comments on the issue "Daily batch log" with what shipped and what was left out and why. A pull request it leaves out keeps its label and is tried again the next day.
+3. Leave it. `.github/workflows/daily-batch.yml` runs `scripts/daily_batch.py` at 4:50am Pacific (GitHub starts scheduled runs hours late, so it is started many times a night and the script picks the one in the window between 4:00 and 5:20am; a missed day is said on the log issue): it merges every labelled pull request that is green, merges cleanly and has its line, adds the lines to `COACH_CHANGELOG.md`, and comments on the issue "Daily batch log" with what shipped and what was left out and why. A pull request it leaves out keeps its label and is tried again the next day.
 
-Do not merge a batch pull request yourself, and do not change one of these settings with a Railway variable on your own: make the setting's default in `config.py` the change, in a labelled pull request, so it rides the batch and reaches the changelog. If a Railway variable is the only way (a secret, a per-person trial list), flip it in the 3:45 to 3:55pm window and add the changelog line by hand in the same sitting.
+Do not merge a batch pull request yourself, and do not change one of these settings with a Railway variable on your own: make the setting's default in `config.py` the change, in a labelled pull request, so it rides the batch and reaches the changelog. If a Railway variable is the only way (a secret, a per-person trial list), flip it next to a batch (4:45 to 4:55am) or in another quiet hour, and add the changelog line by hand in the same sitting.
 
 Two exceptions, both still owing a changelog line when they change any of the things above:
 
 - A real bug fix can go out at any time.
 - Code that leaves those things alone can go out at any time, and needs no line.
 
-Why: tools render before the system prompt, so any such edit makes every cached copy of the ~77k-token prefix be stored again at twice the input price; in the week to 2026-12-17 there were 53 deploys, about 30 of them touching prompt or tool text, and cache writes were 32% of model spend. Some cached prompts are also dropped on Anthropic's side once a day at 00:00 UTC (4pm Pacific): on 2026-12-18, four of the seven that carry web search, and not the one without it. A batch that lands just before that pays for those once instead of twice. And a setting changed quietly (reply effort went to medium on 2026-12-17) moves reply time and cost for everyone with no record of when.
+Why: tools render before the system prompt, so any such edit makes every cached copy of the ~77k-token prefix be stored again at twice the input price; in the week to 2026-12-17 there were 53 deploys, about 30 of them touching prompt or tool text, and cache writes were 32% of model spend. Some cached prompts are also dropped on Anthropic's side once a day at 00:00 UTC (4pm Pacific): on 2026-12-18, four of the seven that carry web search, and not the one without it. The batch used to land just before that to pay for those once instead of twice; on 2026-12-21 the founder moved it to 4:50am, the quietest half hour of the day (3 texts in from people between 4:30 and 5:00am over four weeks, against about 100 an hour in the afternoon) and after the nightly jobs, because a deploy restarts the process under whoever is texting. And a setting changed quietly (reply effort went to medium on 2026-12-17) moves reply time and cost for everyone with no record of when.
 
 Around the public launch on 2027-01-19, slow these changes down further so new users get a stable coach.
 

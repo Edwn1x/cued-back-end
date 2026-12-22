@@ -1,18 +1,18 @@
 name: daily-batch
 
-# Merges the green pull requests labelled `daily-batch`, once a day at 3:50pm Pacific, and tells the
-# founder what shipped (scripts/daily_batch.py has the rules and the reasons).
+# Merges the green pull requests labelled `daily-batch`, once a day at 4:50am Pacific (the quietest half hour, after
+# the nightly jobs; founder 2026-12-21), and tells the founder what shipped (scripts/daily_batch.py has the reasons).
 #
 # GitHub starts scheduled runs when it gets round to it: on 2026-12-18, 19 and 20 the two we had started 2h35 to 3h
-# late, both after the window, and nothing shipped for three days. So there are many, all afternoon, and the script
-# decides: the first one that is actually running between 3:00 and 4:30pm Pacific waits for 3:50 and ships, one that
+# late, both after the window, and nothing shipped for three days. So there are many, all night, and the script
+# decides: the first one that is actually running between 4:00 and 5:20am Pacific waits for 4:50 and ships, one that
 # comes too early or after today's batch does nothing, and one that finds the window missed says so on the log issue.
-# (This also covers summer and winter time.)
+# Starts run from 7:07 to 13:47 UTC (11:07pm to 5:47am Pacific in winter, 12:07 to 6:47am in summer): however late
+# GitHub is, up to four hours, one still lands inside the window.
 
 on:
   schedule:
-    - cron: "7,27,47 18-23 * * *"
-    - cron: "7,27,47 0 * * *"
+    - cron: "7,27,47 7-13 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -32,7 +32,7 @@ concurrency:
 jobs:
   ship:
     runs-on: ubuntu-latest
-    timeout-minutes: 75     # up to 50 minutes of it is the wait for 3:50
+    timeout-minutes: 75     # up to 50 minutes of it is the wait for 4:50
     steps:
       - uses: actions/checkout@v4
         with:

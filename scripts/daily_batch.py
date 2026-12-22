@@ -1,15 +1,21 @@
-"""The daily batch: merge the green pull requests labelled `daily-batch`, once a day, just before 4pm Pacific.
+"""The daily batch: merge the green pull requests labelled `daily-batch`, once a day, at 4:50am Pacific.
 
 Run by .github/workflows/daily-batch.yml (and by hand with `python scripts/daily_batch.py --dry-run`).
 
 Why it exists (founder, 2026-12-17): a change to prompt text, tool text, the model, reply effort or another
 reply setting makes every cached copy of the coach's prompt be stored again, so those changes ship together,
-once a day, right before the cache's own daily reset at 4pm Pacific (00:00 UTC). Reminders inside agent
-sessions turned out not to be reliable enough to do it.
+once a day. Reminders inside agent sessions turned out not to be reliable enough to do it.
+
+When (founder, 2026-12-21: "can we have batches ship sometime tonight during a time of least activity"): 4:50am
+Pacific. In the four weeks to 12-21, 4:30 to 5:00am had 3 texts in from people, the fewest of any half hour (3pm to
+4pm had 108). The night's memory tidy (4:00) and person pages (4:20 to about 4:35) are done by then, and the next
+jobs (dining menus, school dates, targets) start at 5:30. It was 3:50pm before, to land just ahead of the prompt
+cache's own reset at 00:00 UTC; that saved one re-store of a few cached prompts on batch days, which is less than a
+deploy in the middle of the afternoon's busiest hour costs the people texting.
 
 What it does, in order:
-  1. GitHub starts it many times an afternoon, often hours late. The first run that is really going between
-     3:00 and 4:30pm Pacific waits until 3:50pm and ships; the others do nothing. One that comes after 4:30
+  1. GitHub starts it many times a night, often hours late. The first run that is really going between
+     4:00 and 5:20am Pacific waits until 4:50am and ships; the others do nothing. One that comes after 5:20
      on a day when something was waiting and nothing ran says so (no silent missed day).
   2. Takes every open, non-draft pull request into `main` that carries the label, oldest first.
   3. Ships one only if: its checks are all green and none is still running, it merges cleanly, and its
@@ -36,22 +42,33 @@ PACIFIC = ZoneInfo("America/Los_Angeles")
 LABEL = "daily-batch"
 LOG_ISSUE_TITLE = "Daily batch log"
 CHANGELOG = "COACH_CHANGELOG.md"
-SHIP_AT = (15, 50)          # 3:50pm Pacific
-GIVE_UP_AT = (16, 30)       # a schedule GitHub started this late does not ship
+OPEN_AT = (4, 0)            # a scheduled run that starts before this does nothing
+SHIP_AT = (4, 50)           # 4:50am Pacific: the quietest half hour, after the nightly jobs
+GIVE_UP_AT = (5, 20)        # a schedule GitHub started this late does not ship (jobs start at 5:30)
+LATE_AFTER = 8              # minutes after SHIP_AT that the report calls late
 GREEN = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 
 
 # ── the decisions (pure, tested in tests/tier1/test_daily_batch.py) ──────────
 
+def clock(hm: tuple[int, int]) -> str:
+    """(4, 50) -> '4:50am'."""
+    h, m = hm
+    return f"{h % 12 or 12}:{m:02d}{'am' if h < 12 else 'pm'}"
+
+
+def _at(local: datetime, hm: tuple[int, int]) -> datetime:
+    return local.replace(hour=hm[0], minute=hm[1], second=0, microsecond=0)
+
+
 def gate(now: datetime, *, scheduled: bool) -> tuple[str, float]:
     """('wait', seconds) | ('go', 0) | ('skip', 0) for a run that starts at `now` (any timezone).
-    A run started by hand always goes. A scheduled run acts only between 3:00pm and 4:30pm Pacific."""
+    A run started by hand always goes. A scheduled run acts only between OPEN_AT and GIVE_UP_AT Pacific."""
     if not scheduled:
         return ("go", 0.0)
     local = now.astimezone(PACIFIC)
-    ship = local.replace(hour=SHIP_AT[0], minute=SHIP_AT[1], second=0, microsecond=0)
-    give_up = local.replace(hour=GIVE_UP_AT[0], minute=GIVE_UP_AT[1], second=0, microsecond=0)
-    if local.hour != 15 and not (ship <= local <= give_up):
+    ship = _at(local, SHIP_AT)
+    if not (_at(local, OPEN_AT) <= local <= _at(local, GIVE_UP_AT)):
         return ("skip", 0.0)
     if local < ship:
         return ("wait", (ship - local).total_seconds())
@@ -60,17 +77,18 @@ def gate(now: datetime, *, scheduled: bool) -> tuple[str, float]:
 
 def missed(now: datetime, waiting_since: list[datetime], reported: bool) -> bool:
     """Whether today's batch was missed: the window is over, nothing was reported for today, and at least one
-    pull request had its label before 3:50pm Pacific (one labelled this evening is simply tomorrow's)."""
+    pull request had its label before today's ship time (one labelled after it is simply tomorrow's)."""
     local = now.astimezone(PACIFIC)
     if reported or (local.hour, local.minute) <= GIVE_UP_AT:
         return False
-    ship = local.replace(hour=SHIP_AT[0], minute=SHIP_AT[1], second=0, microsecond=0)
+    ship = _at(local, SHIP_AT)
     return any(t.astimezone(PACIFIC) < ship for t in waiting_since)
 
 
 def missed_report(day: str, prs: list[dict]) -> str:
-    return "\n".join([heading(day), "Nothing shipped: GitHub did not start a run between 3:00 and 4:30pm Pacific today.", "",
-                      "Still waiting (they go tomorrow at 3:50pm):"]
+    return "\n".join([heading(day), f"Nothing shipped: GitHub did not start a run between {clock(OPEN_AT)} and "
+                                     f"{clock(GIVE_UP_AT)} Pacific today.", "",
+                      f"Still waiting (they go at the next {clock(SHIP_AT)}):"]
                      + [f"- #{p['number']} {p.get('title', '')}" for p in prs]
                      + ["", "To ship them now instead: `gh workflow run daily-batch.yml -f dry_run=false`."])
 
@@ -146,7 +164,7 @@ def add_to_changelog(text: str, entries: list[str]) -> str:
 def report(day: str, shipped: list[dict], left: list[tuple[dict, str]], *, late: bool = False, dry: bool = False) -> str:
     lines = [heading(day) + (" (dry run: nothing was merged)" if dry else "")]
     if late:
-        lines.append("GitHub started this run late, so it shipped after 3:50pm Pacific.")
+        lines.append(f"GitHub started this run late, so it shipped after {clock(SHIP_AT)} Pacific.")
     if shipped:
         lines.append("")
         lines.append("Shipped:" if not dry else "Would ship:")
@@ -235,7 +253,7 @@ def write_changelog(entries: list[str]) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true", help="say what would ship; merge nothing, comment nowhere")
-    ap.add_argument("--scheduled", action="store_true", help="apply the 3:50pm Pacific gate (the workflow's schedule passes this)")
+    ap.add_argument("--scheduled", action="store_true", help="apply the 4:50am Pacific gate (the workflow's schedule passes this)")
     args = ap.parse_args()
 
     now = datetime.now(tz=PACIFIC)
@@ -252,13 +270,13 @@ def main() -> int:
         print(f"Not the batch hour in Pacific time ({now:%H:%M}); nothing to do.")
         return 0
     if what == "wait":
-        print(f"Waiting {wait_s / 60:.1f} min for 3:50pm Pacific.")
+        print(f"Waiting {wait_s / 60:.1f} min for {clock(SHIP_AT)} Pacific.")
         time.sleep(wait_s)
     if args.scheduled and reported_today(datetime.now(tz=PACIFIC).strftime("%Y-%m-%d")):
         print("Today's batch already ran; nothing to do.")
         return 0
     started = datetime.now(tz=PACIFIC)
-    late = args.scheduled and started > started.replace(hour=15, minute=58, second=0, microsecond=0)
+    late = args.scheduled and started > _at(started, SHIP_AT) + timedelta(minutes=LATE_AFTER)
     day = started.strftime("%Y-%m-%d")
 
     shipped: list[dict] = []
