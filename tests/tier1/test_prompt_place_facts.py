@@ -104,12 +104,15 @@ def test_the_standard_voice_is_applied_to_both_halves(prompts):
     import prompt_places
     src = _file("voice.md")
     assert prompts._place_doc_text("berkeley") == plain_voice.respell_prompt(prompt_places.place_doc(src, "berkeley"))
-    assert prompts._voice_prompt().endswith(plain_voice.respell_prompt(prompt_places.shared(src)))
+    import prompt_tool_rules
+    body = prompt_tool_rules.without(src) if prompt_tool_rules.enabled() else src     # the routing bullets go first
+    assert prompts._voice_prompt().endswith(plain_voice.respell_prompt(prompt_places.shared(body)))
     assert "what's at crossroads" not in prompts._place_doc_text("berkeley")       # re-spelled: "What's at Crossroads"
 
 
 def test_switched_off_nothing_changes(prompts, monkeypatch, db):
     monkeypatch.setattr(config, "PLACE_PROMPTS_ENABLED", False)
+    monkeypatch.setattr(config, "TOOL_RULES_ON_TOOLS_ENABLED", False)    # the files as they are on disk
     prompts._voice_cache = None
     assert prompts._voice_prompt() == prompts.identity_prompt() + "\n\n---\n\n" + _file("voice_v2.md")
     assert prompts.place_blocks(_student(db)) == []

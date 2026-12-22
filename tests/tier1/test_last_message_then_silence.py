@@ -22,6 +22,9 @@ def _now():
 def on(monkeypatch):
     import gone_quiet
     monkeypatch.setattr(config, "LAST_MESSAGE_THEN_SILENCE_ENABLED", True)
+    # This file pins the rule on its own: six unanswered texts first. With the check-in reading the person
+    # (checkin_person.py) one is enough, since at most one goes per stretch of silence; that is tested there.
+    monkeypatch.setattr(config, "CHECKIN_READS_PERSON_ENABLED", False)
     monkeypatch.setattr(config, "HEARTBEAT_ALLOWLIST", [])
     monkeypatch.setattr(gone_quiet, "write", lambda user, f: "I'll stop texting so I'm not noise. Text me anytime.")
 
