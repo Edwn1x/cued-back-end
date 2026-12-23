@@ -241,6 +241,14 @@ COACHING_POINTS_CHAR_LIMIT = int(os.getenv("COACHING_POINTS_CHAR_LIMIT", "2400")
 # background Haiku extractor (runs only when a correction cue fires — a budget gate).
 LESSONS_ENABLED = os.getenv("LESSONS_ENABLED", "false").lower() == "true"
 LESSONS_EXTRACT_ENABLED = os.getenv("LESSONS_EXTRACT_ENABLED", "false").lower() == "true"
+# The background lesson writer's model. Haiku 4.5 until 2026-12-23: replayed over 107 real exchanges that had
+# produced a lesson, it wrote one after 43% of the texts that corrected nothing ("I wanna break a 6min mile"),
+# and no rewording changed that; Haiku 5.5 with the same instruction wrote after 7%, and after 0 of 160 on
+# random exchanges (4.5: 20 of 160).
+LESSONS_MODEL = os.getenv("LESSONS_MODEL", "claude-haiku-5-5")
+# Nightly, after consolidation: of the lessons written within the hour of one another, one that repeats another
+# is archived (consolidation.merge_same_lessons; a model call only when two lessons are that close).
+LESSONS_NIGHTLY_MERGE_ENABLED = os.getenv("LESSONS_NIGHTLY_MERGE_ENABLED", "true").lower() == "true"
 LESSONS_SOFT_CAP = int(os.getenv("LESSONS_SOFT_CAP", "1500"))     # chars; own cap, not the generic one
 LESSONS_MAX_LEN = int(os.getenv("LESSONS_MAX_LEN", "160"))        # one lesson = one instruction
 # Deferred tasks (agent_tasks.py): "i'll find out and text you" — a schedule_task row run

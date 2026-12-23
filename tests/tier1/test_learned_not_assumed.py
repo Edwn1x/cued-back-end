@@ -118,7 +118,7 @@ def test_lessons_model_gate_reads_a_correction_no_phrase_list_knows(monkeypatch)
     seen = []
     monkeypatch.setattr(lessons, "_lesson_written_recently", lambda uid: False)
     monkeypatch.setattr(lessons, "_prior_coach_message", lambda uid, resp: "What made it fun?")
-    monkeypatch.setattr(lessons, "extract_lesson", lambda m, p, r, user_id=None: seen.append(m) or None)
+    monkeypatch.setattr(lessons, "extract_lesson", lambda m, p, r, **kw: seen.append(m) or None)
     monkeypatch.setattr(config, "LESSONS_MODEL_GATE_ENABLED", False)
     lessons.extract_and_store_lesson_task(1, "I was being sarcastic dumbass", "My bad, I missed that.")
     assert seen == []
