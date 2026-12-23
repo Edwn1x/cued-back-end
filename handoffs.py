@@ -357,10 +357,41 @@ def handle_calendar_link(user_id: int, tool_input: dict, **_kw) -> str:
         st = _TURN_STATE.setdefault(user_id, {"reacted": False, "reply_to": None})
         st.setdefault("after_reply", []).append((r["token"], FILE_MESSAGE_TYPE))
         dates = "; ".join(f"{t}, {_when(p)}" for t, p in [(title, payload)] + [(p["title"], p) for p in payload.get("also") or []])
-        return (f"ok: a calendar file goes out as its own bubble right after your reply, with: {dates}. They tap it and "
-                "choose Add. Nothing is on their calendar until they do, so don't say it is added. Your reply is one "
-                "short line saying what it is; no link")
-    return (f"ok: the add-to-calendar link is ready at {r['url']} . {_button_fact(user_id)} {_SEND_IT}")
+        return (f"ok: a calendar file goes out as its own bubble right after your reply, with: {dates}. Nothing is on "
+                "their calendar until they add it, so don't say it is added. Your reply is one short line saying what "
+                "it is and how to add it: tap the file, then Add. No link." + _connect_offer(user_id))
+    return (f"ok: the add-to-calendar link is ready at {r['url']} . {_button_fact(user_id)} {_SEND_IT}"
+            + _connect_offer(user_id))
+
+
+CONNECT_OFFER_KEY = "calendar_connect_offered"
+
+
+def _connect_offer(user_id: int) -> str:
+    """Once per person, the first time they want something on a calendar the coach can't write to: the offer to
+    connect Google Calendar, after which it adds things itself, no file and no tap (founder 2026-12-22: a file they
+    have to open and add is the fallback; the connection is the easy way). Nothing when Google Calendar is off,
+    when a calendar of theirs is already connected, or when it was offered before."""
+    if not getattr(config, "CALENDAR_CONNECT_OFFER_ENABLED", False) or not getattr(config, "GCAL_ENABLED", False):
+        return ""
+    from sqlalchemy.orm.attributes import flag_modified
+    from integrations import base
+    session = get_session()
+    try:
+        user = session.get(User, user_id)
+        integ = base.get_integration(session, user_id, "gcal")
+        seen = dict(getattr(user, "features_introduced", None) or {}) if user is not None else {}
+        if user is None or (integ is not None and integ.status == "connected") or seen.get(CONNECT_OFFER_KEY):
+            return ""
+        seen[CONNECT_OFFER_KEY] = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+        user.features_introduced = seen
+        flag_modified(user, "features_introduced")
+        session.commit()
+    finally:
+        session.close()
+    return (" This is the first time they've wanted something on a calendar. In the same reply, ask once in a few "
+            "words whether they use Google Calendar: if they connect it, you can put things straight on it from now "
+            "on, nothing to tap. If they say yes, send_connect_link with gcal. Don't ask again.")
 
 
 # ── the calendar file, in the thread ─────────────────────────────────────────
@@ -394,7 +425,7 @@ def send_calendar_file(user_id: int, token: str) -> bool:
         phone, data, events = user.phone, ics_for(row).encode("utf-8"), _events_of(row)
     finally:
         session.close()
-    name = (re.sub(r"[^A-Za-z0-9]+", "-", events[0][0]).strip("-")[:40] or "event") + ".ics"
+    name = file_name([t for t, _p in events])
     try:
         sid = sms._send_imessage_attachment(phone, data, name, "text/calendar")
     except Exception as e:  # noqa: BLE001
@@ -410,6 +441,17 @@ def send_calendar_file(user_id: int, token: str) -> bool:
 
 
 # ── the .ics file ────────────────────────────────────────────────────────────
+
+def file_name(titles: list[str]) -> str:
+    """What the bubble is called, in words: "Dentist.ics"; several dates, "Dentist and 2 more.ics". Before
+    2026-12-22 it was "Cued-test-first-date.ics", which read like a document, not an event to add."""
+    first = " ".join(re.sub(r"[\\/:*?\"<>|\x00-\x1f]+", " ", (titles or [""])[0]).split())
+    if len(first) > 40:                              # a long title ends at a whole word
+        first = first[:41].rsplit(" ", 1)[0] if " " in first[20:41] else first[:40]
+    first = first.strip(" .") or "Event"
+    more = len(titles) - 1
+    return f"{first} and {more} more.ics" if more > 0 else f"{first}.ics"
+
 
 def _ics_text(s: str) -> str:
     return (s or "").replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\r\n", "\\n").replace("\n", "\\n")
