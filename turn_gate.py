@@ -61,6 +61,63 @@ def defer(fn) -> None:
         pending.append(fn)
 
 
+def newer_event():
+    """The event a newer text sets on this thread's turn while it can still be thrown away (message_buffer.Turn.gate);
+    None once it has passed its gate, outside a gated turn, or for a gate without one."""
+    if getattr(_local, "deferred", None) is None:
+        return None
+    return getattr(getattr(_local, "gate", None), "newer", None)
+
+
+def call_watching(call, *, on_abandoned=None, poll_s: float = 0.05, user=None):
+    """Run `call` (the turn's first model call) and return what it returns.
+
+    Founder's thread, 2026-12-22: "just hit 225 on bench for the first time", then "!!" a second later. The turn for
+    the first text was already in its model call; the "!!" made it one to throw away, but the restart with both texts
+    could only start once that call was back and the turn reached its gate: 15 of the reply's 35 seconds. In the two
+    weeks to then, 57 of 69 replies to two or more texts waited more than 3 seconds this way.
+
+    So while this thread's turn can still be thrown away, the call runs on its own thread and the turn watches for a
+    newer text. When one arrives, the gate is asked at once: it says no (TurnSuperseded, and the turn is marked
+    stopped, so the restart starts now), and the call finishes by itself, its result handed to `on_abandoned` (the
+    cost) and dropped. Nothing was written or sent: that is what the gate guarantees, wherever it is asked. If the
+    gate says yes after all (a merge undone), the turn keeps waiting for its call as before.
+
+    SUPERSEDE_STOPS_FIRST_CALL_ENABLED off and `user` not on the trial list (trial.py), or no newer-text signal: the
+    call is made here, as before."""
+    import trial
+    newer = newer_event() if trial.on("SUPERSEDE_STOPS_FIRST_CALL_ENABLED", user) else None
+    if newer is None:
+        return call()
+    box: dict = {}
+    done = threading.Event()
+
+    def run():
+        try:
+            box["resp"] = call()
+        except BaseException as e:  # noqa: BLE001 — handed back to the turn's thread below
+            box["err"] = e
+        finally:
+            done.set()
+            if box.get("abandoned") and "resp" in box and on_abandoned is not None:
+                try:
+                    on_abandoned(box["resp"])
+                except Exception as e:  # noqa: BLE001
+                    logger.warning("TURN_ABANDONED_CALL_COST_FAILED err=%s", e)
+
+    threading.Thread(target=run, daemon=True, name="turn-first-call").start()
+    watching = True
+    while not done.wait(poll_s):
+        if watching and newer.is_set():
+            watching = False
+            box["abandoned"] = True
+            pass_()                       # superseded: raises TurnSuperseded and the turn stops now
+            box["abandoned"] = False      # the gate said go: keep the call
+    if "err" in box:
+        raise box["err"]
+    return box["resp"]
+
+
 def pass_() -> None:
     """The first call on a gated turn asks its gate; False raises TurnSuperseded and drops
     what was deferred, True runs it. Every later call (and any call on an ungated turn) is

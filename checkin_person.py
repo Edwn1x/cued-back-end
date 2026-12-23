@@ -49,17 +49,24 @@ RATION = ("DON'T RATION YOURSELF. The limits on over-texting are enforced in COD
           "single judgment call: is THIS worth a text right now? Answer that honestly and act on it.")
 UNWELCOME = "A warranted accountability nudge is almost never unwelcome; generic warmth"
 
-PERSON_FIRST = """WHO YOU ARE TEXTING COMES FIRST, and it outranks everything above. Read YOUR PAGE ON THEM (when there is one), THEIR SILENCE and TEXTS YOU STARTED below before anything else, then decide the way a person who cares about them would, not the way a service with a schedule would.
+PERSON_FIRST = """WHO YOU ARE TEXTING COMES FIRST, and it outranks everything above. Read THEIR SILENCE and TEXTS YOU STARTED below (and YOUR PAGE ON THEM, when there is one) before anything else, then decide the way a person who cares about them would, not the way a service with a schedule would.
 - They answer this kind of text from you: everything above stands as written. A real gap, a win, something coming up for them is each reason enough, and fear of nagging is not a reason to hold it.
 - You have no history with them yet: everything above stands as written.
-- They are around but leave this kind unanswered (your check-ins go unanswered while they keep logging, or keep answering another kind of text): that pattern is their answer. Keep what you have for a moment they open, which is their next text or the kind of text they do answer. Do not send another of the kind they skip.
+- They are around but leave this kind unanswered (TEXTS YOU STARTED shows they rarely text after your check-ins while they keep logging, or keep picking up another kind of text): that pattern is their answer. Keep what you have for a moment they open, which is their next text or the kind of text they do answer. Do not send another of the kind they skip.
 - A text you started is sitting unanswered since they last texted: another one needs a reason that is about them and is NEW since that text. Their exam was today. The thing they said they would do is due. They asked you to follow up. The same gap standing a day longer is not new, and a question of yours they did not answer is not an open thread to nudge.
 - Days of silence with several texts of yours unanswered: a friend stops and lets them come back. Stay silent unless something of theirs lands that a friend would not let pass, and then it is one short line about that and only that: it asks nothing of them and does not bring training, food or the plan back up.
 In a stretch of their silence nothing goes because time has passed, and being asked is not a reason: you are asked now and then whether anything is worth saying, and for someone silent "no" is the usual answer. The limits in code (one unanswered nudge at a time, a daily cap, one text at most in a stretch of silence) are a ceiling, not a target."""
 
 
-def enabled() -> bool:
-    return bool(getattr(config, "CHECKIN_READS_PERSON_ENABLED", False))
+def on_trial(user) -> bool:
+    """On the founder's trial list (config.PERSON_FIRST_TRIAL_USER_IDS). Takes a user or an id."""
+    uid = getattr(user, "id", user)
+    return uid is not None and uid in (getattr(config, "PERSON_FIRST_TRIAL_USER_IDS", None) or ())
+
+
+def enabled(user=None) -> bool:
+    """On for everyone (the switch), or for this person (the trial list)."""
+    return bool(getattr(config, "CHECKIN_READS_PERSON_ENABLED", False)) or (user is not None and on_trial(user))
 
 
 def _utcnow() -> datetime:
@@ -103,7 +110,7 @@ def silence(session, user, now: datetime | None = None) -> dict | None:
 
 def held(session, user, now: datetime | None = None) -> str | None:
     """The fallback ceiling: a text the coach started has already gone in this stretch of their silence."""
-    if not enabled():
+    if not enabled(user):
         return None
     try:
         s = silence(session, user, now)
@@ -118,9 +125,9 @@ def held(session, user, now: datetime | None = None) -> str | None:
     return None
 
 
-def last_message_after(default: int) -> int:
-    """How many unanswered texts the last message waits for: one with this switch on, the setting otherwise."""
-    return 1 if enabled() else default
+def last_message_after(default: int, user=None) -> int:
+    """How many unanswered texts the last message waits for: one with this on for them, the setting otherwise."""
+    return 1 if enabled(user) else default
 
 
 def _ago(days: float) -> str:
@@ -153,16 +160,12 @@ def silence_block(session, user, now: datetime | None = None) -> str:
 
 
 def context(user, session, now: datetime | None = None) -> str:
-    """The three blocks the decision reads first. Any that fails or has nothing to say is left out."""
+    """What the decision reads first, counted by code: their silence, and what happened after each kind of text
+    Cued started. The page on them is not added here: it reaches the check-in the way it reaches a reply, through
+    build_loop_context, and only for people it is shown for (person_page.shown). An audit of 14 real pages on
+    2026-12-22 found "not welcome" lines built on miscounts, so the check-in for everyone runs on the counts alone."""
     import person_page
     parts = []
-    try:
-        page = person_page.latest(session, user.id)
-        if page is not None and (page.body or "").strip():
-            parts.append("## YOUR PAGE ON THEM (your own read, rewritten nightly; what they say now wins over it)\n"
-                         + page.body.strip())
-    except Exception as e:  # noqa: BLE001
-        logger.warning("CHECKIN_PERSON_CONTEXT_FAILED user=%s part=page err=%s", user.id, e)
     for name, fn in (("silence", lambda: silence_block(session, user, now)),
                      ("ledger", lambda: person_page.unasked_ledger(session, user, now))):
         try:

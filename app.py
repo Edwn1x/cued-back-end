@@ -477,6 +477,11 @@ _RAW_BUFFER_BEFORE_COMPRESS = 8  # how many recent messages stay raw, untouched
 _MIN_NEW_TO_COMPRESS = 8         # don't run summarizer for <8 new post-watermark messages
 
 
+# The summary writer on food numbers (2026-12-22): they are foods eaten before, never food on hand. Sent for those
+# EATEN_BEFORE_NOT_ON_HAND_ENABLED is on for (trial.py).
+EATEN_BEFORE_NOT_ON_HAND = """Food numbers you keep (what a serving of something came to when it was logged) are numbers for foods they have EATEN BEFORE. Head them that way ("numbers from past logs"), with the date last eaten when you know it, and never write them as food they have, keep, carry or can grab. Code shows the coach what is on hand (their pantry) and what was eaten (the log) every turn; a remembered protein bar, last eaten in another country two weeks earlier, was suggested for someone's bag five mornings running. If the existing summary lists such foods as on hand or under a bare heading like "food refs", reword it."""
+
+
 def maybe_update_coaching_summary(user_id: int):
     """
     Watermark-driven incremental summarization. Folds NEW post-watermark
@@ -547,6 +552,8 @@ def maybe_update_coaching_summary(user_id: int):
 
     client = make_client()
 
+    import trial as _trial
+    _eaten_before = (EATEN_BEFORE_NOT_ON_HAND + "\n\n") if _trial.on("EATEN_BEFORE_NOT_ON_HAND_ENABLED", user_id) else ""
     prompt = f"""You are maintaining a rolling summary of an SMS coaching relationship. Your job is to FOLD new conversation into the existing summary — not rebuild it from scratch. Keep useful past context, integrate the new material, drop anything stale.
 
 The user's permanent personal details (preferences, stats, life events) are stored separately in a memory system — do NOT duplicate those here. Focus only on the COACHING ARC: what topics were discussed, what decisions were made, what workouts happened, what adjustments were tried, what the user struggled with or succeeded at.
@@ -555,7 +562,7 @@ NEVER record what goes out on a schedule (check-ins, briefings, pings, polls, re
 
 NEVER record which accounts or integrations are connected (google calendar, bcourses, fitbit / google health, strava, menus). Code tracks connections and shows the coach the live state every turn; a summary line like "Connected feeds: …" goes stale the moment something disconnects and has misled the coach into claiming it could see a calendar it couldn't. If the existing summary has such a line, drop it.
 
-Existing summary:
+{_eaten_before}Existing summary:
 {existing_summary}
 
 NEW conversation to fold in (everything since the last summary update):
@@ -723,7 +730,7 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
             _last = (buffer_turn.messages or [{}])[-1]
             _floor = act_floor(combined_body, bare_photo_last=bool(
                 (_last.get("images") or _last.get("image_url")) and not (_last.get("body") or "").strip()))
-            _gate_kwargs["commit_gate"] = lambda: buffer_turn.commit(_floor)
+            _gate_kwargs["commit_gate"] = buffer_turn.gate(_floor)
         from turn_gate import TurnSuperseded
         if user.id in config.REPLY_HOLD_USER_IDS:
             # A turn buffered before the hold went on, or replayed by inbound recovery after a

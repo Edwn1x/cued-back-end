@@ -122,7 +122,23 @@ GOAL_LABELS = {
 
 
 def _goal_label(goal_str: str) -> str:
-    return GOAL_LABELS.get(goal_str or "", (goal_str or "your goal").replace("_", " "))
+    """The goals they ticked, as a person would say them: "building muscle and getting stronger"; three as "losing fat,
+    building muscle and getting stronger"; four or more as the first two "and more". Before 2026-12-22 a multi-pick
+    read "fat loss and muscle building and strength and general fitness and endurance" (4 sign-ups ticked all five)."""
+    s = (goal_str or "").strip()
+    if not s:
+        return "your goal"
+    if s in GOAL_LABELS:
+        return GOAL_LABELS[s]
+    parts = [p.strip() for p in s.split(",") if p.strip()]
+    said = []
+    for p in parts:
+        label = GOAL_LABELS.get(p, p.replace("_", " "))
+        if label not in said:
+            said.append(label)
+    if len(said) >= 4:
+        return f"{said[0]}, {said[1]} and more"
+    return said[0] if len(said) == 1 else ", ".join(said[:-1]) + " and " + said[-1]
 
 
 def _determine_coaching_branch(user) -> str:
@@ -428,7 +444,8 @@ def _build_system_prompt(user) -> str:
         f"Gender: {user.gender}" if user.gender and user.gender != "prefer_not_to_say" else None,
         f"Goal: {user.goal}" if user.goal else None,
         f"Biggest obstacle: {user.biggest_obstacle}" if user.biggest_obstacle else None,
-        f"Experience: {user.experience}" if user.experience else None,
+        (__import__("models").experience_line(user.experience) if __import__("trial").on("WHAT_THEY_TRAIN_ENABLED", user)
+         else (f"Experience: {user.experience}" if user.experience else None)),
         f"Equipment: {user.equipment}" if user.equipment else None,
         f"Height: {user.height_ft}'{user.height_in}\"" if user.height_ft else None,
         f"Weight: {user.weight_lbs} lbs" if user.weight_lbs else None,
@@ -3203,6 +3220,15 @@ def handle_onboarding_reply(user, incoming_message: str, *, continuation: bool =
     return False
 
 
+def _lifting_program_assumed(user) -> bool:
+    """A lifting program may be assumed for them (what_they_train.lifting, fail-open to today's behaviour)."""
+    try:
+        import what_they_train
+        return what_they_train.lifting(user)
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def _finalize_onboarding_profile(user_row):
     """
     Copy profile fields to their confirmed counterparts at onboarding completion.
@@ -3227,7 +3253,7 @@ def _finalize_onboarding_profile(user_row):
     if not user_row.confirmed_training_split:
         if user_row.current_split and user_row.current_split != "none":
             user_row.confirmed_training_split = user_row.current_split
-        elif user_row.workout_days:
+        elif user_row.workout_days and _lifting_program_assumed(user_row):
             try:
                 import re
                 nums = re.findall(r'\d+', user_row.workout_days)

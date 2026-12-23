@@ -323,6 +323,9 @@ def test_profile_payload_has_weight_and_adjustments(db):
 
 def test_voice_routes_weight_to_log_weight_and_explains_cycles_once():
     from agent_loop import _voice_prompt
+    from agent_tools import LOG_WEIGHT_TOOL
     v = " ".join(_voice_prompt().split())
-    assert "A scale or a body-weight number" in v and "log_weight" in v
+    # The weigh-in rule lives on the tool since 2026-12-23 (prompt_tool_rules.py), not in the voice file's list.
+    d = LOG_WEIGHT_TOOL["description"]
+    assert "scale or fitness-app screenshot" in d and "TREND" in d and "never saved with `remember`" in d
     assert "TARGET CHANGED TODAY / TARGET CHECK TODAY" in v and "mention ONCE" in v

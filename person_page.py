@@ -45,6 +45,7 @@ import config
 logger = logging.getLogger(__name__)
 
 SECTIONS = ("HOW TO COACH THEM", "BOUNDARIES", "WHAT WE GOT WRONG", "TEXTS THEY DIDN'T ASK FOR", "NOT KNOWN YET")
+TARGET_WORDS = 280         # what the page is asked for
 MAX_WORDS = 400            # asked for 280 (real pages come back near 330); over this it is asked once to cut
 FIRST_THREAD = 300         # messages read for a first page
 OVERLAP = 30               # earlier messages re-read on a rewrite, for context
@@ -52,7 +53,9 @@ MAX_THREAD_CHARS = 70_000
 LINE_CHARS = 500
 KEEP_PAGES = 30            # per person
 LEDGER_DAYS = 14
-ANSWER_HOURS = 3
+ANSWER_HOURS = 6
+NO_REPLY_ASKED = ("nightly_recap", "stat_card_progress", "stat_card_macros", "workout_review", "pings_stopped",
+                  "last_message", "reminder", "water_reminder")       # kinds that ask the person for nothing
 
 # Texts Cued starts on its own, by the name the coach would use. A kind not listed here is a reply.
 UNASKED = {
@@ -83,7 +86,7 @@ Write it from the thread below and nothing else. The thread is the record. Yeste
 
 Write who this person is, so that you act well with them. Not a log of what happened, and not rules for yourself in general: how hard to push, how to word things, and every other principle of yours lives elsewhere. This page says who is in front of you. For who makes the calls, describe them: do they ask to be led, or do they decide and want help doing it their way, and how much do they know? Say what you saw, not what you should therefore do.
 
-Anything about what they want carries a mark: (said, MM-DD) when they said it outright, or (inferred, MM-DD to MM-DD) when you are reading it from what they did. A text they did not answer tells you little on its own; several of the same kind unanswered while they keep answering other things tells you something. Silence on its own is never a lasting preference, so an inference stays marked as one.
+Anything about what they want carries a mark: (said, MM-DD) when they said it outright, or (inferred, MM-DD to MM-DD) when you are reading it from what they did. (said) is for their own typed words, and only as far as those words go: "not gonna finish the rice" at one lunch is not "he leaves rice"; "not rn" is not "never"; a tap on a poll or a thumbs-up on your text is something they did, so it is (inferred). One time is one time: write it as that day's event, not as a habit, until it has happened again. A text they did not answer tells you little on its own; several of the same kind unanswered while they keep answering other things tells you something. "Not welcome" needs one of two things: they said so, or a kind of text that asks them something went out several times on days they were texting you and they never picked it up. It is never for a kind that asks for no reply (a recap, a card), never from a stretch when they were silent across the board (exams, travel, being ill), and never for something they asked for or that their goal depends on. When you cannot tell, write "not clear yet". A line here is read before texts go out to them, so a wrong "not welcome" makes you go quiet on someone who wanted to hear from you. Silence on its own is never a lasting preference, so an inference stays marked as one.
 
 Do not record what is sent on a schedule, what tools or features exist, their numbers for today, or anything that changes by the hour. Do not record a reminder or ping as something they want unless they asked for it.
 
@@ -93,7 +96,7 @@ HOW TO COACH THEM
 One short paragraph: who they are, what they came for, how they talk, how much they know, who makes the calls.
 
 BOUNDARIES
-Up to 4 bullets: things not to do with this person, each with its mark.
+Up to 4 bullets: things not to do with this person, each with its mark. Each one has to leave you able to do the job they came for: "don't set his loads from a guess" is a boundary; "build loads only from numbers he gives" would leave him with no plan.
 
 WHAT WE GOT WRONG
 Up to 4 bullets: a miss of yours in the thread, and what to do instead from now on. Leave out a miss that was a fault in the app and not in how you coached. "Nothing yet." when there is none.
@@ -101,7 +104,7 @@ Up to 4 bullets: a miss of yours in the thread, and what to do instead from now 
 TEXTS THEY DIDN'T ASK FOR
 Welcome: which kinds, with the mark.
 Not welcome: which kinds, with the mark.
-When: the hours they are around, from when they actually text.
+When: the hours they are around, taken only from the times on their own texts in the thread (the earliest and the latest you can see).
 
 NOT KNOWN YET
 Up to 3 bullets: things you might assume about them and should not."""
@@ -111,8 +114,14 @@ def enabled() -> bool:
     return bool(getattr(config, "PERSON_PAGE_ENABLED", False))
 
 
-def shown() -> bool:
-    return enabled() and bool(getattr(config, "PERSON_PAGE_SHOWN_ENABLED", False))
+def shown(user=None) -> bool:
+    """The coach reads the page: for everyone (the switch), or for this person (the trial list)."""
+    if not enabled():
+        return False
+    if bool(getattr(config, "PERSON_PAGE_SHOWN_ENABLED", False)):
+        return True
+    uid = getattr(user, "id", user)
+    return uid is not None and uid in (getattr(config, "PERSON_FIRST_TRIAL_USER_IDS", None) or ())
 
 
 def _utcnow() -> datetime:
@@ -158,15 +167,19 @@ def thread(session, user, after_id: int | None = None) -> tuple[str, int | None]
 
 
 def unasked_ledger(session, user, now: datetime | None = None) -> str:
-    """Counted by code: of each kind of text Cued started in the last LEDGER_DAYS, how many went and how many they
-    answered within ANSWER_HOURS. The coach reads what it means."""
+    """Counted by code: of each kind of text Cued started in the last LEDGER_DAYS, how many went and after how many
+    they texted within ANSWER_HOURS. Said as what happened, not as "answered": a later text is not always an answer,
+    and a recap or a card asks for none. The coach reads what it means.
+
+    An audit of 14 real pages on 2026-12-22 found the first version (a 3-hour window, the word "answered") behind
+    most wrong "not welcome" lines: someone who answers an 8am check-in at noon read as never answering."""
     from models import Message
     now = now or _utcnow()
     since = now - timedelta(days=LEDGER_DAYS)
     rows = (session.query(Message.direction, Message.message_type, Message.created_at)
-            .filter(Message.user_id == user.id, Message.created_at >= since, Message.message_type != "reaction")
+            .filter(Message.user_id == user.id, Message.created_at >= since)
             .order_by(Message.created_at).all())
-    ins = [r.created_at for r in rows if r.direction == "in" and r.created_at]
+    ins = [r.created_at for r in rows if r.direction == "in" and r.created_at]          # a tapback from them counts
     counts: dict[str, list[int]] = {}
     for r in rows:
         name = UNASKED.get(r.message_type or "") if r.direction == "out" else None
@@ -178,10 +191,12 @@ def unasked_ledger(session, user, now: datetime | None = None) -> str:
             c[1] += 1
     if not counts:
         return ""
-    lines = [f"- {name}: {sent} sent, {ans} answered" for name, (sent, ans) in sorted(counts.items(), key=lambda kv: -kv[1][0])]
+    asks_nothing = {UNASKED[k] for k in NO_REPLY_ASKED}
+    lines = [f"- {name}: {sent} sent; they texted within {ANSWER_HOURS} hours after {ans}"
+             + (" (this kind asks for no reply, so silence after it says nothing)" if name in asks_nothing else "")
+             for name, (sent, ans) in sorted(counts.items(), key=lambda kv: -kv[1][0])]
     days_in = len({t.date() for t in ins})
-    return (f"## TEXTS YOU STARTED, LAST {LEDGER_DAYS} DAYS (counted by code; answered = they texted within "
-            f"{ANSWER_HOURS} hours)\n" + "\n".join(lines)
+    return (f"## TEXTS YOU STARTED, LAST {LEDGER_DAYS} DAYS (counted by code)\n" + "\n".join(lines)
             + f"\nThey texted you on {days_in} of those {LEDGER_DAYS} days.")
 
 
@@ -233,6 +248,13 @@ def _ask(user, session, page, now: datetime) -> tuple[str, int | None]:
     head = ("## THE THREAD SINCE THEN (oldest first, with a little from before)" if page is not None
             else "## THE THREAD (oldest first)")
     parts.append(f"{head}\n{text}")
+    if page is not None and (page.words or 0) > TARGET_WORDS:
+        # Five nights in production, 2026-12-18 to 12-22: the average page went from 314 to 342 words and its marks
+        # from 4.6 to 7.9. A rewrite was adding more than it dropped.
+        parts.append(f"Yesterday's page ran to {page.words} words. Rewriting is not adding: tonight's page is "
+                     f"{TARGET_WORDS} words or fewer. Whatever is new takes the place of what now matters least: "
+                     "a miss already fixed, a detail that would not change how you act, a line that says twice what "
+                     "another says. One mark per line is enough.")
     parts.append("Write the page.")
     return "\n\n".join(parts), last_id
 
@@ -321,7 +343,7 @@ def write_all() -> int:
 
 def context_block(user, session) -> str:
     """The page as the coach reads it. Empty until PERSON_PAGE_SHOWN_ENABLED, and when there is no page yet."""
-    if not shown():
+    if not shown(user):
         return ""
     try:
         from timefmt import resolve_tz

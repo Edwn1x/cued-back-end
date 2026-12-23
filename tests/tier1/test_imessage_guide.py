@@ -197,7 +197,7 @@ def test_a_finals_week_goes_out_as_one_file_after_the_reply(db, imessage_on, sid
     assert _flush(user) == 1
     (route, sent), = sidecar
     ics = base64.b64decode(sent["data_base64"]).decode()
-    assert (route, sent["mime_type"], sent["name"]) == ("send-attachment", "text/calendar", "Chem-1A-final.ics")
+    assert (route, sent["mime_type"], sent["name"]) == ("send-attachment", "text/calendar", "Chem 1A final and 2 more.ics")
     assert ics.count("BEGIN:VEVENT") == ics.count("END:VEVENT") == 3 and ics.count("END:VCALENDAR") == 1
     import icalendar
     events = list(icalendar.Calendar.from_ical(ics).walk("VEVENT"))
@@ -228,9 +228,71 @@ def test_sms_and_setup_still_get_the_link(db, imessage_on, sidecar):
         assert "https://app.test/h/" in _tool(u, "calendar_link", {"title": "Dentist", "start_local": "2027-01-12T15:00"})
 
 
+@pytest.mark.parametrize("titles, name", [
+    (["Dentist"], "Dentist.ics"),
+    (["Chem 1A final", "Math 1B final"], "Chem 1A final and 1 more.ics"),
+    (["Lunch w/ Sam: 12:30?"], "Lunch w Sam 12 30.ics"),
+    (["  "], "Event.ics"),
+    (["Orientation for every new transfer student at the RSF"], "Orientation for every new transfer.ics"),
+])
+def test_the_file_is_named_after_the_event_in_words(titles, name):
+    from handoffs import file_name
+    assert file_name(titles) == name
+
+
+def test_the_reply_says_how_to_add_it(db, imessage_on, sidecar):
+    out = _tool(_person(db), "calendar_link", {"title": "Dentist", "start_local": "2027-01-12T15:00"})
+    assert "tap the file, then Add" in out and "one short line" in out
+
+
+def _offer_on(monkeypatch):
+    monkeypatch.setattr(config, "GCAL_ENABLED", True)
+    monkeypatch.setattr(config, "CALENDAR_CONNECT_OFFER_ENABLED", True)
+
+
+def test_the_first_calendar_ask_offers_google_calendar_once(db, imessage_on, sidecar, monkeypatch):
+    from models import User
+    _offer_on(monkeypatch)
+    user = _person(db)
+    first = _tool(user, "calendar_link", {"title": "Dentist", "start_local": "2027-01-12T15:00"})
+    assert "Google Calendar" in first and "send_connect_link with gcal" in first and "Don't ask again" in first
+    db.expire_all()
+    assert (db.get(User, user.id).features_introduced or {}).get("calendar_connect_offered")
+    again = _tool(user, "calendar_link", {"title": "Haircut", "start_local": "2027-01-14T11:00"})
+    assert again.startswith("ok:") and "Google Calendar" not in again
+
+
+def test_the_link_path_offers_it_too(db, imessage_on, sidecar, monkeypatch):
+    _offer_on(monkeypatch)
+    out = _tool(_person(db, channel="sms", phone="+15550001166"), "calendar_link",
+                {"title": "Dentist", "start_local": "2027-01-12T15:00"})
+    assert "https://app.test/h/" in out and "send_connect_link with gcal" in out
+
+
+def test_no_offer_when_a_calendar_is_connected_or_google_calendar_is_off(db, imessage_on, sidecar, monkeypatch):
+    from models import Integration
+    _offer_on(monkeypatch)
+    read_only = _person(db, phone="+15550001155")
+    db.add(Integration(user_id=read_only.id, provider="gcal", status="connected", external_id="x@gmail.com", meta={}, scopes=""))
+    db.commit()
+    assert "send_connect_link" not in _tool(read_only, "calendar_link", {"title": "Dentist", "start_local": "2027-01-12T15:00"})
+    monkeypatch.setattr(config, "GCAL_ENABLED", False)
+    assert "send_connect_link" not in _tool(_person(db, phone="+15550001144"), "calendar_link",
+                                             {"title": "Dentist", "start_local": "2027-01-12T15:00"})
+
+
 def test_one_bad_date_makes_nothing(db, imessage_on, sidecar):
     from models import Handoff
     user = _person(db)
     out = _tool(user, "calendar_link", {**FINALS, "also": [{"title": "Math final", "start_local": "wednesday"}]})
     assert out.startswith("error: 'Math final'") and "Nothing was made" in out
     assert db.query(Handoff).filter_by(user_id=user.id).count() == 0 and _flush(user) == 0
+
+
+def test_guessing_as_options_is_told_only_to_a_coach_that_can_send_a_poll():
+    """Founder, 2026-12-22: guess from what you know and let them tap, with a way out. It is part of the poll's guide,
+    so a coach with no poll in hand never reads it."""
+    from imessage_guide import GUESS, build
+    with_poll = build("Sam", ["send_poll", "react_to_message"])
+    assert GUESS in with_poll and "somewhere else" in GUESS and "looking it up this turn" in GUESS
+    assert GUESS not in build("Sam", ["react_to_message", "edit_my_text"])

@@ -35,6 +35,10 @@ Why: tools render before the system prompt, so any such edit makes every cached 
 
 Around the public launch on 2027-01-19, slow these changes down further so new users get a stable coach.
 
+### Merged, on for the founder first
+
+Founder, 2026-12-23: "test them and then merge them and turn on switches only for me". A build can be merged with its switch off by default and on for the trial list alone (`trial.on(switch, user)`; the list is `config.PERSON_FIRST_TRIAL_USER_IDS`, the founder's own account). Everyone else is then sent exactly what they were sent before, so such a merge is not a batch item. `trial.SWITCHES` names the builds merged this way; `tests/conftest.py` turns them on for the suite and `tests/tier1/test_founder_first.py` checks each one off. Giving a build to everyone is its default in `config.py` going to `true`: that is the batch item, with the label and the `Changelog:` line.
+
 ### Avoid trickling merges
 
 Stack related changes into one merge rather than several a few minutes apart. Every deploy restarts the process, and interval jobs count from process start. The check-in sweep and the calendar, Google Health, Canvas and bCourses syncs resume their clocks across a deploy (`job_clock.py`, `scheduler.resumed_job`); the other interval jobs (onboarding re-engagement, the episodic digest, the workout-abandon sweep) still start from zero each time.

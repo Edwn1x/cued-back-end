@@ -15,16 +15,24 @@ coach, generalized past the one incident, stored in the `coaching_lessons` memor
 category and rendered as its own authoritative block (reactive loop AND heartbeat).
 
 Division of labor (ENGINEERING_PLAYBOOK §I):
-  code owns   — the trigger gate (correction cues), the storage (apply_facts' dedup
-                ladder, ids, history, its own soft cap), hygiene (never safety, never
-                stale-closed, pronouns neutralized, length/fragment floor), rendering,
-                and the per-turn budget (one Haiku call, only on a cue hit)
+  code owns   — the trigger gate (correction cues, or with LESSONS_MODEL_GATE_ENABLED every
+                exchange), the storage (apply_facts' dedup ladder, ids, history, its own
+                soft cap), hygiene (never safety, never stale-closed, pronouns neutralized,
+                length/fragment floor), rendering, the check that the quoted correction is
+                in their message, and the per-turn budget (one small-model call)
   model owns  — phrasing the lesson and judging whether the correction GENERALIZES
                 (a one-off data fix is handled by manage_log and is NOT a lesson)
 
 Two writers, one ladder: the reactive model can write a lesson in-turn via
 remember(category="coaching_lessons"); this module's background extractor catches the
 corrections the model only apologized for. Both converge on memory.apply_facts.
+
+One lesson per correction (2026-12-22): the background writer yields when a lesson was
+saved in the last three minutes, is shown the lessons already held and writes nothing when
+one covers the miss, and nightly a lesson that repeats one written within the hour of it
+is archived (same_lesson_groups here, consolidation.merge_same_lessons applies it). Read
+by hand, 75 of the 97 lessons the background writer saved in its first eight days followed
+a text that corrected nothing; the model it ran on was the cause (config.LESSONS_MODEL).
 
 Flags: LESSONS_ENABLED (category writes + render), LESSONS_EXTRACT_ENABLED (the
 background extractor). Both default off; flip after the tier-2 gate.
@@ -41,7 +49,6 @@ import config
 logger = logging.getLogger("cued.lessons")
 
 LESSONS_CATEGORY = "coaching_lessons"
-LESSONS_MODEL = "claude-haiku-4-5-20251001"
 
 BLOCK_HEADER = (
     "## LESSONS FROM COACHING THEM\n"
@@ -146,7 +153,51 @@ def _neutralize_subject_pronouns(text: str) -> str:
 
 # ─── the extractor ──────────────────────────────────────────────────────────
 
-_PROMPT = """You are reviewing one exchange between a text-message coach and a user, looking for a LESSON the coach should carry forward about how to coach THIS user.
+_PROMPT = """You are reading one exchange between a text-message coach and the person it coaches. Your one job: notice when the person TOLD THE COACH IT GOT SOMETHING WRONG, and write down what the coach should do differently with this person from now on.
+
+Most exchanges are not that, and the answer is then lesson = null. Someone logging food, answering the coach's question, adding a detail, asking for something, changing their mind, stating a goal or a plan, sharing how they feel, or pushing back on advice is talking to the coach, not correcting it. You are not grading the coach either: if you think it could have done better but the person did not say so, that is your opinion and not a lesson.
+
+A correction has two parts, and you must be able to point at both:
+  - the MISS: something the coach said or did in its earlier message. A fact it got wrong, something it repeated, forgot, dropped, assumed, made up or misread (including how they meant something: a joke, sarcasm, venting taken literally).
+  - the WORDS in the person's message that tell the coach so: "no, that was pork", "you already said that", "i ate the steak already wym?", "where did you get that?", "that's not what i put".
+
+When the coach showed its own guess and invited a fix ("I guessed 1 tbsp, tell me if it's off", "is that chicken in there?") and the person gives the real number or item, the log is working as designed. That is not a miss: lesson = null.
+
+When there is a correction, write the lesson as a short INSTRUCTION TO THE COACH (imperative, STRICTLY under {max_len} characters, one sentence, a longer one is thrown away; no names, no gendered pronouns, use "they/them"). Generalize past the single incident, and keep it to what the person actually objected to:
+  "no that was pork not chicken"           → "Verify the meat type in a food photo before logging it; ask when it's ambiguous."
+  "you already said that five times"       → "Don't restate the same nudge more than once a day; vary the angle or let it rest."
+  "you dropped friday, there's a deadline" → "When they ask for the rest of the week, list every day through Friday, deadlines first."
+  "stop asking what i ate, you logged it"  → "Check the log before asking what they ate; never ask about something already logged."
+  "i was being sarcastic" (a joke taken literally) → "They joke with sarcasm about school; read a cheerful line about something hard as a joke."
+
+Also lesson = null:
+  - a one-off data fix with nothing to generalize ("it was 2 eggs not 3" with no pattern claimed): the log gets fixed, and there is nothing to carry forward
+  - a new fact about the person ("i'm actually 21", "i switched to oat milk", "i work till 9 tomorrow"): that is a memory fact, not a lesson
+  - the person being wrong, or disagreeing with advice the coach should hold ("i don't want to sleep yet")
+
+What the coach had said:
+\"\"\"{coach_prior}\"\"\"
+
+What the person texted next:
+\"\"\"{user_message}\"\"\"
+
+How the coach answered (context only: an apology here can confirm a miss, but do not judge this answer):
+\"\"\"{coach_response}\"\"\"
+
+Lessons the coach already holds about this person:
+{held}
+If one of them already tells the coach what this correction would, it is written down: return lesson = null and "already_held": true. A second copy of the same lesson only pushes a different one off a short list.
+
+Return ONLY valid JSON:
+{{"miss": "<what the coach got wrong in its earlier message, in a few words, or null>", "correction": "<the exact words in the person's message that tell the coach it got that wrong, copied verbatim, or null>", "lesson": "<instruction or null>", "already_held": true|false, "generalizable": true|false, "confidence": "high"|"low"}}
+No miss, or no words of theirs that point at it, means lesson = null.
+Use "high" only when the correction is explicit and the generalization is obvious."""
+
+
+# The writer as it ran until the 2026-12-23 merge, kept for everyone LESSONS_FROM_CORRECTIONS_ENABLED is not on for
+# (trial.py: the founder's account first). Delete both with the switch once it is on for everyone.
+LESSONS_MODEL_BEFORE = "claude-haiku-4-5-20251001"
+_PROMPT_BEFORE = """You are reviewing one exchange between a text-message coach and a user, looking for a LESSON the coach should carry forward about how to coach THIS user.
 
 A lesson exists only when the user CORRECTED the coach — on a fact the coach got wrong, a thing it did that annoyed them, something it repeated, forgot, dropped, or misread (including how they meant something: a joke, sarcasm, venting taken literally) — AND the correction generalizes to future turns. Most exchanges have no correction at all: then return lesson = null.
 
@@ -178,24 +229,44 @@ No correction words in their message means no lesson: a hard day, a joke, ventin
 Use "high" only when the correction is explicit and the generalization is obvious."""
 
 
+def from_corrections(user_id=None) -> bool:
+    """The 2026-12-22 writer (the new instruction and model, shown the lessons held, yielding to a lesson archived
+    this turn) is on for them: for everyone (the switch), or the trial list."""
+    import trial
+    return trial.on("LESSONS_FROM_CORRECTIONS_ENABLED", user_id)
+
+
+def _call_settings(model: str) -> dict:
+    """Haiku 4.5 answers straight away in 300 tokens. The models after it think by default and thinking counts
+    toward max_tokens, so they get room at low effort (the same settings heartbeat's screen call uses)."""
+    if model.startswith("claude-haiku-4"):
+        return {"max_tokens": 300}
+    return {"max_tokens": 2048, "output_config": {"effort": "low"}}
+
+
 def extract_lesson(user_message: str, coach_prior: str, coach_response: str, *,
-                   user_id=None, client=None) -> str | None:
-    """One Haiku call → a sanitized lesson or None. Never raises."""
+                   user_id=None, client=None, held=None) -> str | None:
+    """One small-model call → a sanitized lesson or None. `held` is the lessons already kept for this person,
+    so one correction is written down once. Never raises."""
     try:
         from llm_client import make_client
         client = client or make_client()
-        prompt = _PROMPT.format(max_len=config.LESSONS_MAX_LEN,
-                                coach_prior=(coach_prior or "(none)")[:1500],
-                                user_message=(user_message or "")[:1500],
-                                coach_response=(coach_response or "(none)")[:1500])
-        resp = client.messages.create(model=LESSONS_MODEL, max_tokens=300,
-                                      messages=[{"role": "user", "content": prompt}])
+        new = from_corrections(user_id)
+        said = dict(max_len=config.LESSONS_MAX_LEN, coach_prior=(coach_prior or "(none)")[:1500],
+                    user_message=(user_message or "")[:1500], coach_response=(coach_response or "(none)")[:1500])
+        prompt = (_PROMPT.format(held="\n".join(f"- {t}" for t in (held or [])) or "(none yet)", **said) if new
+                  else _PROMPT_BEFORE.format(**said))
+        model = config.LESSONS_MODEL if new else LESSONS_MODEL_BEFORE
+        resp = client.messages.create(model=model, messages=[{"role": "user", "content": prompt}],
+                                      **_call_settings(model))
         try:
             from cost_tracking import track
-            track(user_id, "lessons.extract", LESSONS_MODEL, resp)
+            track(user_id, "lessons.extract", model, resp)
         except Exception:  # pragma: no cover — cost tracking must never block a lesson
             pass
-        raw = (resp.content[0].text or "").strip().replace("```json", "").replace("```", "").strip()
+        raw = next((b.text for b in (resp.content or [])
+                    if getattr(b, "type", "text") == "text" and getattr(b, "text", None)), "")
+        raw = raw.strip().replace("```json", "").replace("```", "").strip()
         if "{" in raw and "}" in raw:
             raw = raw[raw.index("{"):raw.rindex("}") + 1]
         data = json.loads(raw)
@@ -207,6 +278,9 @@ def extract_lesson(user_message: str, coach_prior: str, coach_response: str, *,
             # Read on every exchange, the model must point at the words that correct it (live check 2026-12-14:
             # "lol that final was rough" came back once as a lesson about humour). Code checks they are there.
             logger.info("LESSON_SKIPPED user=%s reason=no_correction_quote quote=%r", user_id, quote[:60])
+            return None
+        if data.get("already_held") is True:
+            logger.info("LESSON_SKIPPED user=%s reason=already_held", user_id)
             return None
         if str(data.get("confidence", "")).lower() != "high" or not data.get("generalizable"):
             logger.info("LESSON_SKIPPED user=%s reason=gate confidence=%r generalizable=%r",
@@ -249,16 +323,22 @@ FRESH_LESSON_WINDOW_S = 180
 
 
 def _lesson_written_recently(user_id: int, *, now=None) -> bool:
-    """True when any coaching_lessons entry's ts is within FRESH_LESSON_WINDOW_S."""
+    """True when a lesson was written within FRESH_LESSON_WINDOW_S, whether it is still held or was archived
+    since (one the list had no room for was still written this turn; until 2026-12-22 that was every new one on
+    a full list, so this check saw nothing and both writers saved the same correction)."""
     from datetime import datetime, timezone
     from models import get_session, User
+    from memory import HISTORY_KEY
     now = now or datetime.now(timezone.utc)
     s = get_session()
     try:
         u = s.get(User, user_id)
-        entries = ((u.user_profile_memory or {}).get(LESSONS_CATEGORY) or []) if u else []
+        profile = (u.user_profile_memory or {}) if u else {}
     finally:
         s.close()
+    entries = list(profile.get(LESSONS_CATEGORY) or [])
+    if from_corrections(user_id):
+        entries += [e for e in (profile.get(HISTORY_KEY) or []) if e.get("category") == LESSONS_CATEGORY]
     for e in entries:
         ts = e.get("ts")
         if not ts:
@@ -272,6 +352,18 @@ def _lesson_written_recently(user_id: int, *, now=None) -> bool:
         if 0 <= (now - t).total_seconds() <= FRESH_LESSON_WINDOW_S:
             return True
     return False
+
+
+def held_lessons(user_id: int) -> list[str]:
+    """The lessons kept for this person right now, as text, for the writer to check a new one against."""
+    from models import get_session, User
+    s = get_session()
+    try:
+        u = s.get(User, user_id)
+        entries = ((u.user_profile_memory or {}).get(LESSONS_CATEGORY) or []) if u else []
+    finally:
+        s.close()
+    return [e["text"] for e in entries if e.get("text")]
 
 
 def store_lesson(user_id: int, lesson: str) -> dict | None:
@@ -297,7 +389,8 @@ def store_lesson(user_id: int, lesson: str) -> dict | None:
 
 def extract_and_store_lesson_task(user_id: int, user_message: str, coach_response: str) -> None:
     """Background daemon task (spawned next to the other post-turn extractors).
-    Gate (flag, cue) → one Haiku call → sanitize → apply_facts. Never raises."""
+    Gate (flag, cue or model gate, nothing saved just now) → one small-model call shown the lessons already
+    held → sanitize → apply_facts. Never raises."""
     try:
         if not (config.LESSONS_ENABLED and config.LESSONS_EXTRACT_ENABLED):
             return
@@ -313,13 +406,80 @@ def extract_and_store_lesson_task(user_id: int, user_message: str, coach_respons
             logger.info("LESSON_SKIPPED user=%s reason=fresh_lesson_this_turn", user_id)
             return
         prior = _prior_coach_message(user_id, coach_response)
-        lesson = extract_lesson(user_message, prior, coach_response, user_id=user_id)
+        held = held_lessons(user_id) if from_corrections(user_id) else None
+        lesson = extract_lesson(user_message, prior, coach_response, user_id=user_id, held=held)
         if not lesson:
             return
         stats = store_lesson(user_id, lesson)
         logger.info("LESSON_STORED user=%s text=%r stats=%s", user_id, lesson, stats)
     except Exception as e:  # noqa: BLE001
         logger.warning("LESSON_TASK_FAILED user=%s err=%s", user_id, e.__class__.__name__)
+
+
+# ─── the nightly merge ──────────────────────────────────────────────────────
+
+_SAME_PROMPT = """These are the lessons a coach keeps about one person: short notes on its own past misses with them. The list is short, so a lesson that only repeats another one takes a place a different lesson needs.
+
+Find the repeats. A lesson repeats another when both come from the same kind of miss and tell the coach to do the same thing about it. Different wording, a different example, or an extra detail of the same instruction does not make it a different lesson.
+
+It IS a different lesson when it is about a different situation or asks for a different action, even on the same subject: "check the gym's posted hours before sending them there" and "don't guess this year's holiday hours from last year's page" are two lessons. When you are not sure, they are different. Most lists have no repeats.
+
+For each repeat, name the lesson to keep (the one that says it most completely), and for each lesson you would drop say what would be lost: an instruction the coach would no longer have (a different situation or a different action, not a detail or an example). If something would be lost, write it down, and that lesson is kept.
+
+{lessons}
+
+Return ONLY valid JSON: {{"groups": [{{"keep": "<id>", "drop": [{{"id": "<id>", "lost": "<the instruction only this lesson gives, or null>"}}]}}]}}
+An empty list when there are no repeats."""
+
+
+def same_lesson_groups(entries: list, *, user_id=None, client=None) -> list[dict]:
+    """One small-model call over a person's held lessons → [{"keep": id, "drop": [ids]}], checked in code: every id
+    is a held lesson, none is named twice, and a lesson the model says would lose something if dropped is not
+    dropped. [] on fewer than two lessons, on nothing to merge and on any failure."""
+    entries = [e for e in (entries or []) if e.get("id") and e.get("text")]
+    if len(entries) < 2:
+        return []
+    try:
+        from llm_client import make_client
+        client = client or make_client()
+        model = config.LESSONS_MODEL
+        prompt = _SAME_PROMPT.format(lessons="\n".join(f"[{e['id']}] {e['text']}" for e in entries))
+        settings = _call_settings(model)
+        settings["max_tokens"] = max(settings["max_tokens"], 6000)   # a whole list to compare: 13 lessons ran past 2048
+        resp = client.messages.create(model=model, messages=[{"role": "user", "content": prompt}], **settings)
+        try:
+            from cost_tracking import track
+            track(user_id, "lessons.merge", model, resp)
+        except Exception:  # pragma: no cover
+            pass
+        raw = next((b.text for b in (resp.content or [])
+                    if getattr(b, "type", "text") == "text" and getattr(b, "text", None)), "")
+        raw = raw.strip().replace("```json", "").replace("```", "").strip()
+        if "{" in raw and "}" in raw:
+            raw = raw[raw.index("{"):raw.rindex("}") + 1]
+        data = json.loads(raw)
+        held = {e["id"] for e in entries}
+        seen: set = set()
+        out = []
+        for g in (data.get("groups") or []) if isinstance(data, dict) else []:
+            keep = g.get("keep") if isinstance(g, dict) else None
+            drop = []
+            for d in (g.get("drop") or []) if isinstance(g, dict) else []:
+                did, lost = (d.get("id"), d.get("lost")) if isinstance(d, dict) else (None, "not said")
+                if lost and str(lost).strip().lower() not in ("null", "none", "nothing"):
+                    logger.info("LESSON_MERGE_KEPT user=%s id=%s lost=%r", user_id, did, str(lost)[:120])
+                    continue          # the model named something only this lesson says: it stays
+                if did in held and did != keep:
+                    drop.append(did)
+            ids = [keep] + drop
+            if keep not in held or not drop or seen & set(ids) or len(set(ids)) != len(ids):
+                continue
+            seen |= set(ids)
+            out.append({"keep": keep, "drop": drop})
+        return out
+    except Exception as e:  # noqa: BLE001 — a nightly tidy must never raise
+        logger.warning("LESSON_MERGE_FAILED user=%s err=%s", user_id, e.__class__.__name__)
+        return []
 
 
 # ─── rendering ──────────────────────────────────────────────────────────────

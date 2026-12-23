@@ -38,3 +38,23 @@ def test_the_fold_sees_local_times_and_the_no_schedule_rule(db, anthropic_stub):
     # "05:28 PM" is in the prompt honestly (CI, 2026-12-17 5:29pm).
     assert "05:28 PM] Coach: 53°" not in p
     assert "NEVER record what goes out on a schedule" in p and "If the existing summary has such a line, drop it" in p
+
+
+def test_the_summary_writer_is_told_food_numbers_are_from_past_logs(db, anthropic_stub):
+    """Production 2026-12-19 to 12-23 (user 110): the summary kept "Food refs: ... Barebells 200/20g" and the coach
+    told her five times to take one in her bag; she last ate one two weeks earlier in another country."""
+    import app
+    from datetime import datetime, timedelta, timezone
+    from models import Message
+    from tests.factories import make_user
+    u = make_user(db, onboarding_step=3, coaching_summary="## Adjustments Made\n- Food refs: Barebells 200/20g")
+    t0 = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=3)
+    for i in range(20):
+        db.add(Message(user_id=u.id, direction="in" if i % 2 == 0 else "out", body=f"text {i}", message_type="freeform",
+                       created_at=t0 + timedelta(minutes=i)))
+    db.commit()
+    anthropic_stub.reply_with(lambda kw: "## Adjustments Made\n- ok")
+    app.maybe_update_coaching_summary(u.id)
+    asked = anthropic_stub.calls[-1]["messages"][0]["content"]
+    assert "foods they have EATEN BEFORE" in asked and "numbers from past logs" in asked
+    assert "never write them as food they have" in asked

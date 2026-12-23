@@ -2320,6 +2320,13 @@ def _proactive_context(user, session, *, state: dict | None = None) -> str:
     except Exception as e:  # noqa: BLE001
         logger.warning("REMINDER_CONTEXT_FAILED user=%s err=%s", user.id, e)
     try:
+        import what_they_train
+        tb = what_they_train.context_block(user)
+        if tb:
+            parts.append(tb)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("WHAT_THEY_TRAIN_CONTEXT_FAILED user=%s err=%s", user.id, e)
+    try:
         from workouts.program import program_context
         pb = program_context(user)
         if pb:
@@ -2426,7 +2433,7 @@ def decide(user_id: int, *, allow_skip: bool = True) -> tuple[bool, str, dict]:
         person_first = False
         try:
             import checkin_person
-            if checkin_person.enabled():
+            if checkin_person.enabled(user):
                 person_first = True
                 _who = checkin_person.context(user, session)
                 if _who:
@@ -2479,7 +2486,7 @@ def decide(user_id: int, *, allow_skip: bool = True) -> tuple[bool, str, dict]:
         # were re-billed at full price on each of 916 decisions a week). What varies per person — the poll
         # guidance, then their context — follows it, in the order it always had.
         system = [
-            {"type": "text", "text": _voice_prompt(), "cache_control": stable_cache_control()},
+            {"type": "text", "text": _voice_prompt(user_id), "cache_control": stable_cache_control()},
             {"type": "text", "text": prompt, "cache_control": stable_cache_control()},
             {"type": "text", "text": (poll_guidance + "\n\n" if poll_guidance else "") + context},
         ]
@@ -2487,7 +2494,7 @@ def decide(user_id: int, *, allow_skip: bool = True) -> tuple[bool, str, dict]:
         if poll_guidance:
             prompt = prompt + "\n\n" + poll_guidance
         system = [
-            {"type": "text", "text": _voice_prompt(), "cache_control": stable_cache_control()},
+            {"type": "text", "text": _voice_prompt(user_id), "cache_control": stable_cache_control()},
             {"type": "text", "text": prompt + "\n\n" + context},
         ]
     tools = [SEND_TEXT_TOOL, STAY_SILENT_TOOL]

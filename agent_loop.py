@@ -102,41 +102,59 @@ def turn_tail_cache(system) -> dict | None:
     return {"type": "ephemeral"}         # 5 minutes: it only has to outlive the reply; 1-hour blocks come before it
 
 
-def _voice_prompt() -> str:
+_voice_cache_cut: str | None = None        # the voice without the retired routing bullets, for the trial list only
+
+
+def _voice_text(cut: bool) -> str:
+    """identity + voice. `cut`: built without the routing bullets whose tool now says the same (prompt_tool_rules)."""
+    v2 = getattr(config, "PROMPTS_V2_ENABLED", False)
+    places = getattr(config, "PLACE_PROMPTS_ENABLED", False)
+    if places or cut:
+        # Built from voice.md itself: prompt_tool_rules takes out the routing bullets whose tool now says the
+        # same thing; prompt_places gives the same rules with no campus in them, so one prefix serves every place.
+        with open(_VOICE_PATH, "r", encoding="utf-8") as f:
+            body = f.read()
+        if cut:
+            import prompt_tool_rules
+            body = prompt_tool_rules.without(body)
+        if places:
+            import prompt_places
+            body = prompt_places.shared(body)
+        if v2:
+            from plain_voice import respell_prompt
+            body = respell_prompt(body)
+        return identity_prompt() + "\n\n---\n\n" + body
+    with open(_prompt_path("voice_v2.md") if v2 else _VOICE_PATH, "r", encoding="utf-8") as f:
+        return identity_prompt() + "\n\n---\n\n" + f.read()
+
+
+def _voice_prompt(user_id=None) -> str:
     """identity.md + voice.md as ONE stable, cacheable prefix. The heartbeat
     composes its system from this same string, so both surfaces stay one person.
     NEVER prepend identity_prompt() to this — it already starts with identity; a
     second copy makes a different byte prefix that can't share the warm cache
-    (reminders paid a full 30k-token write on every water ping until 2026-10-26)."""
-    global _voice_cache
-    if _voice_cache is None:
-        v2 = getattr(config, "PROMPTS_V2_ENABLED", False)
-        import prompt_tool_rules
-        places = getattr(config, "PLACE_PROMPTS_ENABLED", False)
-        if places or prompt_tool_rules.enabled():
-            # Built from voice.md itself: prompt_tool_rules takes out the routing bullets whose tool now says the
-            # same thing; prompt_places gives the same rules with no campus in them, so one prefix serves every place.
-            with open(_VOICE_PATH, "r", encoding="utf-8") as f:
-                body = f.read()
-            if prompt_tool_rules.enabled():
-                body = prompt_tool_rules.without(body)
-            if places:
-                import prompt_places
-                body = prompt_places.shared(body)
-            if v2:
-                from plain_voice import respell_prompt
-                body = respell_prompt(body)
-            _voice_cache = identity_prompt() + "\n\n---\n\n" + body
-        else:
-            with open(_prompt_path("voice_v2.md") if v2 else _VOICE_PATH, "r", encoding="utf-8") as f:
-                _voice_cache = identity_prompt() + "\n\n---\n\n" + f.read()
+    (reminders paid a full 30k-token write on every water ping until 2026-10-26).
+
+    `user_id`: someone on the trial list (config.PERSON_FIRST_TRIAL_USER_IDS) reads the voice without the retired
+    routing bullets while the switch is off for everyone else. That is a second prefix, cached for them alone, on
+    the reply and the check-in; every other site passes no id and reads the shared one."""
+    global _voice_cache, _voice_cache_cut
+    import prompt_tool_rules
+    if user_id is not None and not prompt_tool_rules.enabled() and prompt_tool_rules.enabled(user_id):
+        if _voice_cache_cut is None:
+            _voice_cache_cut = _voice_text(True)
+        text = _voice_cache_cut
+    else:
+        if _voice_cache is None:
+            _voice_cache = _voice_text(prompt_tool_rules.enabled())
+        text = _voice_cache
     # The one shape rule (data_layout.py) is part of the voice every path reads, not a block one path adds.
     try:
         import data_layout
-        return data_layout.in_voice(_voice_cache)
+        return data_layout.in_voice(text)
     except Exception as e:  # noqa: BLE001 — the voice goes without it
         logger.warning("DATA_LAYOUT_RULE_FAILED err=%s", e)
-        return _voice_cache
+        return text
 
 
 _place_doc_cache: dict = {}
@@ -192,12 +210,21 @@ def _meal_routing_prompt() -> str:
     return _meal_routing_cache
 
 
+def _lifts(user) -> bool:
+    """Code may assume a lifting program for them (what_they_train.lifting, fail-open to today's behaviour)."""
+    try:
+        import what_they_train
+        return what_they_train.lifting(user)
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def _known_gaps(user) -> list[str]:
     """What the coach does NOT know — models ask good follow-ups when they see gaps."""
     gaps = []
     if not (user.confirmed_workout_time or user.workout_time):
         gaps.append("workout time is unconfirmed")
-    if not get_split_pointer(user.id):
+    if not get_split_pointer(user.id) and _lifts(user):
         gaps.append("no known split day yet — hasn't logged a workout")
     from food_logger import known_gap_line
     fl = known_gap_line(user)
@@ -554,6 +581,14 @@ def build_loop_context(user, session) -> str:
         _wb = None
     if _wb:
         parts.append(_wb)
+    # WHAT THEY TRAIN (what_they_train.py): the activity and the place, in their words, once they have said it.
+    try:
+        import what_they_train as _wtt
+        _tb = _wtt.context_block(user)
+    except Exception:  # noqa: BLE001
+        _tb = None
+    if _tb:
+        parts.append(_tb)
     # OPEN COMMITMENTS (commitments.py): what they said they'd do, what the coach said it would come back to.
     try:
         import commitments as _commitments
@@ -629,6 +664,17 @@ def build_loop_context(user, session) -> str:
         show_ids=config.MEMORY_ENTRY_IDS_IN_PROMPT_ENABLED)
     if mem_text:
         parts.append(f"## WHAT YOU REMEMBER ABOUT {user.name.upper()}\n{mem_text}")
+
+    # 1a. The page on them (person_page.py), rewritten nightly from their thread: who they are, what not to do with
+    # them, what we got wrong, which texts they welcome. Empty until PERSON_PAGE_SHOWN_ENABLED. It reaches the
+    # heartbeat too, whose _proactive_context begins with this builder (checkin_person leaves its own copy out then).
+    try:
+        import person_page as _person_page
+        _pg = _person_page.context_block(user, session)
+        if _pg:
+            parts.append(_pg)
+    except Exception as e:  # noqa: BLE001 — never break a turn over the page
+        logger.warning("PERSON_PAGE_CONTEXT_FAILED user=%s err=%s", user.id, e)
 
     # 1b. Lessons from coaching them (lessons.py) — flag-gated, fail-open; also reaches
     # the heartbeat, whose _proactive_context begins with this builder.
@@ -841,6 +887,8 @@ def build_loop_context(user, session) -> str:
     if routine_desc:
         parts.append("## THEIR ROUTINE (on their workout cards — the real exercises; don't re-ask)\n"
                      + routine_desc)
+    elif not _lifts(user):
+        pass    # a lifting program is not what they came for (what_they_train.py): no routine is missing
     elif config.ROUTINE_CAPTURE_OFFER_ENABLED and config.START_WORKOUT_TOOL_ENABLED:
         from workouts.start import is_novice as _is_novice
         if _is_novice(user):
@@ -1050,10 +1098,14 @@ def build_loop_context(user, session) -> str:
         from reply_target import notes as _reply_notes
         from tapbacks import is_event_id as _is_event_id
         answers = _reply_notes(session, user.id, msgs)
+        _team_marked = __import__("trial").on("TEAM_TEXTS_AND_WATCH_STATUS_ENABLED", user)
 
         def _line(m):
             if m.direction == "out":
-                return f"Coach{f' [they reacted {m.tapback}]' if m.tapback else ''}: {m.body}"
+                # A text the team typed by hand reads to them as yours: own it, but you didn't write it, so don't
+                # assume a reason or a log behind it that you can't see.
+                who = "Coach [typed by the team in your voice]" if (m.message_type == "admin" and _team_marked) else "Coach"
+                return f"{who}{f' [they reacted {m.tapback}]' if m.tapback else ''}: {m.body}"
             # Their iMessages carry a ref the react/reply tools can target.
             tag = f" [m{m.id}]" if (m.channel == "imessage" and m.provider_sid and not _is_event_id(m.provider_sid)) else ""
             return f"{user.name}{tag}{answers.get(m.id, '')}: {m.body}"
@@ -2635,7 +2687,7 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
     finally:
         session.close()
 
-    voice = _voice_prompt()
+    voice = _voice_prompt(getattr(user, "id", None))
 
     # Macro-accuracy Phase A: portion/label estimation guidance rides ONLY on turns
     # where the model can actually see an image — a separate block, never a voice.md
@@ -2963,6 +3015,8 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         tools.extend(_setup_close_tools.tools(user))      # finish_setup on a setup turn, send_card_setup after
         import coaching_scope as _coaching_scope_tools
         tools.extend(_coaching_scope_tools.tools())       # what they asked to be left out, in their words
+        import what_they_train as _what_they_train_tools
+        tools.extend(_what_they_train_tools.tools(user))  # what they train and where, in their words
         import calendar_use as _calendar_use_tools
         tools.extend(_calendar_use_tools.tools())         # which of their Google calendars are read
         import calendar_not_theirs as _calendar_not_theirs_tools
@@ -3035,18 +3089,30 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         keepalive_note("agent_loop.run", model=kwargs["model"], system=system, tools=tools,
                        thinking=kwargs["thinking"], output_config=kwargs["output_config"])
         _t_call = time.perf_counter()
-        try:
-            resp = client.messages.create(**kwargs)
-        except Exception as e:  # noqa: BLE001 — only a 400 on a request that carried the tail breakpoint is handled here
-            # A billing optimisation must never cost them the reply: if the API refuses the request with the
-            # automatic breakpoint on it, send it once more without, and stop asking for the rest of this process.
-            if not (kwargs.get("cache_control") and getattr(e, "status_code", None) == 400):
-                raise
-            global _tail_cache_refused
-            _tail_cache_refused = True
-            logger.warning("TURN_TAIL_CACHE_REFUSED user=%s err=%s — retrying without it; off until restart", user.id, e)
-            kwargs.pop("cache_control", None)
-            resp = client.messages.create(**kwargs)
+
+        def _create(kwargs=kwargs):
+            try:
+                return client.messages.create(**kwargs)
+            except Exception as e:  # noqa: BLE001 — only a 400 on a request that carried the tail breakpoint is handled here
+                # A billing optimisation must never cost them the reply: if the API refuses the request with the
+                # automatic breakpoint on it, send it once more without, and stop asking for the rest of this process.
+                if not (kwargs.get("cache_control") and getattr(e, "status_code", None) == 400):
+                    raise
+                global _tail_cache_refused
+                _tail_cache_refused = True
+                logger.warning("TURN_TAIL_CACHE_REFUSED user=%s err=%s — retrying without it; off until restart", user.id, e)
+                kwargs.pop("cache_control", None)
+                return client.messages.create(**kwargs)
+
+        if commit_gate is not None and i == 0:
+            # No-wait replies: a newer text landing during this first call stops the turn now, not when the call
+            # is back (turn_gate.call_watching); the call's cost is still counted.
+            import turn_gate
+            _uid = user.id
+            resp = turn_gate.call_watching(_create, user=_uid, on_abandoned=lambda r: track(
+                _uid, "agent_loop.superseded", config.AGENT_LOOP_MODEL, r))
+        else:
+            resp = _create()
         _st["timing"]["model_ms"].append(round((time.perf_counter() - _t_call) * 1000))
 
         try:

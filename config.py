@@ -241,6 +241,14 @@ COACHING_POINTS_CHAR_LIMIT = int(os.getenv("COACHING_POINTS_CHAR_LIMIT", "2400")
 # background Haiku extractor (runs only when a correction cue fires — a budget gate).
 LESSONS_ENABLED = os.getenv("LESSONS_ENABLED", "false").lower() == "true"
 LESSONS_EXTRACT_ENABLED = os.getenv("LESSONS_EXTRACT_ENABLED", "false").lower() == "true"
+# The background lesson writer's model. Haiku 4.5 until 2026-12-23: replayed over 107 real exchanges that had
+# produced a lesson, it wrote one after 43% of the texts that corrected nothing ("I wanna break a 6min mile"),
+# and no rewording changed that; Haiku 5.5 with the same instruction wrote after 7%, and after 0 of 160 on
+# random exchanges (4.5: 20 of 160).
+LESSONS_MODEL = os.getenv("LESSONS_MODEL", "claude-haiku-5-5")
+# Nightly, after consolidation: of the lessons written within the hour of one another, one that repeats another
+# is archived (consolidation.merge_same_lessons; a model call only when two lessons are that close).
+LESSONS_NIGHTLY_MERGE_ENABLED = os.getenv("LESSONS_NIGHTLY_MERGE_ENABLED", "false").lower() == "true"      # trial.py: the founder's account first
 LESSONS_SOFT_CAP = int(os.getenv("LESSONS_SOFT_CAP", "1500"))     # chars; own cap, not the generic one
 LESSONS_MAX_LEN = int(os.getenv("LESSONS_MAX_LEN", "160"))        # one lesson = one instruction
 # Deferred tasks (agent_tasks.py): "i'll find out and text you" — a schedule_task row run
@@ -425,6 +433,9 @@ HAIKU_MODEL = "claude-haiku-4-5-20251001"      # per-set parse uses Haiku (3x ch
 # wrong field here steers every meal suggestion for the whole relationship; onboarding
 # is one conversation per user, so the cost delta is noise.
 ONBOARDING_EXTRACTOR_MODEL = os.getenv("ONBOARDING_EXTRACTOR_MODEL", "claude-sonnet-5")
+# The answer to the first-card lift question is read by a model, bounded by code (workouts/lift_answer.py): "heaviest
+# squat was 135" is a one-time best, not 135 for five. Off = the pattern reader alone, as before.
+LIFT_ANSWER_MODEL_READ_ENABLED = os.getenv("LIFT_ANSWER_MODEL_READ_ENABLED", "false").lower() == "true"      # trial.py: the founder's account first
 # memory-update-recall Fix 5 — routine parse output ceiling. A long pasted split
 # (six body-part days, every exercise) blew the old hardcoded 3000-token cap →
 # stop_reason=max_tokens → the whole paste was dropped. Raised to 8000 (matching the
@@ -585,6 +596,9 @@ LATE_TEXT_FOLD_ENABLED = os.getenv("LATE_TEXT_FOLD_ENABLED", "true").lower() == 
 LATE_TEXT_FOLD_USER_IDS: frozenset = frozenset()
 LATE_TEXT_FOLD_MAX = int(os.getenv("LATE_TEXT_FOLD_MAX", "2"))
 NO_WAIT_REPLY_ENABLED = os.getenv("NO_WAIT_REPLY_ENABLED", "false").lower() == "true"
+# A newer text landing while a no-wait turn's first model call is out stops that turn at once, so the restart with
+# every text starts now instead of after the call (turn_gate.call_watching; founder 2026-12-22, a "!!" cost 15s).
+SUPERSEDE_STOPS_FIRST_CALL_ENABLED = os.getenv("SUPERSEDE_STOPS_FIRST_CALL_ENABLED", "false").lower() == "true"      # trial.py: the founder's account first
 NO_WAIT_USER_IDS = frozenset(
     int(x) for x in os.getenv("NO_WAIT_USER_IDS", "").replace(" ", "").split(",") if x.isdigit())
 NO_WAIT_START_DELAY_S = float(os.getenv("NO_WAIT_START_DELAY_S", "0.5"))
@@ -1293,6 +1307,12 @@ OFF_PLAN_FLOORS_ENABLED = os.getenv("OFF_PLAN_FLOORS_ENABLED", "false").lower() 
 # itself (finish_setup) and send the card setup step (send_card_setup), and someone here for their workouts
 # gets the card step before the connect menu. Founder 2026-12-12.
 FOCUS_HONOURED_ENABLED = os.getenv("FOCUS_HONOURED_ENABLED", "false").lower() == "true"
+# What someone trains and where, in their words (what_they_train.py, set_what_they_train). Until this, everything code
+# wrote about training assumed a lifter following a program in a gym: "they're a BEGINNER following you", "no known
+# split day", a default split at the close. Live 2026-12-22 (user 135): a climber with a +60 lb weighted pull-up was
+# told weighted pull-ups come after strict bodyweight ones. With the fact on file and lifting not what they came for,
+# those lines are not written. Nobody without a fact sees any change. Founder 2026-12-22.
+WHAT_THEY_TRAIN_ENABLED = os.getenv("WHAT_THEY_TRAIN_ENABLED", "false").lower() == "true"      # trial.py: the founder's account first
 # Google Calendar: read only the calendars they keep switched on in their own Google Calendar (plus their main
 # one, plus any the coach was told to use: calendar_use.py). Off: every calendar on the account that is not
 # hidden, as before. Live 2026-12-13 (user 133): 1,235 of 1,247 imported events were other people's.
@@ -1319,6 +1339,9 @@ TEXT_EFFECTS_ENABLED = os.getenv("TEXT_EFFECTS_ENABLED", "true").lower() == "tru
 EFFECT_GAP_DAYS = int(os.getenv("EFFECT_GAP_DAYS", "7"))
 # calendar_link on iMessage puts the calendar file itself in the thread instead of a link to a page (handoffs.py).
 CALENDAR_FILE_ENABLED = os.getenv("CALENDAR_FILE_ENABLED", "true").lower() == "true"
+# The first time someone wants something on a calendar the coach can't write to, it offers once to connect Google
+# Calendar, so later dates go straight on with nothing to tap (handoffs._connect_offer; founder 2026-12-22).
+CALENDAR_CONNECT_OFFER_ENABLED = os.getenv("CALENDAR_CONNECT_OFFER_ENABLED", "false").lower() == "true"      # trial.py: the founder's account first
 # An outright ask for a card ("send me my macros", "how packed is rsf", "what's my week
 # look like") queues it in CODE before the model turn (agent_loop._stat_card_ask) — live
 # 2026-10-08 the model answered two such asks in text and never called the tool. Same
@@ -2101,7 +2124,8 @@ BRIEFING_WATER_COACH_DECIDES_ENABLED = os.getenv("BRIEFING_WATER_COACH_DECIDES_E
 
 # One page on each person, rewritten every night from their thread (person_page.py; founder 2026-12-17: "its go on
 # the buildings"). PERSON_PAGE_ENABLED writes the pages and shows them in the admin console; nothing that talks to
-# people reads them. PERSON_PAGE_SHOWN_ENABLED puts the page in front of the coach, once a few have been read.
+# people reads them. PERSON_PAGE_SHOWN_ENABLED puts the page in front of the coach on every reply and every check-in
+# (agent_loop.build_loop_context), beside the notes it already has, once a few have been read.
 PERSON_PAGE_ENABLED = os.getenv("PERSON_PAGE_ENABLED", "false").lower() == "true"
 PERSON_PAGE_SHOWN_ENABLED = os.getenv("PERSON_PAGE_SHOWN_ENABLED", "false").lower() == "true"
 PERSON_PAGE_MODEL = os.getenv("PERSON_PAGE_MODEL", "")          # empty: the coach's own model
@@ -2117,6 +2141,28 @@ CHECKIN_READS_PERSON_ENABLED = os.getenv("CHECKIN_READS_PERSON_ENABLED", "false"
 # what the tools' own descriptions say; with this on, the bullets named in prompt_tool_rules.DROPS are left out of
 # the voice prompt. Batch 1: a time said with a meal, food not eaten yet, a menu to log from, a body-weight number.
 TOOL_RULES_ON_TOOLS_ENABLED = os.getenv("TOOL_RULES_ON_TOOLS_ENABLED", "false").lower() == "true"
+
+# The trial list: the founder's own account (user 51) gets every build that is merged and not yet on for everyone,
+# whatever its switch says. Founder, 2026-12-22, on these three: first "only turn them on for me", then "lets just
+# turn on all the switches for everyone as well? how bad could that be?"; an audit of the 14 current pages that
+# evening found lines the thread does not support on every one. Founder, 2026-12-23, on all ten builds waiting on a
+# merge: "test them and then merge them and turn on switches only for me". So the three switches above are off, and
+# so is every switch in trial.SWITCHES; the list gets them all (trial.on). Turning one on for everyone is its default
+# here, in a daily-batch pull request. Empty the list (PERSON_FIRST_TRIAL_USER_IDS=) to end the trial.
+PERSON_FIRST_TRIAL_USER_IDS: frozenset = frozenset(
+    int(x) for x in os.getenv("PERSON_FIRST_TRIAL_USER_IDS", "51").replace(" ", "").split(",") if x.isdigit())
+# The builds of the 2026-12-23 merge that had no switch of their own (trial.py). Off: what was sent before the merge.
+# The poll's guide says to offer likely answers as the options, with a way out (imessage_guide.GUESS; founder 12-22).
+GUESS_AS_OPTIONS_ENABLED = os.getenv("GUESS_AS_OPTIONS_ENABLED", "false").lower() == "true"
+# The summary writer keeps food numbers as foods eaten before, never as food on hand (app.py; a protein bar last
+# eaten abroad was suggested for someone's bag five mornings running).
+EATEN_BEFORE_NOT_ON_HAND_ENABLED = os.getenv("EATEN_BEFORE_NOT_ON_HAND_ENABLED", "false").lower() == "true"
+# A text the team typed by hand is marked as such in the coach's view of the thread, and someone whose watch is
+# already connected reads as ready in the capability index (agent_loop, capability_index).
+TEAM_TEXTS_AND_WATCH_STATUS_ENABLED = os.getenv("TEAM_TEXTS_AND_WATCH_STATUS_ENABLED", "false").lower() == "true"
+# The background lesson writer on LESSONS_MODEL with the instruction that asks for the miss and the person's words,
+# shown the lessons already held, and yielding to a lesson archived this turn (lessons.py). Off: the writer as it was.
+LESSONS_FROM_CORRECTIONS_ENABLED = os.getenv("LESSONS_FROM_CORRECTIONS_ENABLED", "false").lower() == "true"
 
 # What the coach saw on each reply turn, kept TURN_CONTEXT_KEEP_DAYS (turn_context.py), so a real moment can be frozen
 # exactly for the release check. Read by nothing that talks to people.

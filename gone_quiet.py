@@ -76,7 +76,7 @@ def due(session, user, now: datetime | None = None) -> dict | None:
     need = int(config.GONE_QUIET_MIN_UNANSWERED)
     try:
         import checkin_person
-        need = checkin_person.last_message_after(need)       # one text at most per stretch of silence: six never pile up
+        need = checkin_person.last_message_after(need, user)     # one text at most per stretch of silence: six never pile up
     except Exception:  # noqa: BLE001
         pass
     if f["days"] < float(config.GONE_QUIET_AFTER_DAYS) or f["unanswered"] < need:

@@ -182,7 +182,9 @@ CAPABILITIES: list[Capability] = [
         what="i keep your training log and track where you are in your split",
         how="say 'starting push' and a card shows up you tap as you go — or just tell me what you hit",
         tools=("log_workout", "start_workout_session", "reset_workout_session", "save_routine", "set_lift_anchors", "set_card_delivery",
-               "adjust_program", "swap_card_exercise", "add_card_exercise", "edit_card_exercise"),
+               "adjust_program", "swap_card_exercise", "add_card_exercise", "edit_card_exercise",
+               "set_what_they_train"),      # what they train and where (what_they_train.py); no row of its own, so
+                                            # the index reads the same for everyone
         enabled=lambda u: config.LOG_WORKOUT_TOOL_ENABLED,
         relevance=lambda u: 9 if _has(u, "current_split") else 7,
         used=_workouts_logged,
@@ -755,6 +757,14 @@ def unused_context(user, session) -> str:
     lines = ["## THINGS THEY HAVEN'T USED YET",
              "Mention ONE of these only when the moment calls for it (see the hint), in one "
              "clause, never as a list, never twice — check RECENT CONVERSATION first."]
+    try:
+        import what_they_train
+        lifts = what_they_train.lifting(user)
+    except Exception:  # noqa: BLE001
+        lifts = True
     for c in caps:
-        lines.append(f"- {c.what} — bring it up when: {c.reveal_when}")
+        what = c.what
+        if not lifts and c.id == "log_workouts":
+            what = "i keep a log of your training, whatever it is"      # no split to track (what_they_train.py)
+        lines.append(f"- {what} — bring it up when: {c.reveal_when}")
     return "\n".join(lines)

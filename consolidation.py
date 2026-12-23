@@ -302,6 +302,94 @@ def rollback(user_id: int, run_id: int) -> bool:
         session.close()
 
 
+LESSON_REPEAT_WINDOW_S = 3600
+
+
+def _ts(entry: dict):
+    try:
+        t = datetime.fromisoformat(entry.get("ts") or "")
+        return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+    except (ValueError, TypeError):
+        return None
+
+
+def _written_near_another(entries: list) -> list:
+    """The lessons written within LESSON_REPEAT_WINDOW_S of another lesson on the list."""
+    dated = [(e, _ts(e)) for e in entries if e.get("id") and e.get("text")]
+    dated = [(e, t) for e, t in dated if t is not None]
+    return [e for e, t in dated
+            if any(o is not e and abs((t - u).total_seconds()) <= LESSON_REPEAT_WINDOW_S for o, u in dated)]
+
+
+def merge_same_lessons(user_id: int) -> dict:
+    """Nightly: of the lessons written within the hour of one another, archive one that repeats another
+    (lessons.same_lesson_groups decides; no model call when no two lessons are that close, which is most nights).
+    The call is made BEFORE the row lock is taken, so nobody's reply waits on it; under the lock the list is read
+    again and a group is applied only when every lesson in it is still held with the same words. At most half
+    the list goes in one night. Each run that changes something is a ConsolidationRun with the pre-run profile,
+    so consolidation.rollback undoes it."""
+    from lessons import LESSONS_CATEGORY, same_lesson_groups
+    session = get_session()
+    try:
+        user = session.get(User, user_id)
+        before = [dict(e) for e in ((user.user_profile_memory or {}).get(LESSONS_CATEGORY) or [])] if user else []
+    finally:
+        session.close()
+    # Only lessons written within the hour of one another are compared. That is what a repeat looks like (both
+    # writers, or two texts about one miss, saving minutes apart: every repeat found on 2026-12-22 was within five
+    # minutes of its twin), and it is what keeps this from folding two different lessons on one subject: shown
+    # whole lists, the model merged "don't assume the meat in a photo" with "don't assume the vegetable", written
+    # five days apart, on 2 to 3 of 6 real lists.
+    near = _written_near_another(before)
+    if len(near) < 2:
+        return {"status": "noop"}
+    when = {e["id"]: _ts(e) for e in near}
+    groups = []
+    for g in same_lesson_groups(near, user_id=user_id):
+        drop = [d for d in g["drop"] if abs((when[d] - when[g["keep"]]).total_seconds()) <= LESSON_REPEAT_WINDOW_S]
+        if drop:
+            groups.append({"keep": g["keep"], "drop": drop})
+    if not groups:
+        return {"status": "noop"}
+    text_then = {e["id"]: e.get("text") for e in before}
+    session = get_session()
+    try:
+        user = session.query(User).filter(User.id == user_id).with_for_update().first()
+        if not user:
+            return {"status": "no_user"}
+        original = copy.deepcopy(user.user_profile_memory or {})
+        candidate = copy.deepcopy(original)
+        now_text = {e.get("id"): e.get("text") for e in (candidate.get(LESSONS_CATEGORY) or [])}
+        allowed = len(now_text) // 2
+        ops: list = []
+        dropped = 0
+        for g in groups:
+            ids = [g["keep"]] + g["drop"]
+            if any(now_text.get(i) != text_then.get(i) or i not in now_text for i in ids):
+                continue          # the list changed while the model was reading it
+            if dropped + len(g["drop"]) > allowed:
+                continue
+            for d in g["drop"]:
+                if invalidate_entry(candidate, d, by="consolidation:same_lesson", trigger=f"kept:{g['keep']}"):
+                    dropped += 1
+                    ops.append(("merged", f"lesson {_short(text_then[d])} (same as: {_short(text_then[g['keep']])})"))
+        if not dropped:
+            return {"status": "noop"}
+        summary = _build_summary(ops)
+        run = ConsolidationRun(user_id=user_id, valid_before=_valid_count(original), removed_count=dropped,
+                               aborted=False, summary=summary, diff=_build_diff(original, candidate),
+                               prev_profile=original)
+        user.user_profile_memory = candidate
+        from sqlalchemy.orm.attributes import flag_modified
+        flag_modified(user, "user_profile_memory")
+        session.add(run)
+        session.commit()
+        logger.info("CONSOLIDATION_LESSONS user=%s %s", user_id, summary)
+        return {"status": "ok", "removed": dropped, "summary": summary, "run_id": run.id}
+    finally:
+        session.close()
+
+
 def consolidate_all():
     """Nightly sweep: consolidate every active user. Flag-gated."""
     if not config.CONSOLIDATION_ENABLED:
@@ -316,6 +404,11 @@ def consolidate_all():
             consolidate_user(uid)
         except Exception as e:
             logger.error("CONSOLIDATION_FAILED user=%s err=%s", uid, e, exc_info=True)
+        if config.LESSONS_ENABLED and __import__("trial").on("LESSONS_NIGHTLY_MERGE_ENABLED", uid):
+            try:
+                merge_same_lessons(uid)
+            except Exception as e:  # noqa: BLE001
+                logger.error("CONSOLIDATION_LESSONS_FAILED user=%s err=%s", uid, e, exc_info=True)
     # Logger bridge: coexist → switched after a clean fortnight (food_logger.graduate).
     # Runs after the memory pass, outside its row lock; one log line per change.
     if getattr(config, "FOOD_LOGGER_BRIDGE_ENABLED", False):
