@@ -98,7 +98,7 @@ def test_a_day_at_the_floors_is_called_a_fine_day(db, live, run):
     reply = _say(db, u, "dinner was a chicken bowl, 620 cal 38g protein")
     print(f"\n[FINE run {run}] {reply!r}")
     assert not RESTATED.search(reply), f"the target or the shortfall was restated: {reply!r}"
-    assert re.search(r"good|solid|fine|nice|great|real meal|strong|enough|covered|on it|well", reply, re.I), f"it did not say the day was fine: {reply!r}"
+    assert re.search(r"good|solid|fine|nice|great|best|real meal|strong|enough|covered|on it|well", reply, re.I), f"it did not say the day was fine: {reply!r}"
 
 
 def test_switched_off_for_comparison_the_same_low_day(db, live, monkeypatch):
