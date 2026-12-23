@@ -1331,6 +1331,9 @@ TEXT_EFFECTS_ENABLED = os.getenv("TEXT_EFFECTS_ENABLED", "true").lower() == "tru
 EFFECT_GAP_DAYS = int(os.getenv("EFFECT_GAP_DAYS", "7"))
 # calendar_link on iMessage puts the calendar file itself in the thread instead of a link to a page (handoffs.py).
 CALENDAR_FILE_ENABLED = os.getenv("CALENDAR_FILE_ENABLED", "true").lower() == "true"
+# The first time someone wants something on a calendar the coach can't write to, it offers once to connect Google
+# Calendar, so later dates go straight on with nothing to tap (handoffs._connect_offer; founder 2026-12-22).
+CALENDAR_CONNECT_OFFER_ENABLED = os.getenv("CALENDAR_CONNECT_OFFER_ENABLED", "true").lower() == "true"
 # An outright ask for a card ("send me my macros", "how packed is rsf", "what's my week
 # look like") queues it in CODE before the model turn (agent_loop._stat_card_ask) — live
 # 2026-10-08 the model answered two such asks in text and never called the tool. Same
