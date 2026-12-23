@@ -2113,7 +2113,8 @@ BRIEFING_WATER_COACH_DECIDES_ENABLED = os.getenv("BRIEFING_WATER_COACH_DECIDES_E
 
 # One page on each person, rewritten every night from their thread (person_page.py; founder 2026-12-17: "its go on
 # the buildings"). PERSON_PAGE_ENABLED writes the pages and shows them in the admin console; nothing that talks to
-# people reads them. PERSON_PAGE_SHOWN_ENABLED puts the page in front of the coach, once a few have been read.
+# people reads them. PERSON_PAGE_SHOWN_ENABLED puts the page in front of the coach on every reply and every check-in
+# (agent_loop.build_loop_context), beside the notes it already has, once a few have been read.
 PERSON_PAGE_ENABLED = os.getenv("PERSON_PAGE_ENABLED", "false").lower() == "true"
 PERSON_PAGE_SHOWN_ENABLED = os.getenv("PERSON_PAGE_SHOWN_ENABLED", "false").lower() == "true"
 PERSON_PAGE_MODEL = os.getenv("PERSON_PAGE_MODEL", "")          # empty: the coach's own model
@@ -2123,12 +2124,21 @@ PERSON_PAGE_HOUR = int(os.getenv("PERSON_PAGE_HOUR", "4"))      # Pacific; after
 # not just a coach do"). The "don't ration yourself" paragraph gives way to one that puts the person first; the
 # decision is given the page on them, their silence counted, and which kinds of our texts they answer; and in a
 # stretch of silence (days 3-7, 7-14, 14-21) at most one text the coach started goes.
-CHECKIN_READS_PERSON_ENABLED = os.getenv("CHECKIN_READS_PERSON_ENABLED", "false").lower() == "true"
+CHECKIN_READS_PERSON_ENABLED = os.getenv("CHECKIN_READS_PERSON_ENABLED", "true").lower() == "true"       # on for everyone since the 2026-12-23 batch
 
 # A tool's how-to lives on the tool (prompt_tool_rules.py; founder 2026-12-17). The voice file's routing list repeats
 # what the tools' own descriptions say; with this on, the bullets named in prompt_tool_rules.DROPS are left out of
 # the voice prompt. Batch 1: a time said with a meal, food not eaten yet, a menu to log from, a body-weight number.
-TOOL_RULES_ON_TOOLS_ENABLED = os.getenv("TOOL_RULES_ON_TOOLS_ENABLED", "false").lower() == "true"
+TOOL_RULES_ON_TOOLS_ENABLED = os.getenv("TOOL_RULES_ON_TOOLS_ENABLED", "true").lower() == "true"       # on for everyone since the 2026-12-23 batch
+
+# A trial list for the one switch above that is not on for everyone yet: PERSON_PAGE_SHOWN_ENABLED (the coach reads
+# its page on the person). Founder, 2026-12-22: first "only turn them on for me", then "lets just turn on all the
+# switches for everyone as well? how bad could that be?". An audit of the 14 current pages that evening found lines
+# the thread does not support on every one, so the two switches that do not depend on the page went on for everyone
+# and the page stays with the founder's own account (user 51) until the pages hold up. Anyone on the list gets
+# whatever these three switches give, whatever they say. Empty the list (PERSON_FIRST_TRIAL_USER_IDS=) to end it.
+PERSON_FIRST_TRIAL_USER_IDS: frozenset = frozenset(
+    int(x) for x in os.getenv("PERSON_FIRST_TRIAL_USER_IDS", "51").replace(" ", "").split(",") if x.isdigit())
 
 # What the coach saw on each reply turn, kept TURN_CONTEXT_KEEP_DAYS (turn_context.py), so a real moment can be frozen
 # exactly for the release check. Read by nothing that talks to people.

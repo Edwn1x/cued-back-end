@@ -151,7 +151,10 @@ def test_the_heartbeats_fixed_instructions_are_one_cached_block_shared_by_everyo
     for system in (with_polls, without):
         assert [bool(b.get("cache_control")) for b in system] == [True, True, False]
         assert system[0]["text"] == _voice_prompt() and system[1]["cache_control"] == stable_cache_control()
-        assert system[1]["text"].startswith(heartbeat.HEARTBEAT_PROMPT)
+        import checkin_person
+        fixed = checkin_person.prompt(heartbeat.HEARTBEAT_PROMPT) if checkin_person.enabled() else heartbeat.HEARTBEAT_PROMPT
+        assert system[1]["text"].startswith(fixed), "the person-first paragraph is fixed text, the same for everyone"
+        assert "YOUR PAGE ON THEM" not in system[1]["text"].split("Call EXACTLY ONE tool")[1] and "THEIR SILENCE (counted" not in system[1]["text"]
     assert with_polls[1]["text"] == without[1]["text"], "what varies per person is not in the cached block"
     assert with_polls[2]["text"].startswith(heartbeat._POLL_GUIDANCE), "the poll guidance still comes before their context"
     assert heartbeat._POLL_GUIDANCE not in without[2]["text"]
