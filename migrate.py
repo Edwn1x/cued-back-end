@@ -761,6 +761,29 @@ MIGRATIONS = [
     )""",
     "CREATE INDEX IF NOT EXISTS ix_turn_latencies_user_id ON turn_latencies (user_id)",
     "CREATE INDEX IF NOT EXISTS ix_turn_latencies_created_at ON turn_latencies (created_at)",
+    # The team dashboard's own logins (team_auth.py, 2026-12-22): one row per teammate and one
+    # per signed-in browser. Hashes only: the password, the unused invite link, the session token.
+    """CREATE TABLE IF NOT EXISTS team_members (
+        id SERIAL PRIMARY KEY,
+        email VARCHAR(200) NOT NULL UNIQUE,
+        name VARCHAR(100) NOT NULL,
+        password_hash TEXT,
+        invite_token_hash VARCHAR(64),
+        invite_expires_at TIMESTAMP,
+        created_at TIMESTAMP DEFAULT NOW(),
+        last_login_at TIMESTAMP,
+        disabled_at TIMESTAMP
+    )""",
+    "CREATE INDEX IF NOT EXISTS ix_team_members_invite_token_hash ON team_members (invite_token_hash)",
+    """CREATE TABLE IF NOT EXISTS team_sessions (
+        id SERIAL PRIMARY KEY,
+        member_id INTEGER NOT NULL REFERENCES team_members(id) ON DELETE CASCADE,
+        token_hash VARCHAR(64) NOT NULL UNIQUE,
+        created_at TIMESTAMP DEFAULT NOW(),
+        last_seen_at TIMESTAMP DEFAULT NOW(),
+        expires_at TIMESTAMP NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS ix_team_sessions_member_id ON team_sessions (member_id)",
 ]
 
 def wait_for_db(retries=10, delay=3):

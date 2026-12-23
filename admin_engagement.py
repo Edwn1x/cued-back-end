@@ -151,9 +151,11 @@ def _collect(session, users, messages, now):
     return by_id, (nudges, answered), presence_since
 
 
-def engagement(session, users, messages, *, now: datetime | None = None) -> dict:
+def engagement(session, users, messages, *, now: datetime | None = None, collected=None) -> dict:
+    """`collected` = a `_collect` result the caller already has (team_metrics reads the signals
+    itself too), so the same rows aren't queried and walked twice."""
     now = _naive(now) or datetime.now(timezone.utc).replace(tzinfo=None)
-    sigs, (nudges, answered), presence_since = _collect(session, users, messages, now)
+    sigs, (nudges, answered), presence_since = collected or _collect(session, users, messages, now)
 
     # Windows — same eligibility as the legacy rows (app.py active_in_window): created at
     # least N days ago, or no created_at at all.

@@ -13,7 +13,7 @@ module is the shared layer:
                those pages take the new look without being rewritten.
   nav_html()   the sidebar: People (home, people, messages, meals, waitlist, archived) · Growth
                (retention, by hour, adoption, insights, referrals) · Fix (system, heartbeat, memory
-               jobs) · Money (costs, the classic dashboard).
+               jobs) · Money (costs, the classic dashboard) · Team (logins for the team dashboard).
   kpi()        a big number box: label, coloured number, what it counts, why it matters.
   SHELL_JS     theme toggle + the global person search ("/" focuses it; it asks
                /admin/search and jumps to /admin/user/<id>).
@@ -276,6 +276,7 @@ NAV = (
     ("consolidation", "Memory jobs", "/admin/consolidation", "Fix"),
     ("costs", "Costs", "/admin/costs", "Money"),
     ("classic", "Classic dashboard", "/admin/classic", "Money"),
+    ("team", "Team access", "/admin/team", "Team"),
 )
 
 

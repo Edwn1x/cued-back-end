@@ -1,4 +1,5 @@
 import os
+import re
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -145,6 +146,31 @@ FLASK_SECRET_KEY = os.getenv("FLASK_SECRET_KEY", "dev-key-change-me")
 # deliberate non-breaking rollout so a deploy without the var can't lock the
 # founder out; the /admin/system page shows a red banner until it's set.
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
+# The team dashboard (2026-12-22; founder: "a separate admin dashboard for the cued team
+# … they shouldnt be able to see any of the texts or interact with the users"). Its own logins
+# (team_auth.py: one per teammate, added by the founder at /admin/team), its own pages
+# (team_dashboard.py) and counts only (team_metrics.py). Nothing on it reads a message
+# body, a name, a number or an email, and nothing there writes to a person's account.
+# Off = every page of it is a 404; the logins stay on file.
+TEAM_DASHBOARD_ENABLED = os.getenv("TEAM_DASHBOARD_ENABLED", "true").lower() == "true"
+# Where it lives. Founder, 2026-12-22: "we dont really want regular users/non-team members
+# finding it so if we could make the url something niche": so not /team, which anyone would
+# guess, but the green room (where you wait for your cue). This only keeps it out of the way;
+# what keeps people out is the login. One lowercase word (letters, digits, dashes); anything
+# else, or a name the app already uses, falls back to the default.
+_TEAM_PATH_DEFAULT = "/greenroom"
+_team_path = "/" + os.getenv("TEAM_DASHBOARD_PATH", _TEAM_PATH_DEFAULT).strip().strip("/").lower()
+TEAM_DASHBOARD_PATH = (_team_path if re.fullmatch(r"/[a-z0-9][a-z0-9-]{2,40}", _team_path)
+                       and _team_path.lstrip("/") not in {"admin", "static", "api", "team"} else _TEAM_PATH_DEFAULT)
+TEAM_SESSION_DAYS = int(os.getenv("TEAM_SESSION_DAYS", "14"))      # how long a sign-in lasts
+TEAM_INVITE_DAYS = int(os.getenv("TEAM_INVITE_DAYS", "7"))         # how long a set-your-password link works
+# Website numbers for the team dashboard come from Umami, the cookieless analytics cued.fit
+# already reports to (umami.py). The website id is the public one in the site's script tag;
+# the API key is a secret made in Umami (Settings > API keys) and needs a plan with API
+# access. Empty key = the Website page shows sign-ups only and says traffic is not connected.
+UMAMI_API_KEY = os.getenv("UMAMI_API_KEY", "")
+UMAMI_WEBSITE_ID = os.getenv("UMAMI_WEBSITE_ID", "ddb5f65b-1a10-4c50-a155-46ba8095639f")
+UMAMI_API_BASE = os.getenv("UMAMI_API_BASE", "https://api.umami.is/v1")
 # Every Anthropic client (llm_client.make_client) is bounded. Incident 2026-09-11: with
 # the SDK default (10 min × 2 retries) one hung call held a DB transaction that blocked a
 # deploy's ALTER TABLE and, behind it, every users-table read. 120s covers a search turn

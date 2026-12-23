@@ -1503,6 +1503,38 @@ class Commitment(Base):
     closed_at = Column(DateTime, default=None)
 
 
+class TeamMember(Base):
+    """A teammate's login for the team dashboard (/team, team_auth.py): numbers only, no texts and
+    nothing that reaches a person. The founder adds one from /admin/team and passes on a
+    one-time link; the teammate sets their own password there. Only hashes are stored: the
+    password (werkzeug pbkdf2) and the unused invite link (sha256 of its token)."""
+    __tablename__ = "team_members"
+
+    id = Column(Integer, primary_key=True)
+    email = Column(String(200), unique=True, nullable=False)   # lowercased; the login name
+    name = Column(String(100), nullable=False)
+    password_hash = Column(Text, default=None)                # None until the invite link is used
+    invite_token_hash = Column(String(64), default=None, index=True)
+    invite_expires_at = Column(DateTime, default=None)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    last_login_at = Column(DateTime, default=None)
+    disabled_at = Column(DateTime, default=None)              # access removed; the row stays for the record
+
+
+class TeamSession(Base):
+    """One signed-in browser of a TeamMember. The cookie holds a random token and this row its
+    sha256, so removing someone's access (or their signing out) ends the session on the server
+    and nothing depends on FLASK_SECRET_KEY."""
+    __tablename__ = "team_sessions"
+
+    id = Column(Integer, primary_key=True)
+    member_id = Column(Integer, ForeignKey("team_members.id", ondelete="CASCADE"), nullable=False, index=True)
+    token_hash = Column(String(64), unique=True, nullable=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    last_seen_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    expires_at = Column(DateTime, nullable=False)
+
+
 def init_db():
     """Create all tables."""
     Base.metadata.create_all(engine)
