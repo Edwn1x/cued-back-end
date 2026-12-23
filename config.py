@@ -585,6 +585,9 @@ LATE_TEXT_FOLD_ENABLED = os.getenv("LATE_TEXT_FOLD_ENABLED", "true").lower() == 
 LATE_TEXT_FOLD_USER_IDS: frozenset = frozenset()
 LATE_TEXT_FOLD_MAX = int(os.getenv("LATE_TEXT_FOLD_MAX", "2"))
 NO_WAIT_REPLY_ENABLED = os.getenv("NO_WAIT_REPLY_ENABLED", "false").lower() == "true"
+# A newer text landing while a no-wait turn's first model call is out stops that turn at once, so the restart with
+# every text starts now instead of after the call (turn_gate.call_watching; founder 2026-12-22, a "!!" cost 15s).
+SUPERSEDE_STOPS_FIRST_CALL_ENABLED = os.getenv("SUPERSEDE_STOPS_FIRST_CALL_ENABLED", "true").lower() == "true"
 NO_WAIT_USER_IDS = frozenset(
     int(x) for x in os.getenv("NO_WAIT_USER_IDS", "").replace(" ", "").split(",") if x.isdigit())
 NO_WAIT_START_DELAY_S = float(os.getenv("NO_WAIT_START_DELAY_S", "0.5"))

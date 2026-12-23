@@ -725,7 +725,7 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
             _last = (buffer_turn.messages or [{}])[-1]
             _floor = act_floor(combined_body, bare_photo_last=bool(
                 (_last.get("images") or _last.get("image_url")) and not (_last.get("body") or "").strip()))
-            _gate_kwargs["commit_gate"] = lambda: buffer_turn.commit(_floor)
+            _gate_kwargs["commit_gate"] = buffer_turn.gate(_floor)
         from turn_gate import TurnSuperseded
         if user.id in config.REPLY_HOLD_USER_IDS:
             # A turn buffered before the hold went on, or replayed by inbound recovery after a

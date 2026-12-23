@@ -3056,18 +3056,30 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         keepalive_note("agent_loop.run", model=kwargs["model"], system=system, tools=tools,
                        thinking=kwargs["thinking"], output_config=kwargs["output_config"])
         _t_call = time.perf_counter()
-        try:
-            resp = client.messages.create(**kwargs)
-        except Exception as e:  # noqa: BLE001 — only a 400 on a request that carried the tail breakpoint is handled here
-            # A billing optimisation must never cost them the reply: if the API refuses the request with the
-            # automatic breakpoint on it, send it once more without, and stop asking for the rest of this process.
-            if not (kwargs.get("cache_control") and getattr(e, "status_code", None) == 400):
-                raise
-            global _tail_cache_refused
-            _tail_cache_refused = True
-            logger.warning("TURN_TAIL_CACHE_REFUSED user=%s err=%s — retrying without it; off until restart", user.id, e)
-            kwargs.pop("cache_control", None)
-            resp = client.messages.create(**kwargs)
+
+        def _create(kwargs=kwargs):
+            try:
+                return client.messages.create(**kwargs)
+            except Exception as e:  # noqa: BLE001 — only a 400 on a request that carried the tail breakpoint is handled here
+                # A billing optimisation must never cost them the reply: if the API refuses the request with the
+                # automatic breakpoint on it, send it once more without, and stop asking for the rest of this process.
+                if not (kwargs.get("cache_control") and getattr(e, "status_code", None) == 400):
+                    raise
+                global _tail_cache_refused
+                _tail_cache_refused = True
+                logger.warning("TURN_TAIL_CACHE_REFUSED user=%s err=%s — retrying without it; off until restart", user.id, e)
+                kwargs.pop("cache_control", None)
+                return client.messages.create(**kwargs)
+
+        if commit_gate is not None and i == 0:
+            # No-wait replies: a newer text landing during this first call stops the turn now, not when the call
+            # is back (turn_gate.call_watching); the call's cost is still counted.
+            import turn_gate
+            _uid = user.id
+            resp = turn_gate.call_watching(_create, on_abandoned=lambda r: track(
+                _uid, "agent_loop.superseded", config.AGENT_LOOP_MODEL, r))
+        else:
+            resp = _create()
         _st["timing"]["model_ms"].append(round((time.perf_counter() - _t_call) * 1000))
 
         try:

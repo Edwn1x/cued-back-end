@@ -423,6 +423,8 @@ def test_the_gate_handed_to_the_loop_uses_the_photo_floor_for_a_bare_photo(db, n
     floors: list = []
 
     class FakeTurn:
+        _newer, gate = threading.Event(), message_buffer.Turn.gate
+
         def __init__(self, messages):
             self.messages = messages
 
@@ -660,6 +662,7 @@ def test_a_setup_turn_thrown_away_sends_nothing_and_never_falls_to_the_old_intak
 
     class Superseded:
         messages = [{"body": "hit legs on tuesday"}]
+        _newer, gate = threading.Event(), message_buffer.Turn.gate
 
         def commit(self, floor_s=0.0):
             return False
@@ -680,6 +683,7 @@ def test_a_setup_turn_is_answered_when_the_gate_says_yes(db, sms_capture, anthro
 
     class Goes:
         messages = [{"body": "hit legs on tuesday"}]
+        _newer, gate = threading.Event(), message_buffer.Turn.gate
 
         def commit(self, floor_s=0.0):
             asked.append(floor_s)
@@ -770,3 +774,117 @@ def test_a_second_text_during_the_first_call_gets_one_reply_to_both(db, driver, 
     assert len(seen) == 2
     assert "had a chicken burrito" in seen[1] and "and a large coke" in seen[1]
     assert sum(r.getMessage().startswith("TURN_SUPERSEDED") for r in caplog.records) == 1
+
+
+# ── a newer text stops the first model call's wait (founder 2026-12-22: a "!!" cost 15s) ───
+
+class _Gate:
+    def __init__(self, answer: bool):
+        self.answer, self.asked, self.newer = answer, 0, threading.Event()
+
+    def __call__(self):
+        self.asked += 1
+        return self.answer
+
+
+def test_a_newer_text_stops_the_turn_without_waiting_for_its_model_call():
+    gate, release, abandoned = _Gate(False), threading.Event(), []
+    turn_gate.begin(gate)
+    try:
+        threading.Timer(0.1, gate.newer.set).start()
+        t0 = time.time()
+        with pytest.raises(turn_gate.TurnSuperseded):
+            turn_gate.call_watching(lambda: release.wait(3) and "late reply", on_abandoned=abandoned.append)
+        assert time.time() - t0 < 1.0, "the turn waited for the call it was throwing away"
+        assert gate.asked == 1
+    finally:
+        turn_gate.end()
+    release.set()
+    _wait_for(lambda: abandoned == ["late reply"])           # its cost is still counted
+
+
+def test_when_the_gate_says_go_after_all_the_call_is_kept():
+    gate, release = _Gate(True), threading.Event()
+    turn_gate.begin(gate)
+    try:
+        threading.Timer(0.05, gate.newer.set).start()
+        threading.Timer(0.3, release.set).start()
+        assert turn_gate.call_watching(lambda: release.wait(3) and "reply") == "reply"
+        assert gate.asked == 1
+    finally:
+        turn_gate.end()
+
+
+def test_the_call_is_made_directly_outside_a_gated_turn_or_when_switched_off(monkeypatch):
+    seen = []
+    assert turn_gate.call_watching(lambda: seen.append(threading.current_thread()) or "a") == "a"
+    turn_gate.begin(lambda: True)                            # a gate with no newer-text signal
+    try:
+        assert turn_gate.call_watching(lambda: seen.append(threading.current_thread()) or "b") == "b"
+    finally:
+        turn_gate.end()
+    monkeypatch.setattr(config, "SUPERSEDE_STOPS_FIRST_CALL_ENABLED", False)
+    gate = _Gate(False)
+    turn_gate.begin(gate)
+    try:
+        gate.newer.set()
+        assert turn_gate.call_watching(lambda: seen.append(threading.current_thread()) or "c") == "c"
+        assert gate.asked == 0
+    finally:
+        turn_gate.end()
+    assert seen == [threading.current_thread()] * 3
+
+
+def test_an_error_from_the_call_reaches_the_turn():
+    gate = _Gate(True)
+    turn_gate.begin(gate)
+    try:
+        with pytest.raises(RuntimeError, match="api down"):
+            turn_gate.call_watching(lambda: (_ for _ in ()).throw(RuntimeError("api down")))
+    finally:
+        turn_gate.end()
+
+
+class WatchingTurn:
+    """Like the coach loop: its first model call watches for a newer text (call_watching); the first attempt's call
+    hangs until the test lets it go, later attempts answer at once."""
+
+    def __init__(self):
+        self.started, self.acted = [], []
+        self.release, self.in_model = threading.Event(), threading.Event()
+
+    def __call__(self, user_id, body, message_type, image_url, images=None, continuation=False, buffer_turn=None):
+        self.started.append(body)
+        first = len(self.started) == 1
+        turn_gate.begin(buffer_turn.gate(0.0) if buffer_turn is not None else None)
+        try:
+            def call():
+                if first:
+                    self.in_model.set()
+                    self.release.wait(5)
+                return "resp"
+            turn_gate.call_watching(call)
+            turn_gate.pass_()
+            self.acted.append(body)
+        except turn_gate.TurnSuperseded:
+            pass
+        finally:
+            turn_gate.end()
+
+
+def test_the_restart_with_both_texts_starts_while_the_first_call_is_still_out(clock, no_wait):
+    cb = WatchingTurn()
+    _text("just hit 225 on bench for the first time", cb, clock)
+    first = threading.Thread(target=_timer().fire, daemon=True)
+    first.start()
+    _wait_for(cb.in_model.is_set)                            # the first attempt's model call is out
+    _text("!!", cb, clock)
+    second = threading.Thread(target=_timer().fire, daemon=True)
+    second.start()
+    _wait_for(lambda: cb.acted == ["just hit 225 on bench for the first time\n!!"])   # without releasing the first
+    assert not cb.release.is_set()
+    cb.release.set()
+    first.join(timeout=3)
+    second.join(timeout=3)
+    assert cb.acted == ["just hit 225 on bench for the first time\n!!"], "the first attempt must not act"
+    assert PHONE not in message_buffer._buffers and PHONE not in message_buffer._turns

@@ -68,6 +68,15 @@ class Turn:
         self.aborted = False         # the turn stopped at its gate; nothing was acted on
         self._newer = threading.Event()
 
+    def gate(self, floor_s: float = 0.0):
+        """The commit gate handed to the coach loop: asking it is commit(floor_s). Its `.newer` is set the moment a
+        newer text supersedes this turn, so the loop can stop waiting on its first model call (turn_gate.call_watching)
+        instead of finding out only when the call is back."""
+        def ask() -> bool:
+            return self.commit(floor_s)
+        ask.newer = self._newer
+        return ask
+
     def commit(self, floor_s: float = 0.0) -> bool:
         """The turn is about to act. True = go ahead (and from now on a newer text is a
         continuation). False = a newer text arrived first: stop, the buffer re-runs the
