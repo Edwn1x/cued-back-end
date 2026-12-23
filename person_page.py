@@ -112,8 +112,14 @@ def enabled() -> bool:
     return bool(getattr(config, "PERSON_PAGE_ENABLED", False))
 
 
-def shown() -> bool:
-    return enabled() and bool(getattr(config, "PERSON_PAGE_SHOWN_ENABLED", False))
+def shown(user=None) -> bool:
+    """The coach reads the page: for everyone (the switch), or for this person (the trial list)."""
+    if not enabled():
+        return False
+    if bool(getattr(config, "PERSON_PAGE_SHOWN_ENABLED", False)):
+        return True
+    uid = getattr(user, "id", user)
+    return uid is not None and uid in (getattr(config, "PERSON_FIRST_TRIAL_USER_IDS", None) or ())
 
 
 def _utcnow() -> datetime:
@@ -329,7 +335,7 @@ def write_all() -> int:
 
 def context_block(user, session) -> str:
     """The page as the coach reads it. Empty until PERSON_PAGE_SHOWN_ENABLED, and when there is no page yet."""
-    if not shown():
+    if not shown(user):
         return ""
     try:
         from timefmt import resolve_tz

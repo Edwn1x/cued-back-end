@@ -200,3 +200,12 @@ def client(_appmod):
 def driver(client, sms_capture):
     from tests.driver import Driver
     return Driver(client, sms_capture)
+
+
+@pytest.fixture(autouse=True)
+def _no_person_first_trial(monkeypatch):
+    """The trial list defaults to the founder's account id; a fixture user must never be on it by accident."""
+    import config
+    monkeypatch.setattr(config, "PERSON_FIRST_TRIAL_USER_IDS", frozenset(), raising=False)
+    import agent_loop
+    monkeypatch.setattr(agent_loop, "_voice_cache_cut", None, raising=False)

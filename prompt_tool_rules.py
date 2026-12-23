@@ -73,8 +73,11 @@ DROPS: list[dict] = [
 ]
 
 
-def enabled() -> bool:
-    return bool(getattr(config, "TOOL_RULES_ON_TOOLS_ENABLED", False))
+def enabled(user_id=None) -> bool:
+    """On for everyone (the switch), or for this person (the trial list, config.PERSON_FIRST_TRIAL_USER_IDS)."""
+    if bool(getattr(config, "TOOL_RULES_ON_TOOLS_ENABLED", False)):
+        return True
+    return user_id is not None and user_id in (getattr(config, "PERSON_FIRST_TRIAL_USER_IDS", None) or ())
 
 
 def _span(src: str, drop: dict) -> tuple[int, int] | None:

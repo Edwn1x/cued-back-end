@@ -1464,7 +1464,7 @@ def user_debug(user_id):
                        person_page=(pages[0] if pages else None),
                        person_page_before=(pages[1] if len(pages) > 1 else None),
                        person_page_written=(_fmt(pages[0].created_at) if pages else ""),
-                       person_page_shown=_pp.shown(),
+                       person_page_shown=_pp.shown(u),
                        state={
                            "session_state": json.dumps(u.session_state) if u.session_state else "—",
                            "quiet_until": _fmt(u.quiet_until),

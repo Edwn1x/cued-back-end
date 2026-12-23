@@ -102,41 +102,59 @@ def turn_tail_cache(system) -> dict | None:
     return {"type": "ephemeral"}         # 5 minutes: it only has to outlive the reply; 1-hour blocks come before it
 
 
-def _voice_prompt() -> str:
+_voice_cache_cut: str | None = None        # the voice without the retired routing bullets, for the trial list only
+
+
+def _voice_text(cut: bool) -> str:
+    """identity + voice. `cut`: built without the routing bullets whose tool now says the same (prompt_tool_rules)."""
+    v2 = getattr(config, "PROMPTS_V2_ENABLED", False)
+    places = getattr(config, "PLACE_PROMPTS_ENABLED", False)
+    if places or cut:
+        # Built from voice.md itself: prompt_tool_rules takes out the routing bullets whose tool now says the
+        # same thing; prompt_places gives the same rules with no campus in them, so one prefix serves every place.
+        with open(_VOICE_PATH, "r", encoding="utf-8") as f:
+            body = f.read()
+        if cut:
+            import prompt_tool_rules
+            body = prompt_tool_rules.without(body)
+        if places:
+            import prompt_places
+            body = prompt_places.shared(body)
+        if v2:
+            from plain_voice import respell_prompt
+            body = respell_prompt(body)
+        return identity_prompt() + "\n\n---\n\n" + body
+    with open(_prompt_path("voice_v2.md") if v2 else _VOICE_PATH, "r", encoding="utf-8") as f:
+        return identity_prompt() + "\n\n---\n\n" + f.read()
+
+
+def _voice_prompt(user_id=None) -> str:
     """identity.md + voice.md as ONE stable, cacheable prefix. The heartbeat
     composes its system from this same string, so both surfaces stay one person.
     NEVER prepend identity_prompt() to this — it already starts with identity; a
     second copy makes a different byte prefix that can't share the warm cache
-    (reminders paid a full 30k-token write on every water ping until 2026-10-26)."""
-    global _voice_cache
-    if _voice_cache is None:
-        v2 = getattr(config, "PROMPTS_V2_ENABLED", False)
-        import prompt_tool_rules
-        places = getattr(config, "PLACE_PROMPTS_ENABLED", False)
-        if places or prompt_tool_rules.enabled():
-            # Built from voice.md itself: prompt_tool_rules takes out the routing bullets whose tool now says the
-            # same thing; prompt_places gives the same rules with no campus in them, so one prefix serves every place.
-            with open(_VOICE_PATH, "r", encoding="utf-8") as f:
-                body = f.read()
-            if prompt_tool_rules.enabled():
-                body = prompt_tool_rules.without(body)
-            if places:
-                import prompt_places
-                body = prompt_places.shared(body)
-            if v2:
-                from plain_voice import respell_prompt
-                body = respell_prompt(body)
-            _voice_cache = identity_prompt() + "\n\n---\n\n" + body
-        else:
-            with open(_prompt_path("voice_v2.md") if v2 else _VOICE_PATH, "r", encoding="utf-8") as f:
-                _voice_cache = identity_prompt() + "\n\n---\n\n" + f.read()
+    (reminders paid a full 30k-token write on every water ping until 2026-10-26).
+
+    `user_id`: someone on the trial list (config.PERSON_FIRST_TRIAL_USER_IDS) reads the voice without the retired
+    routing bullets while the switch is off for everyone else. That is a second prefix, cached for them alone, on
+    the reply and the check-in; every other site passes no id and reads the shared one."""
+    global _voice_cache, _voice_cache_cut
+    import prompt_tool_rules
+    if user_id is not None and not prompt_tool_rules.enabled() and prompt_tool_rules.enabled(user_id):
+        if _voice_cache_cut is None:
+            _voice_cache_cut = _voice_text(True)
+        text = _voice_cache_cut
+    else:
+        if _voice_cache is None:
+            _voice_cache = _voice_text(prompt_tool_rules.enabled())
+        text = _voice_cache
     # The one shape rule (data_layout.py) is part of the voice every path reads, not a block one path adds.
     try:
         import data_layout
-        return data_layout.in_voice(_voice_cache)
+        return data_layout.in_voice(text)
     except Exception as e:  # noqa: BLE001 — the voice goes without it
         logger.warning("DATA_LAYOUT_RULE_FAILED err=%s", e)
-        return _voice_cache
+        return text
 
 
 _place_doc_cache: dict = {}
@@ -2646,7 +2664,7 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
     finally:
         session.close()
 
-    voice = _voice_prompt()
+    voice = _voice_prompt(getattr(user, "id", None))
 
     # Macro-accuracy Phase A: portion/label estimation guidance rides ONLY on turns
     # where the model can actually see an image — a separate block, never a voice.md

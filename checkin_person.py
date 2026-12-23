@@ -58,8 +58,15 @@ PERSON_FIRST = """WHO YOU ARE TEXTING COMES FIRST, and it outranks everything ab
 In a stretch of their silence nothing goes because time has passed, and being asked is not a reason: you are asked now and then whether anything is worth saying, and for someone silent "no" is the usual answer. The limits in code (one unanswered nudge at a time, a daily cap, one text at most in a stretch of silence) are a ceiling, not a target."""
 
 
-def enabled() -> bool:
-    return bool(getattr(config, "CHECKIN_READS_PERSON_ENABLED", False))
+def on_trial(user) -> bool:
+    """On the founder's trial list (config.PERSON_FIRST_TRIAL_USER_IDS). Takes a user or an id."""
+    uid = getattr(user, "id", user)
+    return uid is not None and uid in (getattr(config, "PERSON_FIRST_TRIAL_USER_IDS", None) or ())
+
+
+def enabled(user=None) -> bool:
+    """On for everyone (the switch), or for this person (the trial list)."""
+    return bool(getattr(config, "CHECKIN_READS_PERSON_ENABLED", False)) or (user is not None and on_trial(user))
 
 
 def _utcnow() -> datetime:
@@ -103,7 +110,7 @@ def silence(session, user, now: datetime | None = None) -> dict | None:
 
 def held(session, user, now: datetime | None = None) -> str | None:
     """The fallback ceiling: a text the coach started has already gone in this stretch of their silence."""
-    if not enabled():
+    if not enabled(user):
         return None
     try:
         s = silence(session, user, now)
@@ -118,9 +125,9 @@ def held(session, user, now: datetime | None = None) -> str | None:
     return None
 
 
-def last_message_after(default: int) -> int:
-    """How many unanswered texts the last message waits for: one with this switch on, the setting otherwise."""
-    return 1 if enabled() else default
+def last_message_after(default: int, user=None) -> int:
+    """How many unanswered texts the last message waits for: one with this on for them, the setting otherwise."""
+    return 1 if enabled(user) else default
 
 
 def _ago(days: float) -> str:
@@ -157,7 +164,7 @@ def context(user, session, now: datetime | None = None) -> str:
     import person_page
     parts = []
     try:
-        page = None if person_page.shown() else person_page.latest(session, user.id)   # shown: already in the context
+        page = None if person_page.shown(user) else person_page.latest(session, user.id)   # shown: already in the context
         if page is not None and (page.body or "").strip():
             parts.append("## YOUR PAGE ON THEM (your own read, rewritten nightly; what they say now wins over it)\n"
                          + page.body.strip())

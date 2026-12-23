@@ -2112,12 +2112,20 @@ PERSON_PAGE_HOUR = int(os.getenv("PERSON_PAGE_HOUR", "4"))      # Pacific; after
 # not just a coach do"). The "don't ration yourself" paragraph gives way to one that puts the person first; the
 # decision is given the page on them, their silence counted, and which kinds of our texts they answer; and in a
 # stretch of silence (days 3-7, 7-14, 14-21) at most one text the coach started goes.
-CHECKIN_READS_PERSON_ENABLED = os.getenv("CHECKIN_READS_PERSON_ENABLED", "true").lower() == "true"       # on for everyone since the 2026-12-23 batch
+CHECKIN_READS_PERSON_ENABLED = os.getenv("CHECKIN_READS_PERSON_ENABLED", "false").lower() == "true"
 
 # A tool's how-to lives on the tool (prompt_tool_rules.py; founder 2026-12-17). The voice file's routing list repeats
 # what the tools' own descriptions say; with this on, the bullets named in prompt_tool_rules.DROPS are left out of
 # the voice prompt. Batch 1: a time said with a meal, food not eaten yet, a menu to log from, a body-weight number.
-TOOL_RULES_ON_TOOLS_ENABLED = os.getenv("TOOL_RULES_ON_TOOLS_ENABLED", "true").lower() == "true"       # on for everyone since the 2026-12-23 batch
+TOOL_RULES_ON_TOOLS_ENABLED = os.getenv("TOOL_RULES_ON_TOOLS_ENABLED", "false").lower() == "true"
+
+# A trial list for the three switches above that change the coach for a person: PERSON_PAGE_SHOWN_ENABLED,
+# CHECKIN_READS_PERSON_ENABLED and TOOL_RULES_ON_TOOLS_ENABLED. Founder, 2026-12-22: "ship them all together but only
+# turn them on for me and then from there we'll see the results and turn on for everyone else perhaps". Anyone on
+# this list gets all three, whatever the switches say; the switches themselves stay off for everyone else. The
+# default is the founder's own account (user 51). Empty the list (PERSON_FIRST_TRIAL_USER_IDS=) to end the trial.
+PERSON_FIRST_TRIAL_USER_IDS: frozenset = frozenset(
+    int(x) for x in os.getenv("PERSON_FIRST_TRIAL_USER_IDS", "51").replace(" ", "").split(",") if x.isdigit())
 
 # What the coach saw on each reply turn, kept TURN_CONTEXT_KEEP_DAYS (turn_context.py), so a real moment can be frozen
 # exactly for the release check. Read by nothing that talks to people.
