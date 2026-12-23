@@ -1053,7 +1053,10 @@ def build_loop_context(user, session) -> str:
 
         def _line(m):
             if m.direction == "out":
-                return f"Coach{f' [they reacted {m.tapback}]' if m.tapback else ''}: {m.body}"
+                # A text the team typed by hand reads to them as yours: own it, but you didn't write it, so don't
+                # assume a reason or a log behind it that you can't see.
+                who = "Coach [typed by the team in your voice]" if m.message_type == "admin" else "Coach"
+                return f"{who}{f' [they reacted {m.tapback}]' if m.tapback else ''}: {m.body}"
             # Their iMessages carry a ref the react/reply tools can target.
             tag = f" [m{m.id}]" if (m.channel == "imessage" and m.provider_sid and not _is_event_id(m.provider_sid)) else ""
             return f"{user.name}{tag}{answers.get(m.id, '')}: {m.body}"

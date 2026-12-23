@@ -147,6 +147,13 @@ def tool_info(name: str) -> dict | None:
     return None
 
 
+def _connected(user, session, provider: str) -> bool:
+    from models import Integration
+    return (session.query(Integration.id)
+            .filter(Integration.user_id == user.id, Integration.provider == provider, Integration.status == "connected")
+            .first()) is not None
+
+
 def _gcal_connected(user, session) -> bool:
     from models import Integration
     return (session.query(Integration.id)
@@ -173,6 +180,9 @@ def status(row: dict, user, session) -> tuple[str, str]:
             if not _gcal_connected(user, session):
                 return _REASONS["gcal"]
         elif need == "wearable":
+            # Someone already connected reads as ready: the offer switch is about offering it to new people.
+            if getattr(config, "GOOGLE_HEALTH_ENABLED", False) and _connected(user, session, "google_health"):
+                return "ready", ""
             if not (getattr(config, "GOOGLE_HEALTH_ENABLED", False) and getattr(config, "GOOGLE_HEALTH_OFFER_ENABLED", False)):
                 return _REASONS["wearable"]
     except Exception as e:  # noqa: BLE001
