@@ -46,6 +46,12 @@ app.register_blueprint(admin_console_bp)
 # Retention, Costs, Messages, Meals rebuilt in the shell (2026-12-17); /admin/classic keeps the originals.
 from admin_pages import admin_pages_bp  # noqa: E402
 app.register_blueprint(admin_pages_bp)
+# The team dashboard (2026-12-22): the cued team's own surface (config.TEAM_DASHBOARD_PATH), with its own logins and
+# counts only (team_dashboard.py); /admin/team is where the founder hands those logins out.
+from team_dashboard import team_bp  # noqa: E402
+from team_admin import team_admin_bp  # noqa: E402
+app.register_blueprint(team_bp)
+app.register_blueprint(team_admin_bp)
 from card_page import card_bp
 app.register_blueprint(card_bp)
 from stat_cards import stat_bp
