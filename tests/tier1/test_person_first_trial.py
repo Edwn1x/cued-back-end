@@ -51,7 +51,7 @@ def _config_in_a_fresh_process(env_value):
 def test_the_default_list_is_the_founders_account_and_can_be_emptied():
     ids, shown, checkin, rules = _config_in_a_fresh_process(None)
     assert ids == [51]
-    assert (shown, checkin, rules) == (False, True, True), "the page on replies is the one still off for everyone"
+    assert (shown, checkin, rules) == (False, False, False), "all three are with the list only (founder, 2026-12-23)"
     assert _config_in_a_fresh_process("")[0] == []
     assert _config_in_a_fresh_process("51, 108,x")[0] == [51, 108]
 

@@ -404,7 +404,7 @@ def consolidate_all():
             consolidate_user(uid)
         except Exception as e:
             logger.error("CONSOLIDATION_FAILED user=%s err=%s", uid, e, exc_info=True)
-        if config.LESSONS_ENABLED and config.LESSONS_NIGHTLY_MERGE_ENABLED:
+        if config.LESSONS_ENABLED and __import__("trial").on("LESSONS_NIGHTLY_MERGE_ENABLED", uid):
             try:
                 merge_same_lessons(uid)
             except Exception as e:  # noqa: BLE001

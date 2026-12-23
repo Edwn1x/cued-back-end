@@ -24,8 +24,6 @@ from __future__ import annotations
 import logging
 import threading
 
-import config
-
 logger = logging.getLogger("cued.turn_gate")
 
 
@@ -71,7 +69,7 @@ def newer_event():
     return getattr(getattr(_local, "gate", None), "newer", None)
 
 
-def call_watching(call, *, on_abandoned=None, poll_s: float = 0.05):
+def call_watching(call, *, on_abandoned=None, poll_s: float = 0.05, user=None):
     """Run `call` (the turn's first model call) and return what it returns.
 
     Founder's thread, 2026-12-22: "just hit 225 on bench for the first time", then "!!" a second later. The turn for
@@ -85,8 +83,10 @@ def call_watching(call, *, on_abandoned=None, poll_s: float = 0.05):
     cost) and dropped. Nothing was written or sent: that is what the gate guarantees, wherever it is asked. If the
     gate says yes after all (a merge undone), the turn keeps waiting for its call as before.
 
-    SUPERSEDE_STOPS_FIRST_CALL_ENABLED off, or no newer-text signal: the call is made here, as before."""
-    newer = newer_event() if getattr(config, "SUPERSEDE_STOPS_FIRST_CALL_ENABLED", True) else None
+    SUPERSEDE_STOPS_FIRST_CALL_ENABLED off and `user` not on the trial list (trial.py), or no newer-text signal: the
+    call is made here, as before."""
+    import trial
+    newer = newer_event() if trial.on("SUPERSEDE_STOPS_FIRST_CALL_ENABLED", user) else None
     if newer is None:
         return call()
     box: dict = {}

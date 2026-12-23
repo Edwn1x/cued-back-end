@@ -48,13 +48,15 @@ KEY = "what_they_train"
 MAX_WHAT, MAX_WHERE, MAX_WORDS = 160, 120, 240
 
 
-def enabled() -> bool:
-    return bool(getattr(config, "WHAT_THEY_TRAIN_ENABLED", False))
+def enabled(user=None) -> bool:
+    """On for everyone (the switch), or for this person (the trial list, trial.py). Takes a user or an id."""
+    import trial
+    return trial.on("WHAT_THEY_TRAIN_ENABLED", user)
 
 
 def get(user) -> dict | None:
-    """The fact on file, or None (switched off, nothing saved)."""
-    if not enabled():
+    """The fact on file, or None (switched off for them, nothing saved)."""
+    if not enabled(user):
         return None
     feats = getattr(user, "features_introduced", None)
     f = feats.get(KEY) if isinstance(feats, dict) else None
@@ -174,7 +176,7 @@ SET_WHAT_THEY_TRAIN_TOOL = {
 
 
 def handle_set_what_they_train(user_id: int, tool_input: dict, *, message_id=None) -> str:
-    if not enabled():
+    if not enabled(user_id):
         return "error: not available"
     ti = tool_input or {}
     r = save(user_id, their_words=ti.get("their_words"), what=ti.get("what"), where=ti.get("where"),
@@ -198,8 +200,8 @@ def handle_set_what_they_train(user_id: int, tool_input: dict, *, message_id=Non
     return " ".join(out)
 
 
-def tools() -> list[dict]:
-    return [SET_WHAT_THEY_TRAIN_TOOL] if enabled() else []
+def tools(user=None) -> list[dict]:
+    return [SET_WHAT_THEY_TRAIN_TOOL] if enabled(user) else []
 
 
 def _day(iso, user=None) -> str:

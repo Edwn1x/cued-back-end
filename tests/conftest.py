@@ -203,6 +203,16 @@ def driver(client, sms_capture):
 
 
 @pytest.fixture(autouse=True)
+def _merged_builds_on(monkeypatch):
+    """The builds of the 2026-12-23 merge are off by default and on for the founder's account (trial.py). The suite
+    was written against them, so it runs with them on; tests/tier1/test_founder_first.py checks them off."""
+    import config
+    import trial
+    for name in trial.SWITCHES:
+        monkeypatch.setattr(config, name, True, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _no_person_first_trial(monkeypatch):
     """The trial list defaults to the founder's account id; a fixture user must never be on it by accident."""
     import config

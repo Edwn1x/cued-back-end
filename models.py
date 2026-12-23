@@ -327,7 +327,8 @@ class User(Base):
             f"School: {self.school}" if self.school else None,
             (f"Goal: {self.goal}" + (f" — {self.goal_other}" if self.goal_other else "")) if self.goal else None,
             f"Biggest obstacle: {self.biggest_obstacle}" if self.biggest_obstacle else None,
-            experience_line(self.experience),
+            (experience_line(self.experience) if __import__("trial").on("WHAT_THEY_TRAIN_ENABLED", self)
+             else (f"Experience: {self.experience}" if self.experience else None)),
             f"Has worked with a coach before: {self.prior_coaching}" if self.prior_coaching else None,
             f"Equipment: {self.equipment}" if self.equipment else None,
             f"Injuries/limitations: {self.injuries}" if self.injuries else None,

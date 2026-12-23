@@ -45,8 +45,10 @@ _LEVELS = {"intermediate": "trains regularly", "advanced": "years of training", 
 _WORTH_READING = re.compile(r"\d|\bbar\b|\b(bench|squat|dead|press|row|curl|pulldown)", re.I)
 
 
-def enabled() -> bool:
-    return bool(getattr(config, "LIFT_ANSWER_MODEL_READ_ENABLED", False))
+def enabled(user=None) -> bool:
+    """On for everyone (the switch), or for this person (the trial list, trial.py). Takes a user or an id."""
+    import trial
+    return trial.on("LIFT_ANSWER_MODEL_READ_ENABLED", user)
 
 
 def _ask_model(user_id, prompt: str) -> dict | None:
@@ -98,7 +100,7 @@ def bound(data: dict) -> dict:
 def read(user, ask: str, answer: str) -> dict | None:
     """The model's reading of the answer, bounded; None when it can't be had (the pattern reader decides)."""
     text = (answer or "").strip()
-    if not enabled() or not text or not _WORTH_READING.search(text):
+    if not enabled(user) or not text or not _WORTH_READING.search(text):
         return None
     lvl = (getattr(user, "experience", None) or "").strip().lower()
     prompt = PROMPT.format(ask=(ask or "").replace('"', "'")[:300], level=_LEVELS.get(lvl, "not known"),

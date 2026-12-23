@@ -181,7 +181,8 @@ def status(row: dict, user, session) -> tuple[str, str]:
                 return _REASONS["gcal"]
         elif need == "wearable":
             # Someone already connected reads as ready: the offer switch is about offering it to new people.
-            if getattr(config, "GOOGLE_HEALTH_ENABLED", False) and _connected(user, session, "google_health"):
+            if (__import__("trial").on("TEAM_TEXTS_AND_WATCH_STATUS_ENABLED", user)
+                    and getattr(config, "GOOGLE_HEALTH_ENABLED", False) and _connected(user, session, "google_health")):
                 return "ready", ""
             if not (getattr(config, "GOOGLE_HEALTH_ENABLED", False) and getattr(config, "GOOGLE_HEALTH_OFFER_ENABLED", False)):
                 return _REASONS["wearable"]

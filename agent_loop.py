@@ -1098,12 +1098,13 @@ def build_loop_context(user, session) -> str:
         from reply_target import notes as _reply_notes
         from tapbacks import is_event_id as _is_event_id
         answers = _reply_notes(session, user.id, msgs)
+        _team_marked = __import__("trial").on("TEAM_TEXTS_AND_WATCH_STATUS_ENABLED", user)
 
         def _line(m):
             if m.direction == "out":
                 # A text the team typed by hand reads to them as yours: own it, but you didn't write it, so don't
                 # assume a reason or a log behind it that you can't see.
-                who = "Coach [typed by the team in your voice]" if m.message_type == "admin" else "Coach"
+                who = "Coach [typed by the team in your voice]" if (m.message_type == "admin" and _team_marked) else "Coach"
                 return f"{who}{f' [they reacted {m.tapback}]' if m.tapback else ''}: {m.body}"
             # Their iMessages carry a ref the react/reply tools can target.
             tag = f" [m{m.id}]" if (m.channel == "imessage" and m.provider_sid and not _is_event_id(m.provider_sid)) else ""
@@ -3015,7 +3016,7 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         import coaching_scope as _coaching_scope_tools
         tools.extend(_coaching_scope_tools.tools())       # what they asked to be left out, in their words
         import what_they_train as _what_they_train_tools
-        tools.extend(_what_they_train_tools.tools())      # what they train and where, in their words
+        tools.extend(_what_they_train_tools.tools(user))  # what they train and where, in their words
         import calendar_use as _calendar_use_tools
         tools.extend(_calendar_use_tools.tools())         # which of their Google calendars are read
         import calendar_not_theirs as _calendar_not_theirs_tools
@@ -3108,7 +3109,7 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
             # is back (turn_gate.call_watching); the call's cost is still counted.
             import turn_gate
             _uid = user.id
-            resp = turn_gate.call_watching(_create, on_abandoned=lambda r: track(
+            resp = turn_gate.call_watching(_create, user=_uid, on_abandoned=lambda r: track(
                 _uid, "agent_loop.superseded", config.AGENT_LOOP_MODEL, r))
         else:
             resp = _create()

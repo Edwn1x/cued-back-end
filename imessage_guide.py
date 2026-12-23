@@ -57,12 +57,15 @@ PARTS: list[tuple[tuple[str, ...], str]] = [
 TAP_ANSWERS = """**They can answer you with a tap too.** A 👍 or ❤️ they put on your question reaches you as their yes, so when words are the right way to ask, ask one thing they could answer that way ("Want me to move it to Tuesday?"), not two things in one text."""
 
 
-def build(name: str, tool_names, *, can_write_calendar: bool = False) -> str:
-    """The guide for the tools in hand, or '' when none of them is."""
+def build(name: str, tool_names, *, can_write_calendar: bool = False, user=None) -> str:
+    """The guide for the tools in hand, or '' when none of them is. `user`: whose guide it is, for a part that is
+    on for the trial list only (trial.py)."""
+    import trial
     have = set(tool_names or ())
     if can_write_calendar:
         have.discard("calendar_link")                  # create_calendar_event puts it there itself
-    parts = [text for needs, text in PARTS if have & set(needs)]
+    guess = trial.on("GUESS_AS_OPTIONS_ENABLED", user)
+    parts = [text for needs, text in PARTS if have & set(needs) and (guess or text is not GUESS)]
     if not parts:
         return ""
     if "react_to_message" in have and getattr(config, "TAPBACKS_ENABLED", False):
@@ -78,7 +81,7 @@ def for_turn(user, tools: list) -> str:
         if "calendar_link" in names:
             from handoffs import can_add_direct
             writes = can_add_direct(user.id)
-        return build((user.name or "").split(" ")[0], names, can_write_calendar=writes)
+        return build((user.name or "").split(" ")[0], names, can_write_calendar=writes, user=user)
     except Exception as e:  # noqa: BLE001
         logger.warning("IMESSAGE_GUIDE_FAILED user=%s err=%s", getattr(user, "id", None), e)
         return ""

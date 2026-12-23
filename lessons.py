@@ -194,6 +194,48 @@ No miss, or no words of theirs that point at it, means lesson = null.
 Use "high" only when the correction is explicit and the generalization is obvious."""
 
 
+# The writer as it ran until the 2026-12-23 merge, kept for everyone LESSONS_FROM_CORRECTIONS_ENABLED is not on for
+# (trial.py: the founder's account first). Delete both with the switch once it is on for everyone.
+LESSONS_MODEL_BEFORE = "claude-haiku-4-5-20251001"
+_PROMPT_BEFORE = """You are reviewing one exchange between a text-message coach and a user, looking for a LESSON the coach should carry forward about how to coach THIS user.
+
+A lesson exists only when the user CORRECTED the coach — on a fact the coach got wrong, a thing it did that annoyed them, something it repeated, forgot, dropped, or misread (including how they meant something: a joke, sarcasm, venting taken literally) — AND the correction generalizes to future turns. Most exchanges have no correction at all: then return lesson = null.
+
+Write the lesson as a short INSTRUCTION TO THE COACH (imperative, STRICTLY under {max_len} characters — one sentence, a longer one is thrown away — no names, no gendered pronouns — use "they/them"). Generalize past the single incident:
+  "no that was pork not chicken"           → "Verify the meat type in a food photo before logging it; ask when it's ambiguous."
+  "you already said that five times"       → "Don't restate the same nudge more than once a day; vary the angle or let it rest."
+  "you dropped friday, there's a deadline" → "When they ask for the rest of the week, list every day through Friday, deadlines first."
+  "stop asking what i ate, you logged it"  → "Check the log before asking what they ate; never ask about something already logged."
+  "i was being sarcastic" (a joke taken literally) → "They joke with sarcasm about school; read a cheerful line about something hard as a joke."
+
+NOT a lesson (return lesson = null):
+  - a one-off data fix with nothing to generalize ("it was 2 eggs not 3" with no pattern claimed)
+  - a new fact about the user ("i'm actually 21", "i switched to oat milk") — that's a memory fact, not a lesson
+  - disagreement with advice that the coach should hold ("i don't want to sleep yet")
+  - the user being wrong
+
+The coach's message BEFORE the correction:
+\"\"\"{coach_prior}\"\"\"
+
+The user's message (the correction):
+\"\"\"{user_message}\"\"\"
+
+The coach's reply to it:
+\"\"\"{coach_response}\"\"\"
+
+Return ONLY valid JSON:
+{{"correction": "<the exact words in the user's message that correct the coach, copied verbatim, or null>", "lesson": "<instruction or null>", "generalizable": true|false, "confidence": "high"|"low"}}
+No correction words in their message means no lesson: a hard day, a joke, venting or news is not a correction.
+Use "high" only when the correction is explicit and the generalization is obvious."""
+
+
+def from_corrections(user_id=None) -> bool:
+    """The 2026-12-22 writer (the new instruction and model, shown the lessons held, yielding to a lesson archived
+    this turn) is on for them: for everyone (the switch), or the trial list."""
+    import trial
+    return trial.on("LESSONS_FROM_CORRECTIONS_ENABLED", user_id)
+
+
 def _call_settings(model: str) -> dict:
     """Haiku 4.5 answers straight away in 300 tokens. The models after it think by default and thinking counts
     toward max_tokens, so they get room at low effort (the same settings heartbeat's screen call uses)."""
@@ -209,12 +251,12 @@ def extract_lesson(user_message: str, coach_prior: str, coach_response: str, *,
     try:
         from llm_client import make_client
         client = client or make_client()
-        prompt = _PROMPT.format(max_len=config.LESSONS_MAX_LEN,
-                                held="\n".join(f"- {t}" for t in (held or [])) or "(none yet)",
-                                coach_prior=(coach_prior or "(none)")[:1500],
-                                user_message=(user_message or "")[:1500],
-                                coach_response=(coach_response or "(none)")[:1500])
-        model = config.LESSONS_MODEL
+        new = from_corrections(user_id)
+        said = dict(max_len=config.LESSONS_MAX_LEN, coach_prior=(coach_prior or "(none)")[:1500],
+                    user_message=(user_message or "")[:1500], coach_response=(coach_response or "(none)")[:1500])
+        prompt = (_PROMPT.format(held="\n".join(f"- {t}" for t in (held or [])) or "(none yet)", **said) if new
+                  else _PROMPT_BEFORE.format(**said))
+        model = config.LESSONS_MODEL if new else LESSONS_MODEL_BEFORE
         resp = client.messages.create(model=model, messages=[{"role": "user", "content": prompt}],
                                       **_call_settings(model))
         try:
@@ -294,8 +336,9 @@ def _lesson_written_recently(user_id: int, *, now=None) -> bool:
         profile = (u.user_profile_memory or {}) if u else {}
     finally:
         s.close()
-    entries = list(profile.get(LESSONS_CATEGORY) or []) + [
-        e for e in (profile.get(HISTORY_KEY) or []) if e.get("category") == LESSONS_CATEGORY]
+    entries = list(profile.get(LESSONS_CATEGORY) or [])
+    if from_corrections(user_id):
+        entries += [e for e in (profile.get(HISTORY_KEY) or []) if e.get("category") == LESSONS_CATEGORY]
     for e in entries:
         ts = e.get("ts")
         if not ts:
@@ -363,7 +406,8 @@ def extract_and_store_lesson_task(user_id: int, user_message: str, coach_respons
             logger.info("LESSON_SKIPPED user=%s reason=fresh_lesson_this_turn", user_id)
             return
         prior = _prior_coach_message(user_id, coach_response)
-        lesson = extract_lesson(user_message, prior, coach_response, user_id=user_id, held=held_lessons(user_id))
+        held = held_lessons(user_id) if from_corrections(user_id) else None
+        lesson = extract_lesson(user_message, prior, coach_response, user_id=user_id, held=held)
         if not lesson:
             return
         stats = store_lesson(user_id, lesson)

@@ -357,6 +357,10 @@ def handle_calendar_link(user_id: int, tool_input: dict, **_kw) -> str:
         st = _TURN_STATE.setdefault(user_id, {"reacted": False, "reply_to": None})
         st.setdefault("after_reply", []).append((r["token"], FILE_MESSAGE_TYPE))
         dates = "; ".join(f"{t}, {_when(p)}" for t, p in [(title, payload)] + [(p["title"], p) for p in payload.get("also") or []])
+        if not _easier(user_id):
+            return (f"ok: a calendar file goes out as its own bubble right after your reply, with: {dates}. They tap it and "
+                    "choose Add. Nothing is on their calendar until they do, so don't say it is added. Your reply is one "
+                    "short line saying what it is; no link")
         return (f"ok: a calendar file goes out as its own bubble right after your reply, with: {dates}. Nothing is on "
                 "their calendar until they add it, so don't say it is added. Your reply is one short line saying what "
                 "it is and how to add it: tap the file, then Add. No link." + _connect_offer(user_id))
@@ -367,12 +371,19 @@ def handle_calendar_link(user_id: int, tool_input: dict, **_kw) -> str:
 CONNECT_OFFER_KEY = "calendar_connect_offered"
 
 
+def _easier(user_id) -> bool:
+    """The 2026-12-22 calendar-file changes (the wording, the file's name, the connect offer) are on for them:
+    CALENDAR_CONNECT_OFFER_ENABLED for everyone, or the trial list (trial.py)."""
+    import trial
+    return trial.on("CALENDAR_CONNECT_OFFER_ENABLED", user_id)
+
+
 def _connect_offer(user_id: int) -> str:
     """Once per person, the first time they want something on a calendar the coach can't write to: the offer to
     connect Google Calendar, after which it adds things itself, no file and no tap (founder 2026-12-22: a file they
     have to open and add is the fallback; the connection is the easy way). Nothing when Google Calendar is off,
     when a calendar of theirs is already connected, or when it was offered before."""
-    if not getattr(config, "CALENDAR_CONNECT_OFFER_ENABLED", False) or not getattr(config, "GCAL_ENABLED", False):
+    if not _easier(user_id) or not getattr(config, "GCAL_ENABLED", False):
         return ""
     from sqlalchemy.orm.attributes import flag_modified
     from integrations import base
@@ -425,7 +436,8 @@ def send_calendar_file(user_id: int, token: str) -> bool:
         phone, data, events = user.phone, ics_for(row).encode("utf-8"), _events_of(row)
     finally:
         session.close()
-    name = file_name([t for t, _p in events])
+    name = (file_name([t for t, _p in events]) if _easier(user_id)
+            else (re.sub(r"[^A-Za-z0-9]+", "-", events[0][0]).strip("-")[:40] or "event") + ".ics")
     try:
         sid = sms._send_imessage_attachment(phone, data, name, "text/calendar")
     except Exception as e:  # noqa: BLE001

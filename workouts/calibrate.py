@@ -768,7 +768,7 @@ def handle_pending_card_reply(user_id: int, text: str) -> bool:
     items, model_no_number = None, False
     try:
         from workouts import lift_answer
-        if lift_answer.enabled():
+        if lift_answer.enabled(user_id):
             from models import get_session as _gs, User as _User
             from workouts.card_setup import ask_text
             _s = _gs()
