@@ -40,7 +40,7 @@ def test_person_first_replaces_dont_ration():
     assert "WHO YOU ARE TEXTING COMES FIRST" in out
     assert "They answer this kind of text from you: everything above stands as written." in out
     assert "You have no history with them yet: everything above stands as written." in out
-    assert "leave this kind unanswered" in out
+    assert "leave this kind unanswered" in out and "TEXTS YOU STARTED shows" in out
     assert "is not an open thread to nudge" in out and "a friend stops and lets them come back" in out
     assert out.count("Call EXACTLY ONE tool") == 1, "the rest of the instructions is untouched"
 
@@ -177,7 +177,7 @@ def test_the_guardrail_holds_the_tick(db, on, monkeypatch):
 
 # ── what the decision is handed ──────────────────────────────────────────────────────────────────────────────────
 
-def test_context_carries_the_page_the_silence_and_the_count(db, on):
+def test_context_is_the_counted_facts_and_never_the_page(db, on):
     import checkin_person
     from models import PersonPage
     u = make_user(db)
@@ -186,9 +186,9 @@ def test_context_carries_the_page_the_silence_and_the_count(db, on):
     db.add(PersonPage(user_id=u.id, body="HOW TO COACH THEM\nShort texts.", words=5, last_message_id=1))
     db.commit()
     out = checkin_person.context(u, db, NOW)
-    assert out.startswith("## YOUR PAGE ON THEM (your own read, rewritten nightly; what they say now wins over it)\nHOW TO COACH THEM")
-    assert "## THEIR SILENCE (counted by code)" in out
-    assert "## TEXTS YOU STARTED, LAST 14 DAYS" in out and "- check-in: 1 sent, 0 answered" in out
+    assert "YOUR PAGE ON THEM" not in out, "the page reaches the check-in only through the reply context, where it is shown"
+    assert out.startswith("## THEIR SILENCE (counted by code)")
+    assert "## TEXTS YOU STARTED, LAST 14 DAYS" in out and "- check-in: 1 sent; they texted within 6 hours after 0" in out
 
 
 def test_context_without_a_page_still_has_the_facts(db, on):

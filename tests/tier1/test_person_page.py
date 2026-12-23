@@ -110,8 +110,8 @@ def test_ledger_counts_each_kind_sent_and_answered(db, on):
     _msg(db, u, "in", "thanks", NOW - timedelta(days=1) + timedelta(minutes=40))
     _msg(db, u, "out", "you're welcome", NOW - timedelta(days=1) + timedelta(minutes=41))      # a reply: not counted
     out = person_page.unasked_ledger(db, u, NOW)
-    assert "- check-in: 3 sent, 0 answered" in out
-    assert "- nightly recap: 2 sent, 1 answered" in out
+    assert "- check-in: 3 sent; they texted within 6 hours after 0" in out
+    assert "- nightly recap: 2 sent; they texted within 6 hours after 1 (this kind asks for no reply, so silence after it says nothing)" in out
     assert "you're welcome" not in out and "freeform" not in out
     assert "They texted you on 1 of those 14 days." in out
 
@@ -191,7 +191,7 @@ def test_a_rewrite_gets_yesterdays_page_and_what_came_since(db, on, monkeypatch)
     ask = seen[1]
     assert "## YESTERDAY'S PAGE (your own earlier read)\nHOW TO COACH THEM" in ask
     assert "## THE THREAD SINCE THEN" in ask and "you, unasked (check-in): how's the day going?" in ask
-    assert "- check-in: 1 sent, 0 answered" in ask
+    assert "- check-in: 1 sent; they texted within 6 hours after 0" in ask
 
 
 def test_a_page_that_fails_its_checks_leaves_yesterdays_in_place(db, on, monkeypatch):
@@ -374,7 +374,7 @@ def test_shown_with_no_page_yet_adds_nothing(db, on, monkeypatch):
     assert "YOUR PAGE ON THEM" not in _context(db, u)
 
 
-def test_the_check_in_does_not_get_the_page_twice(db, on, monkeypatch):
+def test_the_check_in_gets_the_page_once_and_only_where_it_is_shown(db, on, monkeypatch):
     import checkin_person
     import heartbeat
     import person_page
@@ -389,5 +389,16 @@ def test_the_check_in_does_not_get_the_page_twice(db, on, monkeypatch):
         db.expire_all()
         user = db.get(User, u.id)
         whole = heartbeat._proactive_context(user, db) + "\n\n" + checkin_person.context(user, db)
-        assert whole.count("YOUR PAGE ON THEM") == 1, f"shown={shown}"
+        assert whole.count("YOUR PAGE ON THEM") == (1 if shown else 0), "the check-in reads the page only where it is shown"
         assert "## THEIR SILENCE (counted by code)" in whole
+
+
+def test_a_reply_four_hours_later_and_a_tapback_both_count(db, on):
+    import person_page
+    u = make_user(db)
+    _msg(db, u, "out", "how's the morning?", NOW - timedelta(days=2, hours=8), kind="heartbeat")
+    _msg(db, u, "in", "good, lifted at 11", NOW - timedelta(days=2, hours=4))                      # four hours on
+    _msg(db, u, "out", "how's the morning?", NOW - timedelta(days=1, hours=8), kind="heartbeat")
+    _msg(db, u, "in", "Liked", NOW - timedelta(days=1, hours=7), kind="reaction")                   # a tapback
+    out = person_page.unasked_ledger(db, u, NOW)
+    assert "- check-in: 2 sent; they texted within 6 hours after 2" in out
