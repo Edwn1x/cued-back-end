@@ -8198,6 +8198,7 @@ _HANDLERS = {
     "set_goal": lambda user_id, tool_input, **kw: __import__("goals").handle_set_goal(user_id, tool_input, **kw),
     "finish_setup": lambda user_id, tool_input, **kw: __import__("setup_close").handle_finish_setup(user_id, tool_input, **kw),
     "set_coaching_scope": lambda user_id, tool_input, **kw: __import__("coaching_scope").handle_set_coaching_scope(user_id, tool_input, **kw),
+    "set_what_they_train": lambda user_id, tool_input, **kw: __import__("what_they_train").handle_set_what_they_train(user_id, tool_input, **kw),
     "mark_calendar_entry": lambda user_id, tool_input, **kw: __import__("calendar_not_theirs").handle_mark(user_id, tool_input, **kw),
     "set_plan": lambda user_id, tool_input, **kw: __import__("day_one").handle_set_plan(user_id, tool_input, **kw),
     "set_calendar_use": lambda user_id, tool_input, **kw: __import__("calendar_use").handle_set_calendar_use(user_id, tool_input, **kw),

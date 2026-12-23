@@ -1293,6 +1293,12 @@ OFF_PLAN_FLOORS_ENABLED = os.getenv("OFF_PLAN_FLOORS_ENABLED", "false").lower() 
 # itself (finish_setup) and send the card setup step (send_card_setup), and someone here for their workouts
 # gets the card step before the connect menu. Founder 2026-12-12.
 FOCUS_HONOURED_ENABLED = os.getenv("FOCUS_HONOURED_ENABLED", "false").lower() == "true"
+# What someone trains and where, in their words (what_they_train.py, set_what_they_train). Until this, everything code
+# wrote about training assumed a lifter following a program in a gym: "they're a BEGINNER following you", "no known
+# split day", a default split at the close. Live 2026-12-22 (user 135): a climber with a +60 lb weighted pull-up was
+# told weighted pull-ups come after strict bodyweight ones. With the fact on file and lifting not what they came for,
+# those lines are not written. Nobody without a fact sees any change. Founder 2026-12-22.
+WHAT_THEY_TRAIN_ENABLED = os.getenv("WHAT_THEY_TRAIN_ENABLED", "true").lower() == "true"
 # Google Calendar: read only the calendars they keep switched on in their own Google Calendar (plus their main
 # one, plus any the coach was told to use: calendar_use.py). Off: every calendar on the account that is not
 # hidden, as before. Live 2026-12-13 (user 133): 1,235 of 1,247 imported events were other people's.

@@ -39,6 +39,7 @@ GOAL_FIELD = ("goal_talk", "their goal on file: what they want in their own word
 ALWAYS_FIELDS = frozenset({"goal", "experience", "gender", "height_weight"})
 TRAINING_FIELDS = frozenset({"equipment", "workout_days", "workout_time", "split_days", "injuries", "current_intake"})
 FOOD_FIELDS = frozenset({"current_intake"})
+LIFTING_ONLY_FIELDS = frozenset({"equipment", "split_days"})
 
 
 def needed_fields(user) -> frozenset:
@@ -54,6 +55,12 @@ def needed_fields(user) -> frozenset:
     need = set(ALWAYS_FIELDS)
     if "training" in focus:
         need |= TRAINING_FIELDS
+        try:
+            import what_they_train
+            if not what_they_train.lifting(user):
+                need -= LIFTING_ONLY_FIELDS      # their training is something else: no split or gym kit to ask for
+        except Exception:  # noqa: BLE001
+            pass
     if "food" in focus:
         need |= FOOD_FIELDS
     return frozenset(need)

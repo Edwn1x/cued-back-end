@@ -12,6 +12,27 @@ Session = sessionmaker(bind=engine)
 Base = declarative_base()
 
 
+# What the sign-up form asked, so the coach reads the answer as what it is. The stored code ("none") was shown bare:
+# "Experience: none" for a climber who trains ten hours a week and had tapped one chip on a general question (or
+# skipped it: a blank is stored as "none" too). Production 2026-12-22 (user 135): the coach's first reply told him
+# weighted pull-ups come after bodyweight ones; he was already doing them at +60 lb.
+FORM_EXPERIENCE_WORDS = {"none": "just starting", "beginner": "under 6 months",
+                         "intermediate": "6 months to 2 years", "advanced": "2+ years"}
+
+
+def experience_line(value) -> str | None:
+    """The profile line for the form's experience answer, in the form's own words. None when there is no value."""
+    v = (value or "").strip()
+    if not v:
+        return None
+    words = FORM_EXPERIENCE_WORDS.get(v.lower(), v)
+    line = f'Sign-up form, "how long have you been training?": {words}'
+    if v.lower() == "none":
+        line += (" (a skipped question is stored as this too). One tap on a general question: it does not say what "
+                 "they train or how far along they are at it")
+    return line + "."
+
+
 class User(Base):
     __tablename__ = "users"
 
@@ -306,7 +327,7 @@ class User(Base):
             f"School: {self.school}" if self.school else None,
             (f"Goal: {self.goal}" + (f" — {self.goal_other}" if self.goal_other else "")) if self.goal else None,
             f"Biggest obstacle: {self.biggest_obstacle}" if self.biggest_obstacle else None,
-            f"Experience: {self.experience}" if self.experience else None,
+            experience_line(self.experience),
             f"Has worked with a coach before: {self.prior_coaching}" if self.prior_coaching else None,
             f"Equipment: {self.equipment}" if self.equipment else None,
             f"Injuries/limitations: {self.injuries}" if self.injuries else None,
