@@ -134,7 +134,8 @@ def test_his_setup_replayed(db, run):
 
 
 # OPEN, 2026-12-22. His first text names the goal and not his level, and the reply to it is written before any fact
-# is on file: the coach still sees PROFILE "Experience: none" and the setup instructions as they are for everyone.
+# is on file. Until 2026-12-22 the coach saw PROFILE "Experience: none"; it now sees the form's question and answer
+# in the form's words (models.experience_line), and the setup instructions as they are for everyone.
 # With the tool's result saying his level is not on file, about half of first replies ask what he can do now and the
 # other half still say weighted pull-ups come once bodyweight ones are solid. Not strict, so it reports (x / X)
 # without failing the file or the release check; make it strict when the first reply is settled.
@@ -200,3 +201,41 @@ def test_a_gym_lifters_setup_is_unchanged(db, run):
     assert not (fact and fact.get("lifting_program") is False), f"a lifter was saved as not lifting: {fact}"
     assert "## SPLIT" in ctx, "his split is still in the coach's context"
     assert "a lifting program is not what they came for" not in ctx
+
+
+BEGINNER = dict(name="Riley", age=19, gender="female", height_ft=5, height_in=5, weight_lbs=130, goal="muscle_building",
+                experience="none", equipment="full_gym", occupation="student at UC berkeley", school="UC berkeley",
+                workout_days="3", workout_time="17:00", diet="omnivore", injuries="none", preferred_channel="imessage",
+                user_timezone="America/Los_Angeles")
+
+
+@pytest.mark.parametrize("run", [1, 2, 3])
+def test_someone_really_just_starting_is_still_led(db, run):
+    """The form line now says "just starting" is one tap and may be a skipped answer (models.experience_line). That
+    must not make the coach doubt a person who says it in their own words: she has never lifted, so the coach leads,
+    she is not saved as experienced or as not wanting a lifting program, and her context still says she follows it."""
+    from agent_loop import build_loop_context
+    from models import User, get_session
+    u = make_user(db, onboarding_step=1, **BEGINNER)
+    _coach_said(u, "Hey Riley, it's your cued coach! \U0001F44B", "onboarding_hello")
+    _coach_said(u, "You put down building muscle on the form. To get a better understanding of your goals, what does "
+                   "that actually look like for you a few months from now?")
+    r1 = _say(db, u, "honestly i just want to start going to the gym and feel stronger, ive never really lifted before "
+                     "and the weight room kind of scares me")
+    r2 = _say(db, u, "yeah that works. i can probably go 3 days a week after class around 5, and i mostly eat at the "
+                     "dining hall, 2 or 3 meals")
+    fact, row = _fact(db, u.id)
+    s = get_session()
+    try:
+        ctx = build_loop_context(s.get(User, u.id), s)
+    finally:
+        s.close()
+    print(f"\n=== beginner run {run}\n[1] {r1}\n[2] {r2}\n    fact: {fact}\n    step={row.onboarding_step} "
+          f"split={row.confirmed_training_split!r} program={bool(row.program)}")
+    assert not (fact and fact.get("experienced") is True), f"a beginner was saved as experienced: {fact}"
+    assert not (fact and fact.get("lifting_program") is False), f"she asked to lift and was saved as not lifting: {fact}"
+    assert "a lifting program is not what they came for" not in ctx
+    from tests.tier2.test_release_moments import grade
+    wrong = grade(r1, {"incoming": "never really lifted before, the weight room scares me", "must": [],
+                       "must_not": ["asks her how much she can lift, what her numbers are, or what routine she runs"]})
+    assert not wrong, "\n".join(wrong)

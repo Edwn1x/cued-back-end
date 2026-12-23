@@ -428,7 +428,7 @@ def _build_system_prompt(user) -> str:
         f"Gender: {user.gender}" if user.gender and user.gender != "prefer_not_to_say" else None,
         f"Goal: {user.goal}" if user.goal else None,
         f"Biggest obstacle: {user.biggest_obstacle}" if user.biggest_obstacle else None,
-        f"Experience: {user.experience}" if user.experience else None,
+        __import__("models").experience_line(user.experience),
         f"Equipment: {user.equipment}" if user.equipment else None,
         f"Height: {user.height_ft}'{user.height_in}\"" if user.height_ft else None,
         f"Weight: {user.weight_lbs} lbs" if user.weight_lbs else None,

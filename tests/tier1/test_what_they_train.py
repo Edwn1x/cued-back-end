@@ -117,7 +117,7 @@ def test_the_tool_says_what_was_saved_and_what_is_not_known(db):
                                                "lifting_program": False})
     assert out.startswith("ok: saved (lifting_program, what)")
     assert "No lifting split, program or workout card is assumed" in out
-    assert "What they can already do at it is not on file" in out and "\"none\") was about lifting in a gym" in out
+    assert "What they can already do at it is not on file" in out and "\"none\") was one tap on a general question" in out
     out = wtt.handle_set_what_they_train(u.id, {"their_words": "usually mosaic", "where": "Mosaic Boulders"})
     assert "Nothing is on file about Mosaic Boulders" in out and "known only by looking it up" in out
     assert wtt.handle_set_what_they_train(u.id, {"their_words": "hm"}).startswith("error: nothing to save")
@@ -170,7 +170,7 @@ def test_for_someone_whose_training_is_something_else_the_lifter_lines_are_gone(
     assert "- what: rock climbing, 4-5 sessions a week" in after and f"\"{WORDS}\"" in after
     assert "- where: Berkeley Ironworks. Nothing is on file about that place" in after
     assert "a lifting program is not what they came for" in after
-    assert "are about lifting in a gym" in after and "experienced at it, by their own account" in after
+    assert "were single taps on general questions" in after and "experienced at it, by their own account" in after
     assert "i keep a log of your training, whatever it is" in after
 
 
@@ -269,3 +269,22 @@ def test_the_one_gym_whose_hours_are_on_file_is_not_called_unknown(db):
     v = make_user(db, **dict(CLIMBER, phone="+15550009914"))
     out = wtt.handle_set_what_they_train(v.id, {"their_words": "the rsf wall sometimes", "where": "the RSF"})
     assert "Nothing is on file about the RSF" in out, "no gym on file for them, so nothing is known"
+
+
+def test_the_form_experience_answer_is_shown_as_what_the_form_asked():
+    """The stored code was shown bare ("Experience: none"). The coach now reads the form's question and the answer
+    in the form's words; a "just starting" answer also says a skipped question is stored the same way."""
+    from models import experience_line
+    none = experience_line("none")
+    assert none.startswith('Sign-up form, "how long have you been training?": just starting')
+    assert "skipped question is stored as this too" in none and "does not say what they train" in none
+    assert experience_line("advanced") == 'Sign-up form, "how long have you been training?": 2+ years.'
+    assert experience_line("intermediate").endswith("6 months to 2 years.")
+    assert experience_line("") is None and experience_line(None) is None
+
+
+def test_the_profile_carries_that_line_and_no_bare_code(db):
+    from tests.factories import make_user
+    u = make_user(db, experience="none")
+    prof = u.profile_summary
+    assert "Experience: none" not in prof and "how long have you been training?" in prof

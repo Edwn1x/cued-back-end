@@ -151,7 +151,7 @@ SET_WHAT_THEY_TRAIN_TOOL = {
         "strength work for it (pull-ups, hangs, a short session after practice) is yours to give in words. "
         "where: the place they named; leave it out until they name one. "
         "experienced: true or false, only from what they said about their own level; leave it out until they say. "
-        "The sign-up form's experience and equipment answers are about lifting in a gym, so they do not answer "
+        "The sign-up form's experience answer is one tap on a general question, so it does not answer "
         "this. Fields you leave out keep what is on file. This saves what they said; it does not change their "
         "goal, their targets or what they asked you to leave out."
     ),
@@ -191,8 +191,8 @@ def handle_set_what_they_train(user_id: int, tool_input: dict, *, message_id=Non
     if fact.get("lifting_program") is False and fact.get("experienced") is None:
         form = r.get("form_experience")
         out.append("What they can already do at it is not on file"
-                   + (f": the form's experience answer (\"{form}\") was about lifting in a gym, not about this. " if form
-                      else ". ")
+                   + (f": the form's experience answer (\"{form}\") was one tap on a general question, not about "
+                      "this. " if form else ". ")
                    + "Until they tell you, where they are starting from is a guess. When they do, save it "
                      "(experienced).")
     return " ".join(out)
@@ -232,8 +232,8 @@ def context_block(user) -> str | None:
         lines.append("- a lifting program is not what they came for. No split, program or workout card is set up "
                      "for them, and code builds one only when they ask. Lifting beside what they do is an add-on you "
                      "may suggest.")
-        lines.append("- the sign-up form's \"experience\" and \"equipment\" answers (in PROFILE) are about lifting in "
-                     "a gym. They say nothing about their level at what they train.")
+        lines.append("- the sign-up form's experience and equipment answers (in PROFILE) were single taps on general "
+                     "questions. They say nothing about their level at what they train.")
     elif lp is True:
         lines.append("- they want a lifting program and workout cards from you.")
     exp = f.get("experienced")
