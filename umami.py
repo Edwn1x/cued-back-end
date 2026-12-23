@@ -65,6 +65,12 @@ COUNTRIES = {
     "IT": "Italy", "NL": "Netherlands", "BR": "Brazil", "AU": "Australia", "SG": "Singapore",
     "PH": "Philippines", "VN": "Vietnam", "TW": "Taiwan", "HK": "Hong Kong", "ID": "Indonesia",
     "TH": "Thailand", "PK": "Pakistan", "NG": "Nigeria", "IE": "Ireland", "SE": "Sweden", "CH": "Switzerland",
+    "ZA": "South Africa", "LT": "Lithuania", "NZ": "New Zealand", "PL": "Poland", "PT": "Portugal", "NO": "Norway",
+    "DK": "Denmark", "FI": "Finland", "BE": "Belgium", "AT": "Austria", "TR": "Turkey", "IL": "Israel",
+    "AE": "United Arab Emirates", "SA": "Saudi Arabia", "EG": "Egypt", "KE": "Kenya", "AR": "Argentina",
+    "CL": "Chile", "CO": "Colombia", "PE": "Peru", "MY": "Malaysia", "BD": "Bangladesh", "UA": "Ukraine",
+    "RO": "Romania", "CZ": "Czechia", "GR": "Greece", "HU": "Hungary", "RU": "Russia",
+    "DZ": "Algeria", "MA": "Morocco", "GH": "Ghana", "ET": "Ethiopia", "LK": "Sri Lanka", "NP": "Nepal",
 }
 
 

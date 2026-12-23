@@ -310,7 +310,12 @@ def num(v) -> str:
 
 
 def pct(part, whole) -> str:
-    return f"{round(100.0 * part / whole)}%" if whole else "—"
+    """A share as a whole percent. Something that is there but rounds to nothing reads "<1%",
+    not "0%"."""
+    if not whole:
+        return "—"
+    share = round(100.0 * part / whole)
+    return "<1%" if share == 0 and part > 0 else f"{share}%"
 
 
 def seconds(s) -> str:

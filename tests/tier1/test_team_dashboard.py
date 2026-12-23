@@ -516,6 +516,7 @@ def test_change_line_says_the_old_number_when_a_percentage_would_be_silly():
     assert "from none in the 7 days before" in team_ui.delta(4, 0, 7)
     assert "same as the 7 days before" in team_ui.delta(4, 4, 7)
     assert "6 pts vs the 30 days before" in team_ui.delta(44, 50, 30, good="down", unit="pts")
+    assert team_ui.pct(1, 373) == "<1%" and team_ui.pct(0, 373) == "0%" and team_ui.pct(357, 373) == "96%"
 
 
 def test_day_labels_thin_out_for_a_phone():
