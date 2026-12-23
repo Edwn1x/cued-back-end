@@ -100,7 +100,7 @@ def hook_texts(user, goal_label: str | None, inviter: str | None = None) -> tupl
     hello = (HOOK_HELLO_INVITED.format(name=name, inviter=inviter) if inviter
              else HOOK_HELLO.format(name=name))
     if getattr(user, "goal", None) and goal_label:
-        return hello, HOOK_WITH_GOAL.format(goal_label=goal_label.replace(",", " and ").replace("_", " "))
+        return hello, HOOK_WITH_GOAL.format(goal_label=goal_label)
     return hello, HOOK_PLAIN
 
 

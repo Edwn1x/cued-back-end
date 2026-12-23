@@ -122,7 +122,23 @@ GOAL_LABELS = {
 
 
 def _goal_label(goal_str: str) -> str:
-    return GOAL_LABELS.get(goal_str or "", (goal_str or "your goal").replace("_", " "))
+    """The goals they ticked, as a person would say them: "building muscle and getting stronger"; three as "losing fat,
+    building muscle and getting stronger"; four or more as the first two "and more". Before 2026-12-22 a multi-pick
+    read "fat loss and muscle building and strength and general fitness and endurance" (4 sign-ups ticked all five)."""
+    s = (goal_str or "").strip()
+    if not s:
+        return "your goal"
+    if s in GOAL_LABELS:
+        return GOAL_LABELS[s]
+    parts = [p.strip() for p in s.split(",") if p.strip()]
+    said = []
+    for p in parts:
+        label = GOAL_LABELS.get(p, p.replace("_", " "))
+        if label not in said:
+            said.append(label)
+    if len(said) >= 4:
+        return f"{said[0]}, {said[1]} and more"
+    return said[0] if len(said) == 1 else ", ".join(said[:-1]) + " and " + said[-1]
 
 
 def _determine_coaching_branch(user) -> str:
