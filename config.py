@@ -169,6 +169,12 @@ TEAM_INVITE_DAYS = int(os.getenv("TEAM_INVITE_DAYS", "7"))         # how long a 
 # the API key is a secret made in Umami (Settings > API keys) and needs a plan with API
 # access. Empty key = the Website page shows sign-ups only and says traffic is not connected.
 UMAMI_API_KEY = os.getenv("UMAMI_API_KEY", "")
+# The free way in (founder, 2026-12-22): the website's share link from Umami, the whole link as
+# Umami shows it (https://cloud.umami.is/share/<code>/cued.fit). Used when there is no API key.
+# It is Umami's own page plumbing, not a published API, so it can stop working without notice
+# (umami.py says how it works and what happens then). Whoever has the link can see the site's
+# totals, so it lives here as a variable and not in the code.
+UMAMI_SHARE_URL = os.getenv("UMAMI_SHARE_URL", "")
 UMAMI_WEBSITE_ID = os.getenv("UMAMI_WEBSITE_ID", "ddb5f65b-1a10-4c50-a155-46ba8095639f")
 UMAMI_API_BASE = os.getenv("UMAMI_API_BASE", "https://api.umami.is/v1")
 # Every Anthropic client (llm_client.make_client) is bounded. Incident 2026-09-11: with

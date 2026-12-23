@@ -418,7 +418,7 @@ def website():
         if not site.get("connected"):
             title, text = "site traffic isn't connected yet.", (
                 "Visits, where they came from and where the sign-up loses people are counted by Umami, the site's "
-                "cookieless analytics. They will show here once its key is added to the backend. Until then this page "
+                "cookieless analytics. They will show here once it is connected to the backend. Until then this page "
                 "shows what the backend sees itself: new accounts, and the button each one came from.")
         else:
             title, text = "couldn't reach the site's analytics.", (
