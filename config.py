@@ -425,6 +425,9 @@ HAIKU_MODEL = "claude-haiku-4-5-20251001"      # per-set parse uses Haiku (3x ch
 # wrong field here steers every meal suggestion for the whole relationship; onboarding
 # is one conversation per user, so the cost delta is noise.
 ONBOARDING_EXTRACTOR_MODEL = os.getenv("ONBOARDING_EXTRACTOR_MODEL", "claude-sonnet-5")
+# The answer to the first-card lift question is read by a model, bounded by code (workouts/lift_answer.py): "heaviest
+# squat was 135" is a one-time best, not 135 for five. Off = the pattern reader alone, as before.
+LIFT_ANSWER_MODEL_READ_ENABLED = os.getenv("LIFT_ANSWER_MODEL_READ_ENABLED", "true").lower() == "true"
 # memory-update-recall Fix 5 — routine parse output ceiling. A long pasted split
 # (six body-part days, every exercise) blew the old hardcoded 3000-token cap →
 # stop_reason=max_tokens → the whole paste was dropped. Raised to 8000 (matching the
