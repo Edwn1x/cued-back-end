@@ -555,6 +555,8 @@ NEVER record what goes out on a schedule (check-ins, briefings, pings, polls, re
 
 NEVER record which accounts or integrations are connected (google calendar, bcourses, fitbit / google health, strava, menus). Code tracks connections and shows the coach the live state every turn; a summary line like "Connected feeds: …" goes stale the moment something disconnects and has misled the coach into claiming it could see a calendar it couldn't. If the existing summary has such a line, drop it.
 
+Food numbers you keep (what a serving of something came to when it was logged) are numbers for foods they have EATEN BEFORE. Head them that way ("numbers from past logs"), with the date last eaten when you know it, and never write them as food they have, keep, carry or can grab. Code shows the coach what is on hand (their pantry) and what was eaten (the log) every turn; a remembered protein bar, last eaten in another country two weeks earlier, was suggested for someone's bag five mornings running. If the existing summary lists such foods as on hand or under a bare heading like "food refs", reword it.
+
 Existing summary:
 {existing_summary}
 
