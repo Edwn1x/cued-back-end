@@ -29,6 +29,7 @@ def _fresh(monkeypatch):
     monkeypatch.setattr(team_auth, "HASH_METHOD", "pbkdf2:sha256:1000")     # the real cost is 600k rounds a check
     monkeypatch.setattr(config, "TEAM_DASHBOARD_ENABLED", True)
     monkeypatch.setattr(config, "UMAMI_API_KEY", "")
+    monkeypatch.setattr(config, "UMAMI_SHARE_URL", "")
     monkeypatch.setattr(config, "ADMIN_PASSWORD", "", raising=False)
     team_auth._FAILS.clear()
     team_metrics.clear_cache()
@@ -313,7 +314,7 @@ class _Resp:
             raise requests.HTTPError(response=self)
 
 
-def _umami_stub(monkeypatch, *, fail=False, old_shape=False):
+def _umami_stub(monkeypatch, *, fail=False, old_shape=False, share=None):
     import config
     import umami
     calls = []
@@ -350,7 +351,26 @@ def _umami_stub(monkeypatch, *, fail=False, old_shape=False):
             return _Resp([{"x": "signup-open", "y": 41}, {"x": "signup-submit", "y": 12}, {"x": "signup-step", "y": 300}])
         return _Resp([])
 
-    monkeypatch.setattr(config, "UMAMI_API_KEY", "key-123")
+    if share is not None:
+        # The share link's own plumbing: the code is traded for a token where Umami serves it
+        # (here the second place tried), and every read carries that token.
+        answer = get
+
+        def get(url, params=None, headers=None, timeout=None):  # noqa: F811
+            if "/share/" in url:
+                calls.append((url, dict(params or {}), dict(headers or {})))
+                if share.get("dead") or not url.startswith("https://cloud.umami.is/analytics/eu/api/share/"):
+                    return _Resp({"error": {"message": "Not found"}}, 404)
+                share["trades"] = share.get("trades", 0) + 1
+                return _Resp({"shareId": "s1", "websiteId": "site-9", "token": f"tok-{share['trades']}"})
+            if (headers or {}).get("x-umami-share-token") in share.get("refuse", ()):
+                calls.append((url, dict(params or {}), dict(headers or {})))
+                return _Resp({"error": "unauthorized"}, 401)
+            return answer(url, params=params, headers=headers, timeout=timeout)
+
+        monkeypatch.setattr(config, "UMAMI_SHARE_URL", "https://cloud.umami.is/share/AbCdEf123456/cued.fit")
+    else:
+        monkeypatch.setattr(config, "UMAMI_API_KEY", "key-123")
     monkeypatch.setattr(umami.requests, "get", get)
     return calls
 
@@ -380,6 +400,78 @@ def test_umami_report_reads_totals_series_lists_and_the_sign_up_events(monkeypat
 
     n = len(calls)
     assert umami.site_report(7) is r and len(calls) == n                               # cached, not asked again
+
+
+def test_share_link_is_read_only_when_it_is_a_real_https_share_link(monkeypatch):
+    import config
+    import umami
+    for link, want in (
+        ("https://cloud.umami.is/share/AbCdEf123456/cued.fit", ("https://cloud.umami.is", "AbCdEf123456")),
+        ("  https://cloud.umami.is/share/AbCdEf123456  ", ("https://cloud.umami.is", "AbCdEf123456")),
+        ("https://stats.example.org:8443/share/AbCdEf123456/site?x=1", ("https://stats.example.org:8443", "AbCdEf123456")),
+        ("http://cloud.umami.is/share/AbCdEf123456/cued.fit", None),          # not over plain http
+        ("https://cloud.umami.is/websites/AbCdEf123456", None),
+        ("https://cloud.umami.is/share/short/cued.fit", None),
+        ("AbCdEf123456", None), ("", None),
+    ):
+        monkeypatch.setattr(config, "UMAMI_SHARE_URL", link)
+        assert umami.share_link() == want, link
+        assert umami.configured() is bool(want)
+    monkeypatch.setattr(config, "UMAMI_SHARE_URL", "https://cloud.umami.is/share/AbCdEf123456/cued.fit")
+    assert umami.mode() == "share"
+    monkeypatch.setattr(config, "UMAMI_API_KEY", "key-123")
+    assert umami.mode() == "key"                                               # a key is the published way in: it wins
+
+
+def test_umami_report_through_the_share_link(db, client, monkeypatch):
+    import umami
+    share = {}
+    calls = _umami_stub(monkeypatch, share=share)
+    r = umami.site_report(7)
+    assert r["ok"] and r["connected"] and not r["errors"]
+    assert (r["visitors"], r["visits"], r["views"]) == (120, 150, 300) and r["prev"]["visitors"] == 100
+    assert [x["label"] for x in r["steps"]] == ["name", "phone", "consent"]
+    trades = [c for c in calls if "/share/" in c[0]]
+    assert [c[0] for c in trades] == ["https://cloud.umami.is/analytics/us/api/share/AbCdEf123456",
+                                      "https://cloud.umami.is/analytics/eu/api/share/AbCdEf123456"]
+    assert share["trades"] == 1                                                # one token for all ten reads
+    reads = [c for c in calls if "/share/" not in c[0]]
+    assert len(reads) == 10
+    for url, _params, headers in reads:
+        assert url.startswith("https://cloud.umami.is/analytics/eu/api/websites/site-9/"), url
+        assert headers["x-umami-share-token"] == "tok-1" and headers["x-umami-share-context"] == "1"
+        assert "Authorization" not in headers and "x-umami-api-key" not in headers
+    _member(db)
+    _sign_in(client)
+    html = client.get("/greenroom/website?days=7").get_data(as_text=True)
+    assert "Visitors, last 7 days" in html and "instagram.com" in html and "AbCdEf123456" not in html
+
+    umami._cache.clear()                                                       # next report: the token is reused,
+    assert umami.site_report(7)["ok"] and share["trades"] == 1                 # and asked for where it was found
+    assert len([c for c in calls if "/share/" in c[0]]) == 2
+
+
+def test_a_refused_share_token_is_traded_in_again(monkeypatch):
+    import umami
+    share = {"refuse": {"tok-1"}}
+    _umami_stub(monkeypatch, share=share)
+    assert umami.site_report(7)["ok"] is False and share["trades"] == 1        # just traded: not traded again at once
+    umami._cache.clear()
+    umami._share["at"] -= umami.SHARE_RETRY_S + 1
+    r = umami.site_report(7)
+    assert r["ok"] and share["trades"] == 2 and r["visitors"] == 120           # a new token, and the reads go through
+
+
+def test_a_dead_share_link_leaves_the_page_standing(db, client, monkeypatch):
+    import umami
+    _umami_stub(monkeypatch, share={"dead": True})
+    r = umami.site_report(7)
+    assert r["connected"] and r["ok"] is False
+    _member(db)
+    _sign_in(client)
+    page = client.get("/greenroom/website?days=7")
+    assert page.status_code == 200 and "couldn't reach the site's analytics" in page.get_data(as_text=True).replace("&#39;", "'")
+    assert client.get("/greenroom?days=7").status_code == 200
 
 
 def test_umami_older_shapes_are_read_too(monkeypatch):
@@ -424,6 +516,7 @@ def test_change_line_says_the_old_number_when_a_percentage_would_be_silly():
     assert "from none in the 7 days before" in team_ui.delta(4, 0, 7)
     assert "same as the 7 days before" in team_ui.delta(4, 4, 7)
     assert "6 pts vs the 30 days before" in team_ui.delta(44, 50, 30, good="down", unit="pts")
+    assert team_ui.pct(1, 373) == "<1%" and team_ui.pct(0, 373) == "0%" and team_ui.pct(357, 373) == "96%"
 
 
 def test_day_labels_thin_out_for_a_phone():
