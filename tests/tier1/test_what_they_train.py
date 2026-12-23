@@ -142,7 +142,9 @@ def test_dispatch_reaches_the_handler(db):
 # ── what the coach is told ────────────────────────────────────────────────────
 
 def test_nobody_without_the_fact_sees_any_difference(db, monkeypatch):
-    """Same person, same moment: the context with the switch on is the context with it off."""
+    """Same person, same moment: the context with the switch on is the context with it off, but for the one line
+    that shows the form's experience answer as what the form asked (off: the bare code, as before the merge)."""
+    from models import experience_line
     u = make_user(db, **CLIMBER)
     v = make_user(db, **dict(CLIMBER, name="Jordan", experience="intermediate", equipment="full_gym",
                              phone="+15550009911"))
@@ -151,7 +153,9 @@ def test_nobody_without_the_fact_sees_any_difference(db, monkeypatch):
         on = _context(db, person.id)
         monkeypatch.setattr(config, "WHAT_THEY_TRAIN_ENABLED", False)
         off = _context(db, person.id)
-        assert on == off
+        said, bare = experience_line(person.experience), f"Experience: {person.experience}"
+        assert said in on and bare not in on and bare in off and "Sign-up form" not in off
+        assert on.replace(said, bare) == off
         assert "## WHAT THEY TRAIN" not in on
     monkeypatch.setattr(config, "WHAT_THEY_TRAIN_ENABLED", True)
     assert BEGINNER_LINE in _context(db, u.id) and SPLIT_GAP in _context(db, u.id)
