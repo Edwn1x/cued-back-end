@@ -336,6 +336,12 @@ def _umami_stub(monkeypatch, *, fail=False, old_shape=False, share=None):
         if url.endswith("/event-data/values"):
             if params["eventName"] == "signup-step":
                 return _Resp([{"value": "phone", "total": 30}, {"value": "name", "total": 41}, {"value": "consent", "total": 12}])
+            if params["eventName"] == "qr-scan":        # five printed posters and two shared links
+                return _Resp([{"value": "poster-gym", "total": 38}, {"value": "poster-partner", "total": 99}, {"value": "ig", "total": 8},
+                              {"value": "poster-food", "total": 33}, {"value": "poster-plan", "total": 54}, {"value": "linkedin", "total": 2},
+                              {"value": "poster-school", "total": 1}])
+            if params["eventName"] == "signup-submit":
+                return _Resp([{"value": "poster-partner", "total": 9}, {"value": "poster-plan", "total": 5}, {"value": "poster-food", "total": 4}])
             return _Resp([{"value": "hero", "total": 33}, {"value": "nav", "total": 8}])
         if kind == "path" and old_shape:
             return _Resp({"error": "bad type"}, 400)
@@ -434,9 +440,9 @@ def test_umami_report_through_the_share_link(db, client, monkeypatch):
     trades = [c for c in calls if "/share/" in c[0]]
     assert [c[0] for c in trades] == ["https://cloud.umami.is/analytics/us/api/share/AbCdEf123456",
                                       "https://cloud.umami.is/analytics/eu/api/share/AbCdEf123456"]
-    assert share["trades"] == 1                                                # one token for all ten reads
+    assert share["trades"] == 1                                                # one token for all eleven reads
     reads = [c for c in calls if "/share/" not in c[0]]
-    assert len(reads) == 10
+    assert len(reads) == 11
     for url, _params, headers in reads:
         assert url.startswith("https://cloud.umami.is/analytics/eu/api/websites/site-9/"), url
         assert headers["x-umami-share-token"] == "tok-1" and headers["x-umami-share-context"] == "1"
@@ -506,6 +512,27 @@ def test_website_page_with_umami_connected(db, client, monkeypatch):
         assert text in html, text
     home = client.get("/greenroom?days=7").get_data(as_text=True)
     assert "From the website" in home and "Opened the sign-up" in home
+
+
+def test_the_top_four_posters_are_on_the_home_page(db, client, monkeypatch):
+    """Founder, 2026-12-24: "put the top 4 on the team access page". The printed posters land on cued.fit as
+    ?src=poster-<name>; the home page ranks them by scans and says how many of those sent the sign-up."""
+    import umami
+    _umami_stub(monkeypatch)
+    _member(db)
+    _sign_in(client)
+    rows = umami.posters(umami.site_report(7))
+    assert [(r["label"], r["count"], r["signups"]) for r in rows] == [
+        ("partner", 99, 9), ("plan", 54, 5), ("gym", 38, 0), ("food", 33, 4)]        # the fifth poster and the links are left out
+    home = client.get("/greenroom?days=7").get_data(as_text=True)
+    assert "Posters" in home and "9 signed up" in home and "no sign-ups" in home
+    assert "school" not in home and "linkedin" not in home and "poster-partner" not in home
+    assert home.index("partner") < home.index("plan") < home.index("food")          # most scanned first
+    # Umami down: the home page stands, without the card.
+    umami.clear_cache()
+    _umami_stub(monkeypatch, fail=True)
+    home = client.get("/greenroom?days=7").get_data(as_text=True)
+    assert "Posters" not in home and umami.posters({"ok": False}) == []
 
 
 def test_change_line_says_the_old_number_when_a_percentage_would_be_silly():
