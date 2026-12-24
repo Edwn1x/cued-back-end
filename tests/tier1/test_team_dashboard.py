@@ -94,7 +94,7 @@ def test_a_teammate_sets_their_own_password_from_the_link_and_it_works_once(db, 
     assert client.get("/greenroom").status_code == 200                   # signed in straight away
 
     again = client.get(f"/greenroom/join/{token}")                       # used: the link is dead
-    assert again.status_code == 404 and "run out" in again.get_data(as_text=True)
+    assert again.status_code == 404 and "stopped working" in again.get_data(as_text=True)
     db.expire_all()
     stored = db.get(type(member), member.id)
     assert stored.invite_token_hash is None and PASSWORD not in stored.password_hash
@@ -554,7 +554,7 @@ def test_founder_adds_a_teammate_and_gets_a_link_shown_once(db, client):
     made = client.post("/admin/team/invite", data={"email": "Sam@cued.fit", "name": "Sam"})
     html = made.get_data(as_text=True)
     link = re.search(r'value="(http://localhost/greenroom/join/[\w-]+)"', html).group(1)
-    assert "Link for Sam" in html and "link sent, not used yet" in html and made.headers["Cache-Control"] == "no-store"
+    assert "Link for Sam" in html and "link made, not used yet" in html and made.headers["Cache-Control"] == "no-store"
     assert link.rsplit("/", 1)[1] not in client.get("/admin/team").get_data(as_text=True)   # gone on the next load
 
     path = link.replace("http://localhost", "")
@@ -583,6 +583,59 @@ def test_founder_removes_access_and_makes_a_new_link(db, client):
     assert db.get(TeamMember, member.id).disabled_at is None
     assert client.post("/admin/team/invite", data={"email": "x@cued.fit", "name": "X"},
                        headers={"Origin": "https://evil.example"}).status_code == 403
+
+
+def test_a_replaced_link_never_locks_the_teammate_out(db, client, monkeypatch):
+    """What happened to the first teammate to join (2026-12-23): she opened a link a newer one
+    had replaced, the "stopped working" page was counted as a wrong try each time, four sign-in
+    tries with no password yet made ten, and then her good link said "slow down" as well."""
+    import config
+    import team_auth
+    monkeypatch.setattr(config, "ADMIN_AUTH_MAX_FAILS", 10)
+    made = client.post("/admin/team/invite", data={"email": "sarah@cued.fit", "name": "Sarah"})
+    old = re.search(r'value="http://localhost(/greenroom/join/[\w-]+)"', made.get_data(as_text=True)).group(1)
+    member_id = db.query(__import__("models").TeamMember).one().id
+    assert client.get(old).status_code == 200                                            # she has the form open
+    newer = client.post(f"/admin/team/{member_id}/link")                                 # ...and the founder makes another
+    new = re.search(r'value="http://localhost(/greenroom/join/[\w-]+)"', newer.get_data(as_text=True)).group(1)
+    assert "only link that works for Sarah now" in newer.get_data(as_text=True)
+
+    for _ in range(4):                                                                   # her form, and reloads of it
+        dead = client.post(old, data={"password": PASSWORD, "confirm": PASSWORD})
+        assert dead.status_code == 404 and "Only the newest link works" in dead.get_data(as_text=True)
+        assert client.get(old).status_code == 404
+    assert not team_auth._FAILS                                                          # none of that was a wrong try
+    for _ in range(10):                                                                  # then she tries the sign-in form
+        _sign_in(client, "sarah@cued.fit", "a password she never set")
+    assert _sign_in(client, "sarah@cued.fit", "one more").status_code == 429             # that form does lock, as before
+
+    page = client.get(new)                                                               # the good link still opens
+    assert page.status_code == 200 and "welcome, sarah." in page.get_data(as_text=True)
+    assert client.post(new, data={"password": PASSWORD, "confirm": PASSWORD}).status_code == 302
+    assert client.get("/greenroom").status_code == 200
+
+
+def test_team_access_page_asks_before_a_link_is_replaced_or_a_password_reset(db, client):
+    from models import TeamMember
+    client.post("/admin/team/invite", data={"email": "sarah@cued.fit", "name": "Sarah"})
+    html = client.get("/admin/team").get_data(as_text=True)
+    assert "Replace their link" in html and "Sarah already has a link that still works" in html
+    assert "onsubmit=\"return confirm(" in html
+
+    sarah = db.query(TeamMember).one()
+    client.post(f"/admin/team/{sarah.id}/remove")                                        # removing kills the link;
+    client.post(f"/admin/team/{sarah.id}/restore")                                       # giving access back leaves none
+    html = client.get("/admin/team").get_data(as_text=True)
+    assert "needs a link" in html and ">New link<" in html and "Replace their link" not in html
+
+    _member(db, "ed@cued.fit", "Ed")                                                     # someone who already has a password
+    html = client.get("/admin/team").get_data(as_text=True)
+    assert "Reset password link" in html and "sets a new password for Ed (ed@cued.fit)" in html
+
+    db.query(TeamMember).filter(TeamMember.email == "ed@cued.fit").one().name = 'Ed"><script>alert(1)</script>'
+    db.commit()
+    html = client.get("/admin/team").get_data(as_text=True)
+    assert "<script>alert(1)" not in html                                                # a name can't break out of the question
 
 
 def test_team_tables_come_up_from_the_migrations(db):
