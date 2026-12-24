@@ -151,6 +151,19 @@ def accept_invite(session, token: str, password: str) -> tuple[TeamMember | None
     return member, None
 
 
+def cancel_invite(session, member_id: int) -> TeamMember | None:
+    """Stop someone's unused link working, and change nothing else: their password, if they
+    have one, and their sign-ins stay."""
+    member = session.get(TeamMember, member_id)
+    if member is None:
+        return None
+    member.invite_token_hash = None
+    member.invite_expires_at = None
+    session.commit()
+    logger.warning("TEAM_LINK_CANCELLED member=%s", member.id)
+    return member
+
+
 def set_disabled(session, member_id: int, disabled: bool) -> TeamMember | None:
     """Remove (or give back) someone's access. Removing ends their sign-ins and kills an unused link."""
     member = session.get(TeamMember, member_id)
