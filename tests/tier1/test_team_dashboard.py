@@ -638,6 +638,40 @@ def test_team_access_page_asks_before_a_link_is_replaced_or_a_password_reset(db,
     assert "<script>alert(1)" not in html                                                # a name can't break out of the question
 
 
+def test_team_access_rows_never_move_and_a_link_can_be_cancelled(db, client):
+    """2026-12-23: removed people used to sort last, so giving access back swapped two rows
+    under the cursor and the next click made a reset link for the wrong login."""
+    from models import TeamMember
+    ed = _member(db, "ed@cued.fit", "Ed")                                               # added first, has a password
+    client.post("/admin/team/invite", data={"email": "sarah@cued.fit", "name": "Sarah"})
+    sarah = db.query(TeamMember).filter(TeamMember.email == "sarah@cued.fit").one()
+
+    def order():
+        html = client.get("/admin/team").get_data(as_text=True)
+        return html.index("ed@cued.fit") < html.index("sarah@cued.fit")
+
+    assert order()
+    client.post(f"/admin/team/{sarah.id}/remove")
+    assert order()                                                                      # removed: same place
+    client.post(f"/admin/team/{sarah.id}/restore")
+    assert order()
+    client.post(f"/admin/team/{ed.id}/remove")
+    assert order()
+    client.post(f"/admin/team/{ed.id}/restore")
+
+    made = client.post(f"/admin/team/{ed.id}/link")                                     # a reset link for Ed, by mistake
+    path = re.search(r'value="http://localhost(/greenroom/join/[\w-]+)"', made.get_data(as_text=True)).group(1)
+    html = client.get("/admin/team").get_data(as_text=True)
+    assert "reset link not used yet" in html and f'action="/admin/team/{ed.id}/unlink"' in html
+    assert client.get(path).status_code == 200
+    assert client.post(f"/admin/team/{ed.id}/unlink").status_code == 302                # cancel it
+    assert client.get(path).status_code == 404
+    html = client.get("/admin/team").get_data(as_text=True)
+    assert "reset link not used yet" not in html and f'action="/admin/team/{ed.id}/unlink"' not in html
+    assert _sign_in(client, "ed@cued.fit").status_code == 302                           # his password was never touched
+    assert client.post("/admin/team/9999/unlink").status_code == 404
+
+
 def test_team_tables_come_up_from_the_migrations(db):
     from sqlalchemy import inspect
     import models

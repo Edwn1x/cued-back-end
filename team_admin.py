@@ -57,7 +57,10 @@ def _live_link(m, now) -> bool:
 
 def _render(session, *, link: tuple | None = None, error: str = "") -> str:
     now = datetime.now(timezone.utc).replace(tzinfo=None)
-    members = session.query(TeamMember).order_by(TeamMember.disabled_at.isnot(None), TeamMember.created_at.desc()).all()
+    # In the order they were added, and a row never moves. It used to put removed people last,
+    # so "Give access back" swapped two rows under the cursor, and the next click, meant for
+    # the teammate, made a password-reset link for the founder's own login (2026-12-23).
+    members = session.query(TeamMember).order_by(TeamMember.created_at, TeamMember.id).all()
     signed_in = {mid for (mid,) in session.query(TeamSession.member_id).filter(TeamSession.expires_at > now).distinct().all()}
 
     top = ""
@@ -90,8 +93,10 @@ def _render(session, *, link: tuple | None = None, error: str = "") -> str:
                 return '<span class="badge badge-yellow">link made, not used yet</span>'
             return ('<span class="badge badge-red">link ran out</span>' if m.invite_expires_at
                     else '<span class="badge badge-red">needs a link</span>')
-        return ('<span class="badge badge-green">signed in</span>' if m.id in signed_in
-                else '<span class="badge badge-blue">has a login</span>')
+        has = ('<span class="badge badge-green">signed in</span>' if m.id in signed_in
+               else '<span class="badge badge-blue">has a login</span>')
+        # A reset link that is out but unused lets whoever opens it into this login: show it.
+        return has + (' <span class="badge badge-yellow">reset link not used yet</span>' if _live_link(m, now) else "")
 
     def actions(m):
         def post(path, label, cls="", ask=""):
@@ -113,7 +118,8 @@ def _render(session, *, link: tuple | None = None, error: str = "") -> str:
                             "even if they have it open right now. Make a new one anyway?")
         else:
             link = post("link", "New link")
-        return link + post("remove", "Remove access", "warn")
+        cancel = post("unlink", "Cancel link") if _live_link(m, now) else ""
+        return link + cancel + post("remove", "Remove access", "warn")
 
     rows = "".join(
         f'<tr><td><b>{escape(m.name)}</b></td><td>{escape(m.email)}</td><td>{status(m)}</td>'
@@ -180,11 +186,13 @@ def new_link(member_id):
         session.close()
 
 
-@team_admin_bp.route("/admin/team/<int:member_id>/<any(remove, restore):what>", methods=["POST"])
+@team_admin_bp.route("/admin/team/<int:member_id>/<any(remove, restore, unlink):what>", methods=["POST"])
 def access(member_id, what):
     session = get_session()
     try:
-        if team_auth.set_disabled(session, member_id, what == "remove") is None:
+        done = (team_auth.cancel_invite(session, member_id) if what == "unlink"
+                else team_auth.set_disabled(session, member_id, what == "remove"))
+        if done is None:
             abort(404)
         logger.warning("ADMIN_ACTION team_%s member=%s", what, member_id)
     finally:
