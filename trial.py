@@ -28,6 +28,15 @@ SWITCHES = (
     "LESSONS_NIGHTLY_MERGE_ENABLED",            # 546  nightly, a lesson that repeats one written the same hour goes
 )
 
+# The switches above whose default in config.py has since gone to on for everyone, each in a daily-batch pull request.
+# In production on 2026-12-23, the day of the merge, the old lesson writer wrote two lessons for one person within
+# twelve minutes of texts that corrected nothing ("homeweight is 2lbs each", "can u remind me and motivate me"), and
+# the first pushed a real lesson from 12-09 off her list.
+FOR_EVERYONE = (
+    "LESSONS_FROM_CORRECTIONS_ENABLED",
+    "LESSONS_NIGHTLY_MERGE_ENABLED",
+)
+
 
 def listed(user) -> bool:
     """On the trial list. Takes a user or an id."""

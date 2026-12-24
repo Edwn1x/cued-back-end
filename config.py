@@ -248,7 +248,7 @@ LESSONS_EXTRACT_ENABLED = os.getenv("LESSONS_EXTRACT_ENABLED", "false").lower() 
 LESSONS_MODEL = os.getenv("LESSONS_MODEL", "claude-haiku-5-5")
 # Nightly, after consolidation: of the lessons written within the hour of one another, one that repeats another
 # is archived (consolidation.merge_same_lessons; a model call only when two lessons are that close).
-LESSONS_NIGHTLY_MERGE_ENABLED = os.getenv("LESSONS_NIGHTLY_MERGE_ENABLED", "false").lower() == "true"      # trial.py: the founder's account first
+LESSONS_NIGHTLY_MERGE_ENABLED = os.getenv("LESSONS_NIGHTLY_MERGE_ENABLED", "true").lower() == "true"       # on for everyone (trial.FOR_EVERYONE)
 LESSONS_SOFT_CAP = int(os.getenv("LESSONS_SOFT_CAP", "1500"))     # chars; own cap, not the generic one
 LESSONS_MAX_LEN = int(os.getenv("LESSONS_MAX_LEN", "160"))        # one lesson = one instruction
 # Deferred tasks (agent_tasks.py): "i'll find out and text you" — a schedule_task row run
@@ -2162,7 +2162,7 @@ EATEN_BEFORE_NOT_ON_HAND_ENABLED = os.getenv("EATEN_BEFORE_NOT_ON_HAND_ENABLED",
 TEAM_TEXTS_AND_WATCH_STATUS_ENABLED = os.getenv("TEAM_TEXTS_AND_WATCH_STATUS_ENABLED", "false").lower() == "true"
 # The background lesson writer on LESSONS_MODEL with the instruction that asks for the miss and the person's words,
 # shown the lessons already held, and yielding to a lesson archived this turn (lessons.py). Off: the writer as it was.
-LESSONS_FROM_CORRECTIONS_ENABLED = os.getenv("LESSONS_FROM_CORRECTIONS_ENABLED", "false").lower() == "true"
+LESSONS_FROM_CORRECTIONS_ENABLED = os.getenv("LESSONS_FROM_CORRECTIONS_ENABLED", "true").lower() == "true"       # on for everyone (trial.FOR_EVERYONE)
 
 # What the coach saw on each reply turn, kept TURN_CONTEXT_KEEP_DAYS (turn_context.py), so a real moment can be frozen
 # exactly for the release check. Read by nothing that talks to people.
