@@ -167,16 +167,18 @@ def logout():
 
 @team_bp.route(f"{BASE}/join/<token>", methods=["GET", "POST"])
 def join(token):
-    ip_key = "ip:" + client_ip()
-    if team_auth.throttled(ip_key):
-        return Response(ui.auth_page("Set your password", "slow down.", _SLOW_DOWN, "", "", action=""), 429, mimetype="text/html")
+    # No wrong-try limit here, and a dead link is not counted as a wrong try. The first teammate
+    # to join (2026-12-23) was locked out by it: she opened a link that a newer one had replaced,
+    # each load of the "run out" page was counted as a guess, four sign-in tries on top made ten,
+    # and then her good link answered "slow down" too. A link's code is 256 random bits, so there
+    # is nothing to guess; the limit on the sign-in form (a password can be guessed) stays.
     session = get_session()
     try:
         member = team_auth.member_for_invite(session, token)
         if member is None:
-            team_auth.note_failure(ip_key)       # a wrong token is a guess; guesses are counted
-            html = ui.auth_page("Link expired", "this link has run out.",
-                                "It was already used, or it is more than a few days old. Ask whoever sent it for a fresh one.",
+            html = ui.auth_page("Link not working", "this link has stopped working.",
+                                "Only the newest link works. This one was replaced by a newer one, was already used, "
+                                f"or is more than {config.TEAM_INVITE_DAYS} days old. Ask whoever sent it for the latest link.",
                                 "", "", action="", small="Already set your password? Sign in with your email.")
             return Response(html, 404, mimetype="text/html")
         name, email = member.name, member.email

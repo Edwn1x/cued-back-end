@@ -8,6 +8,7 @@ password, or a link that ran out). "Remove access" signs them out everywhere at 
 """
 from __future__ import annotations
 
+import json
 import logging
 from datetime import datetime, timezone
 from urllib.parse import urlparse
@@ -50,6 +51,10 @@ def _same_origin() -> bool:
     return urlparse(src).netloc == request.host
 
 
+def _live_link(m, now) -> bool:
+    return bool(m.invite_token_hash and m.invite_expires_at and m.invite_expires_at > now)
+
+
 def _render(session, *, link: tuple | None = None, error: str = "") -> str:
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     members = session.query(TeamMember).order_by(TeamMember.disabled_at.isnot(None), TeamMember.created_at.desc()).all()
@@ -59,8 +64,9 @@ def _render(session, *, link: tuple | None = None, error: str = "") -> str:
     if link:
         name, url = link
         top = (f'<div class="newlink"><h3>Link for {escape(name)}</h3>'
-               f'<p>Send this to them yourself. It opens a page where they pick their own password, works once, and runs out in '
-               f'{config.TEAM_INVITE_DAYS} days. It is shown only now: leave this page and you would need to make a new one.</p>'
+               f'<p>Send this to {escape(name)} yourself. It opens a page where they pick their own password, works once, and runs out in '
+               f'{config.TEAM_INVITE_DAYS} days. <b>It is the only link that works for {escape(name)} now:</b> any link made for them before '
+               'this one has stopped working, and making another will stop this one. It is shown only now, so copy it before you leave this page.</p>'
                f'<div class="row"><input id="tl" readonly value="{escape(url)}" aria-label="One-time link" onfocus="this.select()">'
                '<button class="btn primary" type="button" onclick="navigator.clipboard.writeText(document.getElementById(\'tl\').value);this.textContent=\'Copied\'">Copy link</button></div></div>')
     if error:
@@ -80,19 +86,34 @@ def _render(session, *, link: tuple | None = None, error: str = "") -> str:
         if m.disabled_at:
             return '<span class="badge badge-gray">access removed</span>'
         if not m.password_hash:
-            live = m.invite_expires_at and m.invite_expires_at > now
-            return ('<span class="badge badge-yellow">link sent, not used yet</span>' if live
-                    else '<span class="badge badge-red">link ran out</span>')
+            if _live_link(m, now):
+                return '<span class="badge badge-yellow">link made, not used yet</span>'
+            return ('<span class="badge badge-red">link ran out</span>' if m.invite_expires_at
+                    else '<span class="badge badge-red">needs a link</span>')
         return ('<span class="badge badge-green">signed in</span>' if m.id in signed_in
                 else '<span class="badge badge-blue">has a login</span>')
 
     def actions(m):
-        def post(path, label, cls=""):
-            return (f'<form method="post" action="/admin/team/{m.id}/{path}">'
+        def post(path, label, cls="", ask=""):
+            # `ask` = a yes/no the browser puts first. Its text goes through json and then the
+            # attribute escape, so a name can't break out of either.
+            check = f' onsubmit="return confirm({escape(json.dumps(ask))})"' if ask else ""
+            return (f'<form method="post" action="/admin/team/{m.id}/{path}"{check}>'
                     f'<button class="btn btn-mini {cls}" type="submit">{label}</button></form>')
         if m.disabled_at:
             return post("restore", "Give access back")
-        return post("link", "New link") + post("remove", "Remove access", "warn")
+        # A new link stops the last one working, even if they have it open (how the first
+        # teammate got stuck, 2026-12-23): say so before it happens, and say whose login it is.
+        if m.password_hash:
+            link = post("link", "Reset password link",
+                        ask=f"Make a link that sets a new password for {m.name} ({m.email})? Whoever opens it gets into that login.")
+        elif _live_link(m, now):
+            link = post("link", "Replace their link",
+                        ask=f"{m.name} already has a link that still works. Making a new one stops that one working, "
+                            "even if they have it open right now. Make a new one anyway?")
+        else:
+            link = post("link", "New link")
+        return link + post("remove", "Remove access", "warn")
 
     rows = "".join(
         f'<tr><td><b>{escape(m.name)}</b></td><td>{escape(m.email)}</td><td>{status(m)}</td>'
