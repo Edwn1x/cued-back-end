@@ -2135,12 +2135,14 @@ PERSON_PAGE_HOUR = int(os.getenv("PERSON_PAGE_HOUR", "4"))      # Pacific; after
 # not just a coach do"). The "don't ration yourself" paragraph gives way to one that puts the person first; the
 # decision is given the page on them, their silence counted, and which kinds of our texts they answer; and in a
 # stretch of silence (days 3-7, 7-14, 14-21) at most one text the coach started goes.
-CHECKIN_READS_PERSON_ENABLED = os.getenv("CHECKIN_READS_PERSON_ENABLED", "false").lower() == "true"
+# On for everyone since the 2026-12-24 batch (founder: "turn on these"). CHECKIN_READS_PERSON_ENABLED=false puts it back.
+CHECKIN_READS_PERSON_ENABLED = os.getenv("CHECKIN_READS_PERSON_ENABLED", "true").lower() == "true"
 
 # A tool's how-to lives on the tool (prompt_tool_rules.py; founder 2026-12-17). The voice file's routing list repeats
 # what the tools' own descriptions say; with this on, the bullets named in prompt_tool_rules.DROPS are left out of
 # the voice prompt. Batch 1: a time said with a meal, food not eaten yet, a menu to log from, a body-weight number.
-TOOL_RULES_ON_TOOLS_ENABLED = os.getenv("TOOL_RULES_ON_TOOLS_ENABLED", "false").lower() == "true"
+# On for everyone since the 2026-12-24 batch (founder: "turn on these"). TOOL_RULES_ON_TOOLS_ENABLED=false puts it back.
+TOOL_RULES_ON_TOOLS_ENABLED = os.getenv("TOOL_RULES_ON_TOOLS_ENABLED", "true").lower() == "true"
 
 # The trial list: the founder's own account (user 51) gets every build that is merged and not yet on for everyone,
 # whatever its switch says. Founder, 2026-12-22, on these three: first "only turn them on for me", then "lets just

@@ -38,7 +38,7 @@ def pair(db, monkeypatch):
     return me, other
 
 
-def test_every_switch_is_off_by_default_and_the_list_is_the_founders_account():
+def test_each_switch_is_off_by_default_until_it_goes_on_for_everyone_and_the_list_is_the_founders_account():
     env = {k: v for k, v in os.environ.items() if k not in trial.SWITCHES and k != "PERSON_FIRST_TRIAL_USER_IDS"}
     code = ("import json, config, trial; print(json.dumps([sorted(config.PERSON_FIRST_TRIAL_USER_IDS), "
             "{s: getattr(config, s) for s in trial.SWITCHES}]))")
@@ -47,7 +47,8 @@ def test_every_switch_is_off_by_default_and_the_list_is_the_founders_account():
     assert out.returncode == 0, out.stderr[-400:]
     ids, switches = json.loads(out.stdout.strip().splitlines()[-1])
     assert ids == [51]
-    assert set(switches) == set(trial.SWITCHES) and not any(switches.values()), switches
+    assert set(switches) == set(trial.SWITCHES)
+    assert {s for s, v in switches.items() if v} == set(trial.ON_FOR_EVERYONE), switches
 
 
 def test_on_is_the_switch_or_the_list(pair, monkeypatch):

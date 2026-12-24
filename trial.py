@@ -29,6 +29,14 @@ SWITCHES = (
 )
 
 
+# Builds from that merge that have since gone on for everyone (their default in config.py is on). They stay in
+# SWITCHES so the questions code asks keep working; the list no longer makes a difference for them.
+ON_FOR_EVERYONE = (
+    "CHECKIN_READS_PERSON_ENABLED",             # 2026-12-24 batch
+    "TOOL_RULES_ON_TOOLS_ENABLED",              # 2026-12-24 batch
+)
+
+
 def listed(user) -> bool:
     """On the trial list. Takes a user or an id."""
     uid = getattr(user, "id", user)
