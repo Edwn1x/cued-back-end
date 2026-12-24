@@ -299,6 +299,14 @@ def overview():
                             hint="The button on cued.fit each new person signed up from.", span="c6", more=site_link)
 
     body = _today_band(s) + ui.grid(lead, tiles) + ui.grid(engaged_chart, funnel) + ui.grid(signup_chart, site_card)
+    posters = umami.posters(site, limit=4)
+    if posters:
+        rows = [{**r, "note": f'{r["signups"]} signed up' if r["signups"] else "no sign-ups"} for r in posters]
+        body += ui.grid(ui.card(
+            "Posters", ui.bar_list(rows, limit=4, two_columns=True),
+            hint="The printed posters, by how many times their QR code was scanned in these days, and how many of "
+                 "those people sent the sign-up. The top four; the rest are on the website page.",
+            span="c12", more=site_link))
     today = s["now"].replace(tzinfo=timezone.utc).astimezone(PT).strftime("%A, %B %-d")
     return _render("overview", "how cued is doing.", f"{today}. The numbers that matter most, then the detail on the other two pages.",
                    body, s, BASE)

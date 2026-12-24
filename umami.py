@@ -247,6 +247,7 @@ def _fetch(days: int, now: datetime | None) -> dict:
         "steps": values("signup-step", "name"),
         "sources": values("signup-open", "source"),
         "labels": values("qr-scan", "src"),
+        "label_signups": values("signup-submit", "ref"),     # the same label, carried to the sent form
     }
     raw, errors = {}, {}
     with ThreadPoolExecutor(max_workers=5) as pool:
@@ -299,8 +300,24 @@ def _fetch(days: int, now: datetime | None) -> dict:
         "events": events,
         "steps": _rows(raw.get("steps"), "value", "total", limit=30),
         "sources": _rows(raw.get("sources"), "value", "total"),
-        "labels": _rows(raw.get("labels"), "value", "total"),
+        "labels": _rows(raw.get("labels"), "value", "total", limit=0),
+        "label_signups": _rows(raw.get("label_signups"), "value", "total", limit=0),
     }
+
+
+POSTER_PREFIX = "poster-"      # the printed QR posters land as ?src=poster-<name> (the site's signup.js)
+
+
+def posters(report: dict, limit: int = 4) -> list[dict]:
+    """The printed posters, most scanned first: [{"label": "partner", "count": scans, "signups": n}].
+    A scan is one landing with the poster's label; a sign-up is a sent form that still carried it."""
+    if not report.get("ok"):
+        return []
+    sent = {r["label"]: r["count"] for r in report.get("label_signups") or []}
+    out = [{"label": r["label"][len(POSTER_PREFIX):], "count": r["count"], "signups": sent.get(r["label"], 0)}
+           for r in report.get("labels") or []
+           if r["label"].startswith(POSTER_PREFIX) and len(r["label"]) > len(POSTER_PREFIX)]
+    return out[:limit]
 
 
 def site_report(days: int, now: datetime | None = None) -> dict:
