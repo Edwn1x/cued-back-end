@@ -34,6 +34,8 @@ SWITCHES = (
 ON_FOR_EVERYONE = (
     "CHECKIN_READS_PERSON_ENABLED",             # 2026-12-24 batch
     "TOOL_RULES_ON_TOOLS_ENABLED",              # 2026-12-24 batch
+    "LESSONS_FROM_CORRECTIONS_ENABLED",         # with it, a full list of lessons gives up its oldest (memory._evict_one)
+    "LESSONS_NIGHTLY_MERGE_ENABLED",
 )
 
 
