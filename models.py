@@ -519,6 +519,7 @@ class PantryItem(Base):
     added_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
     source = Column(String(10))                        # receipt | text | photo
     depleted_at = Column(DateTime)
+    keeps_days = Column(Integer)                       # how long this kind of food stays good (pantry_keeps.py); None = not read yet
 
 
 class GymOccupancy(Base):

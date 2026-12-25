@@ -77,7 +77,7 @@ def test_pantry_block_shows_the_if_eaten_figure(db, pantry_on):
         ctx = build_loop_context(s.get(User, u.id), s)
     finally:
         s.close()
-    assert "## PANTRY (what they have at home" in ctx
+    assert "## PANTRY (food they said or showed they had, and how long ago)" in ctx
     assert "NY strip steak (~0.79 lb) (~750 cal, 80g protein if eaten)" in ctx, ctx
     assert "raspberries (~6 oz) (~110 cal, 1g protein if eaten)" in ctx
     assert "tortillas (10)" in ctx and "tortillas (10) (" not in ctx     # no estimate → no suffix
