@@ -42,6 +42,7 @@ ON_FOR_EVERYONE = (
     "EATEN_BEFORE_NOT_ON_HAND_ENABLED",         # the summary keeps food numbers as "eaten before", not "on hand"
     "GUESS_AS_OPTIONS_ENABLED",                 # likely answers offered as a poll's options
     "SUPERSEDE_STOPS_FIRST_CALL_ENABLED",       # a newer text stops the reply in progress at once
+    "WHAT_THEY_TRAIN_ENABLED",                  # what they train and where, in their words; the form's answer shown as the form's
 )
 
 
