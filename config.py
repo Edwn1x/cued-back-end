@@ -365,6 +365,7 @@ MODEL_PRICING = {
     "opus55": {"input": 4.00, "output": 20.00, "cache_read": 0.05},   # claude-opus-5-5
     "opus":   {"input": 5.00, "output": 25.00},                       # claude-opus-4-8 and older
     "sonnet": {"input": 2.00, "output": 10.00},   # claude-sonnet-5 list price (was the 4.6 rate)
+    "sonnet55": {"input": 2.00, "output": 10.00, "cache_read": 0.05},   # claude-sonnet-5-5 and 5-6: reads at 5%
     "haiku":  {"input": 1.00, "output": 5.00},
     "haiku55": {"input": 0.10, "output": 0.50},                       # claude-haiku-5-5, prompts up to 100k tokens
 }
@@ -414,6 +415,14 @@ HEARTBEAT_STATIC_CACHE_ENABLED = os.getenv("HEARTBEAT_STATIC_CACHE_ENABLED", "tr
 # and 00:10 UTC, and a record whenever a site's cached prefix changes (cache_keepalive.probe / note →
 # cache_events; scripts/cache_midnight_report.py reads them). About 25 cents a day of cache reads.
 CACHE_MIDNIGHT_PROBE_ENABLED = os.getenv("CACHE_MIDNIGHT_PROBE_ENABLED", "true").lower() == "true"
+# One tool list for everyone (shared_tools.py). The tool list is the front of the stored copy of the standing
+# instructions, and it was built per person: 15 different lists on replies and 5 on check-ins in the week to
+# 2026-12-24, each its own stored copy, 98 stores, $52 of that week's $210. With this on every reply is sent the
+# same list and every check-in the same list; where a person's own list differs, one message after their text
+# withdraws, adds or swaps tools for them (Anthropic's mid-conversation tool changes, beta inline-tools-2026-09-15,
+# checked live on claude-opus-5-5 that day). The coach can call exactly the tools it could before. false = each
+# request carries the person's own list again, as it did.
+SHARED_TOOL_LIST_ENABLED = os.getenv("SHARED_TOOL_LIST_ENABLED", "true").lower() == "true"
 CACHE_KEEPALIVE_REFRESH_MIN = int(os.getenv("CACHE_KEEPALIVE_REFRESH_MIN", "50"))
 CACHE_KEEPALIVE_IDLE_HOURS = float(os.getenv("CACHE_KEEPALIVE_IDLE_HOURS", "6"))
 CACHE_KEEPALIVE_MAX_ENTRIES = int(os.getenv("CACHE_KEEPALIVE_MAX_ENTRIES", "8"))
@@ -2168,6 +2177,10 @@ LESSONS_FROM_CORRECTIONS_ENABLED = os.getenv("LESSONS_FROM_CORRECTIONS_ENABLED",
 # exactly for the release check. Read by nothing that talks to people.
 TURN_CONTEXT_SAVE_ENABLED = os.getenv("TURN_CONTEXT_SAVE_ENABLED", "false").lower() == "true"
 TURN_CONTEXT_KEEP_DAYS = int(os.getenv("TURN_CONTEXT_KEEP_DAYS", "14"))
+# The same for each check-in decision (heartbeat._save_seen): the per-person block it was shown, the tools it had,
+# and what it chose. So a week of real decisions can be put to another model or a slimmer prompt in an afternoon
+# (scripts/checkin_replay.py), where before each idea needed a week of live shadow. Needs TURN_CONTEXT_SAVE_ENABLED.
+CHECKIN_CONTEXT_SAVE_ENABLED = os.getenv("CHECKIN_CONTEXT_SAVE_ENABLED", "true").lower() == "true"
 
 # The plan, together (day_one.py plan mode; founder 2026-12-15). The setup close gives the formula's number as a starting
 # point to take with a grain of salt; the coach watches (no short/over); after READY_FULL_DAYS full days (or a week with

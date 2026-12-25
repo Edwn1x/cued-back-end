@@ -2397,7 +2397,98 @@ def _proactive_context(user, session, *, state: dict | None = None) -> str:
     return "\n\n".join(parts)
 
 
+def standing_prompt(person_first: bool) -> str:
+    """The check-in's fixed instructions, the same for everyone they apply to. One function, so a replay of a saved
+    decision (scripts/checkin_replay.py) is asked the way the live one was."""
+    prompt = HEARTBEAT_PROMPT
+    if person_first:
+        import checkin_person
+        prompt = checkin_person.prompt(prompt)
+    if config.HEARTBEAT_WEARABLE_AWARE_ENABLED:
+        prompt = prompt + "\n\n" + _WEARABLE_GUIDANCE
+    # High-load academic tone guidance — appended only when the feature is on, so the
+    # prompt is byte-for-byte unchanged with it off; a no-op with no ACADEMIC LOAD block.
+    if config.CALENDAR_ASSISTANT_ENABLED and config.CALENDAR_HIGH_LOAD_TONE_ENABLED:
+        prompt = prompt + "\n\n" + _HIGH_LOAD_GUIDANCE
+    return prompt
+
+
+TICK_LINE = "[heartbeat tick — decide: speak or stay silent]"
+
+
+def _save_seen(user_id: int, system, tools, *, polls_on: bool, search_available: bool, person_first: bool,
+               briefing: bool) -> dict | None:
+    """What this decision is about to be shown, saved the way a reply turn's is (turn_context.py, kind "checkin",
+    kept TURN_CONTEXT_KEEP_DAYS): the per-person block exactly as sent, and what is needed to ask the same question
+    again. A reply turn has been saved since 2026-12-16; a check-in was not, so a cheaper way to decide could
+    only be judged in shadow, live, one week at a time (the first-pass model: 2026-12-17 to 12-24, failed). With
+    this a week of real decisions can be put to another model in an afternoon (scripts/checkin_replay.py).
+    Never raises; None when saving is off."""
+    if not getattr(config, "CHECKIN_CONTEXT_SAVE_ENABLED", False):
+        return None
+    try:
+        import hashlib
+        import turn_context
+        last = system[-1] if isinstance(system, list) and system else None
+        text = last.get("text") if isinstance(last, dict) else None
+        if not text:
+            return None
+        rid = turn_context.save(user_id, text, TICK_LINE, kind="checkin")
+        if not rid:
+            return None
+        standing = "\n".join(b.get("text", "") for b in system[:-1] if isinstance(b, dict))
+        search_tool = next((t for t in tools if t.get("name") == "web_search"), None)
+        return {"id": rid, "calls": [], "extra": {
+            "tools": [t.get("name") for t in tools], "polls_on": bool(polls_on),
+            "search_available": bool(search_available), "search_localized": bool(search_tool and "user_location" in search_tool),
+            "person_first": bool(person_first), "briefing": bool(briefing), "cached_blocks": len(system) - 1,
+            "standing_sha": hashlib.sha1(standing.encode("utf-8")).hexdigest()[:12]}}
+    except Exception as e:  # noqa: BLE001 — a record of the decision must never cost the decision
+        logger.warning("CHECKIN_CONTEXT_SAVE_FAILED user=%s err=%s", user_id, e)
+        return None
+
+
+def _finish_seen(seen: dict | None, spoke: bool, payload: str) -> None:
+    """What the coach decided, beside what it saw: each model call's tool calls with their inputs, whether it
+    spoke, and the text sent or the reason for silence. Never raises."""
+    if not seen:
+        return
+    try:
+        import turn_context
+        turn_context.finish(seen["id"], seen["calls"], payload if spoke else "", model=config.AGENT_LOOP_MODEL,
+                            effort="low", extra={**seen["extra"], "spoke": bool(spoke),
+                                                 "reason": None if spoke else (payload or "")[:500]})
+    except Exception as e:  # noqa: BLE001
+        logger.warning("CHECKIN_CONTEXT_FINISH_FAILED err=%s", e)
+
+
+def checkin_tools(user_id, *, polls_on: bool = False, search: bool = False) -> list:
+    """The tools one check-in decision is offered: speak, stay silent, a poll where one can land as a poll right
+    now (`polls_on`), a search while today's budget has room (`search`).
+
+    `user_id=None` gives the list EVERY check-in is sent (shared_tools.py): a poll and a search wherever
+    either is possible at all, and the search as Berkeley has it. It reads no row."""
+    everyone = user_id is None
+    tools = [SEND_TEXT_TOOL, STAY_SILENT_TOOL]
+    if (bool(config.SEND_POLL_TOOL_ENABLED and not config.SEND_POLL_USER_IDS and config.IMESSAGE_CHANNEL_ENABLED
+             and config.SIDECAR_URL) if everyone else polls_on):
+        from agent_tools import SEND_POLL_TOOL
+        tools.append(SEND_POLL_TOOL)
+    if (config.HEARTBEAT_WEB_SEARCH if everyone else search):
+        from agent_tools import WEB_SEARCH_TOOL
+        from place_profiles import web_search_tool_for_id
+        tools.append(WEB_SEARCH_TOOL if everyone else web_search_tool_for_id(user_id))
+    return tools
+
+
 def decide(user_id: int, *, allow_skip: bool = True) -> tuple[bool, str, dict]:
+    """One decision (see _decide), with what it saw and what it chose kept for replays (_save_seen)."""
+    spoke, payload, search = _decide(user_id, allow_skip=allow_skip)
+    _finish_seen(search.pop("_seen", None) if isinstance(search, dict) else None, spoke, payload)
+    return spoke, payload, search
+
+
+def _decide(user_id: int, *, allow_skip: bool = True) -> tuple[bool, str, dict]:
     """One decision call. Returns (spoke, payload, search): payload is the message if
     spoke, else the silence reason; search is the tick-record side-channel — the search
     DECISION ({"available": offered-under-budget, "used": model-invoked-it, "query":
@@ -2463,16 +2554,7 @@ def decide(user_id: int, *, allow_skip: bool = True) -> tuple[bool, str, dict]:
     if briefing is not None:
         search["morning_open"] = True
 
-    prompt = HEARTBEAT_PROMPT
-    if person_first:
-        import checkin_person
-        prompt = checkin_person.prompt(prompt)
-    if config.HEARTBEAT_WEARABLE_AWARE_ENABLED:
-        prompt = prompt + "\n\n" + _WEARABLE_GUIDANCE
-    # High-load academic tone guidance — appended only when the feature is on, so the
-    # prompt is byte-for-byte unchanged with it off; a no-op with no ACADEMIC LOAD block.
-    if config.CALENDAR_ASSISTANT_ENABLED and config.CALENDAR_HIGH_LOAD_TONE_ENABLED:
-        prompt = prompt + "\n\n" + _HIGH_LOAD_GUIDANCE
+    prompt = standing_prompt(person_first)
     # Offered only where a poll can land AS a poll right now (polls.proactive_ok: the flag, setup
     # done, iMessage, no run of untapped polls, room under the open cap) — otherwise the tick
     # would spend a round on a refusal, or an SMS user would get an unprompted numbered list.
@@ -2497,28 +2579,31 @@ def decide(user_id: int, *, allow_skip: bool = True) -> tuple[bool, str, dict]:
             {"type": "text", "text": _voice_prompt(user_id), "cache_control": stable_cache_control()},
             {"type": "text", "text": prompt + "\n\n" + context},
         ]
-    tools = [SEND_TEXT_TOOL, STAY_SILENT_TOOL]
-    if polls_on:
-        from agent_tools import SEND_POLL_TOOL
-        tools.append(SEND_POLL_TOOL)
-    if search["available"]:
-        from place_profiles import web_search_tool_for_id
-        tools.append(web_search_tool_for_id(user_id))
+    tools = checkin_tools(user_id, polls_on=polls_on, search=search["available"])     # this decision's own
 
-    messages = [{"role": "user", "content": "[heartbeat tick — decide: speak or stay silent]"}]
+    messages = [{"role": "user", "content": TICK_LINE}]
+    search["_seen"] = _save_seen(user_id, system, tools, polls_on=polls_on, search_available=search["available"],
+                                 person_first=person_first, briefing=briefing is not None)
     if getattr(config, "HEARTBEAT_SCREEN_SHADOW", False):
         # The cheaper first pass, in shadow: asked first, recorded on the tick, never acted on.
         search["screen_verdict"] = _screen_verdict(client, user_id, system, tools, messages)
+    # One tool list for every check-in (shared_tools.py): the request carries the shared list, and where this
+    # decision's differs (no poll right now, the search budget spent, someone not at Berkeley) one message after
+    # the tick line says how. `tools` stays this decision's own list.
+    import shared_tools
+    _wire = shared_tools.Wire(lambda: checkin_tools(None), tools, site="heartbeat.decide", user_id=user_id)
+    messages.extend(_wire.after_their_text())
     for _ in range(config.AGENT_LOOP_MAX_TOOL_ITERS):
         # Dedicated ceiling, NOT MAX_RESPONSE_TOKENS: thinking + tool JSON + the
         # composed message all bill against this one budget (Aug 6 truncation).
-        keepalive_note("heartbeat.decide", model=config.AGENT_LOOP_MODEL, system=system,
-                       tools=tools, thinking={"type": "adaptive"}, output_config={"effort": "low"})
-        resp = client.messages.create(
+        _kw = _wire.put(dict(
             model=config.AGENT_LOOP_MODEL, max_tokens=config.HEARTBEAT_DECIDE_MAX_TOKENS,
             thinking={"type": "adaptive"}, output_config={"effort": "low"},
-            system=system, messages=messages, tools=tools,
-        )
+            system=system, messages=messages,
+        ))
+        keepalive_note("heartbeat.decide", model=config.AGENT_LOOP_MODEL, system=system,
+                       tools=_kw.get("tools"), thinking={"type": "adaptive"}, output_config={"effort": "low"})
+        resp = _wire.create(client, _kw)         # a refusal of the message is sent once more as it was before
         try:
             track(user_id, "heartbeat.decide", config.AGENT_LOOP_MODEL, resp)
         except Exception as e:
@@ -2526,6 +2611,10 @@ def decide(user_id: int, *, allow_skip: bool = True) -> tuple[bool, str, dict]:
 
         stop = getattr(resp, "stop_reason", None)
         search["stop"] = stop  # surfaces in the HEARTBEAT_TICK log line
+        if search.get("_seen"):
+            search["_seen"]["calls"].append(
+                [{"name": getattr(b, "name", None), "input": getattr(b, "input", None)} for b in resp.content
+                 if getattr(b, "type", None) in ("tool_use", "server_tool_use")])
 
         # Search invocations arrive as inline server_tool_use blocks (executed
         # server-side), on any stop_reason — scan every response before branching.
@@ -2661,10 +2750,13 @@ def decide(user_id: int, *, allow_skip: bool = True) -> tuple[bool, str, dict]:
             # a server tool (web_search) — feed nothing back for client tools; continue
             _decision_names = ("send_text", "stay_silent", "send_poll")
             messages.append({"role": "assistant", "content": resp.content})
+            # A decision tool that was withdrawn for this decision (send_poll with no poll possible right now) is
+            # answered too: an unanswered call would make the next request invalid.
             messages.append({"role": "user", "content": [
-                {"type": "tool_result", "tool_use_id": b.id, "content": "n/a"}
+                {"type": "tool_result", "tool_use_id": b.id,
+                 "content": shared_tools.NOT_OFFERED if b.name in _wire.withdrawn else "n/a"}
                 for b in resp.content
-                if getattr(b, "type", None) == "tool_use" and b.name not in _decision_names
+                if getattr(b, "type", None) == "tool_use" and (b.name not in _decision_names or b.name in _wire.withdrawn)
             ] or "continue"})
             continue
 
