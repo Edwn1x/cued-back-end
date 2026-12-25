@@ -2128,6 +2128,10 @@ BRIEFING_WATER_COACH_DECIDES_ENABLED = os.getenv("BRIEFING_WATER_COACH_DECIDES_E
 # (agent_loop.build_loop_context), beside the notes it already has, once a few have been read.
 PERSON_PAGE_ENABLED = os.getenv("PERSON_PAGE_ENABLED", "false").lower() == "true"
 PERSON_PAGE_SHOWN_ENABLED = os.getenv("PERSON_PAGE_SHOWN_ENABLED", "false").lower() == "true"
+# Where the coach reads the page, its lessons about that person are kept on the page (WHAT WE GOT WRONG) and leave
+# their own list the night a page that had them is saved (person_page.hands_over). The page is read on replies for
+# the trial list only, so today this reaches the founder's account and nobody else. Off: lessons stay on the list.
+LESSONS_TO_PAGE_ENABLED = os.getenv("LESSONS_TO_PAGE_ENABLED", "true").lower() == "true"
 PERSON_PAGE_MODEL = os.getenv("PERSON_PAGE_MODEL", "")          # empty: the coach's own model
 PERSON_PAGE_HOUR = int(os.getenv("PERSON_PAGE_HOUR", "4"))      # Pacific; after the night's last texts
 

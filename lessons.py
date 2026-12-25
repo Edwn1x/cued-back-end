@@ -355,15 +355,23 @@ def _lesson_written_recently(user_id: int, *, now=None) -> bool:
 
 
 def held_lessons(user_id: int) -> list[str]:
-    """The lessons kept for this person right now, as text, for the writer to check a new one against."""
+    """The lessons kept for this person right now, as text, for the writer to check a new one against: the list,
+    and where their lessons are kept on the page (person_page.hands_over), the page's lines too."""
     from models import get_session, User
     s = get_session()
     try:
         u = s.get(User, user_id)
         entries = ((u.user_profile_memory or {}).get(LESSONS_CATEGORY) or []) if u else []
+        on_page = []
+        try:
+            import person_page
+            if u is not None and person_page.hands_over(u):
+                on_page = person_page.page_lessons(s, user_id)
+        except Exception as e:  # noqa: BLE001 — the list alone is what the writer had before
+            logger.warning("LESSONS_PAGE_LINES_FAILED user=%s err=%s", user_id, e.__class__.__name__)
     finally:
         s.close()
-    return [e["text"] for e in entries if e.get("text")]
+    return [e["text"] for e in entries if e.get("text")] + on_page
 
 
 def store_lesson(user_id: int, lesson: str) -> dict | None:
