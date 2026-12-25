@@ -3454,6 +3454,11 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         if (pending and text and tools and _MACRO_NUMBER_RE.search(text)
                 and not state.get("writeback_nudged")):
             state["writeback_nudged"] = True
+            # The reply stands whatever the answer to this check is: it asks for an edit, or for the reply "as it
+            # was". Production 2026-12-25 (user 51): "1.5 pomegranates" after a guess in cups. The coach fixed the
+            # entry and wrote the new numbers; this check fired on yesterday's chips and ice cream (their notes
+            # share the word "per" with the lookup); the coach answered it [silent], and he got a thumbs-up.
+            state["draft_before_check"] = text
             ids = "; ".join(f"id {k} ({v})" for k, v in pending.items())
             logger.info("AGENT_LOOP_WRITEBACK_NUDGE user=%s iter=%d ids=%s", user.id, i, list(pending))
             messages.append({"role": "assistant", "content": resp.content})
