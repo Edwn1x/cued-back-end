@@ -40,6 +40,8 @@ ON_FOR_EVERYONE = (
     "LESSONS_FROM_CORRECTIONS_ENABLED",         # with it, a full list of lessons gives up its oldest (memory._evict_one)
     "LESSONS_NIGHTLY_MERGE_ENABLED",
     "EATEN_BEFORE_NOT_ON_HAND_ENABLED",         # the summary keeps food numbers as "eaten before", not "on hand"
+    "GUESS_AS_OPTIONS_ENABLED",                 # likely answers offered as a poll's options
+    "SUPERSEDE_STOPS_FIRST_CALL_ENABLED",       # a newer text stops the reply in progress at once
 )
 
 
