@@ -2201,6 +2201,16 @@ TEAM_TEXTS_AND_WATCH_STATUS_ENABLED = os.getenv("TEAM_TEXTS_AND_WATCH_STATUS_ENA
 # shown the lessons already held, and yielding to a lesson archived this turn (lessons.py). Off: the writer as it was.
 LESSONS_FROM_CORRECTIONS_ENABLED = os.getenv("LESSONS_FROM_CORRECTIONS_ENABLED", "true").lower() == "true"       # on for everyone (trial.ON_FOR_EVERYONE)
 
+# The computer's tool tells the coach to reach for it first on the jobs that serve the coaching: a restaurant's own
+# nutrition calculator, another school's dining and gym pages, a gym near home over break and its day pass, the
+# cheapest place for their protein or groceries (computer.COACHING_JOBS; founder 2026-12-24, "yeah i like these").
+# Off: the description everyone has had since 2026-12-14, which leads with study rooms and flights.
+COMPUTER_FOR_COACHING_ENABLED = os.getenv("COMPUTER_FOR_COACHING_ENABLED", "false").lower() == "true"
+# Something they will copy or tap (a link, a code, an address, an email, a number) goes alone in its own text, on
+# every path (data_layout.COPYABLE, under the shape pointer every context ends on; founder 2026-12-24, "yeah do this
+# also"). Off: nothing is said about it, and a file link the computer's text forgot is added on a new line as before.
+COPYABLE_OWN_TEXT_ENABLED = os.getenv("COPYABLE_OWN_TEXT_ENABLED", "false").lower() == "true"
+
 # What the coach saw on each reply turn, kept TURN_CONTEXT_KEEP_DAYS (turn_context.py), so a real moment can be frozen
 # exactly for the release check. Read by nothing that talks to people.
 TURN_CONTEXT_SAVE_ENABLED = os.getenv("TURN_CONTEXT_SAVE_ENABLED", "false").lower() == "true"

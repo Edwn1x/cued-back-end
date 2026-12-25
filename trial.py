@@ -26,6 +26,9 @@ SWITCHES = (
     "CALENDAR_CONNECT_OFFER_ENABLED",           # 545  calendar file wording and name, and the one-time connect offer
     "LESSONS_FROM_CORRECTIONS_ENABLED",         # 546  the lesson writer saves only on a correction, once
     "LESSONS_NIGHTLY_MERGE_ENABLED",            # 546  nightly, a lesson that repeats one written the same hour goes
+    # 2026-12-24, the same way: merged off, on for the list.
+    "COMPUTER_FOR_COACHING_ENABLED",            # the computer's tool leads with the jobs that serve the coaching
+    "COPYABLE_OWN_TEXT_ENABLED",                # a link, a code or an address goes alone in its own text
 )
 
 

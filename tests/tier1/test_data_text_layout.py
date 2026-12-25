@@ -112,9 +112,10 @@ def test_every_loop_context_ends_on_the_same_pointer_and_none_carries_the_rule_i
     s = get_session()
     try:
         ctx = build_loop_context(s.get(User, done.id), s)
-        assert ctx.rstrip().endswith(dl.CLOSING) and "whatever path this is" in dl.CLOSING
+        assert ctx.rstrip().endswith(dl.closing_line(done)) and dl.CLOSING in ctx and "whatever path this is" in dl.CLOSING
         assert dl.RULE not in ctx and "my guesses: 1 cup rice" not in ctx         # the long rule is not repeated per turn
         monkeypatch.setattr(config, "DATA_TEXT_LAYOUT_ENABLED", False)
+        monkeypatch.setattr(config, "COPYABLE_OWN_TEXT_ENABLED", False)          # it stands under the heading on its own
         assert "THE SHAPE OF WHAT YOU SEND" not in build_loop_context(s.get(User, done.id), s)
     finally:
         s.close()
@@ -213,3 +214,41 @@ def test_markdown_emphasis_never_reaches_a_phone():
     assert dl.at_the_door("That's **really** good. Keep it __exactly__ like that.", 1, "freeform") == "That's really good. Keep it exactly like that."
     for same in ("3 sets * 12 reps is plenty.", "Bench 5*5 at 135, then rows 3*8.", "* means a PR"):
         assert dl.at_the_door(same, 1, "freeform") == same
+
+
+# ── something they will copy or tap goes alone in its own text (COPYABLE_OWN_TEXT_ENABLED) ───────────────────
+
+def test_the_copyable_check_is_the_last_thing_every_loop_context_ends_on(db, monkeypatch):
+    """One rule for every path that writes a text (a reply, a check-in, a follow-up, a background task, the
+    computer's result), where the shape pointer already is: under it, not in a block one path adds."""
+    from agent_loop import build_loop_context
+    from tests.factories import make_user
+    u = make_user(db, onboarding_step=3, name="Ed")
+    ctx = build_loop_context(u, db)
+    assert ctx.rstrip().endswith(dl.COPYABLE) and ctx.count(dl.COPYABLE) == 1
+    assert ctx.index(dl.CLOSING) < ctx.index(dl.COPYABLE) and ctx.count("## THE SHAPE OF WHAT YOU SEND") == 1
+    for said in ("a link, a code", "alone in its own text", "after `---`", "never a reason to send one",
+                 "do not paste it as well"):
+        assert said in dl.COPYABLE, said
+    monkeypatch.setattr(config, "COPYABLE_OWN_TEXT_ENABLED", False)
+    off = build_loop_context(u, db)
+    assert dl.COPYABLE not in off and off.rstrip().endswith(dl.CLOSING)
+    assert dl.closing_line() == dl.CLOSING == dl.closing_line(u)
+
+
+def test_the_copyable_check_does_not_need_the_data_layout(db, monkeypatch):
+    from agent_loop import build_loop_context
+    from tests.factories import make_user
+    u = make_user(db, onboarding_step=3, name="Ed")
+    monkeypatch.setattr(config, "DATA_TEXT_LAYOUT_ENABLED", False)
+    ctx = build_loop_context(u, db)
+    assert ctx.rstrip().endswith(dl.COPYABLE_HEAD + "\n" + dl.COPYABLE) and dl.CLOSING not in ctx
+    assert dl.CLOSING.startswith(dl.COPYABLE_HEAD + "\n"), "one heading, whichever of the two is under it"
+
+
+def test_a_text_written_that_way_goes_out_as_separate_texts_with_the_link_alone():
+    from sms import split_bubbles
+    out = dl.at_the_door("4 rooms in main stacks are open tomorrow between 12 and 6. Here is where you book one.\n---\n"
+                         "https://berkeley.libcal.com/reserve/mainstacks")
+    assert split_bubbles(out) == ["4 rooms in main stacks are open tomorrow between 12 and 6. Here is where you book one.",
+                                  "https://berkeley.libcal.com/reserve/mainstacks"]

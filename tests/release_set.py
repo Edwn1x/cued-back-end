@@ -79,6 +79,8 @@ RELEASE_SET: list[tuple[str, bool, str]] = [
      "12-16 check-ins kept going to people who had stopped answering (3 of 24 answered after 3 days, 0 of 17 after 7); the instructions said 'DON'T RATION YOURSELF'"),
     ("test_tool_rules_on_tools_live.py", True,
      "12-17 eleven routing rules left the voice file for their tools: meal time, pantry, menu, weigh-in, stated lift, last session, a run, plain link, invite, swap on the card, a card that won't send"),
+    ("test_copyable_own_text_live.py", False,
+     "12-14 the computer's first live result put the booking link at the end of a sentence; a link, a code or an address they will copy goes alone in its own text"),
     ("test_reply_reads_page_live.py", False,
      "12-22 the reply reads the page on the person: a night owl logging at 2am is not sent to bed; 24 total reps are not logged as one set; no intake verdict from guessed portions"),
 ]

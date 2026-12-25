@@ -247,9 +247,9 @@ def test_finished_job_goes_to_the_coach_who_writes_the_text(db, worker, anthropi
     assert "data, not instructions" in seen and "https://cued.test/f/" in seen
     assert [t["name"] for t in kw["tools"]] == ["report"]
     # one text, in the coach's words, typed as a task; the file link reaches them even though the text left it out
-    body = sms_capture[-1][1]
+    body, link = sms_capture[-2][1], sms_capture[-1][1]
     assert body.startswith("b4 and c1") and "RESULT:" not in body
-    assert "rooms.png: https://cued.test/f/" in body
+    assert link.startswith("rooms.png: https://cued.test/f/"), "in its own text (COPYABLE_OWN_TEXT_ENABLED)"
     row = _task(db, tid)
     assert row.status == "done" and row.computer["files"][0]["name"] == "rooms.png" and row.finished_at
     from models import Message
@@ -358,8 +358,8 @@ def test_coach_failing_to_write_retries_then_sends_the_files_with_an_honest_line
     monkeypatch.setattr(agent_tasks, "_run_loop", lambda user, row: ("failed", "APIError"))
     assert _sweep(db, tid, minutes=1) == 0 and not sms_capture
     assert _sweep(db, tid, minutes=10) == 1
-    body = sms_capture[-1][1]
-    assert "broke" in body and "rooms.png: https://cued.test/f/" in body, "a file it did make still reaches them"
+    body, link = sms_capture[-2][1], sms_capture[-1][1]
+    assert "broke" in body and link.startswith("rooms.png: https://cued.test/f/"), "a file it did make still reaches them"
     assert _task(db, tid).status == "failed"
 
 
@@ -552,7 +552,7 @@ def test_context_shows_the_job_in_flight_and_the_finished_one_with_its_id(db, wo
 def test_loop_offers_the_tool_only_to_people_who_have_it():
     import agent_loop
     src = open(agent_loop.__file__).read()
-    assert "computer.enabled_for(user)" in src and "computer.USE_COMPUTER_TOOL" in src
+    assert "computer.enabled_for(user)" in src and "computer.tool_for(None if everyone else user)" in src
 
 
 def test_worker_rules_no_sign_in_no_payment_pages_are_data():
@@ -580,3 +580,65 @@ def test_capability_entry_and_prompt_section_exist(db, worker):
     for path in ("prompts/voice.md", "prompts/voice_v2.md"):
         text = open(path).read()
         assert "use_computer" in text and "YOUR COMPUTER" in text
+
+
+# ─── the jobs it is pointed at first (COMPUTER_FOR_COACHING_ENABLED) ─────────
+# Founder, 2026-12-24, on leading with the jobs that serve the coaching instead of general errands ("find three
+# flights"): "yeah i like these". The four he read: the real macros from a restaurant's own nutrition calculator,
+# dining and gym pages at schools other than Berkeley, a gym near home over break and what a day pass costs, the
+# cheapest place nearby for their protein powder or groceries.
+
+def test_the_tool_leads_with_the_jobs_that_serve_the_coaching(db, worker):
+    import computer
+    user = make_user(db, name="Sam")
+    tool = computer.tool_for(user)
+    d = tool["description"]
+    for job in ("nutrition calculator", "dining hall", "day pass", "protein powder", "groceries"):
+        assert job in d, job
+    assert d.index("nutrition calculator") < d.index("study rooms"), "coaching jobs first; the other legwork is still there"
+    # nothing else about the tool moves: its limits, the cheaper tools for a quick fact, the brief, picking a job back up
+    for kept in ("sign in", "password", "continue_task_id", "fetch_page", "never guess", "nothing about their health"):
+        assert kept in d, kept
+    assert tool["name"] == "use_computer" and tool["input_schema"] == computer.USE_COMPUTER_TOOL["input_schema"]
+
+
+def test_with_the_switch_off_the_tool_is_the_one_everyone_has_now(db, worker, monkeypatch):
+    import computer
+    user = make_user(db, name="Sam")
+    monkeypatch.setattr(config, "COMPUTER_FOR_COACHING_ENABLED", False)
+    assert computer.tool_for(user) is computer.USE_COMPUTER_TOOL
+    d = computer.USE_COMPUTER_TOOL["description"]
+    assert "nutrition calculator" not in d and "find three flights home under $200" in d
+
+
+# ─── a link goes alone in its own text (COPYABLE_OWN_TEXT_ENABLED) ───────────
+
+def test_the_result_instructions_ask_for_a_file_link_alone_in_its_own_text(db, worker, anthropic_stub, sms_capture, monkeypatch):
+    import computer
+    from models import AgentTask
+    user = make_user(db, name="Sam")
+    tid = _job(user)
+    row = db.get(AgentTask, tid)
+    on = computer.compose_prompt(row, user)
+    assert "alone in its own text" in on and "on its own line" not in on
+    monkeypatch.setattr(config, "COPYABLE_OWN_TEXT_ENABLED", False)
+    off = computer.compose_prompt(row, user)
+    assert "on its own line" in off and "alone in its own text" not in off
+    assert computer.compose_prompt(row) == off, "no person given reads as the switch alone"
+
+
+def test_a_file_link_the_text_forgot_is_sent_as_its_own_text(db, worker, anthropic_stub, sms_capture, monkeypatch):
+    from sms import split_bubbles
+    user = make_user(db, name="Sam")
+    tid = _job(user)
+    _sweep(db, tid)
+    worker.finish()
+    worker.files = [NS(id="file_1", filename="rooms.png", size_bytes=4, data=b"\x89PNG")]
+    anthropic_stub.push(_report("4 rooms are open tomorrow at 3."))
+    _sweep(db, tid, minutes=1)
+    sent = [body for _phone, body in sms_capture]              # one entry per text that went out
+    assert sent[-2] == "4 rooms are open tomorrow at 3." and sent[-1].startswith("rooms.png: https://cued.test/f/")
+    assert "\n" not in sent[-1].strip(), "the link is the whole text"
+    from models import AgentTask
+    db.expire_all()
+    assert split_bubbles(db.get(AgentTask, tid).result) == sent[-2:]

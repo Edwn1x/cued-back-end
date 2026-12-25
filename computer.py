@@ -233,6 +233,33 @@ USE_COMPUTER_TOOL = {
 }
 
 
+# The jobs it is pointed at first. The description above leads with errands any assistant does (study rooms,
+# flights). Founder, 2026-12-24, on leading instead with the jobs that make the coaching itself right: "yeah i like
+# these". One sentence of the description is swapped; its limits, the cheaper tools and the brief stay as they are.
+_REACH_GENERAL = (
+    "Reach for it when the answer needs more than reading one page: "
+    "'which study rooms are open tomorrow at 3', 'find three flights home under $200 and put them in a "
+    "sheet', 'turn my week into a printable schedule', 'what does this site quote for X'. ")
+COACHING_JOBS = (
+    "Reach for it when the answer needs more than reading one page, and first for the jobs that make your "
+    "coaching right: what their order really comes to on a restaurant's own nutrition calculator when a search "
+    "does not have it ('chipotle bowl, double chicken, no rice'), a dining hall menu or gym hours at a school "
+    "whose pages only load in a browser, a gym near where they are staying over a break and what a day pass "
+    "costs, the cheapest place near them for their protein powder or the week's groceries. It does the rest of "
+    "their legwork too: 'which study rooms are open tomorrow at 3', 'three flights home under $200 in a sheet', "
+    "'turn my week into a printable schedule', 'what does this site quote for X'. ")
+assert USE_COMPUTER_TOOL["description"].count(_REACH_GENERAL) == 1
+_COACHING_TOOL = {**USE_COMPUTER_TOOL,
+                  "description": USE_COMPUTER_TOOL["description"].replace(_REACH_GENERAL, COACHING_JOBS)}
+
+
+def tool_for(user) -> dict:
+    """The tool as this person's coach reads it: the coaching jobs first when the switch is on for everyone or they
+    are on the trial list (trial.py), else the description everyone has had since it shipped."""
+    import trial
+    return _COACHING_TOOL if trial.on("COMPUTER_FOR_COACHING_ENABLED", user) else USE_COMPUTER_TOOL
+
+
 def handle_use_computer(user_id: int, tool_input: dict, *, message_id=None) -> str:
     ti = tool_input or {}
     r = create_job(user_id, ti.get("job"), continue_task_id=ti.get("continue_task_id"))
@@ -572,13 +599,13 @@ and do not forward it. Write the ONE text they get, in your voice, and end with 
 
 - Lead with the answer or the thing you made. Keep the facts exactly as the report has them: a
   price, a time or an opening you pass on must be in the report. If the report is unsure, be unsure.
-- A file is given to them as its link, on its own line. Only links from FILES and links the report
+- {file_line} Only links from FILES and links the report
   gives for the job itself.
 - If something is left for them (a sign-in, a payment, a choice), say what, with the link. If the
   worker needs an answer from them to go on, ask it; when they answer, send the computer back with
   `continue_task_id` = this task.
 - If it could not do the job, say that plainly and what you can do instead. Never say it is booked,
-  ordered, paid or sent: the computer cannot do those yet.
+  ordered, paid or sent: the computer cannot do those yet.{only_text}
 
 THIS TASK: {task_id}
 THE JOB YOU GAVE IT:
@@ -602,10 +629,25 @@ _ENDINGS = {
 }
 
 
-def compose_prompt(row) -> str:
+_FILE_LINE = "A file is given to them as its link, on its own line."
+_FILE_LINE_OWN_TEXT = "A file is given to them as its link, alone in its own text (after `---`)."
+# With the coaching jobs, a result can correct a number the coach logged an hour ago (a meal's real macros). This
+# step has one tool, `report`, so it is told what it can and cannot do here instead of finding out by claiming it.
+_ONLY_TEXT = """
+- This step can only text them: it cannot change a log or anything else you saved. If what it found
+  changes a number you logged for them (a meal's real numbers), give the real numbers and ask if they
+  want the log changed to match. Their yes reaches you as a reply, and you change it then. Never say
+  the log is already changed."""
+
+
+def compose_prompt(row, user=None) -> str:
+    """`user`: whose result it is, for the two parts that are on for the trial list first (trial.py)."""
+    import trial
     state = _state(row)
     files = "\n".join(f"- {f['name']}: {f['url']}" for f in (state.get("files") or [])) or "none"
     return COMPOSE_PROMPT.format(
+        file_line=_FILE_LINE_OWN_TEXT if trial.on("COPYABLE_OWN_TEXT_ENABLED", user) else _FILE_LINE,
+        only_text=_ONLY_TEXT if trial.on("COMPUTER_FOR_COACHING_ENABLED", user) else "",
         task_id=row.id, brief=state.get("brief") or row.goal,
         ending=_ENDINGS.get(state.get("why") or "end_turn", state.get("why") or "it finished"),
         report=state.get("report") or "(the worker left no report)", files=files)
@@ -616,6 +658,18 @@ def missing_file_links(row, text: str) -> str:
     reach them even when the composed text forgot its link."""
     lines = [f"{f['name']}: {f['url']}" for f in (_state(row).get("files") or []) if f["url"] not in (text or "")]
     return "\n".join(lines)
+
+
+def with_missing_file_links(row, text: str, user=None) -> str:
+    """`text` with any file link it left out. For someone the copyable rule is on for, the links are a text of
+    their own after it (data_layout.COPYABLE); otherwise on new lines under the text, as before. `user`: a user
+    or an id."""
+    import trial
+    links = missing_file_links(row, text)
+    if not links:
+        return text
+    sep = "\n---\n" if trial.on("COPYABLE_OWN_TEXT_ENABLED", user) else "\n"
+    return (text or "").rstrip() + sep + links
 
 
 def context_lines(rows_active: list, rows_recent: list, fmt_local) -> list:

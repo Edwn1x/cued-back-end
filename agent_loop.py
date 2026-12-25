@@ -536,7 +536,7 @@ def _ends_on_the_shape_pointer(build):
         context = build(user, session)
         try:
             import data_layout
-            closing = data_layout.closing_line()
+            closing = data_layout.closing_line(user)
             if closing:
                 context = f"{context}\n\n{closing}"
         except Exception as e:  # noqa: BLE001 — the context goes without it
@@ -2692,7 +2692,9 @@ def reply_tools(user) -> list:
         import computer
         if (computer.enabled_for_everyone() if everyone else computer.enabled_for(user)):
             # Its own machine and browser for work that is more than reading a page (computer.py).
-            tools.append(computer.USE_COMPUTER_TOOL)
+            # The coaching jobs first for the trial list (trial.py); the list everyone is sent carries the
+            # description everyone has, and theirs replaces it for them (shared_tools.py).
+            tools.append(computer.tool_for(None if everyone else user))
     if config.FETCH_PAGE_TOOL_ENABLED:
         # Client-side page READ (web_search only finds). Course sites, syllabi, hours,
         # a link the user texted. Envelope in webfetch.py; per-turn cap on the turn state.
