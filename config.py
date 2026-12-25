@@ -598,7 +598,7 @@ LATE_TEXT_FOLD_MAX = int(os.getenv("LATE_TEXT_FOLD_MAX", "2"))
 NO_WAIT_REPLY_ENABLED = os.getenv("NO_WAIT_REPLY_ENABLED", "false").lower() == "true"
 # A newer text landing while a no-wait turn's first model call is out stops that turn at once, so the restart with
 # every text starts now instead of after the call (turn_gate.call_watching; founder 2026-12-22, a "!!" cost 15s).
-SUPERSEDE_STOPS_FIRST_CALL_ENABLED = os.getenv("SUPERSEDE_STOPS_FIRST_CALL_ENABLED", "false").lower() == "true"      # trial.py: the founder's account first
+SUPERSEDE_STOPS_FIRST_CALL_ENABLED = os.getenv("SUPERSEDE_STOPS_FIRST_CALL_ENABLED", "true").lower() == "true"       # on for everyone (trial.ON_FOR_EVERYONE)
 NO_WAIT_USER_IDS = frozenset(
     int(x) for x in os.getenv("NO_WAIT_USER_IDS", "").replace(" ", "").split(",") if x.isdigit())
 NO_WAIT_START_DELAY_S = float(os.getenv("NO_WAIT_START_DELAY_S", "0.5"))
@@ -2155,7 +2155,7 @@ PERSON_FIRST_TRIAL_USER_IDS: frozenset = frozenset(
     int(x) for x in os.getenv("PERSON_FIRST_TRIAL_USER_IDS", "51").replace(" ", "").split(",") if x.isdigit())
 # The builds of the 2026-12-23 merge that had no switch of their own (trial.py). Off: what was sent before the merge.
 # The poll's guide says to offer likely answers as the options, with a way out (imessage_guide.GUESS; founder 12-22).
-GUESS_AS_OPTIONS_ENABLED = os.getenv("GUESS_AS_OPTIONS_ENABLED", "false").lower() == "true"
+GUESS_AS_OPTIONS_ENABLED = os.getenv("GUESS_AS_OPTIONS_ENABLED", "true").lower() == "true"       # on for everyone (trial.ON_FOR_EVERYONE)
 # The summary writer keeps food numbers as foods eaten before, never as food on hand (app.py; a protein bar last
 # eaten abroad was suggested for someone's bag five mornings running).
 EATEN_BEFORE_NOT_ON_HAND_ENABLED = os.getenv("EATEN_BEFORE_NOT_ON_HAND_ENABLED", "true").lower() == "true"       # on for everyone (trial.ON_FOR_EVERYONE)
