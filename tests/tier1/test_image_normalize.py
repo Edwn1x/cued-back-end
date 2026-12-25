@@ -149,15 +149,25 @@ def test_inbound_unreadable_attachment_is_text_only_but_still_marked(db, client,
     seen = {}
 
     def fake_process(session, user, from_number, body, message_sid, image_url, image_data, **kw):
-        seen.update(image_url=image_url, image_data=image_data)
+        seen.update(image_url=image_url, image_data=image_data, file_markers=kw.get("file_markers"))
         return appmod.get_twiml_response(), 200, {"Content-Type": "text/xml"}
     monkeypatch.setattr(appmod, "_process_inbound", fake_process)
 
     user = make_user(db)
     r = _post(client, user.phone, "clip.mov", "video/quicktime", b"\x00\x00\x00\x14ftypqt  " + b"\x00" * 40)
     assert r.status_code == 200
-    assert seen["image_url"] == "clip.mov"     # the marker still records that media came
-    assert seen["image_data"] is None          # but no block goes to the model
+    # 2026-11-28 (inbound_files.py): a video is not a picture — the marker that records
+    # media came is the FILE marker with the plain reason, never "[image attached]"
+    # (which made the coach say "your pic didn't come through").
+    assert seen["image_url"] is None
+    assert seen["file_markers"] == ["[file attached: clip.mov — a video, which can't be watched here]"]
+    assert seen["image_data"] is None          # and no block goes to the model
+
+    # A picture that can't be decoded is still a picture: the image marker stays.
+    seen.clear()
+    r = _post(client, user.phone, "IMG_9.heic", "image/heic", b"not a real heic file at all")
+    assert r.status_code == 200
+    assert seen["image_url"] == "IMG_9.heic" and seen["image_data"] is None and not seen["file_markers"]
 
 
 def test_captionless_image_gets_a_longer_buffer_so_the_caption_joins_it(db, client, imessage_on, monkeypatch):

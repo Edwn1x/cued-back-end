@@ -29,6 +29,7 @@ SWITCHES = (
     # 2026-12-24, the same way: merged off, on for the list.
     "COMPUTER_FOR_COACHING_ENABLED",            # the computer's tool leads with the jobs that serve the coaching
     "COPYABLE_OWN_TEXT_ENABLED",                # a link, a code or an address goes alone in its own text
+    "INBOUND_PDF_ENABLED",                      #      a PDF texted in is read as a document (inbound_files.py)
 )
 
 
