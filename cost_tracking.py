@@ -29,10 +29,14 @@ def _model_key(model_str: str) -> str | None:
     if not model_str:
         return None
     s = model_str.lower()
+    if s.startswith("gpt-") and s.endswith("-sol"):
+        return "sol"                               # OpenAI, for the people listed in OPENAI_USER_IDS (openai_bridge.py)
     if "opus-5-5" in s:
         return "opus55"
     if "opus" in s:
         return "opus"
+    if "sonnet-5-5" in s or "sonnet-5-6" in s:
+        return "sonnet55"
     if "sonnet" in s:
         return "sonnet"
     if "haiku-5-5" in s:
@@ -40,6 +44,16 @@ def _model_key(model_str: str) -> str | None:
     if "haiku" in s:
         return "haiku"
     return None
+
+
+def model_label(key) -> str:
+    """How the admin console names a token_usage model key ("opus55" is "Claude Opus 5.5")."""
+    return (getattr(config, "MODEL_LABELS", {}).get(key) or (key or "?", ""))[0]
+
+
+def provider(key) -> str:
+    """The company a token_usage model key is billed by."""
+    return (getattr(config, "MODEL_LABELS", {}).get(key) or ("", "Anthropic"))[1]
 
 
 def compute_cost(model_key: str, usage) -> float:
@@ -72,8 +86,8 @@ def compute_cost(model_key: str, usage) -> float:
     cc5m = cc - cc1h
     return (
         inp * p["input"]
-        + cc5m * p["input"] * config.CACHE_WRITE_MULTIPLIER
-        + cc1h * p["input"] * config.CACHE_WRITE_MULTIPLIER_1H
+        + cc5m * p["input"] * p.get("cache_write", config.CACHE_WRITE_MULTIPLIER)
+        + cc1h * p["input"] * p.get("cache_write_long", config.CACHE_WRITE_MULTIPLIER_1H)
         + cr * p["input"] * p.get("cache_read", config.CACHE_READ_MULTIPLIER)
         + out * p["output"]
     ) / 1_000_000

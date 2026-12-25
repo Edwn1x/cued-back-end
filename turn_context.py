@@ -6,6 +6,7 @@ workout logged in that very turn was already "done today" in the rebuilt context
 context block exactly as it went to the model, compressed, and the freeze tool reads it back.
 
   save(user_id, context, incoming, message_id=None)   one row per reply turn; never raises, never slows a reply much
+                                                      (kind="checkin": one row per check-in decision, heartbeat.py)
   prune()                                             rows older than TURN_CONTEXT_KEEP_DAYS go (run from save)
   text(row)                                           the context of a saved row
   finish(row_id, calls, reply)                        what the coach DID on that turn, added once it is over: each
@@ -51,17 +52,21 @@ def text(row) -> str:
         return ""
 
 
-def finish(row_id, calls, reply, *, model: str | None = None, effort: str | None = None) -> bool:
+def finish(row_id, calls, reply, *, model: str | None = None, effort: str | None = None,
+           extra: dict | None = None) -> bool:
     """Add what the coach did to a saved turn. `calls` is one list per model call, each a list of
     {"name", "input"} for the tools that call asked for (empty for a call that only wrote text).
-    Never raises; False when there is nothing to add it to."""
+    `extra`: anything else the kind of turn needs to be asked again (a check-in keeps which tools it had and
+    whether it spoke). Never raises; False when there is nothing to add it to."""
     if not row_id or not enabled():
         return False
     try:
         import json
         from models import TurnContext, get_session
-        blob = zlib.compress(json.dumps({"calls": calls or [], "reply": reply or "", "model": model, "effort": effort},
-                                        default=str, ensure_ascii=False).encode("utf-8"), 6)
+        did = {"calls": calls or [], "reply": reply or "", "model": model, "effort": effort}
+        if extra:
+            did["extra"] = extra
+        blob = zlib.compress(json.dumps(did, default=str, ensure_ascii=False).encode("utf-8"), 6)
         session = get_session()
         try:
             n = session.query(TurnContext).filter(TurnContext.id == row_id).update({"actions": blob})

@@ -365,8 +365,19 @@ MODEL_PRICING = {
     "opus55": {"input": 4.00, "output": 20.00, "cache_read": 0.05},   # claude-opus-5-5
     "opus":   {"input": 5.00, "output": 25.00},                       # claude-opus-4-8 and older
     "sonnet": {"input": 2.00, "output": 10.00},   # claude-sonnet-5 list price (was the 4.6 rate)
+    "sonnet55": {"input": 2.00, "output": 10.00, "cache_read": 0.05},   # claude-sonnet-5-5 and 5-6: reads at 5%
     "haiku":  {"input": 1.00, "output": 5.00},
     "haiku55": {"input": 0.10, "output": 0.50},                       # claude-haiku-5-5, prompts up to 100k tokens
+    # OpenAI (openai_bridge.py), its price page 2026-12-24. A stored piece kept 30 minutes costs 1.25x like our
+    # 5-minute one; kept 12 hours it costs 2.5x where our 1-hour one costs 2x ("cache_write_long").
+    "sol":    {"input": 2.00, "output": 10.00, "cache_read": 0.05, "cache_write_long": 2.5},   # gpt-6.2-sol
+}
+# Which company each key above is billed by, and how the admin console names it.
+MODEL_LABELS = {
+    "opus55": ("Claude Opus 5.5", "Anthropic"), "opus": ("Claude Opus (older)", "Anthropic"),
+    "sonnet": ("Claude Sonnet 5", "Anthropic"), "sonnet55": ("Claude Sonnet 5.5 / 5.6", "Anthropic"),
+    "haiku": ("Claude Haiku 4.5", "Anthropic"), "haiku55": ("Claude Haiku 5.5", "Anthropic"),
+    "sol": ("GPT-6.2 Sol", "OpenAI"),
 }
 CACHE_WRITE_MULTIPLIER = 1.25   # 5-min ephemeral cache write, on the input rate
 CACHE_WRITE_MULTIPLIER_1H = 2.0 # 1-hour ephemeral cache write, on the input rate
@@ -414,6 +425,14 @@ HEARTBEAT_STATIC_CACHE_ENABLED = os.getenv("HEARTBEAT_STATIC_CACHE_ENABLED", "tr
 # and 00:10 UTC, and a record whenever a site's cached prefix changes (cache_keepalive.probe / note →
 # cache_events; scripts/cache_midnight_report.py reads them). About 25 cents a day of cache reads.
 CACHE_MIDNIGHT_PROBE_ENABLED = os.getenv("CACHE_MIDNIGHT_PROBE_ENABLED", "true").lower() == "true"
+# One tool list for everyone (shared_tools.py). The tool list is the front of the stored copy of the standing
+# instructions, and it was built per person: 15 different lists on replies and 5 on check-ins in the week to
+# 2026-12-24, each its own stored copy, 98 stores, $52 of that week's $210. With this on every reply is sent the
+# same list and every check-in the same list; where a person's own list differs, one message after their text
+# withdraws, adds or swaps tools for them (Anthropic's mid-conversation tool changes, beta inline-tools-2026-09-15,
+# checked live on claude-opus-5-5 that day). The coach can call exactly the tools it could before. false = each
+# request carries the person's own list again, as it did.
+SHARED_TOOL_LIST_ENABLED = os.getenv("SHARED_TOOL_LIST_ENABLED", "true").lower() == "true"
 CACHE_KEEPALIVE_REFRESH_MIN = int(os.getenv("CACHE_KEEPALIVE_REFRESH_MIN", "50"))
 CACHE_KEEPALIVE_IDLE_HOURS = float(os.getenv("CACHE_KEEPALIVE_IDLE_HOURS", "6"))
 CACHE_KEEPALIVE_MAX_ENTRIES = int(os.getenv("CACHE_KEEPALIVE_MAX_ENTRIES", "8"))
@@ -2151,6 +2170,22 @@ TOOL_RULES_ON_TOOLS_ENABLED = os.getenv("TOOL_RULES_ON_TOOLS_ENABLED", "false").
 # here, in a daily-batch pull request. Empty the list (PERSON_FIRST_TRIAL_USER_IDS=) to end the trial.
 PERSON_FIRST_TRIAL_USER_IDS: frozenset = frozenset(
     int(x) for x in os.getenv("PERSON_FIRST_TRIAL_USER_IDS", "51").replace(" ", "").split(",") if x.isdigit())
+
+# ── A listed set of people answered by an OpenAI model (openai_bridge.py) ────────────────────────────────────
+# Founder, 2026-12-24: his own number runs on OpenAI's gpt-6.2-sol, paid from a key with $1,000 of credits, "instead
+# of using my own money" (his number was $49 of that week's $210). Replies and check-in decisions for the people
+# listed go to OpenAI; everything else about them, and everyone else, stays on Claude and is sent what it was sent
+# before. Nothing happens without OPENAI_API_KEY (a Railway secret): the list alone changes nothing. If OpenAI
+# cannot answer, that turn is answered by Claude. Empty the list (OPENAI_USER_IDS=) to put everyone back.
+# Giving it to anyone else is a change of model for them: a daily-batch pull request with its Changelog line.
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+OPENAI_REPLY_MODEL = os.getenv("OPENAI_REPLY_MODEL", "gpt-6.2-sol")
+OPENAI_USER_IDS: frozenset = frozenset(
+    int(x) for x in os.getenv("OPENAI_USER_IDS", "51").replace(" ", "").split(",") if x.isdigit())
+OPENAI_TIMEOUT_S = float(os.getenv("OPENAI_TIMEOUT_S", "120"))
+OPENAI_MAX_RETRIES = int(os.getenv("OPENAI_MAX_RETRIES", "2"))
+# The credits on that key, for the admin console's "used so far / left" line. Not a limit enforced here.
+OPENAI_CREDITS_USD = float(os.getenv("OPENAI_CREDITS_USD", "1000"))
 # The builds of the 2026-12-23 merge that had no switch of their own (trial.py). Off: what was sent before the merge.
 # The poll's guide says to offer likely answers as the options, with a way out (imessage_guide.GUESS; founder 12-22).
 GUESS_AS_OPTIONS_ENABLED = os.getenv("GUESS_AS_OPTIONS_ENABLED", "false").lower() == "true"
@@ -2168,6 +2203,10 @@ LESSONS_FROM_CORRECTIONS_ENABLED = os.getenv("LESSONS_FROM_CORRECTIONS_ENABLED",
 # exactly for the release check. Read by nothing that talks to people.
 TURN_CONTEXT_SAVE_ENABLED = os.getenv("TURN_CONTEXT_SAVE_ENABLED", "false").lower() == "true"
 TURN_CONTEXT_KEEP_DAYS = int(os.getenv("TURN_CONTEXT_KEEP_DAYS", "14"))
+# The same for each check-in decision (heartbeat._save_seen): the per-person block it was shown, the tools it had,
+# and what it chose. So a week of real decisions can be put to another model or a slimmer prompt in an afternoon
+# (scripts/checkin_replay.py), where before each idea needed a week of live shadow. Needs TURN_CONTEXT_SAVE_ENABLED.
+CHECKIN_CONTEXT_SAVE_ENABLED = os.getenv("CHECKIN_CONTEXT_SAVE_ENABLED", "true").lower() == "true"
 
 # The plan, together (day_one.py plan mode; founder 2026-12-15). The setup close gives the formula's number as a starting
 # point to take with a grain of salt; the coach watches (no short/over); after READY_FULL_DAYS full days (or a week with

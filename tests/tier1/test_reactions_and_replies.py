@@ -146,7 +146,8 @@ def test_heartbeat_last_message_clock_ignores_reactions(db, imessage_on, sidecar
 def test_tools_offered_only_to_imessage_users(db, imessage_on, sidecar, anthropic_stub):
     from agent_loop import run_agent_loop
     seen = {}
-    anthropic_stub.reply_with(lambda kw: seen.setdefault("tools", [t["name"] for t in kw.get("tools", []) if "name" in t]) and "hey")
+    import shared_tools
+    anthropic_stub.reply_with(lambda kw: seen.setdefault("tools", shared_tools.offered(kw)) and "hey")
     im = make_user(db, preferred_channel="imessage")
     run_agent_loop(im, "hi", "freeform")
     assert {"react_to_message", "reply_in_thread"} <= set(seen["tools"])

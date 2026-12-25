@@ -731,7 +731,7 @@ tr.clickable:hover td{background:rgba(124,110,255,.05)}
       <div class="stat-sub">~$0.015/segment × {{ total_sent + total_received }} msgs (estimate)</div>
     </div>
     <div class="stat-card">
-      <div class="stat-label">Anthropic (API)</div>
+      <div class="stat-label">Model APIs (Anthropic + OpenAI)</div>
       <div class="stat-val">${{ api_cost_30d }}</div>
       <div class="stat-sub">measured from token_usage (30d)</div>
     </div>

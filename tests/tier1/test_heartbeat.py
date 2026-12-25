@@ -591,11 +591,13 @@ def _has_search(tools):
 
 
 def _capture_tools(anthropic_stub, reply="..."):
-    """Handler that records the tool set of the FIRST call and replies `reply`."""
+    """Handler that records the tool set of the FIRST call and replies `reply`: the tools in
+    force for this person, which is the shared list less what the request withdraws."""
+    import shared_tools
     captured = {}
 
     def handler(kw):
-        captured.setdefault("tools", kw.get("tools"))
+        captured.setdefault("tools", shared_tools.definitions(kw))
         return reply
 
     anthropic_stub.reply_with(handler)

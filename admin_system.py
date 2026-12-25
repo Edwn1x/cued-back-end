@@ -352,7 +352,7 @@ def _job_health(session, now_utc_naive):
     jobs.append({"name": "API Calls (token_usage)", "enabled": None,
                  "last": _fmt(last_tok), "ago": _ago(last_tok), "health": "PASSIVE", "health_color": "gray",
                  "today": f"{calls_today} calls / ${cost_today:.2f}",
-                 "notes": "every Anthropic call tracks here — silence during active hours = something broke"})
+                 "notes": "every model call tracks here, Anthropic and OpenAI — silence during active hours = something broke"})
 
     # Calendar syncs (integrations): last successful pull = the newest connected row's
     # updated_at (sync_user bumps it on every good pull). Stale past 2 cadences.
@@ -1122,6 +1122,7 @@ remembers, the heartbeat's recent decisions and the memory jobs. The buttons run
         <tr><td style="color:var(--text3)">unanswered_count</td><td>{{ u.unanswered_count }}</td></tr>
         <tr><td style="color:var(--text3)">onboarding_step</td><td>{{ u.onboarding_step }}</td></tr>
         <tr><td style="color:var(--text3)">timezone</td><td>{{ u.user_timezone }}</td></tr>
+        <tr><td style="color:var(--text3)">written by</td><td>{{ answered.line }}</td></tr>
       </table>
     </div>
     <div class="info-card">
@@ -1459,8 +1460,11 @@ def user_debug(user_id):
                  .order_by(PersonPage.id.desc()).limit(2).all())
         import person_page as _pp
 
+        import openai_bridge
+        from cost_tracking import model_label
         return render_template_string(_USER_DEBUG_BODY,
                        u=u,
+                       answered=openai_bridge.answers(u.id),
                        person_page=(pages[0] if pages else None),
                        person_page_before=(pages[1] if len(pages) > 1 else None),
                        person_page_written=(_fmt(pages[0].created_at) if pages else ""),
@@ -1502,7 +1506,7 @@ def user_debug(user_id):
                               "removed": r.removed_count, "aborted": r.aborted,
                               "can_rollback": r.prev_profile is not None,
                               "summary": (r.summary or "—")[:800]} for r in runs],
-                       spend=[{"site": s or "?", "model": m or "?", "calls": c, "cost": cost or 0.0}
+                       spend=[{"site": s or "?", "model": model_label(m), "calls": c, "cost": cost or 0.0}
                               for s, m, c, cost in spend])
     finally:
         session.close()
