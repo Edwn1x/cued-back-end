@@ -58,6 +58,9 @@ OVERLAP = 30               # earlier messages re-read on a rewrite, for context
 MAX_THREAD_CHARS = 70_000
 LINE_CHARS = 500
 KEEP_PAGES = 30            # per person
+HANDOVER_WORDS = 200       # room WHAT WE GOT WRONG has of its own once lessons are handed over to the page
+HANDED_OVER = "LESSONS HANDED OVER"       # the record after the page: one line per lesson given, taken off before saving
+HANDED_TRIGGER = "page: "   # how invalidated_trigger starts on a lesson that left its list for the page
 LEDGER_DAYS = 14
 ANSWER_HOURS = 6
 NO_REPLY_ASKED = ("nightly_recap", "stat_card_progress", "stat_card_macros", "workout_review", "pings_stopped",
@@ -119,6 +122,26 @@ NOT KNOWN YET
 Up to 3 bullets: things you might assume about them and should not."""
 
 
+# Where the coach reads the page (shown), its lessons live on the page and not on a list of their own.
+#
+# The list (users.user_profile_memory["coaching_lessons"]) is 1,500 characters for everyone, about eleven lessons,
+# and what leaves a full one is decided by age. Production, 2026-12-22 to 12-24: user 51's full list lost 16 lessons
+# in two days, one of them three seconds after it was saved; user 110's lost the four she had been coached by
+# longest. Nothing in that says which lesson is worth more. The founder, 12-24: "this seems very primitive of a
+# system". The page is rewritten each night by the coach from the whole thread, so it can say which miss still
+# matters with this person. A lesson is still saved the moment they correct the coach, and is read from the list
+# that day; that night it is handed to the page, and once a page that had it is saved it leaves the list.
+_WRONG = '''WHAT WE GOT WRONG
+Up to 4 bullets: a miss of yours in the thread, and what to do instead from now on. Leave out a miss that was a fault in the app and not in how you coached. "Nothing yet." when there is none.'''
+_WRONG_HANDED_OVER = '''WHAT WE GOT WRONG
+A miss of yours with this person and what to do instead from now on, one bullet each. This section is where your lessons about them are kept. Under LESSONS SAVED SINCE THE LAST PAGE are the ones saved the moment they corrected you; after tonight this page is the only place they are kept, so carry each one here in a line you could act on in the middle of a reply, with the situation it is about. Fold a lesson into a line that already says the same thing. Two lessons about different situations stay two lines, even on one subject. Leave a lesson out only when the thread shows it no longer holds, when it was a fault in the app and not in how you coached, or when nothing in it is about this person. A line already here stays for as long as it would still change what you do with them: a miss from weeks ago that they would still mind outranks one from today that will not come up again. No fixed number of bullets; this section has up to 200 words of its own, on top of the page's 300, and is never cut to make room for another section. "Nothing yet." when there is none.'''
+_RECORD = '''
+
+After the page, on its own line, write the heading LESSONS HANDED OVER, and under it one line for each lesson you were given, starting with its id in square brackets: "[id] kept" when the page now says it, or "[id] dropped: " and why in a few words. That record is taken off before the page is saved.'''
+assert _WRONG in SYSTEM
+SYSTEM_HANDED_OVER = SYSTEM.replace(_WRONG, _WRONG_HANDED_OVER) + _RECORD
+
+
 def enabled() -> bool:
     return bool(getattr(config, "PERSON_PAGE_ENABLED", False))
 
@@ -131,6 +154,92 @@ def shown(user=None) -> bool:
         return True
     uid = getattr(user, "id", user)
     return uid is not None and uid in (getattr(config, "PERSON_FIRST_TRIAL_USER_IDS", None) or ())
+
+
+def hands_over(user=None) -> bool:
+    """Their lessons are kept on the page: only where the coach reads the page, and switched on."""
+    return bool(getattr(config, "LESSONS_TO_PAGE_ENABLED", False)) and shown(user)
+
+
+def lessons_to_hand_over(user) -> list[dict]:
+    """The lessons on their list tonight: [{"id", "text"}]."""
+    from lessons import LESSONS_CATEGORY
+    held = (getattr(user, "user_profile_memory", None) or {}).get(LESSONS_CATEGORY) or []
+    return [{"id": str(e["id"]), "text": e["text"]} for e in held if e.get("id") and e.get("text")]
+
+
+_RECORD_LINE = re.compile(r"^[-*\s]*\[(?:id:)?\s*([0-9a-zA-Z_-]+)\]\s*[:\u2014-]?\s*(kept|dropped)\b[:\s]*(.*)$", re.IGNORECASE)
+
+
+def split_record(text: str | None) -> tuple[str, dict]:
+    """(the page, {lesson id: ("kept" | "dropped", why)}) from what the writer returned."""
+    body = (text or "").strip()
+    m = re.search(r"^[#* \t]*" + re.escape(HANDED_OVER) + r"[*: \t]*$", body, flags=re.MULTILINE | re.IGNORECASE)
+    if not m:
+        return body, {}
+    record = {}
+    for line in body[m.end():].splitlines():
+        r = _RECORD_LINE.match(line.strip())
+        if r:
+            record[r.group(1)] = (r.group(2).lower(), r.group(3).strip())
+    return body[:m.start()].rstrip(), record
+
+
+def page_lessons(session, user_id: int) -> list[str]:
+    """The lines under WHAT WE GOT WRONG on their newest page, for the lesson writer to check a new one against."""
+    page = latest(session, user_id)
+    body = shaped(page.body) if page is not None else None
+    if not body:
+        return []
+    start = re.search(r"^WHAT WE GOT WRONG$", body, flags=re.MULTILINE)
+    end = re.search(r"^TEXTS THEY DIDN'T ASK FOR$", body, flags=re.MULTILINE)
+    if not start or not end:
+        return []
+    lines = [l.strip().lstrip("-•* ").strip() for l in body[start.end():end.start()].splitlines()]
+    return [l for l in lines if l and l.lower().rstrip(".") != "nothing yet"]
+
+
+def _take_off_the_list(user_id: int, given: list[dict], record: dict) -> int:
+    """After a page is saved: each lesson the writer accounted for leaves the list. It is archived the way a lesson
+    that left for room is (not closed as untrue), so memory.restore_entry brings one back, and its trigger says
+    what the page did with it. One the writer did not name, or whose words changed while it was
+    reading, stays for tomorrow night. Under the row lock, like every write to the profile."""
+    from lessons import LESSONS_CATEGORY
+    from memory import EVICTED_BY, invalidate_entry
+    from models import User, get_session
+    from sqlalchemy.orm.attributes import flag_modified
+    import copy
+    text_then = {g["id"]: g["text"] for g in given}
+    ids = [i for i in record if i in text_then]
+    if not ids:
+        return 0
+    session = get_session()
+    try:
+        user = session.query(User).filter(User.id == user_id).with_for_update().first()
+        if not user:
+            return 0
+        profile = copy.deepcopy(user.user_profile_memory or {})
+        now_text = {str(e.get("id")): e.get("text") for e in (profile.get(LESSONS_CATEGORY) or [])}
+        n = 0
+        for i in ids:
+            if now_text.get(i) != text_then[i]:
+                continue
+            verdict, why = record[i]
+            if invalidate_entry(profile, i, by=EVICTED_BY,
+                                trigger=HANDED_TRIGGER + (f"dropped: {why}" if verdict == "dropped" else "kept")):
+                n += 1
+                logger.info("LESSON_HANDED_OVER user=%s id=%s %s%s", user_id, i, verdict, f" ({why[:120]})" if why else "")
+        if n:
+            user.user_profile_memory = profile
+            flag_modified(user, "user_profile_memory")
+            session.commit()
+        return n
+    except Exception as e:  # noqa: BLE001 — the page is saved; the lessons stay on the list for tomorrow
+        session.rollback()
+        logger.warning("LESSON_HAND_OVER_FAILED user=%s err=%s", user_id, e)
+        return 0
+    finally:
+        session.close()
 
 
 def _utcnow() -> datetime:
@@ -242,13 +351,14 @@ def shaped(text: str | None) -> str | None:
     return body
 
 
-def valid(text: str | None) -> str | None:
-    """The page as it will be saved, or None: all six headings in order, and not over MAX_WORDS."""
+def valid(text: str | None, *, room: int = 0) -> str | None:
+    """The page as it will be saved, or None: all six headings in order, and not over MAX_WORDS (plus the room
+    WHAT WE GOT WRONG has of its own when lessons are handed over)."""
     body = shaped(text)
-    return body if body is not None and len(body.split()) <= MAX_WORDS else None
+    return body if body is not None and len(body.split()) <= MAX_WORDS + room else None
 
 
-def _ask(user, session, page, now: datetime) -> tuple[str, int | None]:
+def _ask(user, session, page, now: datetime, *, handed: list[dict] | None = None) -> tuple[str, int | None]:
     from timefmt import resolve_tz
     # A page from before HEALTH (or any older shape) is rewritten from the whole thread once, not only from what came
     # since: something said weeks ago that belongs under HEALTH was never on that page to be carried forward.
@@ -261,26 +371,32 @@ def _ask(user, session, page, now: datetime) -> tuple[str, int | None]:
     ledger = unasked_ledger(session, user, now)
     if ledger:
         parts.append(ledger)
+    if handed:
+        parts.append("## LESSONS SAVED SINCE THE LAST PAGE (each written when they corrected you; tonight they move "
+                     "to WHAT WE GOT WRONG)\n" + "\n".join(f"[{h['id']}] {h['text']}" for h in handed))
     head = ("## THE THREAD SINCE THEN (oldest first, with a little from before)" if page is not None and not reread
             else "## THE THREAD (oldest first)")
     parts.append(f"{head}\n{text}")
-    if page is not None and (page.words or 0) > TARGET_WORDS:
+    target = TARGET_WORDS + (HANDOVER_WORDS if handed is not None else 0)
+    if page is not None and (page.words or 0) > target:
         # Five nights in production, 2026-12-18 to 12-22: the average page went from 314 to 342 words and its marks
         # from 4.6 to 7.9. A rewrite was adding more than it dropped.
         parts.append(f"Yesterday's page ran to {page.words} words. Rewriting is not adding: tonight's page is "
-                     f"{TARGET_WORDS} words or fewer (HEALTH is the one section never cut to make room). Whatever is new takes the place of what now matters least: "
+                     f"{target} words or fewer (HEALTH is the one section never cut to make room). Whatever is new takes the place of what now matters least: "
                      "a miss already fixed, a detail that would not change how you act, a line that says twice what "
                      "another says. One mark per line is enough.")
     parts.append("Write the page.")
     return "\n\n".join(parts), last_id
 
 
-def _call(user_id: int, instruction: str) -> str | None:
+def _call(user_id: int, instruction: str, *, system: str = SYSTEM) -> str | None:
     from agent_loop import _join_text
     from cost_tracking import track
     from llm_client import make_client
     model = getattr(config, "PERSON_PAGE_MODEL", None) or config.AGENT_LOOP_MODEL
-    resp = make_client().messages.create(model=model, max_tokens=4000, system=SYSTEM,
+    # A page with lessons handed over is longer and is followed by its record: user 51's ran past 4,000 with its
+    # thinking on 2026-12-24. The ordinary page's call is unchanged.
+    resp = make_client().messages.create(model=model, max_tokens=4000 if system is SYSTEM else 8000, system=system,
                                          thinking={"type": "adaptive"}, output_config={"effort": "medium"},
                                          messages=[{"role": "user", "content": instruction}])
     try:
@@ -291,6 +407,11 @@ def _call(user_id: int, instruction: str) -> str | None:
         logger.warning("PERSON_PAGE_TRUNCATED user=%s", user_id)
         return None
     return (_join_text(resp.content) or "").strip() or None
+
+
+def _page_call(user_id: int, instruction: str, system: str) -> str | None:
+    """The ordinary page is asked for exactly as before; only a page with lessons handed over names its own system."""
+    return _call(user_id, instruction) if system is SYSTEM else _call(user_id, instruction, system=system)
 
 
 def write(user_id: int, now: datetime | None = None, *, force: bool = False) -> str | None:
@@ -306,19 +427,26 @@ def write(user_id: int, now: datetime | None = None, *, force: bool = False) -> 
         page = latest(session, user_id)
         if not force and not due(session, user, page):
             return None
-        instruction, last_id = _ask(user, session, page, now)
+        # Where the coach reads this page, the lessons on their list are handed to it (hands_over).
+        handed = lessons_to_hand_over(user) if hands_over(user) else None
+        system, room = (SYSTEM_HANDED_OVER, HANDOVER_WORDS) if handed is not None else (SYSTEM, 0)
+        instruction, last_id = _ask(user, session, page, now, handed=handed)
         if last_id is None:
             return None
-        raw = _call(user_id, instruction)
-        body = valid(raw)
+        raw, record = split_record(_page_call(user_id, instruction, system))
+        body = valid(raw, room=room)
         if body is None and shaped(raw) is not None:           # right shape, too long: asked once to cut it
             n = len(shaped(raw).split())
             logger.info("PERSON_PAGE_TOO_LONG user=%s words=%s; asking for a cut", user_id, n)
-            body = valid(_call(user_id, f"{instruction}\n\n## YOUR PAGE, WHICH RAN TO {n} WORDS\n{shaped(raw)}\n\n"
-                                        "Cut it to 300 words or fewer. Keep the six headings, everything under HEALTH, and "
-                                        "the marks. Drop "
-                                        "the lines that would change least about how you act with them. Reply with "
-                                        "only the page."))
+            keep = ("everything under HEALTH, every line under WHAT WE GOT WRONG, and the marks" if handed is not None
+                    else "everything under HEALTH, and the marks")
+            # The cut is asked for with the page's ordinary instructions: the record of the lessons is already in hand.
+            cut, _ = split_record(_page_call(user_id, f"{instruction}\n\n## YOUR PAGE, WHICH RAN TO {n} WORDS\n{shaped(raw)}\n\n"
+                                                 f"Cut it to {TARGET_WORDS + room} words or fewer. Keep the six headings, {keep}. "
+                                                 "Drop "
+                                                 "the lines that would change least about how you act with them. Reply with "
+                                                 "only the page.", system))
+            body = valid(cut, room=room)
         if body is None:
             logger.warning("PERSON_PAGE_REFUSED user=%s (missing a heading, or too long); the last page stays", user_id)
             return None
@@ -331,6 +459,11 @@ def write(user_id: int, now: datetime | None = None, *, force: bool = False) -> 
             session.query(PersonPage).filter(PersonPage.id.in_([o.id for o in old])).delete(synchronize_session=False)
             session.commit()
         logger.info("PERSON_PAGE_WRITTEN user=%s words=%s first=%s", user_id, len(body.split()), page is None)
+        if handed:
+            session.close()                                    # the row lock below is taken on a session of its own
+            off = _take_off_the_list(user_id, handed, record)
+            logger.info("PERSON_PAGE_LESSONS user=%s given=%s accounted=%s off_the_list=%s", user_id, len(handed),
+                        len([i for i in record if i in {h["id"] for h in handed}]), off)
         return body
     except Exception as e:  # noqa: BLE001 — a page must never cost the night's other jobs
         session.rollback()
