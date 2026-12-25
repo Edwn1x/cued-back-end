@@ -1133,6 +1133,22 @@ RECEIPT_USDA_MIN_SCORE = float(os.getenv("RECEIPT_USDA_MIN_SCORE", "0.6"))
 # bound tokens/cost (~1–1.5k tokens/image). Flag off = first-image-only (legacy).
 MULTI_IMAGE_ENABLED = os.getenv("MULTI_IMAGE_ENABLED", "true").lower() == "true"
 MAX_INBOUND_IMAGES = int(os.getenv("MAX_INBOUND_IMAGES", "5"))
+# Inbound PDFs (inbound_files.py): a PDF texted into the thread rides the turn as a
+# document block the model reads — the same block fetch_page hands back for a PDF url.
+# Live 2026-11-28 (user 51): a 268 KB academic summary went to the IMAGE normalizer,
+# the coach said "your pic didn't come through", and the resend with no words was an
+# empty user message the API refused. Caps bound the cost: a page is ~1.5–3k tokens and
+# the loop re-reads the turn on every tool iteration. Off by default and asked through
+# trial.on (the founder's account first): off, every attachment goes where it went before.
+INBOUND_PDF_ENABLED = os.getenv("INBOUND_PDF_ENABLED", "false").lower() == "true"
+INBOUND_PDF_MAX_BYTES = int(os.getenv("INBOUND_PDF_MAX_BYTES", str(10_000_000)))
+INBOUND_PDF_MAX_PAGES = int(os.getenv("INBOUND_PDF_MAX_PAGES", "20"))
+MAX_INBOUND_PDFS = int(os.getenv("MAX_INBOUND_PDFS", "2"))
+# The most one inbound request from the sidecar may weigh before Flask reads any of it
+# (/internal/inbound). The sidecar holds each attachment to INBOUND_ATTACHMENT_MAX_BYTES
+# (25 MB) and a whole message to INBOUND_MESSAGE_MAX_BYTES (60 MB) and forwards the rest as
+# "unavailable", so a request over this is not one the sidecar builds. For everyone.
+INTERNAL_INBOUND_MAX_BYTES = int(os.getenv("INTERNAL_INBOUND_MAX_BYTES", str(80_000_000)))
 # Cross-turn image persistence (recent_media.py): the image itself is gone next turn,
 # so a compact "you were sent a photo, here's what you read off it" note is persisted
 # per user (users.recent_photos JSON) and injected into the loop context. Fixes the

@@ -592,7 +592,27 @@ export type BuildInboundOpts = {
    *  env (comma list). Unset = nothing new is forwarded — a deploy is a no-op until the
    *  flag names a kind, and unsetting it is the rollback. */
   extraKinds?: ReadonlySet<string>;
+  /** The most one attachment, and one whole message's attachments, may weigh (bytes).
+   *  Default to the INBOUND_ATTACHMENT_MAX_BYTES / INBOUND_MESSAGE_MAX_BYTES envs. */
+  maxAttachmentBytes?: number;
+  maxMessageBytes?: number;
 };
+
+// Upload limits (2026-12-25). Nothing bounded what one inbound could make us hold: every
+// attachment was read whole into memory here and again in Flask, whatever its size (a long
+// video, a folder of scans). An attachment over the limit is not fetched when the provider
+// says its size up front, and dropped right after the read when it does not; either way it
+// is forwarded as `attachments_unavailable`, the path an outage already takes, so the words
+// still arrive and the coach can say the file did not come through. A phone photo is 2-10 MB
+// and Flask opens a PDF up to 10 MB, so nothing the coach can read is near these.
+export const INBOUND_ATTACHMENT_MAX_BYTES = 25_000_000;
+export const INBOUND_MESSAGE_MAX_BYTES = 60_000_000;
+
+/** A positive whole number of bytes from an env string, or the fallback. */
+export function parseByteLimit(raw: string | undefined, fallback: number): number {
+  const n = Number((raw ?? "").trim());
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+}
 
 /** INBOUND_EXTRA_KINDS="voice, poll_option" → {"voice","poll_option"}; unset → empty. */
 export function parseExtraKinds(raw: string | undefined): Set<string> {
@@ -663,6 +683,29 @@ export async function buildInbound(
 
   const files: InboundFile[] = [];
   let unavailable = 0;
+  const maxOne = opts.maxAttachmentBytes ?? parseByteLimit(process.env.INBOUND_ATTACHMENT_MAX_BYTES, INBOUND_ATTACHMENT_MAX_BYTES);
+  const maxAll = opts.maxMessageBytes ?? parseByteLimit(process.env.INBOUND_MESSAGE_MAX_BYTES, INBOUND_MESSAGE_MAX_BYTES);
+  let held = 0;
+  // The bytes of one attachment, or null when it is over a limit (see the limits above):
+  // not fetched at all when its size is declared, dropped after the read when it is not.
+  const readBounded = async (a: { name?: string; mimeType?: string; size?: number; read: () => Promise<Uint8Array> }): Promise<Uint8Array | null> => {
+    const over = (n: number) => n > maxOne || held + n > maxAll;
+    const declared = typeof a.size === "number" && a.size > 0 ? a.size : null;
+    let bytes: Uint8Array | null = null;
+    if (declared === null || !over(declared)) {
+      bytes = await a.read();
+      if (over(bytes.byteLength)) bytes = null;
+    }
+    if (bytes === null) {
+      log("warn", "inbound attachment over the size limit, forwarded as unavailable", {
+        id: logId(message.id), mime: a.mimeType ?? null, declared, fetched: declared === null || !over(declared),
+        max_attachment: maxOne, max_message: maxAll,
+      });
+      return null;
+    }
+    held += bytes.byteLength;
+    return bytes;
+  };
   const acc: { body: string; reaction?: InboundPayload["reaction"]; poll?: InboundPayload["poll"] } = { body: "" };
   const extra = opts.extraKinds ?? parseExtraKinds(process.env.INBOUND_EXTRA_KINDS);
   const kinds = new Set<string>();
@@ -677,14 +720,19 @@ export async function buildInbound(
       return true;
     }
     if (node.type === "attachment") {
-      const a = node as unknown as { name: string; mimeType: string; read: () => Promise<Uint8Array> };
+      const a = node as unknown as { name: string; mimeType: string; size?: number; read: () => Promise<Uint8Array> };
       if (opts.skipAttachments) {
         unavailable += 1;
         return true;
       }
       // `read()` fetches the bytes from Photon — the call that fails during an
       // upstream outage (live 2026-09-28: "Service temporarily unavailable").
-      files.push({ name: a.name, mimeType: a.mimeType, bytes: await a.read() });
+      const bytes = await readBounded(a);
+      if (bytes === null) {
+        unavailable += 1;
+        return true;
+      }
+      files.push({ name: a.name, mimeType: a.mimeType, bytes });
       return true;
     }
     if (node.type === "reaction") {
@@ -698,14 +746,19 @@ export async function buildInbound(
       // every voice memo vanished without a trace. Forwarded exactly like a photo
       // (bytes in attachment_N, the audio mime on the part) plus kinds:["voice"], so
       // Flask can store the honest marker and, once transcription lands (5b), listen.
-      const v = node as unknown as { id?: string; name?: string; mimeType: string; read: () => Promise<Uint8Array> };
+      const v = node as unknown as { id?: string; name?: string; mimeType: string; size?: number; read: () => Promise<Uint8Array> };
       kinds.add("voice");
       if (opts.skipAttachments) {
         unavailable += 1;
         return true;
       }
       const name = v.name || `voice-memo.${AUDIO_EXT[v.mimeType.toLowerCase()] ?? "audio"}`;
-      files.push({ name, mimeType: v.mimeType, bytes: await v.read() });
+      const bytes = await readBounded(v);
+      if (bytes === null) {
+        unavailable += 1;
+        return true;
+      }
+      files.push({ name, mimeType: v.mimeType, bytes });
       return true;
     }
     if (node.type === "poll_option" && extra.has("poll_option")) {

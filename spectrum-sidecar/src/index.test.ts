@@ -859,6 +859,7 @@ describe("inbound skipped log (step 0)", () => {
 // ─── inbound retry queue (Photon outage, 2026-09-28) ─────────────────────────
 
 import { createInboundRetryQueue } from "./index.ts";
+import { INBOUND_ATTACHMENT_MAX_BYTES, INBOUND_MESSAGE_MAX_BYTES, parseByteLimit } from "./index.ts";
 
 describe("buildInbound skipAttachments", () => {
   test("text-only build never calls read(); the count rides in attachments_unavailable", async () => {
@@ -884,6 +885,63 @@ describe("buildInbound skipAttachments", () => {
   test("a normal build has no attachments_unavailable key", async () => {
     const out = await buildInbound(fakeSpace, fakeMessage());
     expect("attachments_unavailable" in out!.payload).toBe(false);
+  });
+});
+
+describe("buildInbound upload limits", () => {
+  // 2026-12-25: nothing bounded what one inbound could make the sidecar and Flask hold in memory.
+  const att = (name: string, size: number | undefined, actual: number, reads: string[]) => ({
+    content: {
+      type: "attachment", id: name, name, mimeType: "application/pdf", ...(size === undefined ? {} : { size }),
+      read: async () => { reads.push(name); return new Uint8Array(actual); },
+    },
+  });
+  const group = (...items: unknown[]) => fakeMessage({
+    content: { type: "group", items: [{ content: { type: "text", text: "here are my files" } }, ...items] },
+  });
+
+  test("an attachment whose declared size is over the limit is never fetched; the words still arrive", async () => {
+    const reads: string[] = [];
+    const out = await buildInbound(fakeSpace, group(att("small.pdf", 40, 40, reads), att("huge.mov", 5000, 5000, reads)),
+      { maxAttachmentBytes: 100, maxMessageBytes: 1000 });
+    expect(reads).toEqual(["small.pdf"]);
+    expect(out!.files.map((f) => f.name)).toEqual(["small.pdf"]);
+    expect(out!.payload.text).toBe("here are my files");
+    expect(out!.payload.attachments.map((a) => a.name)).toEqual(["small.pdf"]);
+    expect(out!.payload.attachments_unavailable).toBe(1);
+  });
+
+  test("no declared size, or an understated one: read once, then dropped when it turns out too big", async () => {
+    const reads: string[] = [];
+    const out = await buildInbound(fakeSpace, group(att("unsized.bin", undefined, 500, reads), att("liar.bin", 10, 500, reads)),
+      { maxAttachmentBytes: 100, maxMessageBytes: 1000 });
+    expect(reads).toEqual(["unsized.bin", "liar.bin"]);
+    expect(out!.files).toHaveLength(0);
+    expect(out!.payload.attachments_unavailable).toBe(2);
+  });
+
+  test("one message's attachments together stay under the message limit", async () => {
+    const reads: string[] = [];
+    const out = await buildInbound(fakeSpace,
+      group(att("a.pdf", 60, 60, reads), att("b.pdf", 60, 60, reads), att("c.pdf", 60, 60, reads), att("d.pdf", 20, 20, reads)),
+      { maxAttachmentBytes: 100, maxMessageBytes: 150 });
+    expect(reads).toEqual(["a.pdf", "b.pdf", "d.pdf"]);     // c would pass 150; d still fits
+    expect(out!.files.map((f) => f.name)).toEqual(["a.pdf", "b.pdf", "d.pdf"]);
+    expect(out!.payload.attachments_unavailable).toBe(1);
+  });
+
+  test("an ordinary photo is untouched by the default limits", async () => {
+    const reads: string[] = [];
+    const out = await buildInbound(fakeSpace, group(att("IMG_1.heic", 4_000_000, 4_000_000, reads)));
+    expect(out!.files).toHaveLength(1);
+    expect("attachments_unavailable" in out!.payload).toBe(false);
+    expect(INBOUND_ATTACHMENT_MAX_BYTES).toBe(25_000_000);
+    expect(INBOUND_MESSAGE_MAX_BYTES).toBe(60_000_000);
+  });
+
+  test("the env limits take a positive number and nothing else", () => {
+    expect(parseByteLimit("1000", 5)).toBe(1000);
+    for (const bad of [undefined, "", "abc", "0", "-3"]) expect(parseByteLimit(bad, 5)).toBe(5);
   });
 });
 

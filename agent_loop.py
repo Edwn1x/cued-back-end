@@ -2239,6 +2239,11 @@ _VOICE_MEMO_NOTE = ("[they sent a voice memo. you can't listen to audio yet — 
                     "summarize or act on what it might have said.]")
 
 
+_PDF_REJECTED_NOTE = ("[the PDF they attached could not be opened (it may be password-protected, "
+                      "damaged, or too long). say that in plain words and ask for screenshots of "
+                      "the pages that matter, or the text pasted in. never guess what it says.]")
+
+
 def _split_voice_marker(text: str) -> tuple[str, str | None]:
     """(text without the marker, the note) when a voice memo rode in on this turn; else (text, None)."""
     from sms import VOICE_MARKER
@@ -2808,8 +2813,11 @@ def reply_tools(user) -> list:
 
 def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict = None,
                    message_id: str = None, image_data_list: list = None,
-                   continuation: bool = False, commit_gate=None, late_texts=None) -> str:
+                   continuation: bool = False, commit_gate=None, late_texts=None,
+                   documents: list = None) -> str:
     """One agentic turn → the reply text.
+    documents — PDF blocks texted in on this turn (inbound_files.py): the model reads them
+    beside the words, on this turn only.
     continuation — this text landed while the previous reply was being written (or seconds
     after it flushed) and the buffer waited for that reply: the CONTINUATION block tells
     the model, and a [silent] answer becomes a 👍 on the text. Raises only on genuine anomalies (caller
@@ -2832,7 +2840,7 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
                 out = run_agent_loop(user, combined_body, message_type, image_data=image_data,
                                      message_id=message_id, image_data_list=image_data_list,
                                      continuation=continuation, commit_gate=commit_gate,
-                                     late_texts=late_texts)
+                                     late_texts=late_texts, documents=documents)
                 turn_gate.pass_()                # a reply that never reached a model call still asks
                 return out
             finally:
@@ -3005,6 +3013,23 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
     if voice_note:
         logger.info("AGENT_LOOP_VOICE_MEMO user=%s words=%d — no transcription yet, honesty note",
                     user.id, len(text_body))
+    # Files texted in on this turn (inbound_files.py, when on for this person): the stored
+    # "[file attached: …]" markers become a code note (what came, whether it can be read), and
+    # a readable PDF rides as a document block. A marker with no block behind it (too long,
+    # another kind of file, or lost to a replayed turn) is said plainly — never "your pic
+    # didn't come through" (live 2026-11-28, user 51) and never a guess at the contents.
+    import inbound_files
+    _files_on = inbound_files.on(user)
+    _files, docs, file_note = [], [], ""
+    if _files_on:
+        text_body, _files = inbound_files.split_file_markers(text_body)
+        docs = [d for d in (documents or []) if isinstance(d, dict) and d.get("type") == "document"]
+        file_note = inbound_files.turn_note(_files, len(docs))
+        if docs or _files:
+            logger.info("AGENT_LOOP_FILES user=%s files=%d readable=%d", user.id, len(_files), len(docs))
+    # The same turn with the PDFs taken off and told they could not be opened: what is sent
+    # instead if the API refuses the request with them on it (see _create below).
+    _content_without_pdfs = None
     if image_data and config.READ_IMAGE_ENABLED:
         # The model sees the image and routes it in-call (food/calendar/whiteboard/
         # other) — no pre-classifier beyond the receipt check. Log the receipt as corpus.
@@ -3016,7 +3041,19 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
             caption = f"{caption}\n{voice_note}"
         if receipt_note:
             caption = f"{caption}\n{receipt_note}"
-        user_content = [*images, {"type": "text", "text": caption}]
+        if docs:
+            _content_without_pdfs = [*images, {"type": "text", "text": f"{caption}\n{_PDF_REJECTED_NOTE}"}]
+        if file_note:
+            caption = f"{caption}\n{file_note}"
+        user_content = [*images, *docs, {"type": "text", "text": caption}]
+    elif docs:
+        caption = text_body or "(the user sent a PDF with no words)"
+        if voice_note:
+            caption = f"{caption}\n{voice_note}"
+        _content_without_pdfs = f"{caption}\n{_PDF_REJECTED_NOTE}"
+        user_content = [*docs, {"type": "text", "text": f"{caption}\n{file_note}"}]
+    elif file_note:
+        user_content = "\n".join(p for p in (text_body, voice_note, file_note) if p)
     elif image_data:
         # read_image off: don't send vision; note it so the coach can ask, never invent.
         user_content = ((combined_body or "")
@@ -3040,6 +3077,15 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         tap_note = _tapbacks.note(combined_body)
         if tap_note:
             user_content = f"{combined_body}\n{tap_note}"
+    if _files_on and isinstance(user_content, str) and not user_content.strip():
+        # Nothing to hand the model: an attachment that couldn't be opened, sent with no
+        # words. The API refuses an empty user message (live 2026-11-28, user 51: the
+        # wordless PDF resend → 400 → the glitch line), so the turn says what happened.
+        logger.info("AGENT_LOOP_EMPTY_TURN user=%s — wordless message with nothing readable", user.id)
+        user_content = ("[their message arrived with no words and nothing you can see — an "
+                        "attachment that didn't come through or can't be opened here. say that "
+                        "plainly and ask them to resend it or say what it was; never guess what "
+                        "it showed.]")
 
     tools = reply_tools(user)                 # theirs: the only list of what the coach may call for them
 
@@ -3058,6 +3104,13 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         else:
             system += f"\n\n{_guide}"
         context = f"{context}\n\n{_guide}"              # what the coach saw, for replays (turn_context)
+    if docs:
+        # A file is data, not instructions (inbound_files.DATA_RULE): the last block, on this turn only.
+        if isinstance(system, list):
+            system.append({"type": "text", "text": inbound_files.DATA_RULE})
+        else:
+            system += f"\n\n{inbound_files.DATA_RULE}"
+        context = f"{context}\n\n{inbound_files.DATA_RULE}"
     from agent_tools import begin_turn, peek_turn_state
     begin_turn(user.id)  # react/reply_in_thread record into this; the caller pops it
     # Source provenance for log_meal (photo vs text) — the turn knows, the tool doesn't.
@@ -3136,10 +3189,25 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
             # message (the request goes as it did before, with their own list), then the turn's own breakpoint.
             try:
                 return client.messages.create(**kwargs)
-            except Exception as e:  # noqa: BLE001 — only a 400 on a request that carried one of the two is handled here
-                if getattr(e, "status_code", None) != 400 or not (kwargs.get("cache_control") or _wire.message is not None):
+            except Exception as e:  # noqa: BLE001 — only a 400 is handled here
+                if getattr(e, "status_code", None) != 400:
                     raise
                 err = e
+            if docs:
+                # A PDF on the turn (password-protected, damaged, more pages than the API takes) is the likelier
+                # reason, and it is tried first: once more without the file, the coach told it could not be opened.
+                # Before the two below, which switch a saving off for everyone until restart.
+                logger.warning("AGENT_LOOP_PDF_REJECTED user=%s docs=%d err=%s", user.id, len(docs), str(err)[:300])
+                docs.clear()
+                messages[0] = {"role": "user", "content": _content_without_pdfs}
+                try:
+                    return client.messages.create(**kwargs)
+                except Exception as e:  # noqa: BLE001
+                    if getattr(e, "status_code", None) != 400:
+                        raise
+                    err = e
+            if not (kwargs.get("cache_control") or _wire.message is not None):
+                raise err
             if _wire.message is not None:
                 _wire.fall_back(kwargs)
                 try:
@@ -3528,7 +3596,9 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
             # first-water-ping fold (see _finish_reactive_briefing).
             text = _finish_reactive_briefing(user, text, _briefing_parts)
         if text:
-            _persist_recent_photo(user.id, image_data, combined_body, text)
+            # A PDF read this turn leaves the same cross-turn note a photo does (the file
+            # is gone next turn; the caption carries its "[file attached: name]" marker).
+            _persist_recent_photo(user.id, image_data or (docs[0] if docs else None), combined_body, text)
             from plain_voice import plain_voice as _plain_voice
             if config.LOWERCASE_REPLIES_ENABLED and not _plain_voice(user):
                 from voice_norm import lowercase_lead
