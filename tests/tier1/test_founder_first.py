@@ -252,3 +252,45 @@ def test_the_check_in_and_the_voice_follow_the_list(pair, monkeypatch):
     assert agent_loop._voice_prompt(other.id) == agent_loop._voice_prompt() != agent_loop._voice_prompt(me.id)
     agent_loop._voice_cache = None
     agent_loop._voice_cache_cut = None
+
+
+# ── 2026-12-24: two more, merged the same way ────────────────────────────────
+
+def test_the_computer_leads_with_coaching_jobs_for_the_list_only(pair, db):
+    import computer
+    from models import AgentTask
+    me, other = pair
+    mine, theirs = computer.tool_for(me), computer.tool_for(other)
+    assert theirs is computer.USE_COMPUTER_TOOL and "nutrition calculator" not in theirs["description"]
+    assert "nutrition calculator" in mine["description"] and "day pass" in mine["description"]
+    assert mine["input_schema"] == theirs["input_schema"] and mine["name"] == theirs["name"]
+    rows = []
+    for u in (me, other):
+        row = AgentTask(user_id=u.id, kind="computer", goal="chipotle bowl numbers", status="pending", run_at=_now(),
+                        computer={"brief": "open the chipotle nutrition calculator", "phase": "collected", "report": "RESULT: 780 cal"})
+        db.add(row)
+        rows.append(row)
+    db.commit()
+    assert "cannot change a log" in computer.compose_prompt(rows[0], me)
+    assert "cannot change a log" not in computer.compose_prompt(rows[1], other)
+
+
+def test_copyable_things_alone_in_their_own_text_is_for_the_list_only(pair, db):
+    import computer
+    import data_layout
+    from agent_loop import build_loop_context
+    from models import AgentTask
+    me, other = pair
+    assert build_loop_context(me, db).rstrip().endswith(data_layout.COPYABLE)
+    assert data_layout.COPYABLE not in build_loop_context(other, db)
+    file = {"name": "rooms.png", "url": "https://cued.test/f/tok"}
+    texts = {}
+    for u in (me, other):
+        row = AgentTask(user_id=u.id, kind="computer", goal="rooms", status="pending", run_at=_now(),
+                        computer={"brief": "rooms", "phase": "collected", "files": [file]})
+        db.add(row)
+        db.commit()
+        texts[u.id] = computer.with_missing_file_links(row, "4 rooms are open.", u)
+        assert ("alone in its own text" in computer.compose_prompt(row, u)) is (u is me)
+    assert texts[me.id] == "4 rooms are open.\n---\nrooms.png: https://cued.test/f/tok"
+    assert texts[other.id] == "4 rooms are open.\nrooms.png: https://cued.test/f/tok"      # as before the merge

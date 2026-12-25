@@ -475,7 +475,7 @@ def _run_loop(user, row: AgentTask) -> tuple:
             task_prompt = _ROUTINE_PROMPT.format(url=row.source_url, goal=row.goal)
         elif row.kind == "computer":
             import computer
-            task_prompt = computer.compose_prompt(row)
+            task_prompt = computer.compose_prompt(row, user)
         else:
             task_prompt = _TASK_PROMPT.format(kind=row.kind, goal=row.goal, watch_line=watch_line)
         system = [
@@ -730,9 +730,8 @@ COMPUTER_AWAKE_MINUTES = 30            # they texted this recently: they are up 
 def _computer_gave_up_line(row: AgentTask) -> str:
     """Code's own close when the computer job broke on our end. Any file it did make still goes."""
     import computer
-    links = computer.missing_file_links(row, "")
     line = "my computer broke partway through that one, so i don't have it yet. want me to send it again?"
-    return line + ("\n" + links if links else "")
+    return computer.with_missing_file_links(row, line, row.user_id)
 
 
 def _run_computer(task_id: int, now: datetime) -> bool:
@@ -797,9 +796,7 @@ def _run_computer(task_id: int, now: datetime) -> bool:
         if row.status == "cancelled":
             return False
         if text:
-            extra = computer.missing_file_links(row, text)
-            if extra:
-                text = text.rstrip() + "\n" + extra
+            text = computer.with_missing_file_links(row, text, user)
             _send(user, text)
             row.status = "done"
             row.result = text

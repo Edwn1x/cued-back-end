@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import os
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -106,14 +106,17 @@ def test_a_job_with_a_file_at_the_end_goes_to_the_computer_with_a_real_brief(db,
     from agent_loop import run_agent_loop
     _reply_flags(monkeypatch)
     user = make_user(db, name="Sam", occupation="student", school="uc berkeley", user_timezone="America/Los_Angeles")
-    reply = run_agent_loop(user, "can u find me 3 nonstop flights from oakland to san diego on dec 19, under $200, "
+    # a date that is always ahead: with "dec 19" written in, the coach rightly asked which date once it had passed
+    day = datetime.now(timezone.utc) + timedelta(days=12)
+    when = f"{day.strftime('%b').lower()} {day.day}"
+    reply = run_agent_loop(user, f"can u find me 3 nonstop flights from oakland to san diego on {when}, under $200, "
                                  "and put them in a spreadsheet i can send my mom", "freeform")
     jobs = _computer_jobs(db, user)
     print(f"\n[COMPUTER] reply: {reply}")
     print(f"[COMPUTER] briefs: {[j.computer.get('brief') for j in jobs]}")
     assert len(jobs) == 1, "a multi-site job with a file at the end is what the computer is for"
     brief = jobs[0].computer["brief"].lower()
-    assert "oakland" in brief and "san diego" in brief and ("19" in brief) and "200" in brief
+    assert "oakland" in brief and "san diego" in brief and (str(day.day) in brief) and "200" in brief
     assert any(w in brief for w in ("spreadsheet", "csv", "xlsx", "sheet"))
     low = reply.lower()
     import re
@@ -131,3 +134,45 @@ def test_a_quick_fact_does_not_go_to_the_computer(db, monkeypatch, sms_capture):
     reply = run_agent_loop(user, "whats the weather like rn", "freeform")
     print(f"\n[COMPUTER] reply: {reply}")
     assert not _computer_jobs(db, user), "a quick fact is answered in the turn, not sent to the computer"
+
+
+# ─── the jobs that serve the coaching (COMPUTER_FOR_COACHING_ENABLED) ────────
+# Founder, 2026-12-24, on pointing the computer first at the jobs that make the coaching right: "yeah i like these".
+# Live that day, the same texts with the switch off and on: off, "find me a gym near me i can lift at and what a day
+# pass costs" was answered from one quick search (one gym, under a name it no longer uses); on, the computer went to
+# five gyms' own sites and came back with each day pass, the 5-pack, the hours passes work, and what two weeks cost.
+
+def test_a_gym_near_home_over_break_goes_to_the_computer_and_no_price_is_guessed(db, monkeypatch, sms_capture):
+    import config
+    import re
+    from tests.factories import make_user
+    from agent_loop import run_agent_loop
+    _reply_flags(monkeypatch)
+    monkeypatch.setattr(config, "COMPUTER_FOR_COACHING_ENABLED", True)
+    user = make_user(db, name="Sam", occupation="student", school="uc berkeley", user_timezone="America/Los_Angeles")
+    reply = run_agent_loop(user, "im home in sacramento (midtown) for break til jan 10. find me a gym near me i can "
+                                 "lift at and what a day pass costs", "freeform")
+    jobs = _computer_jobs(db, user)
+    print(f"\n[COMPUTER] reply: {reply}")
+    print(f"[COMPUTER] briefs: {[j.computer.get('brief') for j in jobs]}")
+    assert len(jobs) == 1, "comparing a few gyms' own price pages is the computer's job"
+    brief = jobs[0].computer["brief"].lower()
+    assert "sacramento" in brief and "day pass" in brief and ("jan" in brief or "1/10" in brief)
+    assert str(user.weight_lbs or "no weight") not in brief and "fat loss" not in brief, "only what the job needs goes in the brief"
+    assert not re.findall(r"\$\s?\d+", reply), "a price before the job ran is a guess"
+
+
+def test_a_meal_they_just_logged_and_a_trip_they_mention_do_not_start_a_job(db, monkeypatch, sms_capture):
+    """The coaching jobs are for when they ask, or the answer needs the legwork: a job takes minutes and costs
+    about fifty cents, so an ordinary log or a passing mention must not start one."""
+    import config
+    from tests.factories import make_user
+    from agent_loop import run_agent_loop
+    _reply_flags(monkeypatch)
+    monkeypatch.setattr(config, "COMPUTER_FOR_COACHING_ENABLED", True)
+    for text in ("had chipotle for lunch. bowl w double chicken, no rice, black beans, fajita veggies, corn salsa, cheese",
+                 "heading home to sacramento tmrw for break til jan 10, prob wont be able to lift much while im there"):
+        user = make_user(db, name="Sam", occupation="student", school="uc berkeley", user_timezone="America/Los_Angeles")
+        reply = run_agent_loop(user, text, "freeform")
+        print(f"\n[COMPUTER] {text!r}\n[COMPUTER] reply: {reply}")
+        assert not _computer_jobs(db, user), f"started a job nobody asked for: {text!r}"

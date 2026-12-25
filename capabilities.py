@@ -520,13 +520,15 @@ CAPABILITIES: list[Capability] = [
     ),
     Capability(
         id="computer",
-        what="i have my own computer and browser, so i can do the legwork: click through a site, compare options across a few, or build you a spreadsheet or a pdf and send the link",
-        how="tell me the job ('which study rooms are open tomorrow at 3', 'put three flights home under $200 in a sheet'); it takes a few minutes and i text you what it found. it can't sign in or pay for you yet",
+        # Read by nothing that is sent today (no rundown line, no use to detect); kept in step with the tool's own
+        # description, which is what the coach reads (computer.COACHING_JOBS, founder 2026-12-24).
+        what="i have my own computer and browser, so i can do the legwork: get the real numbers off a restaurant's own nutrition calculator, find a gym near you over break and what a day pass costs, price your protein or groceries, or build you a spreadsheet and send the link",
+        how="tell me the job ('what does my chipotle order really come to', 'find me a gym near home for break'); it takes a few minutes and i text you what it found. it can't sign in or pay for you yet",
         tools=("use_computer",),
         enabled=lambda u: __import__("computer").enabled_for(u),
         relevance=lambda u: 6,
         used=None,
-        reveal_when="they ask for something that takes more than reading one page: comparing options, checking a site that needs clicking, or wanting a file back",
+        reveal_when="a meal from a place with its own nutrition calculator, a break away from their gym, what food or a supplement costs, or anything that takes more than reading one page: comparing options, a site that needs clicking, wanting a file back",
     ),
     Capability(
         id="fetch_page",

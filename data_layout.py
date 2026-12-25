@@ -118,11 +118,40 @@ def day_card_line() -> str | None:
     return None
 
 
-def closing_line() -> str | None:
+# Something they will copy or tap goes alone. On a phone a press on a bubble copies the whole bubble, so a code or an
+# address inside a sentence has to be picked out by hand, and a link at the end of a sentence loses its preview. Some
+# paths already did this because a tool sends the link (the invite, the gym line, a study room); a path that writes
+# the link itself did not: on 2026-12-14 the computer's first live result put the booking link at the end of a
+# sentence. Founder, 2026-12-24, on making it one rule for every path: "yeah do this also".
+COPYABLE_HEAD = "## THE SHAPE OF WHAT YOU SEND (the last check before you write, whatever path this is)"
+COPYABLE = (
+    "One more check, on every path. Is there something in this text they will copy or tap: a link, a code, a "
+    "street address, an email, a phone number, an order or confirmation number? It goes alone in its own text, "
+    "after `---`, with nothing else in that text, and the text before it says what it is. Inside a sentence they "
+    "have to pick it out by hand; alone, one press copies exactly it and a link shows as a card. This is about "
+    "where such a thing goes when you are already sending it, never a reason to send one, and that text does not "
+    "count against how many texts you send. When a tool texts the link itself (an invite, their profile, a booking "
+    "or connect link), that is already its own text: do not paste it as well. Several links they asked for go "
+    "together in one text, each on its own line under its label.")
+
+
+def copyable_on(user=None) -> bool:
+    """On for everyone, or for this person (the trial list, trial.py)."""
+    import trial
+    return trial.on("COPYABLE_OWN_TEXT_ENABLED", user)
+
+
+def closing_line(user=None) -> str | None:
     """The pointer every loop-based context ends on (agent_loop.build_loop_context). The rule is long and sits in
     the cached voice prefix, far from the turn. Live 2026-12-11: with the rule only there, a path block that comes
-    after it (setup: "the way a friend asks", one question) won, and three of nine mid-setup logs were laid out."""
-    return CLOSING if enabled() else None
+    after it (setup: "the way a friend asks", one question) won, and three of nine mid-setup logs were laid out.
+
+    `user`: whose context it is. The copyable check is a second paragraph under the same heading for the people it
+    is on for; with the data layout off it stands under the heading alone."""
+    parts = [CLOSING] if enabled() else []
+    if copyable_on(user):
+        parts.append(COPYABLE if parts else f"{COPYABLE_HEAD}\n{COPYABLE}")
+    return "\n".join(parts) or None
 
 
 def in_voice(voice: str) -> str:

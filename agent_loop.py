@@ -536,7 +536,7 @@ def _ends_on_the_shape_pointer(build):
         context = build(user, session)
         try:
             import data_layout
-            closing = data_layout.closing_line()
+            closing = data_layout.closing_line(user)
             if closing:
                 context = f"{context}\n\n{closing}"
         except Exception as e:  # noqa: BLE001 — the context goes without it
@@ -2917,7 +2917,7 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         import computer
         if computer.enabled_for(user):
             # Its own machine and browser for work that is more than reading a page (computer.py).
-            tools.append(computer.USE_COMPUTER_TOOL)
+            tools.append(computer.tool_for(user))        # the coaching jobs first, for the trial list (trial.py)
     if config.FETCH_PAGE_TOOL_ENABLED:
         # Client-side page READ (web_search only finds). Course sites, syllabi, hours,
         # a link the user texted. Envelope in webfetch.py; per-turn cap on the turn state.
