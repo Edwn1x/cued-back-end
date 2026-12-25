@@ -24,6 +24,7 @@ from tests._fake_anthropic import ToolUse
 from tests.factories import make_user
 
 HOUR = {"type": "ephemeral", "ttl": "1h"}
+_CLAUDE = __import__("cost_tracking")._model_key(config.AGENT_LOOP_MODEL)   # the cost key of the coach's own Claude model
 FN = {"name": "log_meal", "description": "save a meal", "input_schema": {"type": "object", "properties": {"description": {"type": "string"}}}}
 SEARCH = {"type": "web_search_20260318", "name": "web_search", "max_uses": 2, "blocked_domains": ["bad.example"],
           "user_location": {"type": "approximate", "city": "Berkeley", "region": "California", "country": "US"}}
@@ -386,7 +387,7 @@ def test_nobody_else_reaches_openai(db, anthropic_stub, monkeypatch):
     out, claude = _reply(other, anthropic_stub)
     assert out == "from claude." and openai.bodies == []
     assert claude[-1]["tools"] == reply_tools(None) and claude[-1]["model"] == config.AGENT_LOOP_MODEL
-    assert [m for m, _c in _cost_rows(db, other, "agent_loop.run")] == ["opus55"]
+    assert [m for m, _c in _cost_rows(db, other, "agent_loop.run")] == [_CLAUDE]
 
 
 def test_if_openai_cannot_answer_claude_does_and_a_dead_key_is_not_tried_each_turn(db, anthropic_stub, monkeypatch, caplog):
@@ -399,7 +400,7 @@ def test_if_openai_cannot_answer_claude_does_and_a_dead_key_is_not_tried_each_tu
     assert claude[-1]["tools"] == reply_tools(None), "Claude is sent what everyone is sent"
     said = [r.getMessage() for r in caplog.records if "OPENAI_FALLBACK" in r.getMessage()]
     assert said and "sk-te" not in said[0]
-    assert [m for m, _c in _cost_rows(db, user, "agent_loop.run")] == ["opus55"]
+    assert [m for m, _c in _cost_rows(db, user, "agent_loop.run")] == [_CLAUDE]
     # a refused key will not mend in a minute: the next turn goes straight to Claude
     assert not ob.on_for(user.id)
     out, _claude = _reply(user, anthropic_stub)
@@ -430,7 +431,7 @@ def test_claude_finishes_a_turn_openai_began(db, anthropic_stub, monkeypatch):
         {"type": "text", "text": "one sec"},
         {"type": "tool_use", "id": "call_1", "name": "remember", "input": {"fact": "trains at 6am"}}]}
     assert result["content"] == [{"type": "tool_result", "tool_use_id": "call_1", "content": "ok: saved"}]
-    assert [m for m, _c in _cost_rows(db, user, "agent_loop.run")] == ["sol", "opus55"]
+    assert [m for m, _c in _cost_rows(db, user, "agent_loop.run")] == ["sol", _CLAUDE]
 
 
 # ─── check-ins ───────────────────────────────────────────────────────────────
@@ -466,7 +467,7 @@ def test_a_check_in_openai_cannot_decide_is_decided_by_claude(db, anthropic_stub
     spoke, payload, claude = _decide(anthropic_stub, user, ToolUse("stay_silent", {"reason": "quiet day"}))
     assert not spoke and "quiet day" in payload and len(claude) == 1
     assert claude[0]["tools"] == heartbeat.checkin_tools(None)
-    assert [m for m, _c in _cost_rows(db, user, "heartbeat.decide")] == ["opus55"]
+    assert [m for m, _c in _cost_rows(db, user, "heartbeat.decide")] == [_CLAUDE]
     assert not ob.on_for(user.id), "spent credits are not tried again for a while"
 
 
@@ -531,7 +532,7 @@ def test_the_person_page_says_who_writes_their_replies(db, client, monkeypatch):
     page = client.get(f"/admin/user/{other.id}").get_data(as_text=True)
     assert "Replies: GPT-6.2 Sol" not in page and "from OpenAI credits" not in page
     brain = client.get(f"/admin/user/{other.id}/debug?partial=1").get_data(as_text=True)
-    assert "written by Claude Opus 5.5, like everyone" in brain
+    assert f"written by {__import__('cost_tracking').model_label(_CLAUDE)}, like everyone" in brain
 
     # listed, but the key is gone: the page says Claude is answering
     monkeypatch.setattr(config, "OPENAI_API_KEY", None)

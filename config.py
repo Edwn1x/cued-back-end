@@ -213,7 +213,8 @@ ALLOWED_ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "*").split(",
 # model. Same request surface as Sonnet 5 (rejects temperature/top_p/top_k and
 # manual budget_tokens; adaptive thinking supported). Env-overridable as the
 # rollback lever, matching the flag culture elsewhere in this file.
-COACH_MODEL = os.getenv("COACH_MODEL", "claude-opus-5-5")
+# 2026-12-25: Opus 5.5 → Sonnet 5.6 with AGENT_LOOP_MODEL below (the setup agent and the coaching summary ride this one).
+COACH_MODEL = os.getenv("COACH_MODEL", "claude-sonnet-5-6")
 # SMS conciseness is PROMPT-governed; this cap is truncation insurance, sized
 # for richer outputs (macro breakdowns, multi-part replies, future features) —
 # a hit cap means a reply cut mid-sentence, which is strictly worse than a long
@@ -496,7 +497,17 @@ MEMORY_EXTRACTOR_MODEL = os.getenv("MEMORY_EXTRACTOR_MODEL", "claude-sonnet-5")
 # thinking replay across turns), $4/$20 vs $5/$25 and cache reads at $0.20/M vs $0.50/M.
 # Rollback = AGENT_LOOP_MODEL=claude-opus-4-8 in Railway (no code change). Gate was the
 # tier-2 anchors (heartbeat, daily rhythm, meal routing/estimation, voice, onboarding).
-AGENT_LOOP_MODEL = os.getenv("AGENT_LOOP_MODEL", "claude-opus-5-5")
+# 2026-12-25: Opus 5.5 → Sonnet 5.6 (released 12-21; $2/$10, half of Opus 5.5 on every line, same request surface:
+# 0 API errors and 0 refusals in ~750 live calls). Tested 12-24 at medium effort: the core release check passed 128 of
+# 129 moments (the one miss, a wording check, passed 3 of 3 on a rerun); 80 real reply turns replayed from the saved
+# context, judged blind against Opus 5.5 replayed the same way, came out even (12 to 11 and 15 to 8 of 28); the live
+# photo tests passed 23 of 23 on both. A reply turn cost 54% of Opus (Sonnet writes a little more) and took the same
+# time. Every job that reads this setting moves with it: replies, check-ins, reminders, second looks, the person page.
+# Checked live on Sonnet 5.6 on 12-25, on top of the shared tool list (#560): its live test passed 5 of 5 (the
+# message that withdraws or swaps a person's tools is accepted and reads the stored copy), and the keep-alive ping
+# (max_tokens=0, with and without diagnostics) read the stored copy and wrote nothing.
+# Rollback = AGENT_LOOP_MODEL=claude-opus-5-5 and COACH_MODEL=claude-opus-5-5 (no code change).
+AGENT_LOOP_MODEL = os.getenv("AGENT_LOOP_MODEL", "claude-sonnet-5-6")
 # How hard the coach thinks before a reply (output_config.effort: low | medium | high). At low it writes with no
 # thinking at all, and a text that carries a direct question plus something it could look up gets the question
 # answered and the rest ignored (2026-12-17, user 110: asked for dinner portions and named the restaurant; replayed
