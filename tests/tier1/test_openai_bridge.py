@@ -138,7 +138,7 @@ def test_without_the_turns_own_breakpoint_nothing_in_the_conversation_is_marked(
 def test_tools_and_the_search_are_translated():
     body = ob.request_body(_request())
     assert body["tools"] == [
-        {"type": "function", "name": "log_meal", "description": "save a meal", "parameters": FN["input_schema"]},
+        {"type": "function", "name": "log_meal", "description": "save a meal", "parameters": FN["input_schema"], "strict": False},
         {"type": "web_search", "filters": {"blocked_domains": ["bad.example"]},
          "user_location": {"type": "approximate", "city": "Berkeley", "region": "California", "country": "US"}}]
     assert body["max_tool_calls"] == 2, "the loop's cap on searches per call"
@@ -193,34 +193,13 @@ def test_how_it_stopped():
     assert ob.reply_from(garbled).content[0].input == {}
 
 
-def test_an_optional_field_that_comes_back_empty_is_left_out():
-    """OpenAI's model fills in every field. Live, 2026-12-24: log_meal arrived with "items": [], the handler read
-    that as a plate with nothing on it and refused, and every meal took a second call."""
-    tool = {"name": "log_meal", "description": "d", "input_schema": {"type": "object", "required": ["description", "note"], "properties": {}}}
-    wrote = {"description": "eggs", "note": "", "items": [], "from_app": "", "extra": {}, "gone": None,
-             "portion_guessed": False, "calories": 0, "saw_similar": ["oats"]}
-    data = _answer(_call("log_meal", wrote), _call("other_tool", {"items": []}, call_id="call_2"))[1]
-    got = ob.reply_from(data, ob._required([tool, SEARCH]))
-    assert got.content[0].input == {"description": "eggs", "note": "", "portion_guessed": False, "calories": 0, "saw_similar": ["oats"]}, \
-        "empty optional fields go; a required one, False and 0 stay"
-    assert got.content[1].input == {"items": []}, "a tool we do not know is left as written"
-    assert json.loads(got.content[0].raw["arguments"]) == wrote, "what goes back to OpenAI is what it wrote"
-    assert ob.reply_from(data).content[0].input == wrote
-
-
-def test_the_meal_tool_is_handed_a_single_meal_as_a_single_meal(db, anthropic_stub, monkeypatch):
-    import agent_tools
-    monkeypatch.setattr(config, "LOG_MEAL_TOOL_ENABLED", True)
-    user = _person(db)
-    got = []
-    monkeypatch.setattr(agent_tools, "dispatch_tool", lambda name, inp, uid, **kw: got.append((name, inp)) or "ok: logged")
-    _listed(monkeypatch, user,
-            _answer(_call("log_meal", {"description": "two eggs", "calories": 180, "protein_g": 12, "carbs_g": 1, "fat_g": 14,
-                                       "items": [], "from_app": "", "saw_similar": [], "portion_guessed": False})),
-            _answer(_say("logged.")))
-    out, _claude = _reply(user, anthropic_stub, text="had two eggs")
-    assert out == "logged." and got == [("log_meal", {"description": "two eggs", "calories": 180, "protein_g": 12, "carbs_g": 1,
-                                                       "fat_g": 14, "portion_guessed": False})]
+def test_tools_are_marked_not_strict_so_only_meant_fields_are_written():
+    """Unmarked, OpenAI makes every field of a tool required. Live, 2026-12-24: log_meal arrived with "items": []
+    on every meal, which the handler read as a plate with nothing on it and refused; a climber was saved as
+    experienced=false. What the model writes is handed to the tool as written, nothing taken out."""
+    assert all(t["strict"] is False for t in ob.request_body(_request())["tools"] if t["type"] == "function")
+    wrote = {"description": "eggs", "items": [], "from_app": "", "portion_guessed": False}
+    assert ob.reply_from(_answer(_call("log_meal", wrote))[1]).content[0].input == wrote
 
 
 def test_what_it_said_and_did_goes_back_exactly_as_it_came():

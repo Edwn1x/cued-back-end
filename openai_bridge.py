@@ -21,7 +21,9 @@ How the request maps (checked live on gpt-6.2-sol, 2026-12-24):
                              one piece, so a page that changes every turn would re-store all of it every turn.
     the turn's own           a breakpoint on the last thing in `input` (their text, or the last tool result), so
     cache_control            the next call of the same turn reads the turn so far
-    tools                    function tools; web_search becomes OpenAI's own search tool, max_uses its max_tool_calls
+    tools                    function tools, each marked `strict: false` (unmarked, OpenAI makes every field of a
+                             tool required and the model fills them all in); web_search becomes OpenAI's own
+                             search tool, max_uses its max_tool_calls
     tool_use / tool_result   function_call / function_call_output
     effort                   reasoning.effort
     a photo                  an input_image part
@@ -30,9 +32,8 @@ How the request maps (checked live on gpt-6.2-sol, 2026-12-24):
 What comes back. Every output item becomes a block, and each block keeps the item it came from (`raw`). The loops
 append the assistant's `content` to the conversation as they always have; on the next call those items go back to
 OpenAI exactly as received, in order. That includes its reasoning items: without them the model loses its thread
-between a tool call and the reply. Two things are put into the form the rest of the code was written for: the
-marks OpenAI writes into a sentence for each searched source come out of the text (`_without_citations`), and an
-optional tool field that comes back empty is left out (`_as_written_by_hand`).
+between a tool call and the reply. One thing is put into the form the rest of the code was written for: the
+marks OpenAI writes into a sentence for each searched source come out of the text (`_without_citations`).
 
 If OpenAI cannot answer (a refused key, the credits gone, an outage after retries), the caller falls back to
 Claude for the rest of that turn (`fallback`, `as_claude`), and a refused key or spent credits are not tried again
@@ -249,8 +250,13 @@ def _tools(tools) -> tuple[list[dict], int | None]:
             out.append(tool)
             max_searches = _get(t, "max_uses") or max_searches
         elif name and _get(t, "input_schema") is not None:
+            # strict False, said out loud. Left unsaid, the Responses API makes every field of a tool required, and
+            # the model then writes all of them, empty or false where it has nothing to say. Live, 2026-12-24:
+            # log_meal arrived with "items": [] on every meal (read as an empty plate and refused, so each meal
+            # took a second call), a climber was saved as experienced=false, and a field already on file was
+            # rewritten when he only said where he climbs. Marked, 183 live tool calls carried no empty field.
             out.append({"type": "function", "name": name, "description": _get(t, "description") or "",
-                        "parameters": _get(t, "input_schema")})
+                        "parameters": _get(t, "input_schema"), "strict": False})
         else:
             logger.warning("OPENAI_TOOL_SKIPPED name=%s type=%s — no equivalent", name, kind)
     return out, max_searches
@@ -324,27 +330,8 @@ def _without_citations(text: str, notes) -> str:
     return text
 
 
-def _required(tools) -> dict:
-    """For each of our tools, the fields it requires."""
-    return {_get(t, "name"): frozenset((_get(t, "input_schema") or {}).get("required") or ())
-            for t in tools or [] if _get(t, "name") and _get(t, "input_schema") is not None}
-
-
-def _as_written_by_hand(name, args: dict, required: dict | None) -> dict:
-    """OpenAI's model writes every field a tool has, empty when it has nothing to put there ("items": [],
-    "from_app": ""). The handlers were written for a model that leaves those out, and read an empty one as meant:
-    log_meal with "items": [] logged nothing and said so, so every meal cost a second call (live, 2026-12-24),
-    and an empty text field could clear something saved. An optional field that comes back empty is left out.
-    False and 0 are answers and stay; so does anything the tool requires."""
-    if required is None or name not in required:
-        return args
-    need = required[name]
-    return {k: v for k, v in args.items() if k in need or not (v is None or v == "" or v == [] or v == {})}
-
-
-def reply_from(data: dict, required: dict | None = None):
-    """OpenAI's response as the loops read Claude's: `content` blocks, `stop_reason`, `usage`. Pure.
-    `required`: each tool's required fields (`_required`), so empty optional ones can be left out."""
+def reply_from(data: dict):
+    """OpenAI's response as the loops read Claude's: `content` blocks, `stop_reason`, `usage`. Pure."""
     blocks, searches, refused = [], 0, False
     for item in data.get("output") or []:
         kind = item.get("type")
@@ -366,8 +353,8 @@ def reply_from(data: dict, required: dict | None = None):
                 args = json.loads(item.get("arguments") or "{}")
             except (TypeError, ValueError):
                 args = {}
-            args = _as_written_by_hand(item.get("name"), args, required) if isinstance(args, dict) else {}
-            blocks.append(_block("tool_use", raw=item, id=item.get("call_id"), name=item.get("name"), input=args))
+            blocks.append(_block("tool_use", raw=item, id=item.get("call_id"), name=item.get("name"),
+                                 input=args if isinstance(args, dict) else {}))
         elif kind == "web_search_call":
             action = item.get("action") or {}
             if action.get("type") in (None, "search"):
@@ -466,7 +453,6 @@ def create(**kwargs):
     if not configured():
         raise BridgeError(None, "no_key", "OPENAI_API_KEY is not set")
     body = request_body(kwargs)
-    required = _required(kwargs.get("tools"))
     tries = 1 + max(0, int(getattr(config, "OPENAI_MAX_RETRIES", 2)))
     last = None
     for attempt in range(tries):
@@ -478,7 +464,7 @@ def create(**kwargs):
                 time.sleep(_wait({}, attempt))
             continue
         if status == 200 and isinstance(data, dict) and data.get("status") != "failed" and not data.get("error"):
-            return reply_from(data, required)
+            return reply_from(data)
         err = (data or {}).get("error") or {}
         code = err.get("code") or err.get("type")
         last = BridgeError(status, code, err.get("message") or f"HTTP {status}")

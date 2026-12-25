@@ -242,7 +242,16 @@ def _nobody_on_openai(request, monkeypatch):
 
             def post(body):
                 status, data, headers = real_post(body)
-                note({"t": "call", "status": status, "usage": (data or {}).get("usage") if isinstance(data, dict) else None})
+                wrote = []                           # per tool call: the fields it wrote, and which of them came empty
+                for item in (data.get("output") or []) if isinstance(data, dict) else []:
+                    if item.get("type") == "function_call":
+                        try:
+                            args = json.loads(item.get("arguments") or "{}")
+                        except ValueError:
+                            args = {}
+                        wrote.append([item.get("name"), len(args), sorted(k for k, v in args.items() if v in ("", [], {}, None))])
+                note({"t": "call", "status": status, "usage": (data or {}).get("usage") if isinstance(data, dict) else None,
+                      "tools": wrote})
                 return status, data, headers
 
             def fallback(user_id, site, err):
