@@ -248,7 +248,7 @@ LESSONS_EXTRACT_ENABLED = os.getenv("LESSONS_EXTRACT_ENABLED", "false").lower() 
 LESSONS_MODEL = os.getenv("LESSONS_MODEL", "claude-haiku-5-5")
 # Nightly, after consolidation: of the lessons written within the hour of one another, one that repeats another
 # is archived (consolidation.merge_same_lessons; a model call only when two lessons are that close).
-LESSONS_NIGHTLY_MERGE_ENABLED = os.getenv("LESSONS_NIGHTLY_MERGE_ENABLED", "false").lower() == "true"      # trial.py: the founder's account first
+LESSONS_NIGHTLY_MERGE_ENABLED = os.getenv("LESSONS_NIGHTLY_MERGE_ENABLED", "true").lower() == "true"       # on for everyone (trial.ON_FOR_EVERYONE)
 LESSONS_SOFT_CAP = int(os.getenv("LESSONS_SOFT_CAP", "1500"))     # chars; own cap, not the generic one
 LESSONS_MAX_LEN = int(os.getenv("LESSONS_MAX_LEN", "160"))        # one lesson = one instruction
 # Deferred tasks (agent_tasks.py): "i'll find out and text you" — a schedule_task row run
@@ -617,7 +617,7 @@ LATE_TEXT_FOLD_MAX = int(os.getenv("LATE_TEXT_FOLD_MAX", "2"))
 NO_WAIT_REPLY_ENABLED = os.getenv("NO_WAIT_REPLY_ENABLED", "false").lower() == "true"
 # A newer text landing while a no-wait turn's first model call is out stops that turn at once, so the restart with
 # every text starts now instead of after the call (turn_gate.call_watching; founder 2026-12-22, a "!!" cost 15s).
-SUPERSEDE_STOPS_FIRST_CALL_ENABLED = os.getenv("SUPERSEDE_STOPS_FIRST_CALL_ENABLED", "false").lower() == "true"      # trial.py: the founder's account first
+SUPERSEDE_STOPS_FIRST_CALL_ENABLED = os.getenv("SUPERSEDE_STOPS_FIRST_CALL_ENABLED", "true").lower() == "true"       # on for everyone (trial.ON_FOR_EVERYONE)
 NO_WAIT_USER_IDS = frozenset(
     int(x) for x in os.getenv("NO_WAIT_USER_IDS", "").replace(" ", "").split(",") if x.isdigit())
 NO_WAIT_START_DELAY_S = float(os.getenv("NO_WAIT_START_DELAY_S", "0.5"))
@@ -1133,6 +1133,22 @@ RECEIPT_USDA_MIN_SCORE = float(os.getenv("RECEIPT_USDA_MIN_SCORE", "0.6"))
 # bound tokens/cost (~1–1.5k tokens/image). Flag off = first-image-only (legacy).
 MULTI_IMAGE_ENABLED = os.getenv("MULTI_IMAGE_ENABLED", "true").lower() == "true"
 MAX_INBOUND_IMAGES = int(os.getenv("MAX_INBOUND_IMAGES", "5"))
+# Inbound PDFs (inbound_files.py): a PDF texted into the thread rides the turn as a
+# document block the model reads — the same block fetch_page hands back for a PDF url.
+# Live 2026-11-28 (user 51): a 268 KB academic summary went to the IMAGE normalizer,
+# the coach said "your pic didn't come through", and the resend with no words was an
+# empty user message the API refused. Caps bound the cost: a page is ~1.5–3k tokens and
+# the loop re-reads the turn on every tool iteration. Off by default and asked through
+# trial.on (the founder's account first): off, every attachment goes where it went before.
+INBOUND_PDF_ENABLED = os.getenv("INBOUND_PDF_ENABLED", "false").lower() == "true"
+INBOUND_PDF_MAX_BYTES = int(os.getenv("INBOUND_PDF_MAX_BYTES", str(10_000_000)))
+INBOUND_PDF_MAX_PAGES = int(os.getenv("INBOUND_PDF_MAX_PAGES", "20"))
+MAX_INBOUND_PDFS = int(os.getenv("MAX_INBOUND_PDFS", "2"))
+# The most one inbound request from the sidecar may weigh before Flask reads any of it
+# (/internal/inbound). The sidecar holds each attachment to INBOUND_ATTACHMENT_MAX_BYTES
+# (25 MB) and a whole message to INBOUND_MESSAGE_MAX_BYTES (60 MB) and forwards the rest as
+# "unavailable", so a request over this is not one the sidecar builds. For everyone.
+INTERNAL_INBOUND_MAX_BYTES = int(os.getenv("INTERNAL_INBOUND_MAX_BYTES", str(80_000_000)))
 # Cross-turn image persistence (recent_media.py): the image itself is gone next turn,
 # so a compact "you were sent a photo, here's what you read off it" note is persisted
 # per user (users.recent_photos JSON) and injected into the loop context. Fixes the
@@ -1185,6 +1201,11 @@ MEAL_PRE_WORKOUT_OFFSET_MIN = int(os.getenv("MEAL_PRE_WORKOUT_OFFSET_MIN", "30")
 MEAL_POST_WORKOUT_OFFSET_MIN = int(os.getenv("MEAL_POST_WORKOUT_OFFSET_MIN", "15"))  # 'after my run' → finish + 15
 MEAL_WORKOUT_ANCHOR_LOOKBACK_HOURS = int(os.getenv("MEAL_WORKOUT_ANCHOR_LOOKBACK_HOURS", "6"))
 PANTRY_MAX_STOCKED_DAYS = 7
+# Food leaves the pantry list (pantry_keeps.py): the heading above the list says a line can outlive the food, each
+# line for food that does not keep says how long that kind of food keeps (read once per line by PANTRY_KEEPS_MODEL),
+# and a nightly pass takes off food that has been there twice as long as it keeps. Off: the list as it was.
+PANTRY_KEEPS_ENABLED = os.getenv("PANTRY_KEEPS_ENABLED", "true").lower() == "true"
+PANTRY_KEEPS_MODEL = os.getenv("PANTRY_KEEPS_MODEL", "claude-haiku-5-5")
 # RSF crowd meter + virtual line (integrations/rsf.py, occupancy.py, gym_beats.py,
 # integrations/waitwell/). All default off. The Density share token is the public
 # one embedded in recwell's crowd-meter page (see INVESTIGATION.md).
@@ -1331,7 +1352,7 @@ FOCUS_HONOURED_ENABLED = os.getenv("FOCUS_HONOURED_ENABLED", "false").lower() ==
 # split day", a default split at the close. Live 2026-12-22 (user 135): a climber with a +60 lb weighted pull-up was
 # told weighted pull-ups come after strict bodyweight ones. With the fact on file and lifting not what they came for,
 # those lines are not written. Nobody without a fact sees any change. Founder 2026-12-22.
-WHAT_THEY_TRAIN_ENABLED = os.getenv("WHAT_THEY_TRAIN_ENABLED", "false").lower() == "true"      # trial.py: the founder's account first
+WHAT_THEY_TRAIN_ENABLED = os.getenv("WHAT_THEY_TRAIN_ENABLED", "true").lower() == "true"       # on for everyone (trial.ON_FOR_EVERYONE)
 # Google Calendar: read only the calendars they keep switched on in their own Google Calendar (plus their main
 # one, plus any the coach was told to use: calendar_use.py). Off: every calendar on the account that is not
 # hidden, as before. Live 2026-12-13 (user 133): 1,235 of 1,247 imported events were other people's.
@@ -2147,6 +2168,10 @@ BRIEFING_WATER_COACH_DECIDES_ENABLED = os.getenv("BRIEFING_WATER_COACH_DECIDES_E
 # (agent_loop.build_loop_context), beside the notes it already has, once a few have been read.
 PERSON_PAGE_ENABLED = os.getenv("PERSON_PAGE_ENABLED", "false").lower() == "true"
 PERSON_PAGE_SHOWN_ENABLED = os.getenv("PERSON_PAGE_SHOWN_ENABLED", "false").lower() == "true"
+# Where the coach reads the page, its lessons about that person are kept on the page (WHAT WE GOT WRONG) and leave
+# their own list the night a page that had them is saved (person_page.hands_over). The page is read on replies for
+# the trial list only, so today this reaches the founder's account and nobody else. Off: lessons stay on the list.
+LESSONS_TO_PAGE_ENABLED = os.getenv("LESSONS_TO_PAGE_ENABLED", "true").lower() == "true"
 PERSON_PAGE_MODEL = os.getenv("PERSON_PAGE_MODEL", "")          # empty: the coach's own model
 PERSON_PAGE_HOUR = int(os.getenv("PERSON_PAGE_HOUR", "4"))      # Pacific; after the night's last texts
 
@@ -2154,12 +2179,14 @@ PERSON_PAGE_HOUR = int(os.getenv("PERSON_PAGE_HOUR", "4"))      # Pacific; after
 # not just a coach do"). The "don't ration yourself" paragraph gives way to one that puts the person first; the
 # decision is given the page on them, their silence counted, and which kinds of our texts they answer; and in a
 # stretch of silence (days 3-7, 7-14, 14-21) at most one text the coach started goes.
-CHECKIN_READS_PERSON_ENABLED = os.getenv("CHECKIN_READS_PERSON_ENABLED", "false").lower() == "true"
+# On for everyone since the 2026-12-24 batch (founder: "turn on these"). CHECKIN_READS_PERSON_ENABLED=false puts it back.
+CHECKIN_READS_PERSON_ENABLED = os.getenv("CHECKIN_READS_PERSON_ENABLED", "true").lower() == "true"
 
 # A tool's how-to lives on the tool (prompt_tool_rules.py; founder 2026-12-17). The voice file's routing list repeats
 # what the tools' own descriptions say; with this on, the bullets named in prompt_tool_rules.DROPS are left out of
 # the voice prompt. Batch 1: a time said with a meal, food not eaten yet, a menu to log from, a body-weight number.
-TOOL_RULES_ON_TOOLS_ENABLED = os.getenv("TOOL_RULES_ON_TOOLS_ENABLED", "false").lower() == "true"
+# On for everyone since the 2026-12-24 batch (founder: "turn on these"). TOOL_RULES_ON_TOOLS_ENABLED=false puts it back.
+TOOL_RULES_ON_TOOLS_ENABLED = os.getenv("TOOL_RULES_ON_TOOLS_ENABLED", "true").lower() == "true"
 
 # The trial list: the founder's own account (user 51) gets every build that is merged and not yet on for everyone,
 # whatever its switch says. Founder, 2026-12-22, on these three: first "only turn them on for me", then "lets just
@@ -2188,16 +2215,26 @@ OPENAI_MAX_RETRIES = int(os.getenv("OPENAI_MAX_RETRIES", "2"))
 OPENAI_CREDITS_USD = float(os.getenv("OPENAI_CREDITS_USD", "1000"))
 # The builds of the 2026-12-23 merge that had no switch of their own (trial.py). Off: what was sent before the merge.
 # The poll's guide says to offer likely answers as the options, with a way out (imessage_guide.GUESS; founder 12-22).
-GUESS_AS_OPTIONS_ENABLED = os.getenv("GUESS_AS_OPTIONS_ENABLED", "false").lower() == "true"
+GUESS_AS_OPTIONS_ENABLED = os.getenv("GUESS_AS_OPTIONS_ENABLED", "true").lower() == "true"       # on for everyone (trial.ON_FOR_EVERYONE)
 # The summary writer keeps food numbers as foods eaten before, never as food on hand (app.py; a protein bar last
 # eaten abroad was suggested for someone's bag five mornings running).
-EATEN_BEFORE_NOT_ON_HAND_ENABLED = os.getenv("EATEN_BEFORE_NOT_ON_HAND_ENABLED", "false").lower() == "true"
+EATEN_BEFORE_NOT_ON_HAND_ENABLED = os.getenv("EATEN_BEFORE_NOT_ON_HAND_ENABLED", "true").lower() == "true"       # on for everyone (trial.ON_FOR_EVERYONE)
 # A text the team typed by hand is marked as such in the coach's view of the thread, and someone whose watch is
 # already connected reads as ready in the capability index (agent_loop, capability_index).
 TEAM_TEXTS_AND_WATCH_STATUS_ENABLED = os.getenv("TEAM_TEXTS_AND_WATCH_STATUS_ENABLED", "false").lower() == "true"
 # The background lesson writer on LESSONS_MODEL with the instruction that asks for the miss and the person's words,
 # shown the lessons already held, and yielding to a lesson archived this turn (lessons.py). Off: the writer as it was.
-LESSONS_FROM_CORRECTIONS_ENABLED = os.getenv("LESSONS_FROM_CORRECTIONS_ENABLED", "false").lower() == "true"
+LESSONS_FROM_CORRECTIONS_ENABLED = os.getenv("LESSONS_FROM_CORRECTIONS_ENABLED", "true").lower() == "true"       # on for everyone (trial.ON_FOR_EVERYONE)
+
+# The computer's tool tells the coach to reach for it first on the jobs that serve the coaching: a restaurant's own
+# nutrition calculator, another school's dining and gym pages, a gym near home over break and its day pass, the
+# cheapest place for their protein or groceries (computer.COACHING_JOBS; founder 2026-12-24, "yeah i like these").
+# Off: the description everyone has had since 2026-12-14, which leads with study rooms and flights.
+COMPUTER_FOR_COACHING_ENABLED = os.getenv("COMPUTER_FOR_COACHING_ENABLED", "false").lower() == "true"
+# Something they will copy or tap (a link, a code, an address, an email, a number) goes alone in its own text, on
+# every path (data_layout.COPYABLE, under the shape pointer every context ends on; founder 2026-12-24, "yeah do this
+# also"). Off: nothing is said about it, and a file link the computer's text forgot is added on a new line as before.
+COPYABLE_OWN_TEXT_ENABLED = os.getenv("COPYABLE_OWN_TEXT_ENABLED", "false").lower() == "true"
 
 # What the coach saw on each reply turn, kept TURN_CONTEXT_KEEP_DAYS (turn_context.py), so a real moment can be frozen
 # exactly for the release check. Read by nothing that talks to people.

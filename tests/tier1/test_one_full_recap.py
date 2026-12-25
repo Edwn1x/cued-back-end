@@ -157,6 +157,50 @@ def test_a_weigh_in_carries_its_change_since_the_last_one(db, on):
     assert "WEIGH-IN: weighed 117.5 lb (−1.5 lb since" in text
 
 
+def test_each_weigh_in_comes_with_how_it_was_taken(db, on):
+    """Production 2026-12-24 (user 110): "weighed 119.5 lb, −1.8 since Tue". Tuesday's was taken in the afternoon after
+    lunch on the gym's machine, today's in the morning at home. Both notes were on file and neither was handed over."""
+    import day_recap
+    from models import WeightLog
+    u = _her_day(db)
+    day0 = _now().replace(hour=0, minute=0, second=0, microsecond=0)
+    today = db.query(WeightLog).filter(WeightLog.user_id == u.id).one()
+    today.notes = "53.3 kg this morning"
+    db.add(WeightLog(user_id=u.id, weight_lbs=121.3, weighed_at=day0 - timedelta(days=2) + timedelta(hours=15, minutes=49),
+                     notes="55 kg, afternoon around pilates (a different scale), after lunch"))
+    db.add(WeightLog(user_id=u.id, weight_lbs=117.9, weighed_at=day0 - timedelta(days=5) + timedelta(hours=7, minutes=43), notes="53.5 kg, morning"))
+    db.add(WeightLog(user_id=u.id, weight_lbs=119.0, weighed_at=day0 - timedelta(days=6) + timedelta(hours=7, minutes=12)))
+    db.add(WeightLog(user_id=u.id, weight_lbs=116.6, weighed_at=day0 - timedelta(days=10)))          # a fourth one back is left out
+    db.add(WeightLog(user_id=u.id, weight_lbs=125.0, weighed_at=day0 - timedelta(days=40)))
+    db.commit()
+    text = day_recap.render(day_recap.facts(db, u))
+    assert "WEIGH-IN: weighed 117.5 lb (−3.8 lb since Sun)" in text                    # the change since the last one stays
+    assert "HOW EACH WEIGH-IN WAS TAKEN" in text and "taken the same way" in text
+    assert '- today, logged 8:00 am: 117.5 lb. Note saved with it: "53.3 kg this morning"' in text
+    assert '- Sun Dec 6, logged 3:49 pm: 121.3 lb. Note saved with it: "55 kg, afternoon around pilates (a different scale), after lunch"' in text
+    assert '- Thu Dec 3, logged 7:43 am: 117.9 lb. Note saved with it: "53.5 kg, morning"' in text
+    assert "- Wed Dec 2, logged 7:12 am: 119 lb. No note saved with it" in text
+    assert "116.6" not in text and "125" not in text
+
+
+def test_a_first_weigh_in_has_nothing_to_set_it_against(db, on):
+    import day_recap
+    u = _her_day(db)
+    text = day_recap.render(day_recap.facts(db, u))
+    assert "WEIGH-IN: weighed 117.5 lb (first weigh-in on file)" in text and "HOW EACH WEIGH-IN WAS TAKEN" not in text
+
+
+def test_a_last_weigh_in_from_months_back_is_still_the_one_named(db, on):
+    import day_recap
+    from models import WeightLog
+    u = _her_day(db)
+    db.add(WeightLog(user_id=u.id, weight_lbs=125.0, weighed_at=_now() - timedelta(days=60), notes="at the doctor"))
+    db.commit()
+    text = day_recap.render(day_recap.facts(db, u))
+    assert "WEIGH-IN: weighed 117.5 lb (−7.5 lb since" in text
+    assert 'logged 9:50 pm: 125 lb. Note saved with it: "at the doctor"' in text
+
+
 def test_a_plan_whose_time_has_not_come_is_not_asked_about(db, on):
     """Production 2026-12-10 and 12-11 (user 103): the recap asked "How did push day go?" two hours after "going
     tonight", and "How did the run go?" 33 minutes after "planning on going for a 3-4 mile run tonight" (due 10 pm)."""

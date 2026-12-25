@@ -704,8 +704,10 @@ def _log_turn_latency(user_id: int, timing: dict, t_flush: float, marks: dict) -
 
 def process_buffered_message(user_id: int, combined_body: str, message_type: str, image_url: dict = None,
                              images: list = None, continuation: bool = False, timing: dict = None,
-                             buffer_turn=None):
+                             buffer_turn=None, documents: list = None):
     """Called by the message buffer after the delay expires. Processes the combined message and sends a response.
+    `documents`: the PDF blocks that rode in on this turn (inbound_files.py). Like a photo, a file makes the
+    turn the model's — none of the answered-in-code text shortcuts below fire on it.
     `continuation`: this text landed while the previous turn was still being answered (or seconds after) —
     the onboarding path treats it as more of the same thought, not a fresh prompt.
     `timing`: message_buffer's stamps for the TURN_LATENCY line (wait_s, flushed_at).
@@ -728,8 +730,13 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
         if buffer_turn is not None:
             from inbound_band import act_floor
             _last = (buffer_turn.messages or [{}])[-1]
+            _last_words = (_last.get("body") or "").strip()
+            if _last.get("documents"):
+                # A PDF's stored body carries its "[file attached: …]" marker; the words are what is left.
+                from inbound_files import split_file_markers
+                _last_words = split_file_markers(_last_words)[0].strip()
             _floor = act_floor(combined_body, bare_photo_last=bool(
-                (_last.get("images") or _last.get("image_url")) and not (_last.get("body") or "").strip()))
+                (_last.get("images") or _last.get("image_url") or _last.get("documents")) and not _last_words))
             _gate_kwargs["commit_gate"] = buffer_turn.gate(_floor)
         from turn_gate import TurnSuperseded
         if user.id in config.REPLY_HOLD_USER_IDS:
@@ -774,7 +781,7 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
 
         # Series §1.4: pantry text ('out of chicken', 'what do i have') is answered
         # in code — one line, no model turn. Flag-gated inside handle_pantry_text.
-        if (user.onboarding_step or 0) >= 3 and not image_url:
+        if (user.onboarding_step or 0) >= 3 and not (image_url or documents):
             try:
                 from receipts import handle_pantry_text, handle_pending_receipt_reply
                 pline = (handle_pending_receipt_reply(user.id, combined_body)
@@ -790,7 +797,7 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
         # First-card ask: the answer ("bench 35", "no clue") sends the card in code.
         # Live 2026-09-23 (3/3): left to the model, "no clue" got "wanna start today
         # or just planning" and no card. Anything else continues as a normal turn.
-        if (user.onboarding_step or 0) >= 3 and not image_url and config.START_WORKOUT_TOOL_ENABLED:
+        if (user.onboarding_step or 0) >= 3 and not (image_url or documents) and config.START_WORKOUT_TOOL_ENABLED:
             # "I like doing mainly machine exercises… scared of the bar" (live 2026-10-17, user
             # 40, the turn AFTER the first card) → every later card is the machine day, not
             # just the one-off the coach replans now.
@@ -812,7 +819,7 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
         # Program brief: "those days work, or wanna swap any?" — a yes / a list of days / a
         # swap is answered in code (workouts.program.handle_days_reply); anything else is a
         # normal turn (the model has the PROGRAM block and adjust_program).
-        if (user.onboarding_step or 0) >= 3 and not image_url and getattr(config, "PROGRAM_BRIEF_ENABLED", True):
+        if (user.onboarding_step or 0) >= 3 and not (image_url or documents) and getattr(config, "PROGRAM_BRIEF_ENABLED", True):
             try:
                 from workouts.program import handle_days_reply
                 pline = handle_days_reply(user.id, combined_body)
@@ -841,7 +848,7 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
         # Water-reminder offer: a yes/no to the pending one-line offer is answered in
         # code (water_offer.handle_reply) — creates the interval reminder or remembers
         # the no. Anything else lapses the offer and continues as a normal turn.
-        if (user.onboarding_step or 0) >= 3 and not image_url and config.WATER_OFFER_ENABLED:
+        if (user.onboarding_step or 0) >= 3 and not (image_url or documents) and config.WATER_OFFER_ENABLED:
             try:
                 from water_offer import handle_reply as _water_offer_reply
                 wline = _water_offer_reply(user.id, combined_body)
@@ -867,7 +874,7 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
                     return
 
         # Series §2.7: opt-in replies / 'handle the line for me' / 'not going' — in code.
-        if (user.onboarding_step or 0) >= 3 and not image_url:
+        if (user.onboarding_step or 0) >= 3 and not (image_url or documents):
             try:
                 from gym_beats import handle_text as _gym_text
                 gline = _gym_text(user.id, combined_body)
@@ -891,7 +898,7 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
 
         # Series §2.8: 'heading to the gym' while the line's on → the join link (or the
         # queue, if opted in) in code, before any model turn. Meter-gated, not beats-gated.
-        if (user.onboarding_step or 0) >= 3 and not image_url:
+        if (user.onboarding_step or 0) >= 3 and not (image_url or documents):
             try:
                 from gym_beats import heading_out as _heading_out
                 hbeat = _heading_out(user.id, combined_body)
@@ -907,7 +914,7 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
         # A parked card (workouts/park.py: sent off a mention hours early → held) goes out
         # the moment the whole message says they're going / there / want it — in code, no
         # model turn (founder 2026-10-22: the card when they're at the gym, not at 3pm).
-        if (user.onboarding_step or 0) >= 3 and not image_url:
+        if (user.onboarding_step or 0) >= 3 and not (image_url or documents):
             try:
                 from workouts.park import release_parked_card
                 released = release_parked_card(user.id, combined_body)
@@ -970,6 +977,7 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
                 try:
                     response_text = run_agent_loop(user, combined_body, message_type, image_data=image_url,
                                                    image_data_list=images, continuation=continuation,
+                                                   documents=documents,
                                                    message_id=inbound_id, **_gate_kwargs)
                 except TurnSuperseded:
                     raise
@@ -1011,6 +1019,7 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
                 try:
                     response_text = run_agent_loop(user, combined_body, message_type, image_data=image_url,
                                                    image_data_list=images, continuation=continuation,
+                                                   documents=documents,
                                                    message_id=inbound_id, **_gate_kwargs)
                 except TurnSuperseded:
                     raise
@@ -1084,6 +1093,7 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
             try:
                 response_text = run_agent_loop(user, combined_body, message_type, image_data=image_url,
                                                image_data_list=images, continuation=continuation,
+                                               documents=documents,
                                                message_id=inbound_id, **_gate_kwargs, **_late_kwargs)
             except TurnSuperseded:
                 raise
@@ -1525,7 +1535,7 @@ def is_goodnight_signal(body: str, *, local_hour: int = None) -> bool:
 # ─── Twilio Webhook (incoming SMS) ──────────────────
 def _process_inbound(session, user, from_number, body, message_sid, image_url, image_data,
                      channel="sms", provider_sid=None, image_list=None, has_voice=False,
-                     instant=False, arrived_at=None, reply_to_sid=None):
+                     instant=False, arrived_at=None, reply_to_sid=None, documents=None, file_markers=None):
     """The inbound pipeline, from the idempotency claim through the buffer arm.
 
     Extracted verbatim from the Twilio webhook (Photon migration Phase 4B) so
@@ -1535,7 +1545,15 @@ def _process_inbound(session, user, from_number, body, message_sid, image_url, i
     user's E.164 phone on both channels); `message_sid` is the idempotency key
     (Twilio MessageSid or Photon message id); `image_url` is the has-image
     signal, `image_data` the base64 block the model sees. Returns the TwiML
-    tuple the webhook needs; the iMessage route ignores it."""
+    tuple the webhook needs; the iMessage route ignores it.
+
+    `documents` are the PDF blocks the model reads on this turn and `file_markers` the
+    "[file attached: …]" markers for every file that came, opened or not (inbound_files.py).
+    The markers ride on the STORED row and the buffered turn only — `body` stays the
+    person's own words for every code check below (a filename like "bench press
+    program.pdf" must never read as a workout log or a goodnight)."""
+    documents = list(documents or [])
+    turn_body = " ".join([body, *(file_markers or [])]).strip() if file_markers else None
     # Webhook idempotency (claim-at-top): a Twilio retry of the SAME MessageSid
     # — which a slow synchronous classify_message can trigger by blowing the
     # ~15s webhook timeout — is deduped here before any state write, so we don't
@@ -1615,7 +1633,7 @@ def _process_inbound(session, user, from_number, body, message_sid, image_url, i
     # presence signal: the stored row must record that media arrived (the base64
     # never persists), or the window can't distinguish "no image ever came" from
     # "image came, detail not saved" — the tenders-confabulation gap.
-    log_incoming(user.id, body, has_image=image_url is not None,
+    log_incoming(user.id, turn_body if turn_body is not None else body, has_image=image_url is not None,
                      channel=channel, provider_sid=provider_sid, reply_to_sid=reply_to_sid)
 
     # "Read" the moment it lands (founder 2026-09-22: "read receipt as soon as they
@@ -1864,7 +1882,8 @@ def _process_inbound(session, user, from_number, body, message_sid, image_url, i
     # Hold a bare image longer so the words join it.
     # (No-wait: no hold here — the model reads the photo meanwhile, and the turn waits for
     # the caption at its gate, config.NO_WAIT_PHOTO_FLOOR_S.)
-    if image_data and not (body or "").strip() and not no_wait:
+    # A file with no words is the same shape: the ask usually follows the PDF.
+    if (image_data or file_markers) and not (body or "").strip() and not no_wait:
         buffer_delay = (max(buffer_delay[0], config.PHOTO_BUFFER_S[0]),
                         max(buffer_delay[1], config.PHOTO_BUFFER_S[1]))
 
@@ -1892,11 +1911,12 @@ def _process_inbound(session, user, from_number, body, message_sid, image_url, i
     # Buffer the message — AI call and SMS response happen after the delay
     buffer_message(
         phone=from_number,
-        body=body,
+        body=turn_body if turn_body is not None else body,
         user_id=user.id,
         message_type=message_type,
         image_url=image_data,
         images=image_list,
+        documents=documents,
         process_callback=process_buffered_message,
         delay_override=buffer_delay,
         arrived_at=arrived_at,
@@ -1941,6 +1961,38 @@ def _twilio_signature_gate():
     return None
 
 
+def _read_mms_media(user, from_number):
+    """(image_url, image_data, documents, file_markers) for the first media item of this MMS, or
+    (None, None, [], []). Called only for a sender who is a user (webhook)."""
+    image_url, image_data, documents, file_markers = None, None, [], []
+    if int(request.form.get("NumMedia", 0)) <= 0:
+        return image_url, image_data, documents, file_markers
+    image_url = request.form.get("MediaUrl0")
+    logger.info(f"MMS image received from {from_number}: {image_url}")
+    if not image_url:
+        return image_url, image_data, documents, file_markers
+    import requests as http_requests
+    img_response = http_requests.get(image_url, auth=(config.TWILIO_ACCOUNT_SID, config.TWILIO_AUTH_TOKEN))
+    if img_response.status_code != 200:
+        logger.error(f"Failed to download Twilio image: {img_response.status_code}")
+        return image_url, image_data, documents, file_markers
+    import inbound_files
+    if inbound_files.on(user) and inbound_files.is_pdf(img_response.content):
+        # An MMS can carry a PDF too: a document the model reads, never a picture. Twilio gives the
+        # media no name, so the marker says "file.pdf".
+        block, fname, reason = inbound_files.read_pdf(img_response.content, "file.pdf", user_id=user.id)
+        if block is not None:
+            documents.append(block)
+        file_markers.append(inbound_files.file_marker(fname, reason))
+        return None, None, documents, file_markers
+    # Decided from the bytes, not the header (image_normalize.py): a HEIC or a mislabeled jpeg
+    # becomes a block the API accepts, or None → text-only turn with the stored [image attached] marker.
+    from image_normalize import normalize_image
+    image_data = normalize_image(img_response.content, img_response.headers.get("Content-Type"),
+                                 name=image_url.rsplit("/", 1)[-1])
+    return image_url, image_data, documents, file_markers
+
+
 @app.route("/webhook", methods=["POST"])
 def webhook():
     """Handle incoming SMS from Twilio. Buffers messages before processing."""
@@ -1956,31 +2008,6 @@ def webhook():
     # in the except handler even if a crash happens before the claim.
     message_sid = request.form.get("MessageSid", "")
 
-    # Check for MMS image
-    num_media = int(request.form.get("NumMedia", 0))
-    image_url = None
-    image_data = None
-    if num_media > 0:
-        image_url = request.form.get("MediaUrl0")
-        logger.info(f"MMS image received from {from_number}: {image_url}")
-        if image_url:
-            import requests as http_requests
-            import base64
-            img_response = http_requests.get(
-                image_url,
-                auth=(config.TWILIO_ACCOUNT_SID, config.TWILIO_AUTH_TOKEN)
-            )
-            if img_response.status_code == 200:
-                # Decided from the bytes, not the header (image_normalize.py): a
-                # HEIC or a mislabeled jpeg becomes a block the API accepts, or
-                # None → text-only turn with the stored [image attached] marker.
-                from image_normalize import normalize_image
-                image_data = normalize_image(img_response.content,
-                                             img_response.headers.get("Content-Type"),
-                                             name=image_url.rsplit("/", 1)[-1])
-            else:
-                logger.error(f"Failed to download Twilio image: {img_response.status_code}")
-
     logger.info(f"Incoming SMS from {from_number}: {body}")
 
     session = get_session()
@@ -1994,8 +2021,12 @@ def webhook():
                 "Visit cued.fit to get started."
             ), 200, {"Content-Type": "text/xml"}
 
+        # The media is fetched only now, once the sender is someone we know: a number that is not signed
+        # up never makes us download or open what it attached.
+        image_url, image_data, documents, file_markers = _read_mms_media(user, from_number)
         return _process_inbound(session, user, from_number, body, message_sid, image_url, image_data,
-                                channel="sms", provider_sid=message_sid, arrived_at=arrived_at)
+                                channel="sms", provider_sid=message_sid, arrived_at=arrived_at,
+                                documents=documents, file_markers=file_markers)
 
     except Exception as e:
         # Twilio does NOT retry inbound-message webhooks on 5xx or read-timeout by
@@ -2024,6 +2055,92 @@ def _last4(handle: str) -> str:
     return "…" + (handle or "")[-4:]
 
 
+def _read_imessage_attachments(files, payload, user, raw_handle, provider_message_id):
+    """(image_name, image_data, image_list, has_voice, documents, file_markers) for one inbound
+    iMessage's attachment parts. Called only for a sender who is a user (internal_inbound).
+
+    Pictures: EVERY attachment that normalizes to an image (a multi-attachment send, e.g. product
+    front + nutrition label, arrives as one inbound; the sidecar forwards them all as attachment_N).
+    Format is decided from the bytes (an iPhone camera photo arrives as image/heic and must become
+    jpeg; live 2026-09-13), never from the declared mime, so an unreadable attachment leaves
+    image_data None: the turn runs text-only and the stored marker still says a picture came.
+    image_data is the first for single-image signals/paths; image_list carries all of them. Capped.
+
+    Voice (inbound kinds step 5a): a memo (sidecar INBOUND_EXTRA_KINDS=voice) rides in as an audio/*
+    part + kinds:["voice"]. It is NOT a picture: it never goes near Pillow or vision, and the stored
+    row says a voice memo came.
+
+    Files (inbound_files.py, when on for this person): a PDF, decided from the bytes, is a DOCUMENT
+    the model reads; it never goes near Pillow and the stored row says a file came, never
+    "[image attached]" (live 2026-11-28, user 51: an academic-summary PDF → "your pic didn't come
+    through"). Any other file that is not a picture (a .docx, a video) gets a file marker with the
+    plain reason it can't be opened. Off for this person: every part goes where it went before."""
+    from image_normalize import normalize_image
+    import inbound_files
+    image_name, image_data, image_list = None, None, []
+    documents, file_markers = [], []
+    kinds = [str(k) for k in payload.get("kinds")] if isinstance(payload.get("kinds"), list) else []
+    voice_count = 0
+    cap = config.MAX_INBOUND_IMAGES if config.MULTI_IMAGE_ENABLED else 1
+    files_on = inbound_files.on(user)
+    for f in files:
+        mime = (f.mimetype or "").lower()
+        if mime.startswith("audio/"):
+            voice_count += 1
+            continue
+        if not files_on:
+            image_name = image_name or f.filename or "attachment"
+            if len(image_list) >= cap:
+                continue
+            norm = normalize_image(f.read(), f.mimetype, name=f.filename)
+            if norm is not None:
+                image_list.append(norm)
+            continue
+        head = f.stream.read(1024)
+        f.stream.seek(0)
+        if inbound_files.is_pdf(head):
+            if len(documents) >= config.MAX_INBOUND_PDFS:
+                # Past the cap: named, never read.
+                fname = inbound_files.clean_name(f.filename, "file.pdf")
+                reason = f"more files than can be opened at once (limit {config.MAX_INBOUND_PDFS})"
+            else:
+                block, fname, reason = inbound_files.read_pdf(f.read(), f.filename, user_id=user.id)
+                if block is not None:
+                    documents.append(block)
+            file_markers.append(inbound_files.file_marker(fname, reason))
+            continue
+        if len(image_list) >= cap:
+            image_name = image_name or f.filename or "attachment"
+            continue
+        norm = normalize_image(f.read(), f.mimetype, name=f.filename)
+        if norm is None and not mime.startswith("image/"):
+            file_markers.append(inbound_files.file_marker(
+                *inbound_files.unreadable_file(f.filename, mime, user_id=user.id)))
+            continue
+        image_name = image_name or f.filename or "attachment"
+        if norm is not None:
+            image_list.append(norm)
+    image_data = image_list[0] if image_list else None
+    # The sidecar gave up fetching the attachment bytes (Photon outage outlasted its inbound retry
+    # window, or the attachment was over its size limit) and forwarded text-only with the count.
+    # Keep the marker: the stored row must say a picture came, so the coach can say it didn't get it
+    # (the ￼-failed-image guard) instead of "nothing came through".
+    try:
+        unavailable = int(payload.get("attachments_unavailable") or 0)
+    except (TypeError, ValueError):
+        unavailable = 0
+    if unavailable > 0:
+        logger.warning("IMESSAGE_INBOUND_ATTACHMENTS_UNAVAILABLE from=%s n=%d kinds=%s id=%s",
+                       _last4(raw_handle), unavailable, kinds, provider_message_id)
+        if "voice" in kinds:
+            # The lost part was (at least) the memo. A memo + photo both lost in one
+            # outage reads as a memo only — the words still land, the coach still says so.
+            voice_count = voice_count or 1
+        elif image_name is None:
+            image_name = "attachment (unavailable)"
+    return image_name, image_data, image_list, voice_count > 0, documents, file_markers
+
+
 @app.route("/internal/inbound", methods=["POST"])
 def internal_inbound():
     """Sidecar → Flask (Photon migration Phase 4B). One inbound iMessage, dispatched
@@ -2041,6 +2158,12 @@ def internal_inbound():
     secret = config.INTERNAL_SHARED_SECRET
     if not secret or request.headers.get("X-Internal-Secret") != secret:
         return jsonify({"ok": False, "error": "unauthorized"}), 401
+    # Refused before a byte of the body is read. The sidecar holds attachments under its own limits and
+    # forwards an oversized one as "unavailable", so this is a request it does not build.
+    if (request.content_length or 0) > config.INTERNAL_INBOUND_MAX_BYTES:
+        logger.warning("INTERNAL_INBOUND_TOO_LARGE bytes=%s limit=%s", request.content_length,
+                       config.INTERNAL_INBOUND_MAX_BYTES)
+        return jsonify({"ok": False, "error": "too large"}), 413
 
     files = []
     if (request.content_type or "").startswith("multipart/form-data"):
@@ -2071,55 +2194,6 @@ def internal_inbound():
             handle = _normalize_phone(raw_handle)
         except ValueError:
             return jsonify({"ok": False, "error": "bad phone"}), 400
-
-    # First attachment that normalizes to an image → the same base64 block the
-    # MMS path builds. Format is decided from the bytes (an iPhone camera photo
-    # arrives as image/heic and must become jpeg; live 2026-09-13), never from
-    # the declared mime, so a non-image or unreadable attachment leaves
-    # image_data None: the turn runs text-only and the stored marker still says
-    # a picture came.
-    # Collect EVERY attachment that normalizes to an image (a multi-attachment send —
-    # e.g. product front + nutrition label — arrives as one inbound; the sidecar
-    # forwards them all as attachment_N). image_data is the first for single-image
-    # signals/paths; image_list carries all of them to the vision call. Capped.
-    image_name, image_data, image_list = None, None, []
-    # Inbound kinds step 5a: a voice memo (sidecar INBOUND_EXTRA_KINDS=voice) rides in as an
-    # audio/* part + kinds:["voice"]. It is NOT a picture — it never goes near Pillow or
-    # vision, and the stored row says a voice memo came. Transcription is step 5b; until
-    # then the turn runs text-only with a code note so the coach says it can't listen yet.
-    kinds = [str(k) for k in payload.get("kinds")] if isinstance(payload.get("kinds"), list) else []
-    voice_count = 0
-    from image_normalize import normalize_image
-    cap = config.MAX_INBOUND_IMAGES if config.MULTI_IMAGE_ENABLED else 1
-    for f in files:
-        if (f.mimetype or "").lower().startswith("audio/"):
-            voice_count += 1
-            continue
-        image_name = image_name or f.filename or "attachment"
-        if len(image_list) >= cap:
-            continue
-        norm = normalize_image(f.read(), f.mimetype, name=f.filename)
-        if norm is not None:
-            image_list.append(norm)
-    image_data = image_list[0] if image_list else None
-    # The sidecar gave up fetching the attachment bytes (Photon outage outlasted its
-    # inbound retry window) and forwarded text-only with the count. Keep the marker:
-    # the stored row must say a picture came, so the coach can say it didn't get it
-    # (the ￼-failed-image guard) instead of "nothing came through".
-    try:
-        unavailable = int(payload.get("attachments_unavailable") or 0)
-    except (TypeError, ValueError):
-        unavailable = 0
-    if unavailable > 0:
-        logger.warning("IMESSAGE_INBOUND_ATTACHMENTS_UNAVAILABLE from=%s n=%d kinds=%s id=%s",
-                       _last4(raw_handle), unavailable, kinds, provider_message_id)
-        if "voice" in kinds:
-            # The lost part was (at least) the memo. A memo + photo both lost in one
-            # outage reads as a memo only — the words still land, the coach still says so.
-            voice_count = voice_count or 1
-        elif image_name is None:
-            image_name = "attachment (unavailable)"
-    has_voice = voice_count > 0
 
     session = get_session()
     try:
@@ -2190,6 +2264,10 @@ def internal_inbound():
                              channel="imessage", provider_sid=provider_message_id, image_list=[],
                              instant=True, arrived_at=arrived_at)
             return jsonify({"ok": True, "known": True, "poll_vote": True}), 200
+        # Attachments are opened only here, once the sender is someone we know (and not for a tapback
+        # or a poll tap, which carry none): a number that is not signed up never has its files read.
+        image_name, image_data, image_list, has_voice, documents, file_markers = _read_imessage_attachments(
+            files, payload, user, raw_handle, provider_message_id)
         # Nothing to say and nothing attached — a presence event that slipped through.
         # An outage-lost attachment (image_name / has_voice set, files empty) is NOT empty:
         # the marker row must exist so the coach can say it didn't get it.
@@ -2200,7 +2278,8 @@ def internal_inbound():
         _process_inbound(session, user, handle, body, provider_message_id, image_name, image_data,
                          channel="imessage", provider_sid=provider_message_id, image_list=image_list,
                          has_voice=has_voice, arrived_at=arrived_at,
-                         reply_to_sid=str(payload.get("reply_to") or "") or None)
+                         reply_to_sid=str(payload.get("reply_to") or "") or None,
+                         documents=documents, file_markers=file_markers)
         return jsonify({"ok": True, "known": True}), 200
     except Exception as e:
         # Unlike Twilio, the sidecar DOES retry 5xx (3 attempts). Release the claim

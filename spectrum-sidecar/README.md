@@ -67,6 +67,14 @@ All routes: `X-Internal-Secret` required, else `401`.
   `attachments_unavailable: N` so the words still land; only then is it dropped
   (`inbound dropped after retries`). Logs: `inbound parked for retry`,
   `inbound retry ok`, `inbound retry failed`.
+- Upload limits (2026-12-25): one attachment over `INBOUND_ATTACHMENT_MAX_BYTES` (default
+  25 MB), or one that would take a message's attachments past `INBOUND_MESSAGE_MAX_BYTES`
+  (default 60 MB), is not forwarded. It is not fetched at all when the provider says its
+  size up front, and dropped right after the read when it does not. It rides in
+  `attachments_unavailable` like an outage-lost one, so the words still land and the coach
+  can say the file did not come through. Log: `inbound attachment over the size limit,
+  forwarded as unavailable`. Flask refuses a request over `INTERNAL_INBOUND_MAX_BYTES`
+  (default 80 MB) with 413 before reading it, which these limits keep us under.
 - Skipped, never forwarded: our own outbound echoes, non-iMessage platforms,
   typing / read receipts / polls / contact cards. (Reactions ARE forwarded — below.)
 - `INBOUND_EXTRA_KINDS` (env, comma list, default empty) opens one more content kind at a

@@ -202,7 +202,7 @@ def test_pantry_context_block_lists_active_items_only(db, receipts_on):
         ctx = build_loop_context(s.get(User, user.id), s)
     finally:
         s.close()
-    assert "## PANTRY (what they have at home" in ctx and "prefer what they have" in ctx
+    assert "## PANTRY (food they said or showed they had, and how long ago)" in ctx and "worth preferring" in ctx
     assert "chicken thighs boneless" in ctx and "eggs large dozen" not in ctx
 
 

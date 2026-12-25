@@ -209,12 +209,54 @@ def test_what_it_said_and_did_goes_back_exactly_as_it_came():
             {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "call_1", "content": "ok: logged"}]}]
     body = ob.request_body(_request(messages=msgs, cache_control={"type": "ephemeral"}))
     theirs, reasoning, call, result = body["input"][2:]
-    assert theirs["content"] == [{"type": "input_text", "text": "had eggs"}]
     assert reasoning is first.content[0].raw and reasoning["encrypted_content"] == "gAAA-sealed", "its reasoning, untouched"
     assert call is first.content[1].raw
-    # the turn's breakpoint has moved to the last tool result
+    # the turn's new end is the last tool result, and where the call before ended is marked again beside it
     assert result == {"type": "function_call_output", "call_id": "call_1", "output": [
         {"type": "input_text", "text": "ok: logged", "prompt_cache_breakpoint": {"mode": "explicit", "ttl": "30m"}}]}
+    assert theirs["content"] == [{"type": "input_text", "text": "had eggs", "prompt_cache_breakpoint": {"mode": "explicit", "ttl": "30m"}}]
+
+
+def _marks(body) -> list[int]:
+    """Where in the request the turn's 30-minute breakpoints sit."""
+    out = []
+    for at, item in enumerate(body["input"]):
+        parts = item.get("content") if isinstance(item.get("content"), list) else item.get("output")
+        if isinstance(parts, list) and any(isinstance(p, dict) and (p.get("prompt_cache_breakpoint") or {}).get("ttl") == "30m" for p in parts):
+            out.append(at)
+    return out
+
+
+def test_every_call_of_a_turn_marks_where_the_calls_before_it_ended():
+    """OpenAI reads a stored copy only where the request carries a breakpoint. Live, 2026-12-25, the founder's first
+    texts on Sol: with a breakpoint at the new end alone, each call of a turn stored his page and the turn so far
+    again (about 12,000 tokens at the storing price) and read only the standing instructions. A request has to
+    carry the earlier ends too, written exactly as the earlier calls sent them."""
+    said = {"role": "user", "content": "1.5 pomegranates"}
+    one = ob.reply_from(_answer(REASONING, _call("usda_food_lookup", {"query": "pomegranate"}))[1])
+    two = ob.reply_from(_answer(_call("manage_log", {"action": "edit"}, call_id="call_2"), _call("remember", {"action": "add"}, call_id="call_3"))[1])
+    turn = [said]
+    first = ob.request_body(_request(messages=list(turn), cache_control={"type": "ephemeral"}))
+    turn += [{"role": "assistant", "content": one.content},
+             {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "call_1", "content": "per 100 g: 83 cal"}]}]
+    second = ob.request_body(_request(messages=list(turn), cache_control={"type": "ephemeral"}))
+    turn += [{"role": "assistant", "content": two.content},
+             {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "call_2", "content": "ok: edited"},
+                                          {"type": "tool_result", "tool_use_id": "call_3", "content": "ok: saved"}]}]
+    third = ob.request_body(_request(messages=list(turn), cache_control={"type": "ephemeral"}))
+    turn += [{"role": "assistant", "content": "Updated: 351 cal."},
+             {"role": "user", "content": "[code check — NOT from the user: send the reply as it was]"}]
+    fourth = ob.request_body(_request(messages=list(turn), cache_control={"type": "ephemeral"}))
+
+    assert _marks(first) == [2]                              # what they said
+    assert _marks(second) == [2, 5]                          # + the lookup's result
+    assert _marks(third) == [2, 5, 9], "the last of two results that went back together, not both"
+    assert _marks(fourth) == [2, 5, 9, 11]                   # + the note the reply loop added after a written reply
+    # each request begins with the one before it, item for item, so what that one stored is there to be read
+    for earlier, later in ((first, second), (second, third), (third, fourth)):
+        assert later["input"][:len(earlier["input"])] == earlier["input"]
+    # and nothing the model wrote is touched
+    assert second["input"][3] is one.content[0].raw and second["input"][4] is one.content[1].raw
 
 
 def test_a_message_in_two_parts_goes_back_once():

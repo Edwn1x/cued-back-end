@@ -38,7 +38,7 @@ def pair(db, monkeypatch):
     return me, other
 
 
-def test_every_switch_is_off_by_default_and_the_list_is_the_founders_account():
+def test_each_switch_is_off_by_default_until_it_goes_on_for_everyone_and_the_list_is_the_founders_account():
     env = {k: v for k, v in os.environ.items() if k not in trial.SWITCHES and k != "PERSON_FIRST_TRIAL_USER_IDS"}
     code = ("import json, config, trial; print(json.dumps([sorted(config.PERSON_FIRST_TRIAL_USER_IDS), "
             "{s: getattr(config, s) for s in trial.SWITCHES}]))")
@@ -47,7 +47,8 @@ def test_every_switch_is_off_by_default_and_the_list_is_the_founders_account():
     assert out.returncode == 0, out.stderr[-400:]
     ids, switches = json.loads(out.stdout.strip().splitlines()[-1])
     assert ids == [51]
-    assert set(switches) == set(trial.SWITCHES) and not any(switches.values()), switches
+    assert set(switches) == set(trial.SWITCHES)
+    assert {s for s, v in switches.items() if v} == set(trial.ON_FOR_EVERYONE), switches
 
 
 def test_on_is_the_switch_or_the_list(pair, monkeypatch):
@@ -252,3 +253,65 @@ def test_the_check_in_and_the_voice_follow_the_list(pair, monkeypatch):
     assert agent_loop._voice_prompt(other.id) == agent_loop._voice_prompt() != agent_loop._voice_prompt(me.id)
     agent_loop._voice_cache = None
     agent_loop._voice_cache_cut = None
+
+
+# ── 2026-12-24: two more, merged the same way ────────────────────────────────
+
+def test_the_computer_leads_with_coaching_jobs_for_the_list_only(pair, db):
+    import computer
+    from models import AgentTask
+    me, other = pair
+    mine, theirs = computer.tool_for(me), computer.tool_for(other)
+    assert theirs is computer.USE_COMPUTER_TOOL and "nutrition calculator" not in theirs["description"]
+    assert "nutrition calculator" in mine["description"] and "day pass" in mine["description"]
+    assert mine["input_schema"] == theirs["input_schema"] and mine["name"] == theirs["name"]
+    rows = []
+    for u in (me, other):
+        row = AgentTask(user_id=u.id, kind="computer", goal="chipotle bowl numbers", status="pending", run_at=_now(),
+                        computer={"brief": "open the chipotle nutrition calculator", "phase": "collected", "report": "RESULT: 780 cal"})
+        db.add(row)
+        rows.append(row)
+    db.commit()
+    assert "cannot change a log" in computer.compose_prompt(rows[0], me)
+    assert "cannot change a log" not in computer.compose_prompt(rows[1], other)
+
+
+def test_copyable_things_alone_in_their_own_text_is_for_the_list_only(pair, db):
+    import computer
+    import data_layout
+    from agent_loop import build_loop_context
+    from models import AgentTask
+    me, other = pair
+    assert build_loop_context(me, db).rstrip().endswith(data_layout.COPYABLE)
+    assert data_layout.COPYABLE not in build_loop_context(other, db)
+    file = {"name": "rooms.png", "url": "https://cued.test/f/tok"}
+    texts = {}
+    for u in (me, other):
+        row = AgentTask(user_id=u.id, kind="computer", goal="rooms", status="pending", run_at=_now(),
+                        computer={"brief": "rooms", "phase": "collected", "files": [file]})
+        db.add(row)
+        db.commit()
+        texts[u.id] = computer.with_missing_file_links(row, "4 rooms are open.", u)
+        assert ("alone in its own text" in computer.compose_prompt(row, u)) is (u is me)
+    assert texts[me.id] == "4 rooms are open.\n---\nrooms.png: https://cued.test/f/tok"
+    assert texts[other.id] == "4 rooms are open.\nrooms.png: https://cued.test/f/tok"      # as before the merge
+
+
+def test_on_the_one_shared_tool_list_only_the_lists_computer_tool_is_swapped(pair, monkeypatch):
+    """The list everyone is sent (shared_tools.py) keeps the description everyone has. For the trial list the
+    coaching one replaces it in a block after their text; someone not on the list gets no block for it."""
+    import computer
+    import shared_tools
+    from agent_loop import reply_tools
+    me, other = pair
+    for name, value in (("TASKS_ENABLED", True), ("COMPUTER_ENABLED", True), ("COMPUTER_AGENT_ID", "agent_x"),
+                        ("COMPUTER_ENVIRONMENT_ID", "env_x"), ("COMPUTER_USER_IDS", frozenset())):
+        monkeypatch.setattr(config, name, value)
+    shared = reply_tools(None)
+    assert computer.USE_COMPUTER_TOOL in shared
+
+    def swapped(user):
+        return [b["tool"]["definition"] for b in shared_tools.blocks(shared, reply_tools(user))
+                if b["type"] == "tool_addition" and b["tool"]["definition"].get("name") == "use_computer"]
+    assert swapped(other) == []
+    assert swapped(me) == [computer.tool_for(me)] and "nutrition calculator" in swapped(me)[0]["description"]

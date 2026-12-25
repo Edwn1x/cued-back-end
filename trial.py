@@ -26,6 +26,24 @@ SWITCHES = (
     "CALENDAR_CONNECT_OFFER_ENABLED",           # 545  calendar file wording and name, and the one-time connect offer
     "LESSONS_FROM_CORRECTIONS_ENABLED",         # 546  the lesson writer saves only on a correction, once
     "LESSONS_NIGHTLY_MERGE_ENABLED",            # 546  nightly, a lesson that repeats one written the same hour goes
+    # 2026-12-24, the same way: merged off, on for the list.
+    "COMPUTER_FOR_COACHING_ENABLED",            # the computer's tool leads with the jobs that serve the coaching
+    "COPYABLE_OWN_TEXT_ENABLED",                # a link, a code or an address goes alone in its own text
+    "INBOUND_PDF_ENABLED",                      #      a PDF texted in is read as a document (inbound_files.py)
+)
+
+
+# Builds from that merge that have since gone on for everyone (their default in config.py is on). They stay in
+# SWITCHES so the questions code asks keep working; the list no longer makes a difference for them.
+ON_FOR_EVERYONE = (
+    "CHECKIN_READS_PERSON_ENABLED",             # 2026-12-24 batch
+    "TOOL_RULES_ON_TOOLS_ENABLED",              # 2026-12-24 batch
+    "LESSONS_FROM_CORRECTIONS_ENABLED",         # with it, a full list of lessons gives up its oldest (memory._evict_one)
+    "LESSONS_NIGHTLY_MERGE_ENABLED",
+    "EATEN_BEFORE_NOT_ON_HAND_ENABLED",         # the summary keeps food numbers as "eaten before", not "on hand"
+    "GUESS_AS_OPTIONS_ENABLED",                 # likely answers offered as a poll's options
+    "SUPERSEDE_STOPS_FIRST_CALL_ENABLED",       # a newer text stops the reply in progress at once
+    "WHAT_THEY_TRAIN_ENABLED",                  # what they train and where, in their words; the form's answer shown as the form's
 )
 
 

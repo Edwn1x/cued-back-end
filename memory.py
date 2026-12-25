@@ -627,6 +627,16 @@ def _evict_one(profile: dict, *, prefer_category: str = None, user_id=None,
     if not candidates:
         return False
     candidates.sort(key=lambda t: (t[0], t[1]))
+    if prefer_category == "coaching_lessons" and _lessons_keep_the_newest(user_id):
+        # A full list of lessons gives up its oldest, and never the one just saved. Every lesson is shown on every
+        # turn, so `uses` is a lesson's age in turns and says nothing about its worth: "lowest uses" is the newest,
+        # and the grace window only turns that round for the ones past it. Production: user 51's list has been full
+        # since 2026-12-22 with nothing older than 14 days on it, and each of the 16 lessons written since was
+        # archived at the next write of anything, the last on 12-24 three seconds after the coach saved it ("search
+        # past texts before asking where home is"). User 110's three oldest lessons, each shown over 220 times, were
+        # the only ones past the window, and went one a day from 12-22 to make room for lessons about nothing.
+        candidates = (sorted(primary + recent, key=lambda t: t[4].get("restored_at") or t[1])
+                      or sorted(fallback, key=lambda t: t[4].get("restored_at") or t[1]))
     _, _, cat, idx, victim = candidates[0]
     logger.info(
         "MEMORY_EVICT user_id=%s category=%s text=%r reason=%s",
@@ -644,6 +654,13 @@ def _evict_one(profile: dict, *, prefer_category: str = None, user_id=None,
     return True
 
 
+def _lessons_keep_the_newest(user_id) -> bool:
+    """Goes with the lesson writer that writes after a real correction (lessons.from_corrections). With the writer
+    before it, which wrote after most texts, oldest-out would empty a list of its real lessons in a few days."""
+    import trial
+    return trial.on("LESSONS_FROM_CORRECTIONS_ENABLED", user_id)
+
+
 def restore_entry(profile: dict, entry_id: str) -> str | None:
     """Bring back an entry that was archived for ROOM (never one closed as no longer true): out of history,
     into its category again. Returns the category, or None when there is no such archived entry."""
@@ -656,6 +673,7 @@ def restore_entry(profile: dict, entry_id: str) -> str | None:
             hist.pop(i)
             live = {k: v for k, v in e.items()
                     if k not in ("invalidated_at", "invalidated_by", "invalidated_trigger", "category")}
+            live["restored_at"] = _now_iso()      # brought back now: among lessons it is the newest, not the next out
             profile.setdefault(cat, []).append(live)
             return cat
     return None

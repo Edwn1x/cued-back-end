@@ -156,7 +156,8 @@ def _clear_pending(phone: str) -> None:
 
 def buffer_message(phone: str, body: str, user_id: int, message_type: str,
                    image_url: str = None, process_callback=None, delay_override: tuple = None,
-                   images: list = None, arrived_at: float = None, speculative: bool = False):
+                   images: list = None, arrived_at: float = None, speculative: bool = False,
+                   documents: list = None):
     """
     Add a message to the buffer for this phone number.
     If a timer is already running, cancel it and restart.
@@ -172,14 +173,17 @@ def buffer_message(phone: str, body: str, user_id: int, message_type: str,
     speculative: no-wait replies apply to this person (config.NO_WAIT_REPLY_ENABLED). The turn
         this text opens may be thrown away and re-run if another text lands before it acts,
         and a text landing on such a turn that has not acted yet JOINS it (see Turn).
+    documents: PDF blocks that came with this message (inbound_files.py). For folding and
+        continuation a file behaves like a photo: the words usually follow it.
     """
-    has_image = bool(images or image_url)
+    has_image = bool(images or image_url or documents)
     now = _monotonic()
     new_message = {
         "body": body,
         "message_type": message_type,
         "image_url": image_url,
         "images": images if images else ([image_url] if image_url else []),
+        "documents": list(documents or []),
         "received_at": datetime.now(timezone.utc).isoformat(),
     }
     with _lock:
@@ -208,7 +212,7 @@ def buffer_message(phone: str, body: str, user_id: int, message_type: str,
             if _buffers[phone].get("timer") is not None:
                 _buffers[phone]["timer"].cancel()
             pending = _buffers[phone]["messages"]
-            pending_has_image = any(m.get("images") or m.get("image_url") for m in pending)
+            pending_has_image = any(_has_media(m) for m in pending)
             # FOLD (live 2026-10-02 13:16 ×3/24h): a photo landing while a text turn is
             # still pending joins THAT turn and extends it to the photo band — the
             # caption, or a trailing "also log this", usually follows the pic — so one
@@ -311,7 +315,7 @@ def take_late_texts(turn) -> list:
         if not buf or not buf.get("continuation") or buf.get("merge_of") is not None:
             return []
         msgs = buf.get("messages") or []
-        if not msgs or any(m.get("images") or m.get("image_url") or (m.get("message_type") or "freeform") != "freeform"
+        if not msgs or any(_has_media(m) or (m.get("message_type") or "freeform") != "freeform"
                            or not (m.get("body") or "").strip() for m in msgs):
             return []
         timer = buf.get("timer")
@@ -322,6 +326,11 @@ def take_late_texts(turn) -> list:
         turn.last_arrived = buf.get("last_arrived", turn.last_arrived)
         logger.info("BUFFER_LATE_FOLD phone=%s texts=%d — folded into the turn being answered", phone, len(msgs))
         return [dict(m) for m in msgs]
+
+
+def _has_media(m: dict) -> bool:
+    """A buffered message that carries a picture or a file (a PDF), not only words."""
+    return bool(m.get("images") or m.get("image_url") or m.get("documents"))
 
 
 def _takes_kwarg(fn, name: str) -> bool:
@@ -399,7 +408,7 @@ def _flush_buffer(phone: str, process_callback, token=None):
             # may act on them — it is no longer superseded, or they would be answered by nobody.
             merge_of.superseded = False
             buffer_data["first_arrived"] = buffer_data.get("merged_at", buffer_data.get("first_arrived"))
-            rest_has_image = any(m.get("images") or m.get("image_url") for m in buffer_data["messages"])
+            rest_has_image = any(_has_media(m) for m in buffer_data["messages"])
             buffer_data["continuation"] = bool(getattr(config, "ONBOARDING_CONTINUATION_FOLD_ENABLED", True)
                                                and not rest_has_image)
             logger.info("BUFFER_MERGE_UNDONE phone=%s kept=%d — the earlier turn had already acted",
@@ -445,7 +454,18 @@ def _flush_buffer(phone: str, process_callback, token=None):
         images = images[:1]
     image_url = images[0] if images else None
 
-    logger.info(f"Flushing buffer for {phone}: {len(messages)} messages combined -> '{combined_body[:80]}...' images={len(images)}")
+    # PDFs ride beside the images, never among them: every single-image path downstream
+    # (receipt pre-classifier, meal estimation, the has-image signal) must only ever see
+    # a picture. Deduped (a resend of the same file is one document) and capped.
+    documents = []
+    for m in messages:
+        for doc in (m.get("documents") or []):
+            if doc is not None and doc not in documents:
+                documents.append(doc)
+    documents = documents[:config.MAX_INBOUND_PDFS]
+
+    logger.info(f"Flushing buffer for {phone}: {len(messages)} messages combined -> '{combined_body[:80]}...' images={len(images)}"
+                + (f" documents={len(documents)}" if documents else ""))
 
     # Call the processing function. `continuation` is passed only when True and the
     # callback takes it (test callbacks and older signatures don't).
@@ -456,6 +476,8 @@ def _flush_buffer(phone: str, process_callback, token=None):
                 extra["timing"] = timing
             if turn.speculative and _takes_kwarg(process_callback, "buffer_turn"):
                 extra["buffer_turn"] = turn
+            if documents and _takes_kwarg(process_callback, "documents"):
+                extra["documents"] = documents
             process_callback(user_id, combined_body, message_type, image_url, images=images, **extra)
             # The inbound_pending marker is cleared only once the turn COMPLETED. Live
             # 2026-10-09 20:30 PT: the SIGTERM drain flushed "What do you think", the marker

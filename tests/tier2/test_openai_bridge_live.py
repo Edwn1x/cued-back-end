@@ -104,6 +104,13 @@ def test_food_by_text_is_looked_up_logged_and_answered_by_openai(db, sol):
     standing = first["read"] + first["stored"]
     assert standing > 30_000, f"the standing instructions were not stored or read: {first}"
     assert later["read"] > 0.7 * standing, f"the next turn did not read the stored standing instructions: {first} {later}"
+    # Within one turn, each call reads what the call before it sent (stored or read) and stores only what is new.
+    # Live 2026-12-25, the founder's first texts: each call stored his page and the turn so far again.
+    turn = sol["calls"][:n1]
+    assert len(turn) >= 2, "the meal took one call: nothing to compare"
+    for before, after in zip(turn, turn[1:]):
+        print(f"   in the turn: read {after['read']:,} stored {after['stored']:,} (the call before sent {before['read'] + before['stored']:,})")
+        assert after["read"] >= 0.95 * (before["read"] + before["stored"]), f"a call did not read the call before it: {before} {after}"
 
 
 def test_a_lookup_searches_and_texts_no_citation_marks(db, sol):

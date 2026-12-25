@@ -27,6 +27,8 @@ logger = logging.getLogger(__name__)
 
 FOOD_ROWS = 16
 EXERCISES = 10
+WEIGH_INS_BACK = 3      # earlier weigh-ins shown beside today's, each with how it was taken
+WEIGH_INS_DAYS = 21
 
 
 def enabled() -> bool:
@@ -43,6 +45,14 @@ def _clock(dt_naive_utc: datetime, tz) -> str:
 
 def _one_line(text, n=50) -> str:
     return " ".join(str(text or "").split())[:n]
+
+
+def _reading(w, tz, day: str | None = None) -> str:
+    """One weigh-in as it was taken: the number, when it was logged, and the note saved with it."""
+    local = w.weighed_at.replace(tzinfo=timezone.utc).astimezone(tz)
+    note = _one_line(w.notes, 120)
+    return (f"{day or local.strftime('%a %b %-d')}, logged {_clock(w.weighed_at, tz)}: {w.weight_lbs:g} lb"
+            + (f'. Note saved with it: "{note}"' if note else ". No note saved with it"))
 
 
 def _exercise_bits(exercises) -> list[str]:
@@ -168,14 +178,21 @@ def facts(session, user, now: datetime | None = None, bounds: tuple[datetime, da
     if wl:
         # With the change since the last weigh-in on file (founder 2026-12-09: "the weighed in has more detais like
         # '(-1.5lb)'"). The day is named so a change over a week does not read as overnight.
-        prev = (session.query(WeightLog).filter(WeightLog.user_id == user.id, WeightLog.weighed_at < d0)
-                .order_by(WeightLog.weighed_at.desc()).first())
+        earlier = (session.query(WeightLog).filter(WeightLog.user_id == user.id, WeightLog.weighed_at < d0,
+                                                   WeightLog.weighed_at >= d0 - timedelta(days=WEIGH_INS_DAYS))
+                   .order_by(WeightLog.weighed_at.desc()).limit(WEIGH_INS_BACK).all())
+        prev = earlier[0] if earlier else (session.query(WeightLog).filter(WeightLog.user_id == user.id, WeightLog.weighed_at < d0)
+                                           .order_by(WeightLog.weighed_at.desc()).first())
         out["weight"] = f"weighed {wl.weight_lbs:g} lb"
         if prev and prev.weight_lbs:
             delta = round(float(wl.weight_lbs) - float(prev.weight_lbs), 1)
             when = prev.weighed_at.replace(tzinfo=timezone.utc).astimezone(tz).strftime("%a")
             out["weight"] += (f" ({'+' if delta > 0 else '−' if delta < 0 else '±'}{abs(delta):g} lb since {when})"
                               if delta else f" (same as {when})")
+            # How each one was taken, beside the change. Production 2026-12-24 (user 110): "weighed 119.5 lb, −1.8
+            # since Tue" set a morning reading at home against Tuesday's, taken in the afternoon after lunch on the
+            # gym's machine. Both notes were on file; only the two numbers were handed over.
+            out["weigh_ins"] = [_reading(wl, tz, "today")] + [_reading(w, tz) for w in (earlier or [prev])]
         else:
             out["weight"] += " (first weigh-in on file)"
     return out
@@ -203,6 +220,11 @@ def render(f: dict) -> str:
         lines += [f"- {x}" for x in f["not_heard"]]
     if f["weight"]:
         lines.append(f"WEIGH-IN: {f['weight']}")
+    if f.get("weigh_ins"):
+        lines.append("HOW EACH WEIGH-IN WAS TAKEN (a change says something only between two taken the same way: the same "
+                     "time of day, the same scale, before or after eating. When today's and the last one differ in that, "
+                     "set today's against an earlier one taken like it, or give today's number without a change):")
+        lines += [f"- {x}" for x in f["weigh_ins"]]
     return "\n".join(lines)
 
 
