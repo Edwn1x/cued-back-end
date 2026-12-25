@@ -225,8 +225,9 @@ def costs():
         saved = 0.0
         for m, toks in (session.query(TokenUsage.model, func.coalesce(func.sum(TokenUsage.cache_read_input_tokens), 0))
                         .filter(TokenUsage.created_at >= now - timedelta(days=7)).group_by(TokenUsage.model).all()):
-            rate_in = getattr(config, "MODEL_PRICING", {}).get(m or "", {}).get("input", 0.0)
-            saved += int(toks or 0) * rate_in * (1 - getattr(config, "CACHE_READ_MULTIPLIER", 0.1)) / 1_000_000
+            price = getattr(config, "MODEL_PRICING", {}).get(m or "", {})
+            # each model's own price for a stored read (5% of fresh on the newer ones), not one rate for all
+            saved += int(toks or 0) * price.get("input", 0.0) * (1 - price.get("cache_read", getattr(config, "CACHE_READ_MULTIPLIER", 0.1))) / 1_000_000
         sms_out = session.query(func.count(Message.id)).filter(Message.created_at >= now - timedelta(days=30), Message.channel == "sms").scalar() or 0
         sms_cost = sms_out * float(getattr(config, "TWILIO_COST_PER_SEGMENT", 0.0079))
 
@@ -246,6 +247,29 @@ def costs():
         sites = sorted(((s or "(unknown)", n, float(c)) for s, n, c in sites), key=lambda r: -r[2])
         models = dict((m or "?", float(c or 0)) for m, c in session.query(TokenUsage.model, func.coalesce(func.sum(TokenUsage.cost_usd), 0.0))
                       .filter(TokenUsage.created_at >= now - timedelta(days=7)).group_by(TokenUsage.model).all())
+        # Who we pay. Since 2026-12-24 the people in OPENAI_USER_IDS have their replies and check-in decisions
+        # written by an OpenAI model, paid from credits (openai_bridge.py); everything else is Anthropic.
+        import openai_bridge
+        from cost_tracking import model_label, provider
+
+        def by_company(since=None):
+            out = defaultdict(lambda: [0, 0.0])
+            q = session.query(TokenUsage.model, func.count(TokenUsage.id), func.coalesce(func.sum(TokenUsage.cost_usd), 0.0))
+            for m, n, c in (q.filter(TokenUsage.created_at >= since) if since else q).group_by(TokenUsage.model).all():
+                out[provider(m)][0] += int(n or 0)
+                out[provider(m)][1] += float(c or 0)
+            return out
+        co7, co30, co_all = by_company(now - timedelta(days=7)), by_company(now - timedelta(days=30)), by_company()
+        credits = float(getattr(config, "OPENAI_CREDITS_USD", 0) or 0)
+        openai_used = co_all["OpenAI"][1]
+        listed_ids = sorted(getattr(config, "OPENAI_USER_IDS", None) or ())
+        listed_names = {u.id: u.name for u in session.query(User).filter(User.id.in_(listed_ids or [0])).all()}
+        listed_calls = defaultdict(dict)        # person -> model -> calls on the two sites OpenAI can answer, 7 days
+        for uid, m, n in (session.query(TokenUsage.user_id, TokenUsage.model, func.count(TokenUsage.id))
+                          .filter(TokenUsage.created_at >= now - timedelta(days=7), TokenUsage.user_id.in_(listed_ids or [0]),
+                                  TokenUsage.site.in_(("agent_loop.run", "heartbeat.decide")))
+                          .group_by(TokenUsage.user_id, TokenUsage.model).all()):
+            listed_calls[uid][m] = int(n or 0)
         top = (session.query(TokenUsage.user_id, func.coalesce(func.sum(TokenUsage.cost_usd), 0.0), func.count(TokenUsage.id))
                .filter(TokenUsage.created_at >= now - timedelta(days=30), TokenUsage.user_id.isnot(None))
                .group_by(TokenUsage.user_id).order_by(func.sum(TokenUsage.cost_usd).desc()).limit(15).all())
@@ -254,7 +278,8 @@ def costs():
         boxes = ('<div class="kpis">'
                  + kpi("API cost today", f"${today:.2f}", tone="plain", sub="since midnight Pacific",
                        why="a spike here is usually a loop or one chatty person; check the call sites below")
-                 + kpi("Last 7 days", f"${d7:.2f}", tone="plain", sub=f"${d7 / 7:.2f} a day on average",
+                 + kpi("Last 7 days", f"${d7:.2f}", tone="plain",
+                       sub=f"${d7 / 7:.2f} a day on average" + (f' · ${co7["OpenAI"][1]:.2f} of it from OpenAI credits' if co7["OpenAI"][1] else ""),
                        why="the steadiest read on spend; one day is noisy")
                  + kpi("Last 30 days", f"${d30:.2f}", tone="plain", sub=f"30-day run rate from this week: ${run_rate:.0f}",
                        why="what a month of the coach costs at today's pace")
@@ -262,11 +287,15 @@ def costs():
                        sub=f"7 days ÷ {people_7d} people the coach worked for ÷ 7",
                        why="the unit cost to compare with what we'd charge")
                  + kpi("Cache hit", f"{cache_ratio:.0f}", unit="%", tone="green", sub=f"${saved:.2f} saved in 7 days",
-                       why="cached prompt reads cost ~10%; higher means cheaper turns")
+                       why="a stored prompt read costs 5 to 10% of a fresh one; higher means cheaper turns")
+                 + (kpi("OpenAI credits left", f"${max(0.0, credits - openai_used):,.2f}", tone="accent",
+                        sub=f"${openai_used:.2f} used of ${credits:,.0f}, by our count",
+                        why="what the coach has spent from the credits; OpenAI's own usage page is the bill")
+                    if (openai_used or listed_ids) and credits else "")
                  + kpi("SMS estimate", f"${sms_cost:.2f}", tone="plain", sub=f"{sms_out} SMS rows in 30 days × carrier rate (iMessage is free)",
                        why="the part of the bill that isn't the model")
                  + "</div>")
-        chart = ('<div class="chart-card"><h3>API spend per day</h3><div class="cap">last 30 Pacific days, every Anthropic call the backend makes</div>'
+        chart = ('<div class="chart-card"><h3>API spend per day</h3><div class="cap">last 30 Pacific days, every model call the backend makes (Anthropic and OpenAI)</div>'
                  + _vbars(vals, labels, every=7, title=lambda i: f"{labels[i]}: ${vals[i]:.2f}") + "</div>")
         total7 = sum(c for _, _, c in sites) or 1
         site_rows = "".join(
@@ -282,8 +311,29 @@ def costs():
         top_tbl = ('<div class="table-wrap"><table><tr><th>Person</th><th class="r">Calls</th><th class="r">30 days</th><th class="r">Per day</th></tr>'
                    + (top_rows or '<tr><td colspan="4" class="empty">No spend yet.</td></tr>') + "</table></div>")
         mtotal = sum(models.values()) or 1
-        model_line = " · ".join(f"{escape(m)} ${c:.2f} ({round(c / mtotal * 100)}%)" for m, c in sorted(models.items(), key=lambda kv: -kv[1]))
+        model_line = " · ".join(f"{escape(model_label(m))} ${c:.2f} ({round(c / mtotal * 100)}%)" for m, c in sorted(models.items(), key=lambda kv: -kv[1]))
+
+        def who(uid):
+            state = openai_bridge.status(uid)
+            calls = ", ".join(f"{n:,} on {escape(model_label(m))}" for m, n in sorted(listed_calls.get(uid, {}).items(), key=lambda kv: -kv[1]))
+            note = {"no_key": " (no OpenAI key on this server, so Claude is answering)",
+                    "cooling": " (OpenAI refused a call a moment ago, so Claude is answering for a few minutes)"}.get(state, "")
+            return (f'<a href="/admin/user/{uid}">{escape(listed_names.get(uid) or f"#{uid}")}</a>{note}'
+                    + (f'<div style="color:var(--text3);font-size:12px">replies and check-ins, 7 days: {calls}</div>' if calls else ""))
+        openai_for = "<br>".join(who(uid) for uid in listed_ids) or "nobody"
+        left = max(0.0, credits - openai_used)
+        pay_rows = (
+            f'<tr><td>Anthropic</td><td>everyone\'s coach; memory, summaries, reminders and the rest for all</td>'
+            f'<td class="r">{co7["Anthropic"][0]:,}</td><td class="r">${co7["Anthropic"][1]:.2f}</td><td class="r">${co30["Anthropic"][1]:.2f}</td><td>the card</td></tr>'
+            f'<tr><td>OpenAI</td><td>replies and check-in decisions for: {openai_for}</td>'
+            f'<td class="r">{co7["OpenAI"][0]:,}</td><td class="r">${co7["OpenAI"][1]:.2f}</td><td class="r">${co30["OpenAI"][1]:.2f}</td>'
+            f'<td>credits: ${openai_used:.2f} used of ${credits:,.0f}, ${left:,.2f} left</td></tr>')
+        pay_tbl = ('<div class="table-wrap"><table><tr><th>Company</th><th>Writes</th><th class="r">Calls, 7 days</th><th class="r">Cost, 7 days</th>'
+                   '<th class="r">Cost, 30 days</th><th>Paid from</th></tr>' + pay_rows + "</table></div>")
         body = (boxes + f'<div class="section">{chart}</div>'
+                + '<div class="section"><div class="section-title">Who we pay</div>'
+                + explain("Two companies write for the coach. For the people named on the OpenAI row, replies and check-in decisions come from OpenAI's model and are paid from its credits; if OpenAI cannot answer, Claude does, and that call shows on Claude's count. Everything else is Claude, for them and for everyone. The credit figure is every call priced at the listed rates: OpenAI's own usage page is the bill, and test runs made outside production are on it too.")
+                + pay_tbl + "</div>"
                 + '<div class="section"><div class="section-title">Where it goes<span class="hint">last 7 days · ' + (model_line or "no calls") + '</span></div>'
                 + explain("Each call site is one place in the code that calls the model. The coach's reply turn should lead; anything else near the top is worth a look.")
                 + sites_tbl + "</div>"

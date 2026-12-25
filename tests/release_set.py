@@ -73,6 +73,8 @@ RELEASE_SET: list[tuple[str, bool, str]] = [
      "12-17 the nightly page on a person: said is marked said, a pattern is marked inferred, one unanswered text is not a preference, a taken-back boundary goes"),
     ("test_shared_tools_live.py", False,
      "12-24 one tool list for everyone: someone on green bubbles or at another school still has exactly their own tools, still gets a search, and reads the copy everyone shares"),
+    ("test_openai_bridge_live.py", False,
+     "12-24 the founder's number on OpenAI's gpt-6.2-sol: food is looked up and logged in one call, a search texts no citation marks, a photo arrives, a check-in is decided, and Claude takes over a turn OpenAI cannot finish"),
     ("test_checkin_person_live.py", True,
      "12-16 check-ins kept going to people who had stopped answering (3 of 24 answered after 3 days, 0 of 17 after 7); the instructions said 'DON'T RATION YOURSELF'"),
     ("test_tool_rules_on_tools_live.py", True,

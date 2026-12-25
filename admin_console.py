@@ -257,6 +257,13 @@ def home_data(session, now: datetime | None = None) -> dict:
             "jobs": jobs, "numbers": numbers, "feed": feed, "today_people": today_people}
 
 
+def _answered(user_id):
+    """The mark on the people list for someone whose replies an OpenAI model writes (openai_bridge.py); None for
+    everyone else."""
+    import openai_bridge
+    return openai_bridge.answers(user_id) if openai_bridge.listed(user_id) else None
+
+
 def people_data(session, now: datetime | None = None) -> list[dict]:
     now = now or _now()
     users = session.query(User).all()
@@ -298,6 +305,7 @@ def people_data(session, now: datetime | None = None) -> list[dict]:
             "texts": a["in"], "sent": a["out"], "in7": a["in7"], "fails7": a["fails7"],
             "meals7": meals7.get(u.id, 0), "workouts7": wk7.get(u.id, 0),
             "spend30": round(float(spend.get(u.id) or 0), 2),
+            "answered": _answered(u.id),
             "email": u.email or "", "source": u.signup_source or "",
         })
     return out
@@ -520,7 +528,8 @@ def people():
             f'onclick="if(!event.target.closest(\'button,a\'))location.href=\'/admin/user/{r["id"]}\'">'
             f'<td class="name"><a href="/admin/user/{r["id"]}">{escape(r["name"])}</a>' + (f'<span class="fn">{escape(r["full_name"])}</span>' if r["full_name"] else "") + "</td>"
             f'<td><span class="badge badge-{r["badge"]}">{escape(r["label"])}</span>'
-            + (f' <span class="badge badge-red" title="failed sends, last 7 days">{r["fails7"]} failed</span>' if r["fails7"] else "") + "</td>"
+            + (f' <span class="badge badge-red" title="failed sends, last 7 days">{r["fails7"]} failed</span>' if r["fails7"] else "")
+            + (f' <span class="badge badge-{r["answered"]["tone"]}" title="{escape(r["answered"]["line"])}">{escape(r["answered"]["badge"])}</span>' if r.get("answered") else "") + "</td>"
             f'<td class="mono">···{escape(r["last4"])}</td>'
             f'<td class="nowrap">{escape(r["last_in"])}</td>'
             f'<td class="r">{z(r["in7"])}</td><td class="r">{z(r["meals7"])}</td><td class="r">{z(r["workouts7"])}</td>'

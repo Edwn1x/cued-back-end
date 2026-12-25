@@ -1148,7 +1148,8 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
         try:
             import turn_context as _turn_context           # what the coach did, beside what it saw
             _turn_context.finish(turn.get("turn_context_id"), turn.get("trace"), response_text,
-                                 model=config.AGENT_LOOP_MODEL, effort=getattr(config, "AGENT_LOOP_EFFORT", None))
+                                 model=turn.get("model") or config.AGENT_LOOP_MODEL,
+                                 effort=getattr(config, "AGENT_LOOP_EFFORT", None))
         except Exception as e:  # noqa: BLE001
             logger.warning("TURN_CONTEXT_FINISH_HOOK_FAILED user=%s err=%s", user.id, e)
         # Stat cards the coach queued (send_stat_card) land AFTER its line unless it asked for them first,
@@ -3805,6 +3806,14 @@ def admin_user(user_id):
                                          .scalar() or 0)
         cost_30d = round(_cost(datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=30)), 2)
         cost_all = round(_cost(), 2)
+        # Who writes for them (openai_bridge.py): the people in OPENAI_USER_IDS get replies and check-ins from an
+        # OpenAI model, paid from credits; the share of their spend that came from there is shown beside the total.
+        import openai_bridge as _oa
+        from cost_tracking import provider as _provider
+        answered = _oa.answers(user_id)
+        cost_openai_30d = round(sum(float(c or 0) for m, c in session.query(_TU.model, _f.sum(_TU.cost_usd)).filter(
+            _TU.user_id == user_id, _TU.created_at >= datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=30))
+            .group_by(_TU.model).all() if _provider(m) == "OpenAI"), 2)
 
         # Onboarding label
         step_labels = {0: "Not started", 1: "Hook sent", 2: "Collecting", 3: "Complete"}
@@ -3849,6 +3858,8 @@ def admin_user(user_id):
             workouts_7d=workouts_7d,
             cost_30d=cost_30d,
             cost_all=cost_all,
+            cost_openai_30d=cost_openai_30d,
+            answered=answered,
             onboarding_label=onboarding_label,
             signed_up=fmt_date(user.created_at),
             profile_link=profile_url(user),
@@ -4031,6 +4042,7 @@ tr:hover td{background:var(--surface)}
     </div>
     <div class="pactions">
       <span class="status-badge">{{ onboarding_label }}</span>
+      {% if answered.state %}<span class="status-badge" title="{{ answered.line }}"{% if answered.tone == 'yellow' %} style="background:var(--yellow-soft);color:var(--yellow)"{% endif %}>{{ answered.badge }}</span>{% endif %}
       <button class="btn primary" onclick="showTab('conversation'); setTimeout(() => document.getElementById('msg-body').focus(), 60)">Message</button>
       <button class="btn" onclick="showTab('brain')">Coach brain</button>
       <a class="btn" href="{{ profile_link }}" target="_blank" rel="noopener">Their profile ↗</a>
@@ -4084,7 +4096,7 @@ tr:hover td{background:var(--surface)}
       <div class="stat-card">
         <div class="stat-label">API cost, last 30 days</div>
         <div class="stat-value">${{ '%.2f'|format(cost_30d) }}</div>
-        <div class="stat-sub">${{ '%.2f'|format(cost_all) }} all time · measured from every model call for them</div>
+        <div class="stat-sub">${{ '%.2f'|format(cost_all) }} all time · measured from every model call for them{% if cost_openai_30d %} · ${{ '%.2f'|format(cost_openai_30d) }} of the 30 days from OpenAI credits{% endif %}</div>
       </div>
       <div class="stat-card">
         <div class="stat-label">Last Active</div>

@@ -43,6 +43,8 @@ def pytest_configure(config):
     # mocked regardless (the Messages.create stub is autouse for non-tier2 tests).
     if not config.getoption("--run-tier2"):
         os.environ.setdefault("ANTHROPIC_API_KEY", "sk-ant-dummy-tier1")
+        # No OpenAI key in a stubbed run, whatever .env holds: set (to nothing) before config reads .env.
+        os.environ["OPENAI_API_KEY"] = ""
     os.environ.setdefault("TWILIO_ACCOUNT_SID", "ACdummy")
     os.environ.setdefault("TWILIO_AUTH_TOKEN", "dummytoken")
     os.environ.setdefault("TWILIO_PHONE_NUMBER", "+15550000000")
@@ -210,6 +212,44 @@ def _merged_builds_on(monkeypatch):
     import trial
     for name in trial.SWITCHES:
         monkeypatch.setattr(config, name, True, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _nobody_on_openai(request, monkeypatch):
+    """OPENAI_USER_IDS defaults to the founder's account id; a fixture user must never be on it by accident, and a
+    stubbed test must never reach OpenAI (tests of openai_bridge put their own `_post` in).
+
+    A live run can be answered by OpenAI whole: CUED_LIVE_PROVIDER=openai with --run-tier2 sends every test
+    person's replies and check-in decisions through openai_bridge (the release check on gpt-6.2-sol)."""
+    import config
+    import openai_bridge
+    monkeypatch.setattr(config, "OPENAI_USER_IDS", frozenset(), raising=False)
+    monkeypatch.setattr(openai_bridge, "_cool_until", 0.0)
+    if "tier2" not in request.keywords:
+        def _never(body):
+            raise AssertionError("a stubbed test reached OpenAI")
+        monkeypatch.setattr(openai_bridge, "_post", _never)
+    elif os.environ.get("CUED_LIVE_PROVIDER") == "openai":
+        monkeypatch.setattr(openai_bridge, "listed", lambda user_id: True)
+        tally = os.environ.get("CUED_OPENAI_TALLY")      # a file: one line per call and per fall-back to Claude,
+        if tally:                                        # so a run can show it really was answered by OpenAI
+            import json
+            real_post, real_fallback = openai_bridge._post, openai_bridge.fallback
+
+            def note(row):
+                with open(tally, "a") as f:
+                    f.write(json.dumps({"test": request.node.nodeid, **row}) + "\n")
+
+            def post(body):
+                status, data, headers = real_post(body)
+                note({"t": "call", "status": status, "usage": (data or {}).get("usage") if isinstance(data, dict) else None})
+                return status, data, headers
+
+            def fallback(user_id, site, err):
+                note({"t": "fallback", "site": site, "status": getattr(err, "status_code", None), "code": getattr(err, "code", None)})
+                return real_fallback(user_id, site, err)
+            monkeypatch.setattr(openai_bridge, "_post", post)
+            monkeypatch.setattr(openai_bridge, "fallback", fallback)
 
 
 @pytest.fixture(autouse=True)

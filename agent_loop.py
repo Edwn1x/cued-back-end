@@ -3087,7 +3087,13 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
     # One tool list for everyone (shared_tools.py): the request carries the shared list, and where theirs differs
     # one message right after their text says how. `tools` stays their own list throughout.
     import shared_tools
-    _wire = shared_tools.Wire(lambda: reply_tools(None), tools, site="agent_loop.run", user_id=user.id)
+    # The people listed in OPENAI_USER_IDS are answered by an OpenAI model (openai_bridge.py): the request is built
+    # here as it is for everyone and translated there. Their own tool list goes as it is (the shared list and its
+    # message are Claude's). If OpenAI cannot answer, Claude finishes the turn (`_create` below).
+    import openai_bridge
+    _oa = {"on": openai_bridge.on_for(user.id)}
+    _wire = shared_tools.Wire(None if _oa["on"] else (lambda: reply_tools(None)), tools,
+                              site="agent_loop.run", user_id=user.id)
     messages = [{"role": "user", "content": user_content}, *_wire.after_their_text()]
     last_text = ""
     for i in range(config.AGENT_LOOP_MAX_TOOL_ITERS):
@@ -3104,11 +3110,27 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         if _tail:
             kwargs["cache_control"] = _tail
         from cache_keepalive import note as keepalive_note
-        keepalive_note("agent_loop.run", model=kwargs["model"], system=system, tools=kwargs.get("tools"),
-                       thinking=kwargs["thinking"], output_config=kwargs["output_config"])
+        if not _oa["on"]:                        # the stored copy kept warm is Claude's; OpenAI keeps its own 12 hours
+            keepalive_note("agent_loop.run", model=kwargs["model"], system=system, tools=kwargs.get("tools"),
+                           thinking=kwargs["thinking"], output_config=kwargs["output_config"])
         _t_call = time.perf_counter()
 
         def _create(kwargs=kwargs):
+            nonlocal _wire
+            if _oa["on"]:
+                try:
+                    return openai_bridge.create(**kwargs)
+                except Exception as e:  # noqa: BLE001 — a refused key, spent credits, an outage: Claude answers
+                    # The rest of this turn is Claude's, sent as it is for everyone: the shared tool list with its
+                    # message after their text, and what OpenAI already did this turn in Claude's own form.
+                    openai_bridge.fallback(user.id, "agent_loop.run", e)
+                    _oa["on"] = False
+                    _wire = shared_tools.Wire(lambda: reply_tools(None), tools, site="agent_loop.run", user_id=user.id)
+                    messages[:] = openai_bridge.as_claude(messages)
+                    messages[1:1] = _wire.after_their_text()
+                    _wire.put(kwargs)
+                    keepalive_note("agent_loop.run", model=kwargs["model"], system=system, tools=kwargs.get("tools"),
+                                   thinking=kwargs["thinking"], output_config=kwargs["output_config"])
             # A billing optimisation must never cost them the reply. A 400 on a request that carried one is sent
             # again without it, and that one is not asked for again in this process: first the shared tool list's
             # message (the request goes as it did before, with their own list), then the turn's own breakpoint.
@@ -3141,13 +3163,14 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
             import turn_gate
             _uid = user.id
             resp = turn_gate.call_watching(_create, user=_uid, on_abandoned=lambda r: track(
-                _uid, "agent_loop.superseded", config.AGENT_LOOP_MODEL, r))
+                _uid, "agent_loop.superseded", openai_bridge.model_of(r, config.AGENT_LOOP_MODEL), r))
         else:
             resp = _create()
         _st["timing"]["model_ms"].append(round((time.perf_counter() - _t_call) * 1000))
 
+        _st["model"] = openai_bridge.model_of(resp, config.AGENT_LOOP_MODEL)   # who wrote it, kept with the saved turn
         try:
-            track(user.id, "agent_loop.run", config.AGENT_LOOP_MODEL, resp)
+            track(user.id, "agent_loop.run", _st["model"], resp)
         except Exception as e:  # cost telemetry must never break the reply
             logger.warning("AGENT_LOOP_COST_TRACK_FAILED user=%s err=%s", user.id, e)
 

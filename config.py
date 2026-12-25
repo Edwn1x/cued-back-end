@@ -368,6 +368,16 @@ MODEL_PRICING = {
     "sonnet55": {"input": 2.00, "output": 10.00, "cache_read": 0.05},   # claude-sonnet-5-5 and 5-6: reads at 5%
     "haiku":  {"input": 1.00, "output": 5.00},
     "haiku55": {"input": 0.10, "output": 0.50},                       # claude-haiku-5-5, prompts up to 100k tokens
+    # OpenAI (openai_bridge.py), its price page 2026-12-24. A stored piece kept 30 minutes costs 1.25x like our
+    # 5-minute one; kept 12 hours it costs 2.5x where our 1-hour one costs 2x ("cache_write_long").
+    "sol":    {"input": 2.00, "output": 10.00, "cache_read": 0.05, "cache_write_long": 2.5},   # gpt-6.2-sol
+}
+# Which company each key above is billed by, and how the admin console names it.
+MODEL_LABELS = {
+    "opus55": ("Claude Opus 5.5", "Anthropic"), "opus": ("Claude Opus (older)", "Anthropic"),
+    "sonnet": ("Claude Sonnet 5", "Anthropic"), "sonnet55": ("Claude Sonnet 5.5 / 5.6", "Anthropic"),
+    "haiku": ("Claude Haiku 4.5", "Anthropic"), "haiku55": ("Claude Haiku 5.5", "Anthropic"),
+    "sol": ("GPT-6.2 Sol", "OpenAI"),
 }
 CACHE_WRITE_MULTIPLIER = 1.25   # 5-min ephemeral cache write, on the input rate
 CACHE_WRITE_MULTIPLIER_1H = 2.0 # 1-hour ephemeral cache write, on the input rate
@@ -2160,6 +2170,22 @@ TOOL_RULES_ON_TOOLS_ENABLED = os.getenv("TOOL_RULES_ON_TOOLS_ENABLED", "false").
 # here, in a daily-batch pull request. Empty the list (PERSON_FIRST_TRIAL_USER_IDS=) to end the trial.
 PERSON_FIRST_TRIAL_USER_IDS: frozenset = frozenset(
     int(x) for x in os.getenv("PERSON_FIRST_TRIAL_USER_IDS", "51").replace(" ", "").split(",") if x.isdigit())
+
+# ── A listed set of people answered by an OpenAI model (openai_bridge.py) ────────────────────────────────────
+# Founder, 2026-12-24: his own number runs on OpenAI's gpt-6.2-sol, paid from a key with $1,000 of credits, "instead
+# of using my own money" (his number was $49 of that week's $210). Replies and check-in decisions for the people
+# listed go to OpenAI; everything else about them, and everyone else, stays on Claude and is sent what it was sent
+# before. Nothing happens without OPENAI_API_KEY (a Railway secret): the list alone changes nothing. If OpenAI
+# cannot answer, that turn is answered by Claude. Empty the list (OPENAI_USER_IDS=) to put everyone back.
+# Giving it to anyone else is a change of model for them: a daily-batch pull request with its Changelog line.
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+OPENAI_REPLY_MODEL = os.getenv("OPENAI_REPLY_MODEL", "gpt-6.2-sol")
+OPENAI_USER_IDS: frozenset = frozenset(
+    int(x) for x in os.getenv("OPENAI_USER_IDS", "51").replace(" ", "").split(",") if x.isdigit())
+OPENAI_TIMEOUT_S = float(os.getenv("OPENAI_TIMEOUT_S", "120"))
+OPENAI_MAX_RETRIES = int(os.getenv("OPENAI_MAX_RETRIES", "2"))
+# The credits on that key, for the admin console's "used so far / left" line. Not a limit enforced here.
+OPENAI_CREDITS_USD = float(os.getenv("OPENAI_CREDITS_USD", "1000"))
 # The builds of the 2026-12-23 merge that had no switch of their own (trial.py). Off: what was sent before the merge.
 # The poll's guide says to offer likely answers as the options, with a way out (imessage_guide.GUESS; founder 12-22).
 GUESS_AS_OPTIONS_ENABLED = os.getenv("GUESS_AS_OPTIONS_ENABLED", "false").lower() == "true"

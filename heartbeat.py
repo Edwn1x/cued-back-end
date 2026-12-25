@@ -2455,8 +2455,8 @@ def _finish_seen(seen: dict | None, spoke: bool, payload: str) -> None:
         return
     try:
         import turn_context
-        turn_context.finish(seen["id"], seen["calls"], payload if spoke else "", model=config.AGENT_LOOP_MODEL,
-                            effort="low", extra={**seen["extra"], "spoke": bool(spoke),
+        turn_context.finish(seen["id"], seen["calls"], payload if spoke else "",
+                            model=seen.get("model") or config.AGENT_LOOP_MODEL, effort="low", extra={**seen["extra"], "spoke": bool(spoke),
                                                  "reason": None if spoke else (payload or "")[:500]})
     except Exception as e:  # noqa: BLE001
         logger.warning("CHECKIN_CONTEXT_FINISH_FAILED err=%s", e)
@@ -2591,7 +2591,12 @@ def _decide(user_id: int, *, allow_skip: bool = True) -> tuple[bool, str, dict]:
     # decision's differs (no poll right now, the search budget spent, someone not at Berkeley) one message after
     # the tick line says how. `tools` stays this decision's own list.
     import shared_tools
-    _wire = shared_tools.Wire(lambda: checkin_tools(None), tools, site="heartbeat.decide", user_id=user_id)
+    # The people listed in OPENAI_USER_IDS get this decision from an OpenAI model (openai_bridge.py), with this
+    # decision's own tools; if OpenAI cannot answer, Claude decides, sent what everyone is sent.
+    import openai_bridge
+    _on_openai = openai_bridge.on_for(user_id)
+    _wire = shared_tools.Wire(None if _on_openai else (lambda: checkin_tools(None)), tools,
+                              site="heartbeat.decide", user_id=user_id)
     messages.extend(_wire.after_their_text())
     for _ in range(config.AGENT_LOOP_MAX_TOOL_ITERS):
         # Dedicated ceiling, NOT MAX_RESPONSE_TOKENS: thinking + tool JSON + the
@@ -2601,17 +2606,31 @@ def _decide(user_id: int, *, allow_skip: bool = True) -> tuple[bool, str, dict]:
             thinking={"type": "adaptive"}, output_config={"effort": "low"},
             system=system, messages=messages,
         ))
-        keepalive_note("heartbeat.decide", model=config.AGENT_LOOP_MODEL, system=system,
-                       tools=_kw.get("tools"), thinking={"type": "adaptive"}, output_config={"effort": "low"})
-        resp = _wire.create(client, _kw)         # a refusal of the message is sent once more as it was before
+        resp = None
+        if _on_openai:
+            try:
+                resp = openai_bridge.create(**_kw)
+            except Exception as e:  # noqa: BLE001 — a refused key, spent credits, an outage: Claude decides
+                openai_bridge.fallback(user_id, "heartbeat.decide", e)
+                _on_openai = False
+                _wire = shared_tools.Wire(lambda: checkin_tools(None), tools, site="heartbeat.decide", user_id=user_id)
+                messages[:] = openai_bridge.as_claude(messages)
+                messages[1:1] = _wire.after_their_text()
+                _wire.put(_kw)
+        if resp is None:
+            keepalive_note("heartbeat.decide", model=config.AGENT_LOOP_MODEL, system=system,
+                           tools=_kw.get("tools"), thinking={"type": "adaptive"}, output_config={"effort": "low"})
+            resp = _wire.create(client, _kw)     # a refusal of the message is sent once more as it was before
+        _model = openai_bridge.model_of(resp, config.AGENT_LOOP_MODEL)
         try:
-            track(user_id, "heartbeat.decide", config.AGENT_LOOP_MODEL, resp)
+            track(user_id, "heartbeat.decide", _model, resp)
         except Exception as e:
             logger.warning("HEARTBEAT_COST_TRACK_FAILED user=%s err=%s", user_id, e)
 
         stop = getattr(resp, "stop_reason", None)
         search["stop"] = stop  # surfaces in the HEARTBEAT_TICK log line
         if search.get("_seen"):
+            search["_seen"]["model"] = _model    # who decided, kept with the saved decision
             search["_seen"]["calls"].append(
                 [{"name": getattr(b, "name", None), "input": getattr(b, "input", None)} for b in resp.content
                  if getattr(b, "type", None) in ("tool_use", "server_tool_use")])
