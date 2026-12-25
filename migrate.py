@@ -742,6 +742,8 @@ MIGRATIONS = [
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS occupation_kind VARCHAR(20)",
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS job VARCHAR(200)",
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS place_id VARCHAR(40)",
+    # How long the food on a pantry line keeps, read once by a small model (pantry_keeps.py, 2026-12-24).
+    "ALTER TABLE pantry ADD COLUMN IF NOT EXISTS keeps_days INTEGER",
     # Reply time on the admin console (turn_latency.py, 2026-12-13): the TURN_LATENCY log
     # line, kept — Railway log retention can't answer "how fast do we reply, per person".
     """CREATE TABLE IF NOT EXISTS turn_latencies (

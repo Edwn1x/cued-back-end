@@ -414,6 +414,15 @@ def start_scheduler():
         )
         logger.info("Person pages scheduled: daily at %02d:20 Pacific.", config.PERSON_PAGE_HOUR)
 
+    if getattr(config, "PANTRY_KEEPS_ENABLED", False) and config.RECEIPTS_ENABLED:
+        from pantry_keeps import sweep as pantry_keeps_sweep
+        scheduler.add_job(
+            pantry_keeps_sweep,
+            trigger=CronTrigger(hour=config.PERSON_PAGE_HOUR, minute=35, timezone=ZoneInfo("America/Los_Angeles")),
+            id="nightly_pantry_keeps", replace_existing=True, coalesce=True, max_instances=1,
+        )
+        logger.info("Pantry keeping-time sweep scheduled: daily at %02d:35 Pacific.", config.PERSON_PAGE_HOUR)
+
     if config.EPISODIC_ENABLED:
         from apscheduler.triggers.interval import IntervalTrigger
         from episodic import digest_all

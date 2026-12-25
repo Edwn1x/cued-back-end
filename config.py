@@ -1166,6 +1166,11 @@ MEAL_PRE_WORKOUT_OFFSET_MIN = int(os.getenv("MEAL_PRE_WORKOUT_OFFSET_MIN", "30")
 MEAL_POST_WORKOUT_OFFSET_MIN = int(os.getenv("MEAL_POST_WORKOUT_OFFSET_MIN", "15"))  # 'after my run' → finish + 15
 MEAL_WORKOUT_ANCHOR_LOOKBACK_HOURS = int(os.getenv("MEAL_WORKOUT_ANCHOR_LOOKBACK_HOURS", "6"))
 PANTRY_MAX_STOCKED_DAYS = 7
+# Food leaves the pantry list (pantry_keeps.py): the heading above the list says a line can outlive the food, each
+# line for food that does not keep says how long that kind of food keeps (read once per line by PANTRY_KEEPS_MODEL),
+# and a nightly pass takes off food that has been there twice as long as it keeps. Off: the list as it was.
+PANTRY_KEEPS_ENABLED = os.getenv("PANTRY_KEEPS_ENABLED", "true").lower() == "true"
+PANTRY_KEEPS_MODEL = os.getenv("PANTRY_KEEPS_MODEL", "claude-haiku-5-5")
 # RSF crowd meter + virtual line (integrations/rsf.py, occupancy.py, gym_beats.py,
 # integrations/waitwell/). All default off. The Density share token is the public
 # one embedded in recwell's crowd-meter page (see INVESTIGATION.md).

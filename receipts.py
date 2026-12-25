@@ -822,7 +822,8 @@ def _on_hand_since(item, now: datetime | None = None) -> str:
     days = ((now or datetime.now(timezone.utc).replace(tzinfo=None)) - added).days
     if days <= 0:
         return ""                      # today's shopping needs no note
-    return f" (on the list for {days} day{'s' if days != 1 else ''})"
+    import pantry_keeps
+    return f" (on the list for {days} day{'s' if days != 1 else ''}{pantry_keeps.beside(item, days)})"
 
 
 def pantry_context(user_id: int, limit: int = 12) -> str:
@@ -836,7 +837,9 @@ def pantry_context(user_id: int, limit: int = 12) -> str:
         session.close()
     if not lines:
         return ""
-    return ("## PANTRY (what they have at home — prefer what they have when you suggest a meal)\n"
+    import pantry_keeps
+    return ((pantry_keeps.HEADING if pantry_keeps.enabled() else
+             "## PANTRY (what they have at home — prefer what they have when you suggest a meal)\n") +
             "This is stock, NOT food eaten. If they say one of these was a meal they ate (or a "
             "restaurant order that got filed here), log_meal it AND manage_log delete it with "
             "entity='pantry' (the id is for you, never say it). An '(… if eaten)' estimate is the "
