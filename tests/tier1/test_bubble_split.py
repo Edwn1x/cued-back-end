@@ -109,3 +109,14 @@ def test_bubble_pause_defaults_are_the_short_ones():
     from sms import bubble_delay
     assert (config.BUBBLE_PAUSE_MIN_S, config.BUBBLE_PAUSE_MAX_S, config.BUBBLE_PAUSE_CHARS_PER_S) == (0.25, 0.75, 150.0)
     assert bubble_delay("Ok.") == 0.25 and bubble_delay("x" * 400) == 0.75 and bubble_delay("x" * 75) == 0.5
+
+
+def test_a_br_on_its_own_line_is_the_part_boundary_it_stood_for():
+    """Production 2026-12-24, user 110: the person read "<br>" between two parts of a food log."""
+    from sms import _imessage_body, split_bubbles
+    said = "That covers most of your protein before 1pm.\n\n<br>\n\nNote: you'd land in your range tonight."
+    assert split_bubbles(said) == ["That covers most of your protein before 1pm.", "Note: you'd land in your range tonight."]
+    assert _imessage_body(said) == "That covers most of your protein before 1pm.\n\nNote: you'd land in your range tonight."
+    for tag in ("<br/>", "<BR />", "  <br>  "):
+        assert split_bubbles(f"a\n{tag}\nb") == ["a", "b"]
+    assert split_bubbles("use a <br> tag in html") == ["use a <br> tag in html"]      # inside a sentence: their words, left alone

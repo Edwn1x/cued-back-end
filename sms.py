@@ -261,11 +261,21 @@ def _mark_failed_over(user_id: int):
         session.close()
 
 
+# The coach now and then writes an HTML line break on a line of its own where it means the next part of the
+# message. Nothing draws it, so the person read the tag itself (production: user 33 on 2026-11-12, user 110 on
+# 2026-12-24, "...dinner doesn't have to catch up.\n\n<br>\n\nNote: ..."). It is read as the part boundary it stood for.
+_BR_LINE = re.compile(r"^[ \t]*<br[ \t]*/?>[ \t]*$", re.IGNORECASE | re.MULTILINE)
+
+
+def _breaks(body: str) -> str:
+    return _BR_LINE.sub("---", body or "")
+
+
 def _imessage_body(body: str) -> str:
     """iMessage gets the whole message as ONE bubble: the coach's `---` part
     boundaries become blank lines (never a literal `---`), and there is no GSM-7
     normalization — iMessage is unicode."""
-    parts = [p.strip() for p in re.split(r"\s*---\s*", body) if p.strip()]
+    parts = [p.strip() for p in re.split(r"\s*---\s*", _breaks(body)) if p.strip()]
     return "\n\n".join(parts) if parts else body
 
 
@@ -275,7 +285,7 @@ BUBBLE_CAP = 3
 def split_bubbles(body: str, cap: int = BUBBLE_CAP) -> list[str]:
     """Split a coach reply into bubbles on `---`; each is one send. Up to `cap`;
     extras fold into the last (blank-line joined). Voice rewrite 2026-09-15."""
-    parts = [p.strip() for p in re.split(r"\s*---\s*", body) if p.strip()]
+    parts = [p.strip() for p in re.split(r"\s*---\s*", _breaks(body)) if p.strip()]
     if len(parts) > cap:
         parts = parts[:cap - 1] + ["\n\n".join(parts[cap - 1:])]
     return parts if parts else [body]
