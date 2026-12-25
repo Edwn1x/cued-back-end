@@ -2545,6 +2545,269 @@ def _tool_results_not_done(messages: list) -> list[str]:
     return out
 
 
+def reply_tools(user) -> list:
+    """The tools a reply is offered, each behind its own switch. `user`: whose reply it is, for the ones that
+    depend on the person (iMessage or not, their place, where they are in setup, an allowlist, the trial list).
+
+    `user=None` gives the list EVERYONE is sent (shared_tools.py): the same code with each of those
+    questions answered for the common case, so the two lists cannot drift apart. It reads no row."""
+    everyone = user is None
+    _uid = getattr(user, "id", None)
+    tools = []
+    if config.REMEMBER_TOOL_ENABLED:
+        import person_facts as _person_facts
+        tools.append(_person_facts.remember_tool())      # REMEMBER_TOOL itself unless unconfirmed facts are on
+    if config.LOG_WORKOUT_TOOL_ENABLED:
+        from agent_tools import LOG_WORKOUT_TOOL
+        tools.append(LOG_WORKOUT_TOOL)
+    if config.MANAGE_LOG_TOOL_ENABLED:
+        from agent_tools import MANAGE_LOG_TOOL
+        tools.append(MANAGE_LOG_TOOL)
+    if config.LOG_MEAL_TOOL_ENABLED:
+        from agent_tools import LOG_MEAL_TOOL
+        tools.append(LOG_MEAL_TOOL)
+    if config.SET_FOOD_LOGGER_TOOL_ENABLED:
+        from agent_tools import SET_FOOD_LOGGER_TOOL
+        tools.append(SET_FOOD_LOGGER_TOOL)
+    if config.SET_TARGETS_TOOL_ENABLED:
+        from agent_tools import SET_TARGETS_TOOL, set_targets_tool
+        tools.append(set_targets_tool())                 # = SET_TARGETS_TOOL unless TARGETS_FIT_PERSON_ENABLED
+    if config.LOG_WEIGHT_TOOL_ENABLED:
+        from agent_tools import LOG_WEIGHT_TOOL
+        tools.append(LOG_WEIGHT_TOOL)
+    if config.SET_DAY_RESET_TOOL_ENABLED:
+        from agent_tools import SET_DAY_RESET_TOOL
+        tools.append(SET_DAY_RESET_TOOL)
+    if config.SAVE_MENU_TOOL_ENABLED:
+        from agent_tools import SAVE_MENU_TOOL
+        tools.append(SAVE_MENU_TOOL)
+    if config.STOCK_PANTRY_TOOL_ENABLED and config.RECEIPTS_ENABLED:
+        # Food on hand, not eaten (a package photo) → a pantry row with the estimate attached,
+        # so the later "ate it" logs from it. Live 2026-10-05: read, said, saved nowhere.
+        from agent_tools import STOCK_PANTRY_TOOL
+        tools.append(STOCK_PANTRY_TOOL)
+    if config.WEATHER_ENABLED:
+        # Reactive weather answer + correctable location. The morning-brief weather line
+        # rides the heartbeat brief, not a tool. open-meteo, no key, fail-open.
+        from agent_tools import GET_WEATHER_TOOL, SET_WEATHER_LOCATION_TOOL
+        tools.extend([GET_WEATHER_TOOL, SET_WEATHER_LOCATION_TOOL])
+    if config.START_WORKOUT_TOOL_ENABLED:
+        from agent_tools import (START_WORKOUT_SESSION_TOOL, SAVE_ROUTINE_TOOL, SET_LIFT_ANCHORS_TOOL,
+                                  RECONSTRUCT_ROUTINE_TOOL)
+        tools.extend([START_WORKOUT_SESSION_TOOL, SAVE_ROUTINE_TOOL, SET_LIFT_ANCHORS_TOOL,
+                      RECONSTRUCT_ROUTINE_TOOL])
+        if getattr(config, "PROGRAM_BUILDER_ENABLED", True):
+            from agent_tools import ADJUST_PROGRAM_TOOL
+            tools.append(ADJUST_PROGRAM_TOOL)
+        if config.RESET_SESSION_TOOL_ENABLED:
+            from agent_tools import RESET_WORKOUT_SESSION_TOOL
+            tools.append(RESET_WORKOUT_SESSION_TOOL)
+        if config.SWAP_CARD_EXERCISE_TOOL_ENABLED:
+            from agent_tools import SWAP_CARD_EXERCISE_TOOL, ADD_CARD_EXERCISE_TOOL, EDIT_CARD_EXERCISE_TOOL
+            tools.extend([SWAP_CARD_EXERCISE_TOOL, ADD_CARD_EXERCISE_TOOL, EDIT_CARD_EXERCISE_TOOL])
+        if config.CARD_LINK_FALLBACK_ENABLED:
+            from agent_tools import SET_CARD_DELIVERY_TOOL
+            tools.append(SET_CARD_DELIVERY_TOOL)
+    if config.LOG_EVENT_TOOL_ENABLED:
+        from agent_tools import LOG_EVENT_TOOL
+        tools.append(LOG_EVENT_TOOL)
+    if config.LOOKUP_EVENTS_TOOL_ENABLED:
+        from agent_tools import LOOKUP_EVENTS_TOOL
+        tools.append(LOOKUP_EVENTS_TOOL)
+    if config.SCHEDULE_RUNDOWN_ENABLED:
+        # Deterministic, complete, deadline-safe rundown for range questions ("what's my
+        # week / rest of the week / what's due") — completeness computed in code so the
+        # model can't truncate the week and drop a Friday deadline (live 2026-09-28).
+        from agent_tools import SCHEDULE_RUNDOWN_TOOL
+        tools.append(SCHEDULE_RUNDOWN_TOOL)
+    if config.CALENDAR_WRITE_ENABLED:
+        # Google Calendar write-back: create / move / delete, each confirm-gated in code.
+        # OFF by default — needs the write scope on the consent screen + a user re-consent
+        # (readonly grants 403 on a write, which the tools surface as an honest reconnect
+        # prompt). Delete/move only reach events the user can see in context (by [id N]
+        # or title) — the model never passes a raw Google id.
+        from agent_tools import (CREATE_CALENDAR_EVENT_TOOL, DELETE_CALENDAR_EVENT_TOOL, MOVE_CALENDAR_EVENT_TOOL,
+                                 RSVP_CALENDAR_EVENT_TOOL)
+        tools.extend([CREATE_CALENDAR_EVENT_TOOL, MOVE_CALENDAR_EVENT_TOOL, DELETE_CALENDAR_EVENT_TOOL,
+                      RSVP_CALENDAR_EVENT_TOOL])
+    if config.REMINDERS_ENABLED:
+        from agent_tools import SET_REMINDER_TOOL, CANCEL_REMINDER_TOOL, set_reminder_tool  # noqa: F401
+        # set_reminder_tool() = SET_REMINDER_TOOL, plus the every_hours (water) affordance
+        # when WATER_REMINDERS_ENABLED.
+        tools.extend([set_reminder_tool(), CANCEL_REMINDER_TOOL])
+        if config.UPDATE_REMINDER_TOOL_ENABLED:
+            import ping_control as _ping_control
+            if _ping_control.enabled():
+                # move or skip one occurrence, change the standing time; and hold_texts for everything on a clock
+                tools.append(_ping_control.UPDATE_REMINDER_TOOL_FULL)
+                tools.extend(_ping_control.tools())
+            else:
+                from agent_tools import UPDATE_REMINDER_TOOL
+                tools.append(UPDATE_REMINDER_TOOL)
+    if config.SET_CHECKIN_LEVEL_TOOL_ENABLED:
+        from agent_tools import SET_CHECKIN_LEVEL_TOOL
+        tools.append(SET_CHECKIN_LEVEL_TOOL)
+    if config.STOP_OPTOUT_ENABLED and getattr(config, "STOP_PLAIN_WORDS_ENABLED", True):
+        from agent_tools import STOP_ALL_TEXTS_TOOL
+        tools.append(STOP_ALL_TEXTS_TOOL)
+    if getattr(config, "PAUSE_TRAINING_TOOL_ENABLED", True):
+        from agent_tools import PAUSE_TRAINING_TOOL
+        tools.append(PAUSE_TRAINING_TOOL)
+    if config.GET_DINING_MENU_TOOL_ENABLED:
+        from agent_tools import GET_DINING_MENU_TOOL
+        tools.append(GET_DINING_MENU_TOOL)
+    if config.MEAL_HISTORY_TOOL_ENABLED:
+        from agent_tools import MATCH_MEAL_HISTORY_TOOL
+        tools.append(MATCH_MEAL_HISTORY_TOOL)
+    if config.DINING_MATCH_TOOL_ENABLED:
+        from agent_tools import MATCH_DINING_ITEM_TOOL
+        tools.append(MATCH_DINING_ITEM_TOOL)
+    if config.USDA_LOOKUP_TOOL_ENABLED:
+        from agent_tools import USDA_FOOD_LOOKUP_TOOL
+        tools.append(USDA_FOOD_LOOKUP_TOOL)
+    if config.IMESSAGE_REACTIONS_ENABLED:
+        # Tapbacks + threaded replies exist only on iMessage: offered by the SAME
+        # router the send uses (a tripped breaker = no tools), so an SMS user's
+        # model never sees an affordance it can't deliver.
+        from sms import _resolve_channel
+        # everyone: on the shared list wherever an iMessage thread is possible at all (nearly every thread is one)
+        if (bool(config.IMESSAGE_CHANNEL_ENABLED and config.SIDECAR_URL) if everyone
+                else _resolve_channel(user.id) == "imessage"):
+            from agent_tools import REACT_TOOL, THREAD_REPLY_TOOL
+            tools.extend([REACT_TOOL, THREAD_REPLY_TOOL])
+            import own_texts
+            tools.extend(own_texts.tools("imessage"))    # its own bubbles: put one right, or send one with an effect
+    if config.WEB_SEARCH_TOOL_ENABLED:
+        # Server-side tool: Anthropic runs the search inline and returns results as
+        # content blocks; no client handler. When-to-search + output/query hygiene
+        # are prompt rules in identity.md / voice.md. One shared definition for
+        # every surface lives in agent_tools (cap = WEB_SEARCH_MAX_USES per reply).
+        from place_profiles import web_search_tool       # localized to Berkeley only for Berkeley
+        from agent_tools import WEB_SEARCH_TOOL
+        tools.append(WEB_SEARCH_TOOL if everyone else web_search_tool(user))
+    if config.TASKS_ENABLED:
+        # Deferred work ("find out and text me tonight") kept by code — agent_tasks.py.
+        from agent_tools import SCHEDULE_TASK_TOOL, CANCEL_TASK_TOOL
+        tools.extend([SCHEDULE_TASK_TOOL, CANCEL_TASK_TOOL])
+        import computer
+        if (computer.enabled_for_everyone() if everyone else computer.enabled_for(user)):
+            # Its own machine and browser for work that is more than reading a page (computer.py).
+            # The coaching jobs first for the trial list (trial.py); the list everyone is sent carries the
+            # description everyone has, and theirs replaces it for them (shared_tools.py).
+            tools.append(computer.tool_for(None if everyone else user))
+    if config.FETCH_PAGE_TOOL_ENABLED:
+        # Client-side page READ (web_search only finds). Course sites, syllabi, hours,
+        # a link the user texted. Envelope in webfetch.py; per-turn cap on the turn state.
+        from agent_tools import FETCH_PAGE_TOOL
+        tools.append(FETCH_PAGE_TOOL)
+    if config.SEND_IMAGE_TOOL_ENABLED:
+        # Put a PICTURE from a public url in the thread (the menu it just read, a flyer,
+        # a map) as its own bubble; transport + caps in outbound_images.py.
+        from agent_tools import SEND_IMAGE_TOOL
+        tools.append(SEND_IMAGE_TOOL)
+    if config.SEND_POLL_TOOL_ENABLED:
+        # A tappable iMessage poll for logistics / self-report (polls.py); gates in code.
+        # Offered per user: SEND_POLL_USER_IDS narrows the flag for a staged rollout.
+        from polls import send_poll_enabled_for
+        if (not config.SEND_POLL_USER_IDS if everyone else send_poll_enabled_for(user.id)):
+            from agent_tools import SEND_POLL_TOOL
+            tools.append(SEND_POLL_TOOL)
+    if config.SOURCES_ENABLED:
+        # WHERE their stuff is posted, on file (sources.py) — and the routine that re-checks it.
+        from agent_tools import SAVE_SOURCE_TOOL
+        tools.append(SAVE_SOURCE_TOOL)
+    if (not everyone and getattr(config, "MOVE_TO_IMESSAGE_TOOL_ENABLED", True) and config.IMESSAGE_CHANNEL_ENABLED
+            and config.SIDECAR_URL):
+        # An SMS user asking for blue bubbles: code texts the Photon invite; their first
+        # blue text flips the channel. Offered only while they're NOT on iMessage.
+        try:
+            from sms import _resolve_channel as _chan
+            if _chan(user.id) != "imessage":
+                from agent_tools import MOVE_TO_IMESSAGE_TOOL
+                tools.append(MOVE_TO_IMESSAGE_TOOL)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("MOVE_TO_IMESSAGE_TOOL_GATE_FAILED user=%s err=%s", _uid, e)
+    if config.SEND_CONNECT_LINK_TOOL_ENABLED:
+        # Texts a one-tap OAuth connect link (gcal/strava). Reveal rule lives in
+        # identity/voice.md; the link bubble is an allowed URL exception.
+        from agent_tools import SEND_CONNECT_LINK_TOOL, SET_GOOGLE_ACCOUNT_TOOL
+        tools.append(SEND_CONNECT_LINK_TOOL)
+        if config.GOOGLE_OAUTH_TESTING_MODE:
+            # The Google account first — ONLY while OAuth is in Testing. Live 2026-10-13 (OAuth
+            # approved, testing mode off): "whats the google account ur calendar's on? i'll get
+            # it working" to a 401 report — the tool's presence was the prompt for it.
+            tools.append(SET_GOOGLE_ACCOUNT_TOOL)
+    if config.SEND_GYM_LINE_LINK_TOOL_ENABLED:
+        # On-demand RSF virtual-line JOIN link (the same Waitwell link the automatic
+        # heading-out flow sends) so the coach never fakes 'here's the line link'.
+        from agent_tools import SEND_GYM_LINE_LINK_TOOL
+        tools.append(SEND_GYM_LINE_LINK_TOOL)
+    if config.REFERRALS_ENABLED:
+        # Their referral code + credited sign-ups (referrals.py) — the real capability
+        # behind "what's my referral code", so the coach never invents one.
+        from agent_tools import GET_REFERRAL_CODE_TOOL
+        import invites as _invites
+        if _invites.enabled():
+            # The invite flow (invites.py): their personal link as its own bubble, a card they can
+            # forward. Asks about sharing go there; the code tool keeps "what's my code" and the count.
+            from agent_tools import GET_REFERRAL_CODE_WITH_LINK_TOOL, SEND_INVITE_LINK_TOOL
+            tools.extend([GET_REFERRAL_CODE_WITH_LINK_TOOL, SEND_INVITE_LINK_TOOL])
+        else:
+            tools.append(GET_REFERRAL_CODE_TOOL)
+    if config.PROFILE_CARD_ENABLED:
+        # Their profile as its own bubble after the reply: an extension card that opens in the
+        # thread when they have the extension on iMessage, else the link (profile_page.send_profile).
+        from agent_tools import SEND_PROFILE_LINK_TOOL
+        tools.append(SEND_PROFILE_LINK_TOOL)
+    if config.FIND_STUDY_SPACE_TOOL_ENABLED:
+        # Campus libraries: bookable study rooms (LibCal grid) + library hours/tags, and
+        # the booking link as its own bubble (needs CalNet — we never book for them).
+        from agent_tools import FIND_STUDY_SPACE_TOOL, SEND_STUDY_ROOM_LINK_TOOL
+        tools.extend([FIND_STUDY_SPACE_TOOL, SEND_STUDY_ROOM_LINK_TOOL])
+    import day_recap as _day_recap_tools
+    tools.extend(_day_recap_tools.tools())              # [] unless DAY_RECAP_ENABLED
+    if config.STAT_CARD_TOOL_ENABLED:
+        # rsf / macros / week picture cards (stat_cards.py), queued on the turn and sent
+        # by app.py right after the reply text.
+        from agent_tools import SEND_STAT_CARD_TOOL
+        tools.append(SEND_STAT_CARD_TOOL)
+    # The goal on file (goals.py): work out the date, set it in their words, move the milestones.
+    try:
+        import goals as _goals_tools
+        tools.extend(_goals_tools.tools())
+        import where as _where_tools
+        tools.extend(_where_tools.tools())
+        import history_search as _history_search_tools
+        tools.extend(_history_search_tools.tools())
+        import commitments as _commitments_tools
+        tools.extend(_commitments_tools.tools())
+        import school_calendar as _school_calendar_tools
+        tools.extend(_school_calendar_tools.tools())
+        import goal_invite as _goal_invite_tools
+        tools.extend(_goal_invite_tools.tools())
+        import sunday_review as _sunday_review_tools
+        tools.extend(_sunday_review_tools.tools())
+        import handoffs as _handoffs_tools
+        tools.extend(_handoffs_tools.tools())
+        import setup_close as _setup_close_tools
+        tools.extend(_setup_close_tools.tools(user))      # finish_setup on a setup turn, send_card_setup after
+        import coaching_scope as _coaching_scope_tools
+        tools.extend(_coaching_scope_tools.tools())       # what they asked to be left out, in their words
+        import what_they_train as _what_they_train_tools
+        tools.extend(_what_they_train_tools.tools(user))  # what they train and where, in their words
+        import calendar_use as _calendar_use_tools
+        tools.extend(_calendar_use_tools.tools())         # which of their Google calendars are read
+        import calendar_not_theirs as _calendar_not_theirs_tools
+        tools.extend(_calendar_not_theirs_tools.tools())  # calendar entries they say are not theirs, in their words
+        import day_one as _day_one_tools
+        tools.extend(_day_one_tools.tools())              # set_plan: the plan, set together once they agree
+        import charts as _charts_tools
+        tools.extend(_charts_tools.tools())               # days side by side, or a change over time, as a picture
+    except Exception as e:  # noqa: BLE001 — never cost a turn
+        logger.warning("GOAL_TOOLS_FAILED user=%s err=%s", _uid, e)
+    return tools
+
+
 def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict = None,
                    message_id: str = None, image_data_list: list = None,
                    continuation: bool = False, commit_gate=None, late_texts=None) -> str:
@@ -2780,253 +3043,7 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         if tap_note:
             user_content = f"{combined_body}\n{tap_note}"
 
-    # Assemble the enabled tool set (each behind its own flag, added one at a time).
-    tools = []
-    if config.REMEMBER_TOOL_ENABLED:
-        import person_facts as _person_facts
-        tools.append(_person_facts.remember_tool())      # REMEMBER_TOOL itself unless unconfirmed facts are on
-    if config.LOG_WORKOUT_TOOL_ENABLED:
-        from agent_tools import LOG_WORKOUT_TOOL
-        tools.append(LOG_WORKOUT_TOOL)
-    if config.MANAGE_LOG_TOOL_ENABLED:
-        from agent_tools import MANAGE_LOG_TOOL
-        tools.append(MANAGE_LOG_TOOL)
-    if config.LOG_MEAL_TOOL_ENABLED:
-        from agent_tools import LOG_MEAL_TOOL
-        tools.append(LOG_MEAL_TOOL)
-    if config.SET_FOOD_LOGGER_TOOL_ENABLED:
-        from agent_tools import SET_FOOD_LOGGER_TOOL
-        tools.append(SET_FOOD_LOGGER_TOOL)
-    if config.SET_TARGETS_TOOL_ENABLED:
-        from agent_tools import SET_TARGETS_TOOL, set_targets_tool
-        tools.append(set_targets_tool())                 # = SET_TARGETS_TOOL unless TARGETS_FIT_PERSON_ENABLED
-    if config.LOG_WEIGHT_TOOL_ENABLED:
-        from agent_tools import LOG_WEIGHT_TOOL
-        tools.append(LOG_WEIGHT_TOOL)
-    if config.SET_DAY_RESET_TOOL_ENABLED:
-        from agent_tools import SET_DAY_RESET_TOOL
-        tools.append(SET_DAY_RESET_TOOL)
-    if config.SAVE_MENU_TOOL_ENABLED:
-        from agent_tools import SAVE_MENU_TOOL
-        tools.append(SAVE_MENU_TOOL)
-    if config.STOCK_PANTRY_TOOL_ENABLED and config.RECEIPTS_ENABLED:
-        # Food on hand, not eaten (a package photo) → a pantry row with the estimate attached,
-        # so the later "ate it" logs from it. Live 2026-10-05: read, said, saved nowhere.
-        from agent_tools import STOCK_PANTRY_TOOL
-        tools.append(STOCK_PANTRY_TOOL)
-    if config.WEATHER_ENABLED:
-        # Reactive weather answer + correctable location. The morning-brief weather line
-        # rides the heartbeat brief, not a tool. open-meteo, no key, fail-open.
-        from agent_tools import GET_WEATHER_TOOL, SET_WEATHER_LOCATION_TOOL
-        tools.extend([GET_WEATHER_TOOL, SET_WEATHER_LOCATION_TOOL])
-    if config.START_WORKOUT_TOOL_ENABLED:
-        from agent_tools import (START_WORKOUT_SESSION_TOOL, SAVE_ROUTINE_TOOL, SET_LIFT_ANCHORS_TOOL,
-                                  RECONSTRUCT_ROUTINE_TOOL)
-        tools.extend([START_WORKOUT_SESSION_TOOL, SAVE_ROUTINE_TOOL, SET_LIFT_ANCHORS_TOOL,
-                      RECONSTRUCT_ROUTINE_TOOL])
-        if getattr(config, "PROGRAM_BUILDER_ENABLED", True):
-            from agent_tools import ADJUST_PROGRAM_TOOL
-            tools.append(ADJUST_PROGRAM_TOOL)
-        if config.RESET_SESSION_TOOL_ENABLED:
-            from agent_tools import RESET_WORKOUT_SESSION_TOOL
-            tools.append(RESET_WORKOUT_SESSION_TOOL)
-        if config.SWAP_CARD_EXERCISE_TOOL_ENABLED:
-            from agent_tools import SWAP_CARD_EXERCISE_TOOL, ADD_CARD_EXERCISE_TOOL, EDIT_CARD_EXERCISE_TOOL
-            tools.extend([SWAP_CARD_EXERCISE_TOOL, ADD_CARD_EXERCISE_TOOL, EDIT_CARD_EXERCISE_TOOL])
-        if config.CARD_LINK_FALLBACK_ENABLED:
-            from agent_tools import SET_CARD_DELIVERY_TOOL
-            tools.append(SET_CARD_DELIVERY_TOOL)
-    if config.LOG_EVENT_TOOL_ENABLED:
-        from agent_tools import LOG_EVENT_TOOL
-        tools.append(LOG_EVENT_TOOL)
-    if config.LOOKUP_EVENTS_TOOL_ENABLED:
-        from agent_tools import LOOKUP_EVENTS_TOOL
-        tools.append(LOOKUP_EVENTS_TOOL)
-    if config.SCHEDULE_RUNDOWN_ENABLED:
-        # Deterministic, complete, deadline-safe rundown for range questions ("what's my
-        # week / rest of the week / what's due") — completeness computed in code so the
-        # model can't truncate the week and drop a Friday deadline (live 2026-09-28).
-        from agent_tools import SCHEDULE_RUNDOWN_TOOL
-        tools.append(SCHEDULE_RUNDOWN_TOOL)
-    if config.CALENDAR_WRITE_ENABLED:
-        # Google Calendar write-back: create / move / delete, each confirm-gated in code.
-        # OFF by default — needs the write scope on the consent screen + a user re-consent
-        # (readonly grants 403 on a write, which the tools surface as an honest reconnect
-        # prompt). Delete/move only reach events the user can see in context (by [id N]
-        # or title) — the model never passes a raw Google id.
-        from agent_tools import (CREATE_CALENDAR_EVENT_TOOL, DELETE_CALENDAR_EVENT_TOOL, MOVE_CALENDAR_EVENT_TOOL,
-                                 RSVP_CALENDAR_EVENT_TOOL)
-        tools.extend([CREATE_CALENDAR_EVENT_TOOL, MOVE_CALENDAR_EVENT_TOOL, DELETE_CALENDAR_EVENT_TOOL,
-                      RSVP_CALENDAR_EVENT_TOOL])
-    if config.REMINDERS_ENABLED:
-        from agent_tools import SET_REMINDER_TOOL, CANCEL_REMINDER_TOOL, set_reminder_tool  # noqa: F401
-        # set_reminder_tool() = SET_REMINDER_TOOL, plus the every_hours (water) affordance
-        # when WATER_REMINDERS_ENABLED.
-        tools.extend([set_reminder_tool(), CANCEL_REMINDER_TOOL])
-        if config.UPDATE_REMINDER_TOOL_ENABLED:
-            import ping_control as _ping_control
-            if _ping_control.enabled():
-                # move or skip one occurrence, change the standing time; and hold_texts for everything on a clock
-                tools.append(_ping_control.UPDATE_REMINDER_TOOL_FULL)
-                tools.extend(_ping_control.tools())
-            else:
-                from agent_tools import UPDATE_REMINDER_TOOL
-                tools.append(UPDATE_REMINDER_TOOL)
-    if config.SET_CHECKIN_LEVEL_TOOL_ENABLED:
-        from agent_tools import SET_CHECKIN_LEVEL_TOOL
-        tools.append(SET_CHECKIN_LEVEL_TOOL)
-    if config.STOP_OPTOUT_ENABLED and getattr(config, "STOP_PLAIN_WORDS_ENABLED", True):
-        from agent_tools import STOP_ALL_TEXTS_TOOL
-        tools.append(STOP_ALL_TEXTS_TOOL)
-    if getattr(config, "PAUSE_TRAINING_TOOL_ENABLED", True):
-        from agent_tools import PAUSE_TRAINING_TOOL
-        tools.append(PAUSE_TRAINING_TOOL)
-    if config.GET_DINING_MENU_TOOL_ENABLED:
-        from agent_tools import GET_DINING_MENU_TOOL
-        tools.append(GET_DINING_MENU_TOOL)
-    if config.MEAL_HISTORY_TOOL_ENABLED:
-        from agent_tools import MATCH_MEAL_HISTORY_TOOL
-        tools.append(MATCH_MEAL_HISTORY_TOOL)
-    if config.DINING_MATCH_TOOL_ENABLED:
-        from agent_tools import MATCH_DINING_ITEM_TOOL
-        tools.append(MATCH_DINING_ITEM_TOOL)
-    if config.USDA_LOOKUP_TOOL_ENABLED:
-        from agent_tools import USDA_FOOD_LOOKUP_TOOL
-        tools.append(USDA_FOOD_LOOKUP_TOOL)
-    if config.IMESSAGE_REACTIONS_ENABLED:
-        # Tapbacks + threaded replies exist only on iMessage: offered by the SAME
-        # router the send uses (a tripped breaker = no tools), so an SMS user's
-        # model never sees an affordance it can't deliver.
-        from sms import _resolve_channel
-        if _resolve_channel(user.id) == "imessage":
-            from agent_tools import REACT_TOOL, THREAD_REPLY_TOOL
-            tools.extend([REACT_TOOL, THREAD_REPLY_TOOL])
-            import own_texts
-            tools.extend(own_texts.tools("imessage"))    # its own bubbles: put one right, or send one with an effect
-    if config.WEB_SEARCH_TOOL_ENABLED:
-        # Server-side tool: Anthropic runs the search inline and returns results as
-        # content blocks; no client handler. When-to-search + output/query hygiene
-        # are prompt rules in identity.md / voice.md. One shared definition for
-        # every surface lives in agent_tools (cap = WEB_SEARCH_MAX_USES per reply).
-        from place_profiles import web_search_tool       # localized to Berkeley only for Berkeley
-        tools.append(web_search_tool(user))
-    if config.TASKS_ENABLED:
-        # Deferred work ("find out and text me tonight") kept by code — agent_tasks.py.
-        from agent_tools import SCHEDULE_TASK_TOOL, CANCEL_TASK_TOOL
-        tools.extend([SCHEDULE_TASK_TOOL, CANCEL_TASK_TOOL])
-        import computer
-        if computer.enabled_for(user):
-            # Its own machine and browser for work that is more than reading a page (computer.py).
-            tools.append(computer.tool_for(user))        # the coaching jobs first, for the trial list (trial.py)
-    if config.FETCH_PAGE_TOOL_ENABLED:
-        # Client-side page READ (web_search only finds). Course sites, syllabi, hours,
-        # a link the user texted. Envelope in webfetch.py; per-turn cap on the turn state.
-        from agent_tools import FETCH_PAGE_TOOL
-        tools.append(FETCH_PAGE_TOOL)
-    if config.SEND_IMAGE_TOOL_ENABLED:
-        # Put a PICTURE from a public url in the thread (the menu it just read, a flyer,
-        # a map) as its own bubble; transport + caps in outbound_images.py.
-        from agent_tools import SEND_IMAGE_TOOL
-        tools.append(SEND_IMAGE_TOOL)
-    if config.SEND_POLL_TOOL_ENABLED:
-        # A tappable iMessage poll for logistics / self-report (polls.py); gates in code.
-        # Offered per user: SEND_POLL_USER_IDS narrows the flag for a staged rollout.
-        from polls import send_poll_enabled_for
-        if send_poll_enabled_for(user.id):
-            from agent_tools import SEND_POLL_TOOL
-            tools.append(SEND_POLL_TOOL)
-    if config.SOURCES_ENABLED:
-        # WHERE their stuff is posted, on file (sources.py) — and the routine that re-checks it.
-        from agent_tools import SAVE_SOURCE_TOOL
-        tools.append(SAVE_SOURCE_TOOL)
-    if getattr(config, "MOVE_TO_IMESSAGE_TOOL_ENABLED", True) and config.IMESSAGE_CHANNEL_ENABLED and config.SIDECAR_URL:
-        # An SMS user asking for blue bubbles: code texts the Photon invite; their first
-        # blue text flips the channel. Offered only while they're NOT on iMessage.
-        try:
-            from sms import _resolve_channel as _chan
-            if _chan(user.id) != "imessage":
-                from agent_tools import MOVE_TO_IMESSAGE_TOOL
-                tools.append(MOVE_TO_IMESSAGE_TOOL)
-        except Exception as e:  # noqa: BLE001
-            logger.warning("MOVE_TO_IMESSAGE_TOOL_GATE_FAILED user=%s err=%s", user.id, e)
-    if config.SEND_CONNECT_LINK_TOOL_ENABLED:
-        # Texts a one-tap OAuth connect link (gcal/strava). Reveal rule lives in
-        # identity/voice.md; the link bubble is an allowed URL exception.
-        from agent_tools import SEND_CONNECT_LINK_TOOL, SET_GOOGLE_ACCOUNT_TOOL
-        tools.append(SEND_CONNECT_LINK_TOOL)
-        if config.GOOGLE_OAUTH_TESTING_MODE:
-            # The Google account first — ONLY while OAuth is in Testing. Live 2026-10-13 (OAuth
-            # approved, testing mode off): "whats the google account ur calendar's on? i'll get
-            # it working" to a 401 report — the tool's presence was the prompt for it.
-            tools.append(SET_GOOGLE_ACCOUNT_TOOL)
-    if config.SEND_GYM_LINE_LINK_TOOL_ENABLED:
-        # On-demand RSF virtual-line JOIN link (the same Waitwell link the automatic
-        # heading-out flow sends) so the coach never fakes 'here's the line link'.
-        from agent_tools import SEND_GYM_LINE_LINK_TOOL
-        tools.append(SEND_GYM_LINE_LINK_TOOL)
-    if config.REFERRALS_ENABLED:
-        # Their referral code + credited sign-ups (referrals.py) — the real capability
-        # behind "what's my referral code", so the coach never invents one.
-        from agent_tools import GET_REFERRAL_CODE_TOOL
-        import invites as _invites
-        if _invites.enabled():
-            # The invite flow (invites.py): their personal link as its own bubble, a card they can
-            # forward. Asks about sharing go there; the code tool keeps "what's my code" and the count.
-            from agent_tools import GET_REFERRAL_CODE_WITH_LINK_TOOL, SEND_INVITE_LINK_TOOL
-            tools.extend([GET_REFERRAL_CODE_WITH_LINK_TOOL, SEND_INVITE_LINK_TOOL])
-        else:
-            tools.append(GET_REFERRAL_CODE_TOOL)
-    if config.PROFILE_CARD_ENABLED:
-        # Their profile as its own bubble after the reply: an extension card that opens in the
-        # thread when they have the extension on iMessage, else the link (profile_page.send_profile).
-        from agent_tools import SEND_PROFILE_LINK_TOOL
-        tools.append(SEND_PROFILE_LINK_TOOL)
-    if config.FIND_STUDY_SPACE_TOOL_ENABLED:
-        # Campus libraries: bookable study rooms (LibCal grid) + library hours/tags, and
-        # the booking link as its own bubble (needs CalNet — we never book for them).
-        from agent_tools import FIND_STUDY_SPACE_TOOL, SEND_STUDY_ROOM_LINK_TOOL
-        tools.extend([FIND_STUDY_SPACE_TOOL, SEND_STUDY_ROOM_LINK_TOOL])
-    import day_recap as _day_recap_tools
-    tools.extend(_day_recap_tools.tools())              # [] unless DAY_RECAP_ENABLED
-    if config.STAT_CARD_TOOL_ENABLED:
-        # rsf / macros / week picture cards (stat_cards.py), queued on the turn and sent
-        # by app.py right after the reply text.
-        from agent_tools import SEND_STAT_CARD_TOOL
-        tools.append(SEND_STAT_CARD_TOOL)
-    # The goal on file (goals.py): work out the date, set it in their words, move the milestones.
-    try:
-        import goals as _goals_tools
-        tools.extend(_goals_tools.tools())
-        import where as _where_tools
-        tools.extend(_where_tools.tools())
-        import history_search as _history_search_tools
-        tools.extend(_history_search_tools.tools())
-        import commitments as _commitments_tools
-        tools.extend(_commitments_tools.tools())
-        import school_calendar as _school_calendar_tools
-        tools.extend(_school_calendar_tools.tools())
-        import goal_invite as _goal_invite_tools
-        tools.extend(_goal_invite_tools.tools())
-        import sunday_review as _sunday_review_tools
-        tools.extend(_sunday_review_tools.tools())
-        import handoffs as _handoffs_tools
-        tools.extend(_handoffs_tools.tools())
-        import setup_close as _setup_close_tools
-        tools.extend(_setup_close_tools.tools(user))      # finish_setup on a setup turn, send_card_setup after
-        import coaching_scope as _coaching_scope_tools
-        tools.extend(_coaching_scope_tools.tools())       # what they asked to be left out, in their words
-        import what_they_train as _what_they_train_tools
-        tools.extend(_what_they_train_tools.tools(user))  # what they train and where, in their words
-        import calendar_use as _calendar_use_tools
-        tools.extend(_calendar_use_tools.tools())         # which of their Google calendars are read
-        import calendar_not_theirs as _calendar_not_theirs_tools
-        tools.extend(_calendar_not_theirs_tools.tools())  # calendar entries they say are not theirs, in their words
-        import day_one as _day_one_tools
-        tools.extend(_day_one_tools.tools())              # set_plan: the plan, set together once they agree
-        import charts as _charts_tools
-        tools.extend(_charts_tools.tools())               # days side by side, or a change over time, as a picture
-    except Exception as e:  # noqa: BLE001 — never cost a turn
-        logger.warning("GOAL_TOOLS_FAILED user=%s err=%s", user.id, e)
+    tools = reply_tools(user)                 # theirs: the only list of what the coach may call for them
 
     # Intake turn (intake.py): the same tools minus the ones that presume setup has closed.
     try:
@@ -3069,7 +3086,17 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         _st["turn_context_id"] = turn_context.save(user.id, context, combined_body, message_id=message_id)   # what the coach saw, for replays
     except Exception as e:  # noqa: BLE001
         logger.warning("TURN_CONTEXT_HOOK_FAILED user=%s err=%s", user.id, e)
-    messages = [{"role": "user", "content": user_content}]
+    # One tool list for everyone (shared_tools.py): the request carries the shared list, and where theirs differs
+    # one message right after their text says how. `tools` stays their own list throughout.
+    import shared_tools
+    # The people listed in OPENAI_USER_IDS are answered by an OpenAI model (openai_bridge.py): the request is built
+    # here as it is for everyone and translated there. Their own tool list goes as it is (the shared list and its
+    # message are Claude's). If OpenAI cannot answer, Claude finishes the turn (`_create` below).
+    import openai_bridge
+    _oa = {"on": openai_bridge.on_for(user.id)}
+    _wire = shared_tools.Wire(None if _oa["on"] else (lambda: reply_tools(None)), tools,
+                              site="agent_loop.run", user_id=user.id)
+    messages = [{"role": "user", "content": user_content}, *_wire.after_their_text()]
     last_text = ""
     for i in range(config.AGENT_LOOP_MAX_TOOL_ITERS):
         kwargs = dict(
@@ -3080,29 +3107,57 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
             system=system,
             messages=messages,
         )
-        if tools:
-            kwargs["tools"] = tools
+        _wire.put(kwargs)                        # the tools sent, and the beta header while its message is in play
         _tail = turn_tail_cache(system)          # calls 2..n of this turn read the turn so far from cache
         if _tail:
             kwargs["cache_control"] = _tail
         from cache_keepalive import note as keepalive_note
-        keepalive_note("agent_loop.run", model=kwargs["model"], system=system, tools=tools,
-                       thinking=kwargs["thinking"], output_config=kwargs["output_config"])
+        if not _oa["on"]:                        # the stored copy kept warm is Claude's; OpenAI keeps its own 12 hours
+            keepalive_note("agent_loop.run", model=kwargs["model"], system=system, tools=kwargs.get("tools"),
+                           thinking=kwargs["thinking"], output_config=kwargs["output_config"])
         _t_call = time.perf_counter()
 
         def _create(kwargs=kwargs):
+            nonlocal _wire
+            if _oa["on"]:
+                try:
+                    return openai_bridge.create(**kwargs)
+                except Exception as e:  # noqa: BLE001 — a refused key, spent credits, an outage: Claude answers
+                    # The rest of this turn is Claude's, sent as it is for everyone: the shared tool list with its
+                    # message after their text, and what OpenAI already did this turn in Claude's own form.
+                    openai_bridge.fallback(user.id, "agent_loop.run", e)
+                    _oa["on"] = False
+                    _wire = shared_tools.Wire(lambda: reply_tools(None), tools, site="agent_loop.run", user_id=user.id)
+                    messages[:] = openai_bridge.as_claude(messages)
+                    messages[1:1] = _wire.after_their_text()
+                    _wire.put(kwargs)
+                    keepalive_note("agent_loop.run", model=kwargs["model"], system=system, tools=kwargs.get("tools"),
+                                   thinking=kwargs["thinking"], output_config=kwargs["output_config"])
+            # A billing optimisation must never cost them the reply. A 400 on a request that carried one is sent
+            # again without it, and that one is not asked for again in this process: first the shared tool list's
+            # message (the request goes as it did before, with their own list), then the turn's own breakpoint.
             try:
                 return client.messages.create(**kwargs)
-            except Exception as e:  # noqa: BLE001 — only a 400 on a request that carried the tail breakpoint is handled here
-                # A billing optimisation must never cost them the reply: if the API refuses the request with the
-                # automatic breakpoint on it, send it once more without, and stop asking for the rest of this process.
-                if not (kwargs.get("cache_control") and getattr(e, "status_code", None) == 400):
+            except Exception as e:  # noqa: BLE001 — only a 400 on a request that carried one of the two is handled here
+                if getattr(e, "status_code", None) != 400 or not (kwargs.get("cache_control") or _wire.message is not None):
                     raise
-                global _tail_cache_refused
-                _tail_cache_refused = True
-                logger.warning("TURN_TAIL_CACHE_REFUSED user=%s err=%s — retrying without it; off until restart", user.id, e)
-                kwargs.pop("cache_control", None)
-                return client.messages.create(**kwargs)
+                err = e
+            if _wire.message is not None:
+                _wire.fall_back(kwargs)
+                try:
+                    resp = client.messages.create(**kwargs)
+                except Exception as e:  # noqa: BLE001
+                    if getattr(e, "status_code", None) != 400 or not kwargs.get("cache_control"):
+                        raise
+                    err = e                      # still refused with their own list: it was not (only) the message
+                else:
+                    shared_tools.refused(err, site="agent_loop.run", user_id=user.id)
+                    return resp
+            global _tail_cache_refused
+            _tail_cache_refused = True
+            logger.warning("TURN_TAIL_CACHE_REFUSED user=%s err=%s — retrying without it; off until restart", user.id, err)
+            kwargs.pop("cache_control", None)
+            return client.messages.create(**kwargs)
 
         if commit_gate is not None and i == 0:
             # No-wait replies: a newer text landing during this first call stops the turn now, not when the call
@@ -3110,13 +3165,14 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
             import turn_gate
             _uid = user.id
             resp = turn_gate.call_watching(_create, user=_uid, on_abandoned=lambda r: track(
-                _uid, "agent_loop.superseded", config.AGENT_LOOP_MODEL, r))
+                _uid, "agent_loop.superseded", openai_bridge.model_of(r, config.AGENT_LOOP_MODEL), r))
         else:
             resp = _create()
         _st["timing"]["model_ms"].append(round((time.perf_counter() - _t_call) * 1000))
 
+        _st["model"] = openai_bridge.model_of(resp, config.AGENT_LOOP_MODEL)   # who wrote it, kept with the saved turn
         try:
-            track(user.id, "agent_loop.run", config.AGENT_LOOP_MODEL, resp)
+            track(user.id, "agent_loop.run", _st["model"], resp)
         except Exception as e:  # cost telemetry must never break the reply
             logger.warning("AGENT_LOOP_COST_TRACK_FAILED user=%s err=%s", user.id, e)
 
@@ -3158,7 +3214,12 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
             for block in resp.content:
                 if getattr(block, "type", None) == "tool_use":
                     _t_tool = time.perf_counter()
-                    out = dispatch_tool(block.name, block.input, user.id, message_id=message_id)
+                    if block.name in _wire.withdrawn:
+                        # On the list everyone is sent, withdrawn for them by the message above: it never runs.
+                        logger.warning("AGENT_LOOP_TOOL_NOT_OFFERED user=%s tool=%s", user.id, block.name)
+                        out = shared_tools.NOT_OFFERED
+                    else:
+                        out = dispatch_tool(block.name, block.input, user.id, message_id=message_id)
                     _st["timing"]["tool_ms"] += round((time.perf_counter() - _t_tool) * 1000)
                     results.append({"type": "tool_result", "tool_use_id": block.id, "content": out})
             if not results:

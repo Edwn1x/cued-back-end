@@ -85,6 +85,7 @@ def _saved_context(cur, uid: int, at) -> str | None:
     if not _rows(cur, "select 1 from information_schema.tables where table_name='turn_contexts'"):
         return None
     rows = _rows(cur, "select context from turn_contexts where user_id=%s and created_at >= %s and created_at < %s "
+                      "and coalesce(kind, 'reply') = 'reply' "          # not a check-in decision saved in that window
                       "order by id limit 1", (uid, at - timedelta(seconds=5), at + timedelta(minutes=5)))
     try:
         return zlib.decompress(bytes(rows[0]["context"])).decode("utf-8") if rows else None

@@ -552,7 +552,7 @@ def test_context_shows_the_job_in_flight_and_the_finished_one_with_its_id(db, wo
 def test_loop_offers_the_tool_only_to_people_who_have_it():
     import agent_loop
     src = open(agent_loop.__file__).read()
-    assert "computer.enabled_for(user)" in src and "computer.tool_for(user)" in src
+    assert "computer.enabled_for(user)" in src and "computer.tool_for(None if everyone else user)" in src
 
 
 def test_worker_rules_no_sign_in_no_payment_pages_are_data():

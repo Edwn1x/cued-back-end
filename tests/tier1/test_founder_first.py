@@ -294,3 +294,23 @@ def test_copyable_things_alone_in_their_own_text_is_for_the_list_only(pair, db):
         assert ("alone in its own text" in computer.compose_prompt(row, u)) is (u is me)
     assert texts[me.id] == "4 rooms are open.\n---\nrooms.png: https://cued.test/f/tok"
     assert texts[other.id] == "4 rooms are open.\nrooms.png: https://cued.test/f/tok"      # as before the merge
+
+
+def test_on_the_one_shared_tool_list_only_the_lists_computer_tool_is_swapped(pair, monkeypatch):
+    """The list everyone is sent (shared_tools.py) keeps the description everyone has. For the trial list the
+    coaching one replaces it in a block after their text; someone not on the list gets no block for it."""
+    import computer
+    import shared_tools
+    from agent_loop import reply_tools
+    me, other = pair
+    for name, value in (("TASKS_ENABLED", True), ("COMPUTER_ENABLED", True), ("COMPUTER_AGENT_ID", "agent_x"),
+                        ("COMPUTER_ENVIRONMENT_ID", "env_x"), ("COMPUTER_USER_IDS", frozenset())):
+        monkeypatch.setattr(config, name, value)
+    shared = reply_tools(None)
+    assert computer.USE_COMPUTER_TOOL in shared
+
+    def swapped(user):
+        return [b["tool"]["definition"] for b in shared_tools.blocks(shared, reply_tools(user))
+                if b["type"] == "tool_addition" and b["tool"]["definition"].get("name") == "use_computer"]
+    assert swapped(other) == []
+    assert swapped(me) == [computer.tool_for(me)] and "nutrition calculator" in swapped(me)[0]["description"]

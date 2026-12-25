@@ -157,7 +157,7 @@ def test_a_gym_near_home_over_break_goes_to_the_computer_and_no_price_is_guessed
     print(f"[COMPUTER] briefs: {[j.computer.get('brief') for j in jobs]}")
     assert len(jobs) == 1, "comparing a few gyms' own price pages is the computer's job"
     brief = jobs[0].computer["brief"].lower()
-    assert "sacramento" in brief and "day pass" in brief and ("jan" in brief or "1/10" in brief)
+    assert "sacramento" in brief and re.search(r"day[- ]pass", brief) and ("jan" in brief or "1/10" in brief)
     assert str(user.weight_lbs or "no weight") not in brief and "fat loss" not in brief, "only what the job needs goes in the brief"
     assert not re.findall(r"\$\s?\d+", reply), "a price before the job ran is a guess"
 

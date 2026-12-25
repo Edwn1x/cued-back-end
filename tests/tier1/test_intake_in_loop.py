@@ -66,7 +66,10 @@ def _is_loop(kw) -> bool:
 
 
 def _tool_names(kw) -> set:
-    return {t.get("name") for t in (kw.get("tools") or []) if isinstance(t, dict)}
+    """The tools in force for this person: the shared list less what the request withdraws,
+    plus what it adds (shared_tools)."""
+    import shared_tools
+    return set(shared_tools.offered(kw))
 
 
 def _intake_counter(monkeypatch):

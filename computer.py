@@ -81,6 +81,12 @@ def enabled_for(user) -> bool:
     return not ids or getattr(user, "id", None) in ids
 
 
+def enabled_for_everyone() -> bool:
+    """On with no allowlist: the tool is on the list everyone is sent (shared_tools.py). With an allowlist
+    it is added for the people on it."""
+    return bool(config.COMPUTER_ENABLED and config.TASKS_ENABLED and configured()) and not config.COMPUTER_USER_IDS
+
+
 # ─── the worker (what scripts/computer_setup.py creates on Anthropic's side) ─
 
 WORKER_SYSTEM = """You are the hands of Cued, an assistant people text. Cued sends you a job. You do it on this computer and hand back the result. The person never reads your words: Cued reads your report and tells them in its own voice, so write for a colleague who was not watching.

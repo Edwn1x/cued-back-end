@@ -39,6 +39,16 @@ Around the public launch on 2027-01-19, slow these changes down further so new u
 
 Founder, 2026-12-23: "test them and then merge them and turn on switches only for me". A build can be merged with its switch off by default and on for the trial list alone (`trial.on(switch, user)`; the list is `config.PERSON_FIRST_TRIAL_USER_IDS`, the founder's own account). Everyone else is then sent exactly what they were sent before, so such a merge is not a batch item. `trial.SWITCHES` names the builds merged this way; `tests/conftest.py` turns them on for the suite and `tests/tier1/test_founder_first.py` checks each one off. Giving a build to everyone is its default in `config.py` going to `true`: that is the batch item, with the label and the `Changelog:` line.
 
+### A listed number on OpenAI
+
+Founder, 2026-12-24: his own number is answered by OpenAI's `gpt-6.2-sol`, paid from a key with $1,000 of credits. `openai_bridge.py` translates the two calls that are "the coach" to a person, the reply loop and the check-in decision, for the accounts in `config.OPENAI_USER_IDS` (default: his). Memory, summaries, reminders and every other call stay on Claude, and so does everyone who is not listed. If OpenAI cannot answer, Claude finishes that turn.
+
+- `OPENAI_API_KEY` is a Railway secret on `web`. Without it the list does nothing. Emptying the list (`OPENAI_USER_IDS=`) puts everyone back on Claude.
+- Adding anyone else to the list is a change of model for them: the default in `config.py`, in a `daily-batch` pull request with its `Changelog:` line.
+- OpenAI's API is not Claude's with another name. Left to its defaults it makes every field of a tool required (so the model fills them all in, empty or false), writes search sources into the sentence, and stores the standing instructions together with the person's page; the bridge sets those three right, and anything else that differs shows up in the live checks. Before widening the list, run the release check through it: `CUED_LIVE_PROVIDER=openai AGENT_LOOP_EFFORT=medium python scripts/release_check.py --set core` (graders and background calls still use the Anthropic key).
+- The key is limited to 1,000,000 tokens a minute, about 17 coach calls (each sends about 55,000 tokens, stored or not). One number is far under that. A run of the release check is not: it finishes, with waits and a few turns answered by Claude. Ask OpenAI for a higher limit before many people are listed.
+- The admin console shows who is listed and what the credits have paid for: `/admin/costs` ("Who we pay"), the person page and the people list.
+
 ### Avoid trickling merges
 
 Stack related changes into one merge rather than several a few minutes apart. Every deploy restarts the process, and interval jobs count from process start. The check-in sweep and the calendar, Google Health, Canvas and bCourses syncs resume their clocks across a deploy (`job_clock.py`, `scheduler.resumed_job`); the other interval jobs (onboarding re-engagement, the episodic digest, the workout-abandon sweep) still start from zero each time.

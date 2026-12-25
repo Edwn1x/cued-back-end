@@ -95,10 +95,10 @@ def test_eating_it_later_takes_the_row_off_through_manage_log(db, pantry_on):
 
 
 def test_tool_is_offered_only_with_both_flags():
-    """The loop's tool list is built inline in run_agent_loop; the registration is gated on
+    """The loop's tool list is built in reply_tools; the registration is gated on
     both flags (the PANTRY block that makes the row useful is RECEIPTS_ENABLED-gated)."""
     import inspect, agent_loop
-    src = inspect.getsource(agent_loop.run_agent_loop)
+    src = inspect.getsource(agent_loop.reply_tools)
     assert "if config.STOCK_PANTRY_TOOL_ENABLED and config.RECEIPTS_ENABLED:" in src
     assert "tools.append(STOCK_PANTRY_TOOL)" in src
     from agent_tools import _HANDLERS, STOCK_PANTRY_TOOL

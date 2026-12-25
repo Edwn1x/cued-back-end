@@ -96,7 +96,8 @@ def test_the_coach_reads_it_on_a_real_turn_after_the_shared_prompt(db, driver, i
 def test_an_sms_thread_is_never_told_about_imessage_things(db, driver, imessage_on, sidecar, anthropic_stub):
     user = _person(db, channel="sms")
     kw, system = _what_the_model_got(anthropic_stub, driver, user)
-    names = {t.get("name") for t in kw["tools"]}
+    import shared_tools
+    names = set(shared_tools.offered(kw))   # everyone is sent one list; an SMS thread's request withdraws these
     assert not names & {"edit_my_text", "send_with_effect", "react_to_message"}
     assert "edit_my_text" not in system and "send_with_effect" not in system and "a tapback and no text" not in system
 

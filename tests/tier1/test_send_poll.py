@@ -232,9 +232,10 @@ def test_allowlist_narrows_the_tool_to_named_users(db, poll_ok, client, driver, 
     assert out.startswith("error:") and "not enabled" in out
     assert len(poll_ok) == 1
     # the loop's offered tool set follows the same answer
+    import shared_tools
     offered: set = set()
     def handler(kw):
-        offered.update(t.get("name") for t in (kw.get("tools") or []))   # every model call this inbound made
+        offered.update(shared_tools.offered(kw))   # every model call this inbound made
         return "ok"
     anthropic_stub.reply_with(handler)
     driver.send(other, "yo")
@@ -389,9 +390,10 @@ def test_heartbeat_offers_send_poll_only_to_allowlisted_users(db, monkeypatch, a
     me = _hb_user(db, monkeypatch)
     other = make_user(db, preferred_channel="imessage", onboarding_step=3)
     monkeypatch.setattr(config, "SEND_POLL_USER_IDS", frozenset({me.id}))
+    import shared_tools
     seen = {}
     def handler(kw):
-        seen.setdefault("tools", []).append({t.get("name") for t in (kw.get("tools") or [])})
+        seen.setdefault("tools", []).append(set(shared_tools.offered(kw)))
         seen.setdefault("sys", []).append("".join(b["text"] for b in kw.get("system")))
         return ToolUse("stay_silent", {"reason": "quiet"})
     anthropic_stub.reply_with(handler)
@@ -601,7 +603,8 @@ def test_proactive_paths_offer_a_poll_only_where_it_lands_as_a_poll(db, poll_ok,
     assert polls.proactive_ok(ok.id) is False, "two open polls: no third from a proactive path"
 
     seen = []
-    anthropic_stub.reply_with(lambda kw: (seen.append({t.get("name") for t in (kw.get("tools") or [])}),
+    import shared_tools
+    anthropic_stub.reply_with(lambda kw: (seen.append(set(shared_tools.offered(kw))),
                                           ToolUse("stay_silent", {"reason": "quiet"}))[1])
     _allow(monkeypatch, sms_user)
     heartbeat.decide(sms_user.id)
