@@ -524,6 +524,38 @@ def test_writeback_guard_forces_the_edit_once(db, monkeypatch, anthropic_stub):
         s.close()
 
 
+def test_writeback_guard_never_costs_them_the_reply(db, monkeypatch, anthropic_stub):
+    """Production 2026-12-25 (user 51): he corrected a portion, the coach edited the entry and wrote the new numbers;
+    the check fired on two other meals of the day, the coach answered the check [silent], and all he got was a
+    thumbs-up. The check asks for an edit or for the reply "as it was": answered with silence, the reply goes."""
+    from tests._fake_anthropic import ToolUse
+    from agent_loop import run_agent_loop
+    from models import get_session, User
+    from timefmt import local_day_bounds
+    _loop_flags(monkeypatch); _usda_stub(monkeypatch)
+    user = make_user(db, **AISLINN)
+    start, _ = local_day_bounds(user)
+    _seed_meal(db, user.id, "homemade McMuffin, ham + egg whites", 260, 22, start - timedelta(hours=7))
+    calls = []
+
+    def handler(kw):
+        if not kw.get("tools"):
+            return "freeform"
+        calls.append(kw["messages"][-1])
+        if len(calls) == 1:
+            return ToolUse("usda_food_lookup", {"query": "egg white raw"})
+        return "the whites come to 48 cal, 10g protein" if len(calls) == 2 else "[silent]"
+
+    anthropic_stub.reply_with(handler)
+    s = get_session()
+    try:
+        reply = run_agent_loop(s.get(User, user.id), "90g egg white", "freeform")
+    finally:
+        s.close()
+    assert len(calls) == 3 and "code check" in calls[2]["content"], "the check still asks once"
+    assert reply == "the whites come to 48 cal, 10g protein"
+
+
 def test_writeback_guard_never_loops_and_skips_when_edited_or_numberless(db, monkeypatch, anthropic_stub):
     from tests._fake_anthropic import ToolUse
     from agent_loop import run_agent_loop

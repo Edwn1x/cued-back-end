@@ -19,8 +19,9 @@ How the request maps (checked live on gpt-6.2-sol, 2026-12-24):
     cache_control on a       an explicit cache breakpoint on the last stored block (12 hours where ours says one
     system block             hour). OpenAI's automatic caching stores the standing part and the person's page as
                              one piece, so a page that changes every turn would re-store all of it every turn.
-    the turn's own           a breakpoint on the last thing in `input` (their text, or the last tool result), so
-    cache_control            the next call of the same turn reads the turn so far
+    the turn's own           a breakpoint on the last thing in `input` (their text, or the last tool result), and
+    cache_control            again wherever an earlier call of the turn ended: OpenAI reads a stored copy only at
+                             a breakpoint the request itself carries, so the earlier ends have to stay marked
     tools                    function tools, each marked `strict: false` (unmarked, OpenAI makes every field of a
                              tool required and the model fills them all in); web_search becomes OpenAI's own
                              search tool, max_uses its max_tool_calls
@@ -262,6 +263,27 @@ def _tools(tools) -> tuple[list[dict], int | None]:
     return out, max_searches
 
 
+def _the_models(item: dict) -> bool:
+    """An item the model wrote (its reasoning, a tool call, a search, its text), not one we sent."""
+    return not (item.get("type") == "function_call_output" or item.get("role") in ("user", "developer"))
+
+
+def _marked(item: dict) -> dict:
+    """The item with a 30-minute breakpoint on its last part: where a call of this turn ends. Only what the
+    person said or a tool handed back is marked; anything else is returned as it is."""
+    if item.get("type") == "function_call_output":
+        out = item.get("output")
+        parts = [{"type": "input_text", "text": out or " "}] if isinstance(out, str) else list(out or [])
+        if parts:
+            parts[-1] = {**parts[-1], "prompt_cache_breakpoint": _breakpoint(SHORT)}
+            return {**item, "output": parts}
+    elif item.get("role") == "user" and item.get("content"):
+        parts = list(item["content"])
+        parts[-1] = {**parts[-1], "prompt_cache_breakpoint": _breakpoint(SHORT)}
+        return {**item, "content": parts}
+    return item
+
+
 def request_body(kwargs: dict) -> dict:
     """The Responses API request for one call the reply loop or the check-in built for Claude. Pure."""
     items = _system_items(kwargs.get("system"))
@@ -277,18 +299,15 @@ def request_body(kwargs: dict) -> dict:
                                if _get(b, "type") == "text" and _get(b, "text")) if not isinstance(content, str) else content
             if text:
                 items.append({"role": "developer", "content": [{"type": "input_text", "text": text}]})
-    if kwargs.get("cache_control") and items:    # the turn's own breakpoint: the turn so far, for its next call
-        last = items[-1]
-        if last.get("type") == "function_call_output":
-            out = last.get("output")
-            parts = [{"type": "input_text", "text": out or " "}] if isinstance(out, str) else list(out or [])
-            if parts:
-                parts[-1] = {**parts[-1], "prompt_cache_breakpoint": _breakpoint(SHORT)}
-                items[-1] = {**last, "output": parts}
-        elif last.get("role") == "user" and last.get("content"):
-            parts = list(last["content"])
-            parts[-1] = {**parts[-1], "prompt_cache_breakpoint": _breakpoint(SHORT)}
-            items[-1] = {**last, "content": parts}
+    if kwargs.get("cache_control"):
+        # The turn's own breakpoints. OpenAI reads a stored copy only where THIS request carries a breakpoint, so
+        # the end of every earlier call of the turn is marked again beside the new end; marked there, the call
+        # before this one is read and only what came after it is stored. Marked at the new end alone (live,
+        # 2026-12-25, the founder's first texts on Sol): every call of a turn stored his page and the turn so far
+        # again, about 12,000 tokens at the storing price, and read none of what the call before had stored.
+        for at, item in enumerate(items):
+            if at + 1 == len(items) or _the_models(items[at + 1]):
+                items[at] = _marked(item)
     tools, max_searches = _tools(kwargs.get("tools"))
     body = {"model": model(), "store": False, "input": items,
             "prompt_cache_options": {"mode": "explicit", "ttl": SHORT}}
