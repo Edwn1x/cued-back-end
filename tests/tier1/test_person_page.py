@@ -14,6 +14,9 @@ NOW = datetime(2026, 12, 17, 12, 0)          # noon UTC = 4am Pacific, a fixed n
 PAGE = """HOW TO COACH THEM
 Sam lifts three days a week and came to add muscle. He texts short. He decides what he trains (inferred, 12-14 to 12-16).
 
+HEALTH
+Nothing in the thread.
+
 BOUNDARIES
 - Don't ask about dinner (said, 12-16).
 
@@ -140,6 +143,7 @@ def test_markdown_on_the_headings_is_tidied():
 @pytest.mark.parametrize("broken", [
     "",
     PAGE.replace("NOT KNOWN YET", "OPEN QUESTIONS"),                                    # a heading missing
+    PAGE.replace("HEALTH\nNothing in the thread.\n\n", ""),                             # the health section left out
     PAGE.replace("BOUNDARIES", "X").replace("HOW TO COACH THEM", "BOUNDARIES").replace("X", "HOW TO COACH THEM"),   # out of order
     PAGE + "\n" + " ".join(["more"] * 420),                                              # far too long
 ])
@@ -222,7 +226,7 @@ def test_a_page_that_runs_long_is_asked_once_to_cut(db, on, monkeypatch):
         return replies.pop(0)
     monkeypatch.setattr(person_page, "_call", fake)
     assert person_page.write(u.id, NOW) == PAGE
-    assert len(seen) == 2 and "## YOUR PAGE, WHICH RAN TO" in seen[1] and "Cut it to 280 words or fewer" in seen[1]
+    assert len(seen) == 2 and "## YOUR PAGE, WHICH RAN TO" in seen[1] and "Cut it to 300 words or fewer" in seen[1] and "everything under HEALTH" in seen[1]
 
 
 def test_still_too_long_after_the_cut_is_refused(db, on, monkeypatch):
@@ -331,7 +335,7 @@ def test_a_page_that_ran_long_is_told_so_on_the_next_rewrite(db, on, monkeypatch
     seen = []
     _coach(monkeypatch, PAGE, seen)
     assert person_page.write(u.id, NOW)
-    assert "Yesterday's page ran to 342 words. Rewriting is not adding: tonight's page is 280 words or fewer." in seen[0]
+    assert "Yesterday's page ran to 342 words. Rewriting is not adding: tonight's page is 300 words or fewer (HEALTH is the one section never cut to make room)." in seen[0]
     assert "takes the place of what now matters least" in seen[0]
 
 
@@ -402,3 +406,52 @@ def test_a_reply_four_hours_later_and_a_tapback_both_count(db, on):
     _msg(db, u, "in", "Liked", NOW - timedelta(days=1, hours=7), kind="reaction")                   # a tapback
     out = person_page.unasked_ledger(db, u, NOW)
     assert "- check-in: 2 sent; they texted within 6 hours after 2" in out
+
+
+# ── health (2026-12-24) ──────────────────────────────────────────────────────────────────────────────────────────
+
+def test_the_writer_is_told_what_health_is_and_that_their_call_stops_there():
+    import person_page
+    sy = person_page.SYSTEM
+    assert person_page.SECTIONS[1] == "HEALTH"
+    assert "It never reaches what is under HEALTH" in sy and "say in this paragraph where their call stops" in sy
+    assert "No diagnosis and no label of your own" in sy and 'the section is exactly "Nothing in the thread."' in sy
+    assert "stops you from following up on what is in this section" in sy
+
+
+def test_a_page_from_before_health_is_rewritten_into_the_new_shape(db, on, monkeypatch):
+    import person_page
+    from models import PersonPage
+    old = PAGE.replace("HEALTH\nNothing in the thread.\n\n", "")
+    u = make_user(db)
+    first = _msg(db, u, "in", "hi", NOW - timedelta(days=1, hours=8))
+    db.add(PersonPage(user_id=u.id, body=old, words=len(old.split()), last_message_id=first.id, created_at=NOW - timedelta(days=1)))
+    db.commit()
+    _msg(db, u, "in", "back", NOW - timedelta(hours=3))
+    seen = []
+    _coach(monkeypatch, PAGE, seen)
+    assert person_page.write(u.id, NOW) == PAGE
+    assert "## YESTERDAY'S PAGE (your own earlier read)\nHOW TO COACH THEM" in seen[0], "the old page is still handed back"
+    assert person_page.valid(old) is None, "an old-shape page is not saved as tonight's"
+    assert "## THE THREAD (oldest first)" in seen[0] and "hi" in seen[0].split("## THE THREAD (oldest first)")[1], \
+        "the whole thread is read again once, so what belongs under HEALTH from weeks ago can be found"
+
+
+def test_a_new_shape_page_is_rewritten_from_what_came_since(db, on, monkeypatch):
+    import person_page
+    monkeypatch.setattr(person_page, "OVERLAP", 0)
+    u = make_user(db)
+    _msg(db, u, "in", "an old line", NOW - timedelta(days=2))
+    seen = []
+    _coach(monkeypatch, PAGE, seen)
+    person_page.write(u.id, NOW - timedelta(days=1))
+    _msg(db, u, "in", "a new line", NOW - timedelta(hours=3))
+    person_page.write(u.id, NOW)
+    assert "## THE THREAD SINCE THEN" in seen[1] and "a new line" in seen[1] and "an old line" not in seen[1].split("## THE THREAD SINCE THEN")[1]
+
+
+def test_a_heading_with_words_on_its_line_is_still_a_heading():
+    import person_page
+    inline = PAGE.replace("HEALTH\nNothing in the thread.", "**HEALTH:** Nothing in the thread.")
+    assert person_page.valid(inline) == PAGE
+    assert person_page.valid(PAGE.replace("HEALTH\nNothing in the thread.", "HEALTH - Nothing in the thread.")) == PAGE

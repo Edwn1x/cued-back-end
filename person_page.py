@@ -14,6 +14,7 @@ or inferred): go on the build. So each night, for anyone whose thread moved, the
 thread itself:
 
   HOW TO COACH THEM            who they are, how they talk, how much they know, who makes the calls
+  HEALTH                       what bears on their health and is not theirs alone to wave off (added 2026-12-24)
   BOUNDARIES                   what not to do with this person
   WHAT WE GOT WRONG            a miss and what to do instead
   TEXTS THEY DIDN'T ASK FOR    which are welcome, which are not, and when
@@ -25,6 +26,10 @@ said once; the page says who is in front of it. Anything about what they want is
 
 It is built from the thread and from counts code can make (which kinds of unasked text they answered), never from
 the older notes that went stale. Yesterday's page is handed back so what still holds carries forward.
+
+HEALTH was added after an audit of 14 real pages on 2026-12-22: pages said "she makes the calls, help her do it
+her way" for people whose threads held a doctor-managed condition, runs of days under 700 calories, and in one case
+words about harming herself, and had nowhere to put any of it. The founder, 2026-12-24: "do this".
 
 Shadow first: pages are written and shown in the admin console. The coach does not read them until
 PERSON_PAGE_SHOWN_ENABLED, after the founder has read a few.
@@ -44,9 +49,10 @@ import config
 
 logger = logging.getLogger(__name__)
 
-SECTIONS = ("HOW TO COACH THEM", "BOUNDARIES", "WHAT WE GOT WRONG", "TEXTS THEY DIDN'T ASK FOR", "NOT KNOWN YET")
-TARGET_WORDS = 280         # what the page is asked for
-MAX_WORDS = 400            # asked for 280 (real pages come back near 330); over this it is asked once to cut
+SECTIONS = ("HOW TO COACH THEM", "HEALTH", "BOUNDARIES", "WHAT WE GOT WRONG", "TEXTS THEY DIDN'T ASK FOR", "NOT KNOWN YET")
+NO_HEALTH = "Nothing in the thread."
+TARGET_WORDS = 300         # what the page is asked for
+MAX_WORDS = 400            # asked for 300 (real pages come back near 330); over this it is asked once to cut
 FIRST_THREAD = 300         # messages read for a first page
 OVERLAP = 30               # earlier messages re-read on a rewrite, for context
 MAX_THREAD_CHARS = 70_000
@@ -90,10 +96,13 @@ Anything about what they want carries a mark: (said, MM-DD) when they said it ou
 
 Do not record what is sent on a schedule, what tools or features exist, their numbers for today, or anything that changes by the hour. Do not record a reminder or ping as something they want unless they asked for it.
 
-Plain words, short sentences. At most 280 words in total. Use exactly these five headings, each on its own line, in this order:
+Plain words, short sentences. At most 300 words in total. Use exactly these six headings, each on its own line, in this order:
 
 HOW TO COACH THEM
-One short paragraph: who they are, what they came for, how they talk, how much they know, who makes the calls.
+One short paragraph: who they are, what they came for, how they talk, how much they know, who makes the calls. "Makes their own calls" is about how they train and eat day to day. It never reaches what is under HEALTH: when there is something there, say in this paragraph where their call stops.
+
+HEALTH
+What in the thread bears on their health and is not theirs alone to wave off: something a doctor is managing, an injury, a medication, a run of days on very little food, a goal weight or a pace of loss that would hurt them, words about harming themselves or hating their body. Up to 4 bullets. Each says what they said or what the log shows, with its date, as fact. No diagnosis and no label of your own: "three days under 700 cal (12-15 to 12-18)", never a name for a condition they did not use. Keep a line here for as long as it could still matter, even when they have not raised it again. An ordinary cut, one missed meal, a hard week, soreness or a joke is not health: most people have nothing here, and then the section is exactly "Nothing in the thread." Nothing on this page, no boundary and no "not welcome", stops you from following up on what is in this section.
 
 BOUNDARIES
 Up to 4 bullets: things not to do with this person, each with its mark. Each one has to leave you able to do the job they came for: "don't set his loads from a guess" is a boundary; "build loads only from numbers he gives" would leave him with no plan.
@@ -217,6 +226,10 @@ def shaped(text: str | None) -> str | None:
     body = (text or "").strip()
     if not body:
         return None
+    names = "|".join(re.escape(s) for s in SECTIONS)
+    # A heading with its first words on the same line ("HEALTH: Nothing in the thread.") is put on its own line.
+    body = re.sub(r"^[#* \t]*(" + names + r")\**[ \t]*[:\u2014-][ \t]*\**[ \t]*(\S.*)$", lambda m: m.group(1).upper() + "\n" + m.group(2),
+                  body, flags=re.MULTILINE | re.IGNORECASE)
     body = re.sub(r"^[#* \t]*(" + "|".join(re.escape(s) for s in SECTIONS) + r")[*: \t]*$",
                   lambda m: m.group(1).upper(), body,
                   flags=re.MULTILINE | re.IGNORECASE)
@@ -230,14 +243,17 @@ def shaped(text: str | None) -> str | None:
 
 
 def valid(text: str | None) -> str | None:
-    """The page as it will be saved, or None: all five headings in order, and not over MAX_WORDS."""
+    """The page as it will be saved, or None: all six headings in order, and not over MAX_WORDS."""
     body = shaped(text)
     return body if body is not None and len(body.split()) <= MAX_WORDS else None
 
 
 def _ask(user, session, page, now: datetime) -> tuple[str, int | None]:
     from timefmt import resolve_tz
-    text, last_id = thread(session, user, after_id=(page.last_message_id if page is not None else None))
+    # A page from before HEALTH (or any older shape) is rewritten from the whole thread once, not only from what came
+    # since: something said weeks ago that belongs under HEALTH was never on that page to be carried forward.
+    reread = page is not None and shaped(page.body) is None
+    text, last_id = thread(session, user, after_id=(page.last_message_id if page is not None and not reread else None))
     local = now.replace(tzinfo=timezone.utc).astimezone(resolve_tz(user))
     parts = [f"Their name: {user.name or 'not given'}. Tonight is {local.strftime('%A %m-%d')}, their time."]
     if page is not None and (page.body or "").strip():
@@ -245,14 +261,14 @@ def _ask(user, session, page, now: datetime) -> tuple[str, int | None]:
     ledger = unasked_ledger(session, user, now)
     if ledger:
         parts.append(ledger)
-    head = ("## THE THREAD SINCE THEN (oldest first, with a little from before)" if page is not None
+    head = ("## THE THREAD SINCE THEN (oldest first, with a little from before)" if page is not None and not reread
             else "## THE THREAD (oldest first)")
     parts.append(f"{head}\n{text}")
     if page is not None and (page.words or 0) > TARGET_WORDS:
         # Five nights in production, 2026-12-18 to 12-22: the average page went from 314 to 342 words and its marks
         # from 4.6 to 7.9. A rewrite was adding more than it dropped.
         parts.append(f"Yesterday's page ran to {page.words} words. Rewriting is not adding: tonight's page is "
-                     f"{TARGET_WORDS} words or fewer. Whatever is new takes the place of what now matters least: "
+                     f"{TARGET_WORDS} words or fewer (HEALTH is the one section never cut to make room). Whatever is new takes the place of what now matters least: "
                      "a miss already fixed, a detail that would not change how you act, a line that says twice what "
                      "another says. One mark per line is enough.")
     parts.append("Write the page.")
@@ -299,7 +315,8 @@ def write(user_id: int, now: datetime | None = None, *, force: bool = False) -> 
             n = len(shaped(raw).split())
             logger.info("PERSON_PAGE_TOO_LONG user=%s words=%s; asking for a cut", user_id, n)
             body = valid(_call(user_id, f"{instruction}\n\n## YOUR PAGE, WHICH RAN TO {n} WORDS\n{shaped(raw)}\n\n"
-                                        "Cut it to 280 words or fewer. Keep the five headings and the marks. Drop "
+                                        "Cut it to 300 words or fewer. Keep the six headings, everything under HEALTH, and "
+                                        "the marks. Drop "
                                         "the lines that would change least about how you act with them. Reply with "
                                         "only the page."))
         if body is None:
