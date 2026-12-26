@@ -3,7 +3,7 @@ Tier-2 (live) — one computer job end to end: the real worker on Anthropic's Ma
 browser on a real public site, the real coach writing the text.
 
 A person asks which study rooms are open tomorrow afternoon. The job goes through the same sweep
-production runs (agent_tasks.fire_due): start a capped session, look in on it, save the report and
+production runs (agent_tasks.fire_computer): start a capped session, look in on it, save the report and
 the screenshot, have the coach write the one text. Costs about $0.50 and takes 3-6 minutes.
 
 Needs the worker and its sandbox template to exist (scripts/computer_setup.py prints the ids):
@@ -28,7 +28,7 @@ JOB = ("Open https://berkeley.libcal.com/ in the browser and find which group st
 def test_study_room_job_runs_on_the_real_computer_and_the_coach_texts_the_result(db, monkeypatch, sms_capture):
     import config, computer
     from tests.factories import make_user
-    from agent_tasks import fire_due
+    from agent_tasks import fire_computer
     from models import AgentTask, ComputerFile, TokenUsage
 
     agent_id, env_id = os.getenv("COMPUTER_AGENT_ID", ""), os.getenv("COMPUTER_ENVIRONMENT_ID", "")
@@ -52,12 +52,12 @@ def test_study_room_job_runs_on_the_real_computer_and_the_coach_texts_the_result
     t0 = time.monotonic()
     row = None
     while time.monotonic() - t0 < 14 * 60:
-        fire_due(datetime.now(timezone.utc).replace(tzinfo=None))
+        fire_computer(datetime.now(timezone.utc).replace(tzinfo=None))
         db.expire_all()
         row = db.get(AgentTask, tid)
         if row.status in ("done", "failed", "cancelled"):
             break
-        time.sleep(10)
+        time.sleep(config.COMPUTER_SWEEP_SECONDS)
     state = row.computer or {}
     print(f"\n--- status={row.status} minutes={state.get('minutes')} why={state.get('why')} cost=${state.get('cost_usd')}")
     print("--- worker report:\n" + (state.get("report") or ""))

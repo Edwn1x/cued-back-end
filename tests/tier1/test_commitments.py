@@ -440,3 +440,92 @@ def test_a_single_meal_is_not_a_commitment_and_the_tools_say_so():
     import lookback
     for text in (commitments.OPEN_COMMITMENT_TOOL["description"], lookback.SYSTEM):
         assert "single meal" in text and "logging" in text
+
+
+# ── production 2026-12-26: a check promised for 2:00 pm waited behind a 1:21 pm check-in nobody had answered ──
+
+@pytest.fixture
+def daytime(monkeypatch):
+    """The real gate (heartbeat.guardrail_reason), with the night pinned off so the test reads the same at any hour."""
+    import heartbeat
+    box = {"night": False}
+    monkeypatch.setattr(heartbeat, "_in_standing_quiet_hours", lambda *a, **k: box["night"])
+    return box
+
+
+def _unanswered_check_in(db, u, now, *, minutes_ago=39):
+    _msg(db, u, "in", "Maybe Saturday", at=now - timedelta(days=2))
+    _msg(db, u, "out", "50 and rainy out there. You got in a mile last night.", at=now - timedelta(minutes=minutes_ago),
+         message_type="heartbeat")
+
+
+def test_a_check_the_coach_promised_for_a_set_time_is_not_held_by_an_earlier_unanswered_check_in(db, daytime, writer, sms_capture):
+    """"I'll check how your legs feel that day before we decide", due 2:00 pm. A check-in went at 1:21 pm and was
+    not answered; the rule against a second unprompted text held the promise for three hours."""
+    import commitments
+    u = _user(db)
+    now = _utcnow()
+    _unanswered_check_in(db, u, now)
+    commitments.open_(u.id, "coach", "check if the mile test is on today and how his legs feel", due_at=now - timedelta(seconds=30))
+    assert commitments._blocked(u, db, now) == "proactive_stack"           # the rule is in force, and
+    assert commitments.fire_due(now) == 1                                  # the promised check goes anyway
+    assert len(_out(db, u)) == 1
+    (r,) = _rows(db, u)
+    assert r.status == "done"
+
+
+def test_how_did_it_go_about_their_own_plan_still_waits_behind_an_unanswered_check_in(db, daytime, writer, sms_capture):
+    import commitments
+    u = _user(db)
+    now = _utcnow()
+    _unanswered_check_in(db, u, now)
+    commitments.open_(u.id, "user", "meal prep on sunday", due_at=now - timedelta(minutes=5))
+    assert commitments.fire_due(now) == 0 and _out(db, u) == []
+    (r,) = _rows(db, u)
+    assert r.status == "open" and r.next_check_at >= now + commitments.DEFER - timedelta(seconds=5)
+
+
+def test_with_both_due_only_the_promised_check_goes_past_the_unanswered_check_in(db, daytime, writer, sms_capture):
+    import commitments
+    u = _user(db)
+    now = _utcnow()
+    _unanswered_check_in(db, u, now)
+    commitments.open_(u.id, "user", "meal prep on sunday", due_at=now - timedelta(minutes=5))
+    commitments.open_(u.id, "coach", "check how the legs feel before the mile", due_at=now - timedelta(minutes=1))
+    assert commitments.fire_due(now) == 1
+    assert writer[-1]["what"] == ["check how the legs feel before the mile"]
+    theirs, promised = _rows(db, u)
+    assert promised.status == "done"
+    assert theirs.status == "open" and theirs.follow_ups == 0 and theirs.next_check_at >= now + commitments.DEFER - timedelta(seconds=5)
+
+
+def test_a_promised_check_is_still_held_at_night_and_in_a_live_conversation(db, daytime, writer, sms_capture):
+    """Only the two rules that ration unprompted texts step aside. The ones that protect the person do not."""
+    import commitments
+    u = _user(db)
+    now = _utcnow()
+    _unanswered_check_in(db, u, now)
+    commitments.open_(u.id, "coach", "check how the legs feel before the mile", due_at=now - timedelta(minutes=1))
+    daytime["night"] = True
+    assert commitments.fire_due(now) == 0 and _out(db, u) == []
+    daytime["night"] = False
+    _msg(db, u, "in", "yo", at=now - timedelta(minutes=2))                 # they are here: the coach does it in the reply
+    assert commitments._blocked(u, db, now, promised=True) == "active_conversation"
+    (r,) = _rows(db, u)
+    assert r.status == "open" and r.next_check_at is not None
+
+
+def test_the_cap_on_check_ins_a_day_does_not_hold_a_promised_check(db, daytime, writer, sms_capture, monkeypatch):
+    """With the day's check-ins used up, a check promised for 6 pm was put off every half hour until tomorrow."""
+    import commitments
+    import heartbeat
+    from models import HeartbeatTick
+    u = _user(db)
+    now = _utcnow()
+    _msg(db, u, "in", "can u check in tonight", at=now - timedelta(hours=6))
+    monkeypatch.setattr(heartbeat, "_max_per_day", lambda user: 1)
+    db.add(HeartbeatTick(user_id=u.id, decided_at=now, spoke=True, reason="spoke"))
+    db.commit()
+    commitments.open_(u.id, "coach", "check in tonight about dinner", due_at=now - timedelta(seconds=30))
+    assert commitments._blocked(u, db, now) == "daily_budget"
+    assert commitments.fire_due(now) == 1 and len(_out(db, u)) == 1

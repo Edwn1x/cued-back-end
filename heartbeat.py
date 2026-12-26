@@ -583,9 +583,14 @@ def _screen_verdict(client, user_id: int, system, tools, messages) -> str:
         return "error"
 
 
-def guardrail_reason(user, session, *, now=None) -> str | None:
+def guardrail_reason(user, session, *, now=None, skip: frozenset = frozenset()) -> str | None:
     """Return the first guardrail that blocks this tick, or None. Runs in code
-    before any model call — the model can't talk past these."""
+    before any model call — the model can't talk past these.
+
+    `skip` names rules the caller is not held by. Only the two that ration the texts the coach starts on
+    its own may be skipped ("daily_budget", "proactive_stack"), and only commitments.py does: a check the
+    coach promised for a set time is not one of those texts. Every rule that protects the person (night,
+    class, a workout, a hold, a live conversation, someone gone quiet) has no name here and cannot be."""
     # allowlist (burn-in: founder number only)
     if config.HEARTBEAT_ALLOWLIST and user.phone not in config.HEARTBEAT_ALLOWLIST:
         return "not_allowlisted"
@@ -650,7 +655,7 @@ def guardrail_reason(user, session, *, now=None) -> str | None:
     spoke_today = (session.query(HeartbeatTick)
                    .filter(HeartbeatTick.user_id == user.id, HeartbeatTick.spoke.is_(True),
                            HeartbeatTick.decided_at >= day_start).count())
-    if spoke_today >= _max_per_day(user):   # per-user check-in level (more 8 / less 2)
+    if "daily_budget" not in skip and spoke_today >= _max_per_day(user):   # per-user check-in level (more 8 / less 2)
         return "daily_budget"
     # obvious-silence pre-gate: a recent inbound means an active conversation
     last_in = (session.query(Message)
@@ -666,7 +671,7 @@ def guardrail_reason(user, session, *, now=None) -> str | None:
     # the unanswered_gap deadlock, where any reactive reply or legacy briefing used
     # to mute all initiation until the user spoke. See rewrite/heartbeat-calibration.
     from engagement_tracker import has_unanswered_proactive
-    if has_unanswered_proactive(user.id, config.HEARTBEAT_STACK_WINDOW_MINUTES):
+    if "proactive_stack" not in skip and has_unanswered_proactive(user.id, config.HEARTBEAT_STACK_WINDOW_MINUTES):
         return "proactive_stack"
     # FLOOR events hard-gate (deterministic): don't interrupt someone who is provably
     # mid-class. Only the high-precision regex floor gates here; a MODEL-logged event

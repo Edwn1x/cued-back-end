@@ -326,12 +326,20 @@ def handle_close_commitment(user_id: int, tool_input: dict, **_kw) -> str:
 
 # ── the follow-up ────────────────────────────────────────────────────────────
 
-def _blocked(user, session, now: datetime) -> str | None:
+# The two heartbeat rules that ration texts the coach starts on its own: its cap on check-ins a day, and "not a
+# second unprompted text while the last one is unanswered" (three hours). They do not hold a check the coach
+# promised for a set time (see run_due).
+_RATIONED = frozenset({"daily_budget", "proactive_stack"})
+
+
+def _blocked(user, session, now: datetime, *, promised: bool = False) -> str | None:
     """Why a proactive text must not go right now, or None. The heartbeat's own guardrails (night, class,
     mid-workout, a live conversation, an unanswered nudge just sent), minus its 'still in setup' rule for
-    people whose setup runs in the coach's own loop."""
+    people whose setup runs in the coach's own loop. `promised`: asked for a check the coach promised for a set
+    time, which the rationing rules (_RATIONED) do not hold; every other rule still does."""
     import heartbeat
-    reason = heartbeat.guardrail_reason(user, session, now=now.replace(tzinfo=timezone.utc))
+    reason = heartbeat.guardrail_reason(user, session, now=now.replace(tzinfo=timezone.utc),
+                                        skip=_RATIONED if promised else frozenset())
     if reason != "onboarding":
         return reason
     # In setup under the one loop: the heartbeat stops at 'onboarding', so check the ones that matter here.
@@ -484,6 +492,21 @@ def run_due(user_id: int, now: datetime) -> bool:
                         "opted_out" if getattr(user, "opted_out", False) else "no_coach_turn")
             return False
         reason = _blocked(user, session, now)
+        if reason in _RATIONED:
+            # A check the coach promised for a set time goes at that time. Production 2026-12-26: "I'll check how
+            # your legs feel that day before we decide", due 2:00 pm. A check-in about the weather had gone at
+            # 1:21 pm and was unanswered, so the promise was held here and would have been until after 4:21 pm;
+            # it only happened because they texted first at 2:23 pm. They were told that check was coming: it is
+            # not one more text piled on a quiet person. Night, class, a workout, a hold and a live conversation
+            # still hold it, and "how did it go" about their own plans still waits.
+            kept = [r for r in due if r.who == "coach" and r.due_at is not None]
+            if kept and not _blocked(user, session, now, promised=True):
+                rest = [r.id for r in due if r not in kept]
+                if rest:
+                    _put_off(session, rest, now + DEFER)
+                logger.info("COMMITMENT_PROMISE_NOT_HELD user=%s ids=%s past=%s put_off=%s",
+                            user_id, [r.id for r in kept], reason, rest)
+                due, ids, reason = kept, [r.id for r in kept], None
         if reason in _NEVER:
             _put_off(session, ids, now + timedelta(hours=24))
             return False

@@ -292,7 +292,10 @@ COMPUTER_JOB_BUDGET_CENTS = int(os.getenv("COMPUTER_JOB_BUDGET_CENTS", "150"))  
 COMPUTER_MAX_JOBS_PER_DAY = int(os.getenv("COMPUTER_MAX_JOBS_PER_DAY", "5"))       # per person, rolling 24h
 COMPUTER_MAX_ACTIVE_PER_USER = int(os.getenv("COMPUTER_MAX_ACTIVE_PER_USER", "1"))
 COMPUTER_MAX_MINUTES = int(os.getenv("COMPUTER_MAX_MINUTES", "15"))                 # then it is stopped and we read what it has
-COMPUTER_POLL_SECONDS = int(os.getenv("COMPUTER_POLL_SECONDS", "20"))
+# How often a running job is looked in on, and how often the computer's own sweep runs (agent_tasks.fire_computer).
+# Both were a minute in practice: the look was set to 20s, but the sweep that does the looking ran every 60s.
+COMPUTER_POLL_SECONDS = int(os.getenv("COMPUTER_POLL_SECONDS", "5"))
+COMPUTER_SWEEP_SECONDS = int(os.getenv("COMPUTER_SWEEP_SECONDS", "5"))
 COMPUTER_MAX_FILES = int(os.getenv("COMPUTER_MAX_FILES", "3"))
 COMPUTER_MAX_FILE_BYTES = int(os.getenv("COMPUTER_MAX_FILE_BYTES", str(8 * 1024 * 1024)))
 COMPUTER_FILE_TTL_DAYS = int(os.getenv("COMPUTER_FILE_TTL_DAYS", "30"))

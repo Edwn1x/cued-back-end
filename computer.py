@@ -9,8 +9,9 @@ What it becomes: `use_computer(job)` hands a written brief to a WORKER that has 
 machine: a browser (Chromium, driven by Playwright), a shell, Python, web search, and a folder for
 deliverables. The worker runs on Anthropic's Managed Agents (they host the loop and the sandbox; our
 server only starts the job and reads the result), so nothing heavy runs in the web process and a
-deploy does not kill a job in flight. The job is an AgentTask row of kind "computer" on the same 60s
-sweep as every other deferred task:
+deploy does not kill a job in flight. The job is an AgentTask row of kind "computer", stepped by a sweep
+of its own every COMPUTER_SWEEP_SECONDS (agent_tasks.fire_computer; until 2026-12-26 it rode the 60s sweep
+of every other deferred task, and waited up to a minute to start and a minute to be collected):
 
     queued    use_computer made the row                         -> start a session, send the brief
     working   the session is running                            -> look again in COMPUTER_POLL_SECONDS
@@ -149,7 +150,7 @@ def _state(row) -> dict:
 
 
 def create_job(user_id: int, brief: str, *, continue_task_id=None) -> dict:
-    """Validate + store one job. Returns {"id"} or {"error"}. The sweep starts it within a minute."""
+    """Validate + store one job. Returns {"id"} or {"error"}. The computer's sweep starts it within seconds."""
     brief = (brief or "").strip()
     if len(brief) < BRIEF_MIN_CHARS:
         return {"error": "the job is too short: write the brief a helper would need (what to do, on which "
