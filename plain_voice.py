@@ -237,6 +237,10 @@ def _word(m) -> str:
     w = m.group(1)
     if len(w) > 1 and w.isupper():
         return w                   # RSF, HW4-ish emphasis, OK as an acronym: not ours
+    if w == "W":
+        # A capital W standing alone is a compass letter in an address or a win, and the slang "with" is written
+        # small. Production 2026-12-26 (user 51): "Valley Fitness on W Benjamin Holt" went out as "on With Benjamin Holt".
+        return w
     low = w.lower()
     rep = _WORDS.get(low)
     if rep is None:
