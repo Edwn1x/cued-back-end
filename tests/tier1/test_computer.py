@@ -116,9 +116,9 @@ def _job(user, job=JOB, **kw):
 
 
 def _sweep(db, tid, minutes=0):
-    """One sweep, with the clock moved forward so the row is due."""
-    from agent_tasks import fire_due
-    return fire_due(_utcnow() + timedelta(minutes=minutes, seconds=1))
+    """One sweep of the computer's own clock, moved forward so the row is due."""
+    from agent_tasks import fire_computer
+    return fire_computer(_utcnow() + timedelta(minutes=minutes, seconds=1))
 
 
 def _report(msg):
@@ -205,6 +205,40 @@ def test_sweep_starts_a_capped_session_and_sends_only_the_brief(db, worker, anth
     row = _task(db, tid)
     assert row.status == "pending" and row.computer["phase"] == "working" and row.computer["session_id"] == sid
     assert not sms_capture and not anthropic_stub.calls
+
+
+def test_a_job_is_started_and_collected_within_seconds_on_its_own_clock(db, worker, anthropic_stub, sms_capture):
+    """The first real job (2026-12-26) waited 39 seconds to be started and 29 more to be noticed once the worker
+    had finished: 68 seconds of a six-minute answer spent waiting on a sweep that ran once a minute."""
+    import agent_tasks
+    import scheduler
+    user = make_user(db, name="Sam")
+    tid = _job(user)
+    now = _utcnow()
+    # the minute sweep leaves it alone (a job has one stepper), and the computer's own sweep starts it at once
+    assert agent_tasks.fire_due(now + timedelta(minutes=5)) == 0
+    assert _task(db, tid).computer["phase"] == "queued" and not worker.created
+    assert agent_tasks.fire_computer(now + timedelta(seconds=1)) == 0
+    assert _task(db, tid).computer["phase"] == "working" and len(worker.created) == 1
+    # not looked at again before its few seconds are up; then the finished job is collected and the text goes
+    worker.finish()
+    anthropic_stub.push(_report("b4 and c1 in main stacks are open 3-4 tomorrow."))
+    assert agent_tasks.fire_computer(now + timedelta(seconds=2)) == 0 and not sms_capture
+    assert config.COMPUTER_POLL_SECONDS <= 5 and config.COMPUTER_SWEEP_SECONDS <= 5
+    assert agent_tasks.fire_computer(now + timedelta(seconds=2 + config.COMPUTER_POLL_SECONDS)) == 1
+    assert _task(db, tid).status == "done" and sms_capture
+    src = open(scheduler.__file__).read()
+    assert 'id="computer_fire"' in src and "config.COMPUTER_SWEEP_SECONDS" in src
+
+
+def test_the_computers_sweep_runs_only_the_computers_jobs(db, worker, anthropic_stub, sms_capture):
+    """Each sweep has its own half of the due tasks: a lookup is never run on the fast clock."""
+    import agent_tasks
+    user = make_user(db, name="Sam")
+    r = agent_tasks.create_task(user.id, "find out when the pool reopens", delay_minutes=1)
+    assert "id" in r, r
+    assert agent_tasks.fire_computer(_utcnow() + timedelta(minutes=5)) == 0
+    assert _task(db, r["id"]).status == "pending" and not anthropic_stub.calls and not sms_capture
 
 
 def test_still_working_means_look_again_soon_and_say_nothing(db, worker, anthropic_stub, sms_capture):

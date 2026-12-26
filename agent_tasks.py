@@ -873,19 +873,21 @@ def _finish_routine(row: AgentTask, user, outcome: str, payload, model_line: str
     return False
 
 
-def fire_due(now: datetime | None = None) -> int:
-    """Scheduler sweep (60s): run every pending task whose run_at has passed.
-    Returns the number of texts sent."""
-    if not config.TASKS_ENABLED:
-        return 0
-    now = now or _utcnow()
+def _due_ids(now: datetime, *, computer: bool) -> list:
+    """Pending tasks whose time has come: the computer's jobs, or everything else. Each sweep has its own half, so
+    a job is never stepped by two sweeps at once."""
+    from sqlalchemy import or_
     session = get_session()
     try:
-        ids = [r.id for r in (session.query(AgentTask)
-                              .filter(AgentTask.status == "pending", AgentTask.run_at <= now)
-                              .order_by(AgentTask.run_at).all())]
+        q = session.query(AgentTask.id).filter(AgentTask.status == "pending", AgentTask.run_at <= now)
+        q = (q.filter(AgentTask.kind == "computer") if computer
+             else q.filter(or_(AgentTask.kind.is_(None), AgentTask.kind != "computer")))
+        return [tid for (tid,) in q.order_by(AgentTask.run_at).all()]
     finally:
         session.close()
+
+
+def _fire(ids: list, now: datetime) -> int:
     sent = 0
     for tid in ids:
         try:
@@ -893,8 +895,33 @@ def fire_due(now: datetime | None = None) -> int:
                 sent += 1
         except Exception as e:  # noqa: BLE001 — one bad row must not block the rest
             logger.error("TASK_FIRE_FAILED id=%s err=%s", tid, e, exc_info=True)
+    return sent
+
+
+def fire_due(now: datetime | None = None) -> int:
+    """Scheduler sweep (60s): run every pending task whose run_at has passed, except the computer's jobs, which
+    have their own faster sweep (fire_computer). Returns the number of texts sent."""
+    if not config.TASKS_ENABLED:
+        return 0
+    now = now or _utcnow()
+    sent = _fire(_due_ids(now, computer=False), now)
     _purge_computer_files(now)
     return sent
+
+
+def fire_computer(now: datetime | None = None) -> int:
+    """The computer's own sweep (every COMPUTER_SWEEP_SECONDS): start a job that was just made, look in on one
+    that is running, and have the coach write the text for one that finished. Returns the number of texts sent.
+
+    Why its own. These jobs rode the 60s sweep above, so a job waited up to a minute to be started and a
+    finished one up to a minute to be noticed. The first real job (2026-12-26, "gyms near me with day-pass
+    prices") took 6 minutes 1 second from the ask to the answer, and 68 seconds of that was these two waits:
+    39 before the worker was started and 29 after it had finished. Nothing in between changes: the worker
+    runs on Anthropic's side at its own pace and a look costs one small call."""
+    if not config.TASKS_ENABLED:
+        return 0
+    now = now or _utcnow()
+    return _fire(_due_ids(now, computer=True), now)
 
 
 _last_file_purge: datetime | None = None

@@ -332,6 +332,11 @@ def start_scheduler():
     from agent_tasks import fire_due as tasks_fire_due
     scheduler.add_job(tasks_fire_due, trigger=_IT3(seconds=60), id="tasks_fire",
                       replace_existing=True, coalesce=True, max_instances=1)
+    # The computer's jobs are stepped on a clock of their own, so one is started and collected within
+    # seconds, not within a minute (agent_tasks.fire_computer). One run at a time: a job has one stepper.
+    from agent_tasks import fire_computer as computer_fire
+    scheduler.add_job(computer_fire, trigger=_IT3(seconds=max(2, config.COMPUTER_SWEEP_SECONDS)), id="computer_fire",
+                      replace_existing=True, coalesce=True, max_instances=1)
 
     # The commitments ledger: a commitment that came due gets the coach's follow-up, once, when the
     # conversation is quiet (commitments.py). Flag-gated inside fire_due.

@@ -58,7 +58,7 @@ def test_the_computers_result_gives_the_booking_link_and_the_file_alone(db, monk
     """The 12-14 case. The machine is faked (its report is the real one's shape); the coach writing the text is real."""
     import agent_tasks
     import computer
-    from agent_tasks import fire_due
+    from agent_tasks import fire_computer
     from models import AgentTask
     from tests.factories import make_user
     from tests.tier1.test_computer import FakeWorker
@@ -71,10 +71,10 @@ def test_the_computers_result_gives_the_booking_link_and_the_file_alone(db, monk
                                        "an open hour tomorrow between noon and 6pm. Hand back the rooms, the booking "
                                        "link and a screenshot. Do not book anything.")["id"]
     now = datetime.now(timezone.utc).replace(tzinfo=None)
-    fire_due(now + timedelta(seconds=1))
+    fire_computer(now + timedelta(seconds=1))
     worker.finish(report=REPORT)
     worker.files = [NS(id="file_1", filename="rooms.png", size_bytes=4, data=b"\x89PNG")]
-    assert fire_due(now + timedelta(minutes=1, seconds=1)) == 1
+    assert fire_computer(now + timedelta(minutes=1, seconds=1)) == 1
     db.expire_all()
     texts = _texts(db.get(AgentTask, tid).result)
     print("\n[COPYABLE] the result, one line per text:\n" + "\n".join(f"  | {t!r}" for t in texts))
