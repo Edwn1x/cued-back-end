@@ -2219,9 +2219,6 @@ GUESS_AS_OPTIONS_ENABLED = os.getenv("GUESS_AS_OPTIONS_ENABLED", "true").lower()
 # The summary writer keeps food numbers as foods eaten before, never as food on hand (app.py; a protein bar last
 # eaten abroad was suggested for someone's bag five mornings running).
 EATEN_BEFORE_NOT_ON_HAND_ENABLED = os.getenv("EATEN_BEFORE_NOT_ON_HAND_ENABLED", "true").lower() == "true"       # on for everyone (trial.ON_FOR_EVERYONE)
-# A text the team typed by hand is marked as such in the coach's view of the thread, and someone whose watch is
-# already connected reads as ready in the capability index (agent_loop, capability_index).
-TEAM_TEXTS_AND_WATCH_STATUS_ENABLED = os.getenv("TEAM_TEXTS_AND_WATCH_STATUS_ENABLED", "false").lower() == "true"
 # The background lesson writer on LESSONS_MODEL with the instruction that asks for the miss and the person's words,
 # shown the lessons already held, and yielding to a lesson archived this turn (lessons.py). Off: the writer as it was.
 LESSONS_FROM_CORRECTIONS_ENABLED = os.getenv("LESSONS_FROM_CORRECTIONS_ENABLED", "true").lower() == "true"       # on for everyone (trial.ON_FOR_EVERYONE)
