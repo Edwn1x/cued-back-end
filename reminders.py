@@ -747,7 +747,8 @@ def nearby_note(user_id: int, reminder_id: int) -> str | None:
 def _companions(session, user, row: Reminder, now: datetime, tz: ZoneInfo) -> list:
     """The other reminders of theirs that go out in the same text as `row`, which is due now: the ones due already or
     within REMINDERS_ONE_TEXT_WINDOW_MIN. Never a water rhythm, the program's gym ping (it has its own rules for when
-    it may go), one on hold, or one still waiting for the meal or workout it follows."""
+    it may go), one on hold, or one still waiting for the meal or workout it follows. A one-off is a ping they asked
+    for at a named time: it is never sent early inside another text, only joined when it is already due."""
     if row.every_hours or not one_text_on(user):
         return []
     import reminder_season
@@ -759,6 +760,8 @@ def _companions(session, user, row: Reminder, now: datetime, tz: ZoneInfo) -> li
     out = []
     for r in rows:
         if r.source == "program" or reminder_season.is_held(r) or now - r.fire_at > timedelta(hours=24):
+            continue
+        if r.fire_at > now and not r.recur_days:
             continue
         if r.fire_at > now and getattr(r, "follows", None) in FOLLOWS and follows_on(user) and _on_its_slot(r, tz):
             continue

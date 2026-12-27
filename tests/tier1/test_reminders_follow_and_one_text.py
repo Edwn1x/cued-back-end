@@ -16,7 +16,8 @@ REMINDER_FOLLOWS_ENABLED
 
 REMINDERS_ONE_TEXT_ENABLED
   - reminders of one person due within 45 minutes of each other go out as one text, written once from all of them
-  - never folded into another text: a water rhythm, the program's gym ping, one still waiting for its meal
+  - never folded into another text: a water rhythm, the program's gym ping, one still waiting for its meal,
+    and a one-off before its time (they asked for that ping at that time)
   - setting a reminder near one they already have: the tool result says which, when and how many a day that makes
 
 Off: every reminder is set and sent exactly as before.
@@ -356,6 +357,18 @@ def test_what_is_never_folded_into_another_text(db, sms_capture, anthropic_stub)
         assert not _row(db, rid).sent_count
 
 
+def test_a_one_off_they_asked_for_at_a_time_is_not_sent_early_inside_another_text(db, sms_capture, anthropic_stub):
+    import reminders
+    u = _her(db)
+    dinner = _rem(db, u, DINNER, "19:00")
+    call = _rem(db, u, "call mom", "19:30", days=None)
+    anthropic_stub.push("Dinner time.", "Time to call your mom.")
+    assert reminders.fire_due(T(19, 0) + timedelta(seconds=20)) == 1 and _texts(db, u) == ["Dinner time."]
+    assert _row(db, call).active and not _row(db, call).sent_count and _row(db, dinner).sent_count == 1
+    assert reminders.fire_due(T(19, 30) + timedelta(seconds=20)) == 1
+    assert _texts(db, u) == ["Dinner time.", "Time to call your mom."] and _row(db, call).active is False
+
+
 def test_one_that_followed_its_meal_is_folded_once_its_time_is_close(db, sms_capture, anthropic_stub):
     import reminders
     u = _her(db)
@@ -379,7 +392,7 @@ def test_a_group_the_coach_calls_moot_is_skipped_only_when_all_of_it_repeats(db,
     # With a one-off in it the text always goes, in the reminders' own words.
     v = _her(db)
     _rem(db, v, DINNER, "19:00")
-    _rem(db, v, "call the clinic about Thursday", "19:20", days=None)
+    _rem(db, v, "call the clinic about Thursday", "19:00", days=None)
     anthropic_stub.push("SKIP: nothing to say")
     assert reminders.fire_due(T(19, 0) + timedelta(seconds=20)) == 1
     assert _texts(db, v) == [f"reminder: {DINNER}; call the clinic about Thursday"]
