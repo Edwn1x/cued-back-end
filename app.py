@@ -1178,6 +1178,10 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
         if turn.get("card_setup_after_reply") and not loop_raised:
             import setup_close
             setup_close.flush_card_setup(user.id, turn)
+        # The setup poll the coach chose to send now (setup_sequence.send_setup_menu): after its reply.
+        if turn.get("setup_menu_after_reply") and not loop_raised:
+            import setup_sequence as _setup_sequence
+            _setup_sequence.flush_menu(user.id, turn)
 
         # Setup sequence (setup_sequence.py): while they're engaged in the hours after
         # onboarding, the next owed setup step (a connect offer, then the first card)

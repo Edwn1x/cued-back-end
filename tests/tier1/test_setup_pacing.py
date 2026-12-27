@@ -35,7 +35,10 @@ def _utcnow():
 def _flags(monkeypatch):
     for name, value in (("WEEK_ONE_CLOSE_ENABLED", True), ("INTAKE_IN_LOOP_ENABLED", True),
                         ("INTAKE_IN_LOOP_USER_IDS", frozenset()), ("INTAKE_IN_LOOP_SINCE", None),
-                        ("SETUP_SEQUENCE_ENABLED", True), ("CARD_SETUP_ENABLED", True)):
+                        ("SETUP_SEQUENCE_ENABLED", True), ("CARD_SETUP_ENABLED", True),
+                        # This file is the path where code chooses the menu's moment. Since 2026-12-26 the coach
+                        # chooses it (test_setup_menu_is_the_coachs.py); these hold for the switch turned off.
+                        ("SETUP_MENU_COACH_TIMED_ENABLED", False)):
         monkeypatch.setattr(config, name, value)
 
 

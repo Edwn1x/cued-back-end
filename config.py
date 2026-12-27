@@ -1753,6 +1753,13 @@ SETUP_SEQUENCE_YIELDS_TO_BRIEFING = os.getenv("SETUP_SEQUENCE_YIELDS_TO_BRIEFING
 # A setup step (the connect menu, the water offer) is not sent right after a reply that ends on a question
 # (setup_sequence.on_inbound). Off = it can follow any reply.
 SETUP_STEP_WAITS_FOR_ANSWER = os.getenv("SETUP_STEP_WAITS_FOR_ANSWER", "true").lower() == "true"
+# The connect menu ("Want to connect any of these?") is the coach's to send (setup_sequence.send_setup_menu): the coach
+# is shown that it has not gone yet and sends it right after a reply of its choosing; code no longer puts it behind
+# a reply on its own, and the sweep sends it once the thread has been quiet for SETUP_MENU_QUIET_MINUTES.
+# Production 2026-12-26 (user 134): the poll landed a second after "Where does 100 come from for you?".
+# Off = code sends it after the first reply that does not ask anything, as before.
+SETUP_MENU_COACH_TIMED_ENABLED = os.getenv("SETUP_MENU_COACH_TIMED_ENABLED", "true").lower() == "true"
+SETUP_MENU_QUIET_MINUTES = int(os.getenv("SETUP_MENU_QUIET_MINUTES", "30"))
 # A tapback on the coach's message advances the setup sequence like a text would (live
 # 2026-10-13: 👍 on "connected…" → nothing until quiet hours ended).
 SETUP_ADVANCES_ON_REACTION = os.getenv("SETUP_ADVANCES_ON_REACTION", "true").lower() == "true"
