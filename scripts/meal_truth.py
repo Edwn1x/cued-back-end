@@ -16,6 +16,8 @@ were a clean half, double or triple of the truth (the arithmetic failure). Each 
     stated    every number needed is in the text, so the truth is exact arithmetic
     generic   a stated amount of a plain food; the truth is USDA's number for it
     photo     the amount has to be judged from the picture
+    many      six or seven foods in one text, each scaled off its own label (tests/meal_truth/harder.jsonl)
+    corrected a meal, then a text that corrects it ("it was 2, not 4"); the truth is the day after the correction
 
 --build off is the coach as everyone has it; --build on turns on the meal-estimate build (the four switches named
 in the test module) for the run. Run a set both ways and --compare them.

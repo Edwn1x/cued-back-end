@@ -2245,7 +2245,9 @@ COPYABLE_OWN_TEXT_ENABLED = os.getenv("COPYABLE_OWN_TEXT_ENABLED", "false").lowe
 #
 # The coach gives each food's amount eaten and the numbers it has with the amount they are for, and code multiplies
 # (meal_parts.py). Of the calorie numbers changed after logging in the 30 days to 2026-12-26, a quarter were a clean
-# half, double or triple: arithmetic done in the model's head. A correction to the amount is one field.
+# half, double or triple. A correction to the amount is one field, and the row keeps what its numbers are per.
+# Measured the same day: with the numbers stated in a text the coach already multiplies correctly (49 of 50 with
+# this off), so this is about corrections and a record of where a number came from, not a more accurate first log.
 MEAL_AMOUNTS_ENABLED = os.getenv("MEAL_AMOUNTS_ENABLED", "false").lower() == "true"
 # A reference number held here (food_reference.py): USDA's tables in the repository, and the numbers the coach has
 # already read off a label or a maker's page, shared. One tool in place of usda_food_lookup, and after a log an

@@ -28,6 +28,16 @@ protein, carbohydrate and fat than the food weighs. Either means the numbers are
 one named, which is the same mistake in another form.
 
 Everyone else is offered the tool they had, and their rows carry no `parts`.
+
+Measured, 2026-12-26 (scripts/meal_truth.py, the live coach over meals with known numbers). With every number
+written in the text, the coach on Opus 5.5 multiplied correctly with this off (49 of 50 text meals; the one miss
+was a case worded so that the food read as bought, not eaten) and with it on (50 of 50), six- and seven-item meals
+included; gpt-6.2-sol got all ten it was given with this on. So the multiplication was not what went wrong
+in a clean text, and the clean multiples in production are more likely an amount read wrong (one sandwich seen
+where there were two) than a product worked out wrong. This does not make a logged number more accurate by itself.
+What it was seen to change: all ten follow-up corrections were made as one field (`amount`, `share` or
+`reference`) with the four totals following, where before each was four numbers and a description rewritten by
+hand; a row says what its numbers are per and where they came from; and numbers that cannot be right are refused.
 """
 from __future__ import annotations
 

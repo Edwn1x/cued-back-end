@@ -16,6 +16,13 @@ logged day two thirds of the calories rested on such a guess. Three things were 
   the size of the bowl, mug or scoop a person eats from every day was worked out again from every photo, and
   never kept once they had said it.
 
+Measured, 2026-12-26 (scripts/meal_truth.py, 60 weighed plates from Nutrition5k). From a photo the coach's
+calories were typically 30 to 37% from the truth on Opus 5.5 and 27% on gpt-6.2-sol, the same photos missed the
+same way run after run: the miss is in reading size from the picture. With these builds on, Opus 5.5 did not move
+(37% to 39% on one sample of 30, 30% to 22% on the other) and gpt-6.2-sol moved a little (27% to 25%, plates within
+10% of the truth 4 to 10 of 30). Nothing here reads a picture better; what it adds is for the turns after the
+picture, which a set of single photos cannot score.
+
 What this does, for the people it is on for.
 
   guessed(rows, meal_calories)   the log_meal result's line about the amounts sized by eye: each with the
