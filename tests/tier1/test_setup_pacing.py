@@ -205,6 +205,34 @@ def test_a_setup_step_does_not_follow_a_reply_that_ends_on_a_question(db, owed, 
     assert not any(k == "setup_menu" for k, _b in _out(db, user))
 
 
+def test_a_question_followed_by_another_sentence_holds_it_too(db, owed, sms_capture, caplog):
+    """User 134, 2026-12-26 8:20 pm: "I want to get to 100 pounds by March though". The reply's last bubble asked where
+    the number comes from and then said she need not answer, so it ended on a full stop, and the menu poll went one
+    second later, in the middle of that."""
+    import logging
+    import setup_sequence as ss
+    caplog.set_level(logging.INFO)
+    user = _done(db)
+    _thread(db, user, ("in", "I want to get to 100 pounds by March though", "freeform"),
+            ("out", "I'm going to be straight with you on this one. At 5'2\", 100 lbs is under the healthy weight range "
+                    "for your height.", "freeform"),
+            ("out", "Where does 100 come from for you? You don't have to answer if it's personal, but knowing helps me "
+                    "build a plan that gets you the look you want and that you can actually stick with.", "freeform"))
+    assert ss.on_inbound(user.id) is None
+    assert "reason=reply_asked_a_question" in caplog.text
+    assert not any(k == "setup_menu" for k, _b in _out(db, user))
+
+
+def test_a_question_in_an_earlier_bubble_of_the_same_reply_holds_it(db, owed, sms_capture):
+    import setup_sequence as ss
+    user = _done(db)
+    _thread(db, user, ("in", "ok here is the plan", "freeform"),
+            ("out", "What have you had today?", "freeform"),
+            ("out", "Send it whenever you can.", "freeform"))
+    assert ss.on_inbound(user.id) is None
+    assert not any(k == "setup_menu" for k, _b in _out(db, user))
+
+
 def test_it_goes_after_a_reply_that_does_not_ask(db, owed, sms_capture):
     import setup_sequence as ss
     user = _done(db)

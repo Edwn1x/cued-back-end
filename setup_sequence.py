@@ -389,10 +389,15 @@ _REPLY_TYPES = (None, "freeform", "onboarding", "food_photo", "workout_log", "im
 
 
 def _reply_just_asked_something(session, user_id: int) -> bool:
-    """The coach's reply to their last text ends on a question. A setup step sent a second later buries it.
+    """The coach's reply to their last text asks them something. A setup step sent a second later buries it.
     Production 2026-12-06, twice in one day: "Is your weight actually going up week to week at 2150?" and "What split
     do you usually run?" were each followed within two seconds by "Want to connect any of these: …"; the first was
-    never answered. The step waits for a reply that does not ask, or for the sweep once they have gone quiet."""
+    never answered. The step waits for a reply that does not ask, or for the sweep once they have gone quiet.
+
+    The question can sit anywhere in the reply, in any of its bubbles. Production 2026-12-26 (user 134): she had just
+    said she wants to weigh 100 lb, and the reply closed with "Where does 100 come from for you? You don't have to
+    answer if it's personal, but knowing helps me build a plan … you can actually stick with." The bubble ends on a
+    full stop, so a check of the last character let the menu poll go one second later."""
     if not getattr(config, "SETUP_STEP_WAITS_FOR_ANSWER", True):
         return False
     from models import Message
@@ -401,11 +406,11 @@ def _reply_just_asked_something(session, user_id: int) -> bool:
                .order_by(Message.id.desc()).first())
     if not last_in:
         return False
-    row = (session.query(Message.body)
-           .filter(Message.user_id == user_id, Message.direction == "out", Message.id > last_in[0],
-                   or_(Message.message_type.is_(None), Message.message_type.in_([t for t in _REPLY_TYPES if t])))
-           .order_by(Message.id.desc()).first())
-    return bool(row and row[0] and row[0].rstrip().endswith("?"))
+    rows = (session.query(Message.body)
+            .filter(Message.user_id == user_id, Message.direction == "out", Message.id > last_in[0],
+                    or_(Message.message_type.is_(None), Message.message_type.in_([t for t in _REPLY_TYPES if t])))
+            .all())
+    return any("?" in (body or "") for (body,) in rows)
 
 
 def on_reaction(user_id: int) -> str | None:
