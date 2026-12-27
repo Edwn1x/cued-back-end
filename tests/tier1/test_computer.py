@@ -231,6 +231,20 @@ def test_a_job_is_started_and_collected_within_seconds_on_its_own_clock(db, work
     assert 'id="computer_fire"' in src and "config.COMPUTER_SWEEP_SECONDS" in src
 
 
+def test_the_fast_sweep_does_not_fill_the_log_and_a_failed_run_still_shows():
+    import logging
+    import scheduler
+    f = scheduler._QuietFastSweep()
+    assert f in logging.getLogger("apscheduler.executors.default").filters
+
+    def rec(level, msg):
+        return logging.LogRecord("apscheduler.executors.default", level, __file__, 1, msg, None, None)
+    assert not f.filter(rec(logging.INFO, 'Running job "fire_computer (trigger: interval[0:00:05], next run at: ...)"'))
+    assert not f.filter(rec(logging.INFO, 'Job "fire_computer (trigger: interval[0:00:05], ...)" executed successfully'))
+    assert f.filter(rec(logging.ERROR, 'Job "fire_computer (trigger: interval[0:00:05], ...)" raised an exception'))
+    assert f.filter(rec(logging.INFO, 'Running job "fire_due (trigger: interval[0:01:00], next run at: ...)"'))
+
+
 def test_the_computers_sweep_runs_only_the_computers_jobs(db, worker, anthropic_stub, sms_capture):
     """Each sweep has its own half of the due tasks: a lookup is never run on the fast clock."""
     import agent_tasks
@@ -597,6 +611,19 @@ def test_worker_rules_no_sign_in_no_payment_pages_are_data():
     spec = computer.agent_spec()
     assert spec["tools"][0]["default_config"]["permission_policy"] == {"type": "auto"}
     assert computer.environment_spec()["config"]["networking"] == {"type": "unrestricted"}
+
+
+def test_the_worker_does_not_fight_a_robot_check_and_keeps_working_after_one_refused_step():
+    """The first real job (2026-12-26): Planet Fitness's bot check blocked the browser, the worker wrote a script
+    with a made-up Windows browser identity, the platform refused it twice, and the worker then stopped using its
+    shell for the rest of the job (no checkout total, no holiday hours tab, no screenshots). About 45 seconds lost
+    and three things skipped. Founder, 2026-12-26: this rule, for everyone."""
+    import computer
+    w = computer.WORKER_SYSTEM
+    for part in ("stops you as a robot", "Do not try to get past it", "pretending to be another browser",
+                 "Get the fact another way", "One refused step is only that step"):
+        assert part in w, part
+    assert computer.agent_spec()["system"] == w
 
 
 def test_tool_description_tells_the_coach_what_it_cannot_do():
