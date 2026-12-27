@@ -208,8 +208,75 @@ def _promises_part(promises: list[str] | None, folded: list[str] | None = None) 
     if folded:
         out += ("Closed since this sit-down began, so it will not come back on its own: " + "; ".join(folded) + ". "
                 "If it was folded into the sit-down, this is the only place it happens now: go over each thing it "
-                "promised, one text at a time, before you set next week's target.\n")
+                "promised as part of the sit-down, before you set next week's target.\n")
     return out
+
+
+def poll_follows_reply(user_id: int, now: datetime | None = None) -> bool:
+    """A poll the coach sends while a sit-down is open goes out after its reply, not before it: the poll is the
+    confirm at the end of the coach's read (agent_tools.handle_send_poll)."""
+    if not enabled() or not getattr(config, "SUNDAY_REVIEW_LANDS_ENABLED", True):
+        return False
+    from models import get_session, User
+    session = get_session()
+    try:
+        u = session.get(User, user_id)
+        return bool(u) and _open(state(u), now or _utcnow())
+    finally:
+        session.close()
+
+
+def _yes_part(standing: str | None) -> str:
+    """How a yes is run. Production 2026-12-27 (user 110): the sit-down as first written ("one question at a time…
+    propose it, and when they agree") ran to nine questions in fifty minutes, followed her from the week into sweets
+    and then reminders, and stopped when she stopped typing: next week's target never saved, the weight never
+    mentioned, no recap. Its one proposal sat at the end of a bubble and was passed over. The founder finished it by
+    hand, and this is the shape of what he sent: the work she did, what stays, what the numbers mean, the number,
+    the one action from her own habits with the pattern as its reason, a short list of everything agreed, and the
+    confirm as a poll."""
+    where = f"own words{(' (' + standing + ')') if standing else ''}"
+    if not getattr(config, "SUNDAY_REVIEW_LANDS_ENABLED", True):
+        return (
+            "- yes → run it like a sit-down with a real coach: a few texts, one question at a time. Your FIRST reply is "
+            "about the week itself, nothing else (no small talk, no other setup question): say where it stands in your "
+            f"{where} and ask how it went or what got in the way. A day "
+            "with nothing logged is unknown: ask, don't assume. Name one thing that went right before what "
+            "didn't. Over the next few texts, one at a time, cover what the founder covers in his weekly check-ins: "
+            "the measure you agreed with them, if there is one (the jeans, a waist, their lifts: ask for this week's "
+            "reading), what you noticed from their logs across the week (a pattern, not a single day), and what you "
+            "change, if anything: a week that worked is kept as it was. Then next week's target, "
+            "sized from what they actually did: propose it, and when they agree, close the review. End by calling "
+            "update_goal_milestones(week_target=…, note=…), with focus/approach too if what they are working on should "
+            "change. If the destination itself should change, ask, then set_goal.\n")
+    return (
+        "- yes → run it like a sit-down with a real coach. It has two halves, and you are the one who lands it.\n"
+        "  LISTEN FIRST, briefly. Your FIRST reply is about the week itself, nothing else (no small talk, no other "
+        f"setup question): say where it stands in your {where}, name one thing that went right, and ask how it went "
+        "or what got in the way. A day with nothing logged is unknown: ask, don't assume. After that, at most two "
+        "more questions in the whole sit-down, and only ones whose answer changes what you will tell them: this "
+        "week's reading of the measure you agreed with them (the jeans, a waist, their lifts), or what was behind a "
+        "pattern you see. If they take the talk somewhere else (a craving, a reminder they want), help with that, "
+        "then come back: a sit-down is not over because the talk moved on, it is over when you have closed it.\n"
+        "  THEN YOUR READ, in one reply, as statements, not questions. You have watched their week, so you "
+        "prescribe; do not ask permission for each piece. Each numbered part below is its own short bubble: put a "
+        "line of --- between them (a blank line does not make a new bubble; two very short parts can share one). "
+        "In this order: "
+        "(1) the work they did this week, in specifics. "
+        "(2) What stays as it is, starting with what they are proud of. "
+        "(3) What the numbers mean: the measure you agreed with them, and, where one number is stuck while another "
+        "moved, what that may be and what they will see in a few weeks if the things they control hold. "
+        "(4) What changes, if anything: a week that worked is kept as it was, and you say so. A number that changes "
+        "is said plainly, from and to, sized from what they actually did. "
+        "(5) The ONE new action for next week, built from foods and routines they already have, with the pattern "
+        "in their log that is the reason for it. "
+        "(6) A short list of everything agreed in this conversation, what was settled along the way included. "
+        "Then the confirm as a poll (send_poll: one short question, a yes and a not-quite), not a typed question. "
+        "Call send_poll first and write the read after it: the poll is held and goes out as the last bubble, "
+        "after your read.\n"
+        "  WHEN THEY CONFIRM, close the review: call update_goal_milestones(week_target=…, note=…), with "
+        "focus/approach too if what they are working on should change, and say one short line. If it is not quite "
+        "right for them, change that one thing and confirm again. If the destination itself should change, ask, "
+        "then set_goal.\n")
 
 
 def context_block(user, now: datetime | None = None, *, standing: str | None = None,
@@ -233,17 +300,7 @@ def context_block(user, now: datetime | None = None, *, standing: str | None = N
     return (
         "## SUNDAY SIT-DOWN\n"
         f"{lead} Take their answer:\n"
-        "- yes → run it like a sit-down with a real coach: a few texts, one question at a time. Your FIRST reply is "
-        "about the week itself, nothing else (no small talk, no other setup question): say where it stands in your "
-        f"own words{(' (' + standing + ')') if standing else ''} and ask how it went or what got in the way. A day "
-        "with nothing logged is unknown: ask, don't assume. Name one thing that went right before what "
-        "didn't. Over the next few texts, one at a time, cover what the founder covers in his weekly check-ins: "
-        "the measure you agreed with them, if there is one (the jeans, a waist, their lifts: ask for this week's "
-        "reading), what you noticed from their logs across the week (a pattern, not a single day), and what you "
-        "change, if anything: a week that worked is kept as it was. Then next week's target, "
-        "sized from what they actually did: propose it, and when they agree, close the review. End by calling "
-        "update_goal_milestones(week_target=…, note=…), with focus/approach too if what they are working on should "
-        "change. If the destination itself should change, ask, then set_goal.\n"
+        + _yes_part(standing) +
         "- later → ask when, then sunday_review_answer(answer='later', when_local='YYYY-MM-DD HH:MM').\n"
         "- no / not this week → sunday_review_answer(answer='no'), then ONE small line that fits what they said "
         "(\"all good, here's ur week at a glance for whenever u feel like looking\") and send_stat_card(kind='progress'). "

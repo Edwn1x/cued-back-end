@@ -93,6 +93,11 @@ SUNDAY_REVIEW_ENABLED = os.getenv("SUNDAY_REVIEW_ENABLED", "false").lower() == "
 # The sit-down is shown what the coach said it would come back to and has not yet, and closes what it
 # covers, so the same week is not reviewed twice (sunday_review.own_promises). Off = the block as before.
 SUNDAY_REVIEW_FOLDS_PROMISES_ENABLED = os.getenv("SUNDAY_REVIEW_FOLDS_PROMISES_ENABLED", "true").lower() == "true"
+# How a yes to the sit-down is run (sunday_review._yes_part): listen first with a few questions, then the coach's
+# read in one reply (the work they did, what stays, what the numbers mean, the number, one action, a short list of
+# everything agreed), a poll to confirm, and the review closed when they do. Off = "one question at a time…
+# propose it, and when they agree", which ran to nine questions and no ending on 2026-12-27.
+SUNDAY_REVIEW_LANDS_ENABLED = os.getenv("SUNDAY_REVIEW_LANDS_ENABLED", "true").lower() == "true"
 NIGHTLY_RECAP_SWEEP_MINUTES = int(os.getenv("NIGHTLY_RECAP_SWEEP_MINUTES", "10"))
 # Meals mid-setup (onboarding_meals.py, founder 2026-10-27): a meal text / any photo from a
 # user still in onboarding runs the normal agent loop (log_meal etc.), then code asks the

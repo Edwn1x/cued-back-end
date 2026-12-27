@@ -4716,6 +4716,9 @@ SEND_POLL_TOOL = {
 }
 
 
+POLL_AFTER_REPLY = "poll_after_reply"
+
+
 def handle_send_poll(user_id: int, tool_input: dict, *, message_id=None) -> str:
     """An iMessage poll (or its SMS list fallback) via polls.send_poll_to_user — every gate
     (setup done, one open poll, 2–4 distinct short options) answers with an honest line."""
@@ -4734,6 +4737,29 @@ def handle_send_poll(user_id: int, tool_input: dict, *, message_id=None) -> str:
             set_turn_note(user_id, "poll_answer_shown", True)
             record_note(user_id, "coach", ti.get("title"), answered)
             return answered
+    try:
+        import sunday_review
+        follows = sunday_review.poll_follows_reply(user_id)
+    except Exception as e:  # noqa: BLE001 — the poll still goes, the old way
+        logger.warning("POLL_FOLLOWS_REPLY_CHECK_FAILED user=%s err=%s", user_id, e)
+        follows = False
+    if follows:
+        # In an open sit-down the poll is the confirm at the end of the coach's read. Sent from here it would land
+        # before the read (the reply text goes out when the turn ends), and "reply with nothing" would lose the read
+        # altogether (live replay 2026-12-27, 1 of 9). So it waits for the reply and goes right after it.
+        from polls import validate
+        cleaned = validate(ti.get("title"), ti.get("options"), ti.get("topic"))
+        if isinstance(cleaned, str):
+            return cleaned
+        st = _TURN_STATE.setdefault(user_id, {"reacted": False, "reply_to": None})
+        queued = st.setdefault("after_reply", [])
+        if any(t == POLL_AFTER_REPLY for _b, t in queued):
+            return "ok: a poll is already going out after your reply; one is enough"
+        queued.append(({"title": cleaned[0], "options": cleaned[1], "topic": ti.get("topic")}, POLL_AFTER_REPLY))
+        logger.info("SEND_POLL user=%s when=after_reply title=%r", user_id, cleaned[0][:60])
+        return ("ok: the poll goes out right after your reply, as its last bubble. Now write the reply itself: "
+                "anything you wrote before this call was not sent, so your reply is the whole message. Do not "
+                "repeat the poll's question in words.")
     out = send_poll_to_user(user_id, ti.get("title"), ti.get("options"), topic=ti.get("topic"), source="coach")
     logger.info("SEND_POLL user=%s ok=%s title=%r", user_id, out.startswith("ok:"), str(ti.get("title") or "")[:60])
     return out
@@ -5779,6 +5805,13 @@ def flush_after_reply(user_id: int, turn: dict) -> int:
         for body, message_type in items:
             if message_type == profile_page.PROFILE_MESSAGE_TYPE:
                 profile_page.send_profile(user_id)        # a card or the link, decided at send time
+            elif message_type == POLL_AFTER_REPLY:
+                from polls import send_poll_to_user
+                out = send_poll_to_user(user_id, body["title"], body["options"], topic=body.get("topic"), source="coach")
+                if not str(out).startswith("ok"):
+                    # The question still has to reach them: in words, the way a poll that cannot go always does.
+                    logger.warning("POLL_AFTER_REPLY_FAILED user=%s out=%r", user_id, str(out)[:120])
+                    send_sms(phone, body["title"], user_id=user_id, message_type="freeform")
             elif message_type == "chart":
                 import charts
                 charts.send(user_id, body)
