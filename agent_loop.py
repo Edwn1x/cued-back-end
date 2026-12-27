@@ -1098,14 +1098,10 @@ def build_loop_context(user, session) -> str:
         from reply_target import notes as _reply_notes
         from tapbacks import is_event_id as _is_event_id
         answers = _reply_notes(session, user.id, msgs)
-        _team_marked = __import__("trial").on("TEAM_TEXTS_AND_WATCH_STATUS_ENABLED", user)
 
         def _line(m):
             if m.direction == "out":
-                # A text the team typed by hand reads to them as yours: own it, but you didn't write it, so don't
-                # assume a reason or a log behind it that you can't see.
-                who = "Coach [typed by the team in your voice]" if (m.message_type == "admin" and _team_marked) else "Coach"
-                return f"{who}{f' [they reacted {m.tapback}]' if m.tapback else ''}: {m.body}"
+                return f"Coach{f' [they reacted {m.tapback}]' if m.tapback else ''}: {m.body}"
             # Their iMessages carry a ref the react/reply tools can target.
             tag = f" [m{m.id}]" if (m.channel == "imessage" and m.provider_sid and not _is_event_id(m.provider_sid)) else ""
             return f"{user.name}{tag}{answers.get(m.id, '')}: {m.body}"

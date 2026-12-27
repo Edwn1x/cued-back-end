@@ -20,7 +20,6 @@ SWITCHES = (
     "EATEN_BEFORE_NOT_ON_HAND_ENABLED",         # 539  the summary keeps food numbers as "eaten before", not "on hand"
     "SUPERSEDE_STOPS_FIRST_CALL_ENABLED",       # 540  a newer text stops the first model call at once
     "LIFT_ANSWER_MODEL_READ_ENABLED",           # 541  the first-card lift answer is read by a model
-    "TEAM_TEXTS_AND_WATCH_STATUS_ENABLED",      # 542  team-typed texts are marked; a connected watch reads as ready
     "CHECKIN_READS_PERSON_ENABLED",             # 544  the check-in reads who it is texting
     "TOOL_RULES_ON_TOOLS_ENABLED",              # 544  eleven tool rules leave the voice file
     "CALENDAR_CONNECT_OFFER_ENABLED",           # 545  calendar file wording and name, and the one-time connect offer
