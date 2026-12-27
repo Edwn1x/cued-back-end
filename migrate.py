@@ -697,6 +697,8 @@ MIGRATIONS = [
     "CREATE INDEX IF NOT EXISTS ix_activity_days_user_id ON activity_days (user_id)",
     "ALTER TABLE messages ADD COLUMN IF NOT EXISTS effect VARCHAR(16)",
     "ALTER TABLE messages ADD COLUMN IF NOT EXISTS edited_from TEXT",
+    # What a photo showed, kept on their message so later turns can read it (photo_notes.py, 2026-12-27).
+    "ALTER TABLE messages ADD COLUMN IF NOT EXISTS image_note TEXT",
     # Inbound kinds steps 7+8 (2026-11-14): a poll vote's Photon id is
     # `${pollGuid}:${phone}:${optionUUID}:selected:${ms}` ≈ 120 chars. The first live vote hit
     # StringDataRightTruncation on messages.provider_sid VARCHAR(80) (500, no reply) and the

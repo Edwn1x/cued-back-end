@@ -1097,6 +1097,7 @@ def build_loop_context(user, session) -> str:
     if msgs:
         from reply_target import notes as _reply_notes
         from tapbacks import is_event_id as _is_event_id
+        import photo_notes as _photo_notes
         answers = _reply_notes(session, user.id, msgs)
         _team_marked = __import__("trial").on("TEAM_TEXTS_AND_WATCH_STATUS_ENABLED", user)
 
@@ -1108,7 +1109,7 @@ def build_loop_context(user, session) -> str:
                 return f"{who}{f' [they reacted {m.tapback}]' if m.tapback else ''}: {m.body}"
             # Their iMessages carry a ref the react/reply tools can target.
             tag = f" [m{m.id}]" if (m.channel == "imessage" and m.provider_sid and not _is_event_id(m.provider_sid)) else ""
-            return f"{user.name}{tag}{answers.get(m.id, '')}: {m.body}"
+            return f"{user.name}{tag}{answers.get(m.id, '')}: {_photo_notes.shown(m.body, m.image_note)}"
         window = "\n".join(_line(m) for m in msgs)
         parts.append(f"## RECENT CONVERSATION\n{window}")
 
@@ -3115,6 +3116,9 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         context = f"{context}\n\n{inbound_files.DATA_RULE}"
     from agent_tools import begin_turn, peek_turn_state
     begin_turn(user.id)  # react/reply_in_thread record into this; the caller pops it
+    if image_data and config.READ_IMAGE_ENABLED:
+        import photo_notes as _photo_notes_turn
+        _photo_notes_turn.hold(user.id, images)          # what they showed is written on their message after the reply
     # Source provenance for log_meal (photo vs text) — the turn knows, the tool doesn't.
     _st = peek_turn_state(user.id)
     # Where the turn's wall time goes (logged by app.py as AGENT_LOOP_TIMING once the
