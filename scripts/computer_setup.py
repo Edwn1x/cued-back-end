@@ -5,6 +5,13 @@ on Anthropic's side and print the two ids the app needs.
     ANTHROPIC_API_KEY=... python scripts/computer_setup.py            # first time: creates both
     ANTHROPIC_API_KEY=... python scripts/computer_setup.py --update   # after editing the worker's
                                                                       # prompt or tools in computer.py
+    ANTHROPIC_API_KEY=... python scripts/computer_setup.py --check    # is the stored worker the one in
+                                                                      # computer.py? changes nothing
+
+A deploy does not move the worker: it is stored on Anthropic's side, so a merged change to its prompt, tools
+or model reaches people only when `--update` is run (in the live container: `railway ssh --service web --
+python scripts/computer_setup.py --update`). It is a change to what a model is sent, so it goes with the
+daily batch and its changelog line, run in the same sitting as the merge. `--check` says whether that is owed.
 
 Then set in Railway (web):  COMPUTER_AGENT_ID, COMPUTER_ENVIRONMENT_ID, and when ready
 COMPUTER_ENABLED=true (optionally COMPUTER_USER_IDS=<your user id> to try it alone first).
@@ -30,6 +37,19 @@ def main() -> int:
     client = anthropic.Anthropic()
     spec = computer.agent_spec()
     env_spec = computer.environment_spec()
+
+    if "--check" in sys.argv:
+        agent_id = os.getenv("COMPUTER_AGENT_ID", "").strip()
+        if not agent_id:
+            print("--check needs COMPUTER_AGENT_ID in the environment", file=sys.stderr)
+            return 2
+        current = client.beta.agents.retrieve(agent_id)
+        model = getattr(current.model, "id", current.model)
+        behind = [what for what, same in (("model", model == spec["model"]),
+                                          ("instructions", (current.system or "") == spec["system"])) if not same]
+        print(f"worker {agent_id} version {current.version}, model {model}: "
+              + ("same as computer.py" if not behind else "BEHIND computer.py on " + " and ".join(behind) + " (run --update)"))
+        return 1 if behind else 0
 
     if "--update" in sys.argv:
         agent_id = os.getenv("COMPUTER_AGENT_ID", "").strip()

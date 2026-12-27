@@ -25,7 +25,8 @@ def _model_key(model_str: str) -> str | None:
     """Map Anthropic model id strings -> the keys in config.MODEL_PRICING.
     Returns None for unknown models (caller treats as a no-op). "opus55" is its own
     key (cheaper input/output and a 0.05× cache-read rate); every other Opus id
-    stays "opus" so historical rows keep their as-charged cost."""
+    stays "opus" so historical rows keep their as-charged cost. "sonnet55" (Sonnet 5.6
+    and 5.5) is Sonnet 5's price with the same 0.05× cache-read rate."""
     if not model_str:
         return None
     s = model_str.lower()

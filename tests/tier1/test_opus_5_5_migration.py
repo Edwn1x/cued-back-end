@@ -10,10 +10,26 @@ from __future__ import annotations
 import types
 
 
-def test_default_models_are_opus_5_5():
+def test_default_models_are_sonnet_5_6():
+    """2026-12-25: the coach moved from Opus 5.5 to Sonnet 5.6 (config.py says what was measured)."""
     import config
-    assert config.AGENT_LOOP_MODEL == "claude-opus-5-5"
-    assert config.COACH_MODEL == "claude-opus-5-5"
+    assert config.AGENT_LOOP_MODEL == "claude-sonnet-5-6"
+    assert config.COACH_MODEL == "claude-sonnet-5-6"
+
+
+def test_sonnet_5_6_has_its_own_price_and_cache_read_rate():
+    import config
+    from cost_tracking import _model_key, compute_cost
+    assert _model_key("claude-sonnet-5-6") == "sonnet55" and _model_key("claude-sonnet-5-5") == "sonnet55"
+    assert _model_key("claude-sonnet-5") == "sonnet", "Sonnet 5 keeps its own cache-read rate"
+    assert len("sonnet55") <= 10, "token_usage.model is VARCHAR(10)"
+    p = config.MODEL_PRICING["sonnet55"]
+    assert (p["input"], p["output"], p["cache_read"]) == (2.00, 10.00, 0.05)
+    assert abs(compute_cost("sonnet55", _usage(inp=1_000_000)) - 2.00) < 1e-9
+    assert abs(compute_cost("sonnet55", _usage(out=1_000_000)) - 10.00) < 1e-9
+    assert abs(compute_cost("sonnet55", _usage(cr=1_000_000)) - 0.10) < 1e-9, "cache reads at $0.10/M"
+    assert abs(compute_cost("sonnet55", _usage(cc=1_000_000)) - 2.50) < 1e-9, "5-min write 1.25× of $2"
+    assert abs(compute_cost("sonnet", _usage(cr=1_000_000)) - 0.20) < 1e-9
 
 
 def test_model_key_separates_opus_5_5_from_older_opus():
@@ -62,7 +78,7 @@ def test_request_surface_is_5_5_compatible(db, monkeypatch, anthropic_stub):
     heartbeat.decide(user.id)
     assert len(seen) >= 2
     for kw in seen:
-        assert kw.get("model") == "claude-opus-5-5"
+        assert kw.get("model") == config.AGENT_LOOP_MODEL == "claude-sonnet-5-6"
         assert kw.get("thinking") == {"type": "adaptive"}
         assert "budget_tokens" not in str(kw.get("thinking"))
         assert kw.get("output_config", {}).get("effort") in ("low", "medium", "high")

@@ -213,7 +213,8 @@ ALLOWED_ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "*").split(",
 # model. Same request surface as Sonnet 5 (rejects temperature/top_p/top_k and
 # manual budget_tokens; adaptive thinking supported). Env-overridable as the
 # rollback lever, matching the flag culture elsewhere in this file.
-COACH_MODEL = os.getenv("COACH_MODEL", "claude-opus-5-5")
+# 2026-12-25: Opus 5.5 → Sonnet 5.6 with AGENT_LOOP_MODEL below (the setup agent and the coaching summary ride this one).
+COACH_MODEL = os.getenv("COACH_MODEL", "claude-sonnet-5-6")
 # SMS conciseness is PROMPT-governed; this cap is truncation insurance, sized
 # for richer outputs (macro breakdowns, multi-part replies, future features) —
 # a hit cap means a reply cut mid-sentence, which is strictly worse than a long
@@ -287,7 +288,12 @@ COMPUTER_USER_IDS = frozenset(
     int(x) for x in os.getenv("COMPUTER_USER_IDS", "").replace(" ", "").split(",") if x.isdigit())
 COMPUTER_AGENT_ID = os.getenv("COMPUTER_AGENT_ID", "").strip()
 COMPUTER_ENVIRONMENT_ID = os.getenv("COMPUTER_ENVIRONMENT_ID", "").strip()
-COMPUTER_MODEL = os.getenv("COMPUTER_MODEL", "claude-opus-5-5")
+# The worker's model. Sonnet 5.6, was Opus 5.5: on 2026-12-26 three made-up jobs were run on both (a printable
+# schedule, a restaurant's nutrition calculator, gyms with day-pass prices); Sonnet's came back as good or better,
+# for $0.57 against $1.46. The worker is stored on Anthropic's side, so this default reaches jobs only when
+# `scripts/computer_setup.py --update` is run after the merge; until then jobs run on the stored worker and their
+# cost is filed under the model they really ran on (computer._record_cost).
+COMPUTER_MODEL = os.getenv("COMPUTER_MODEL", "claude-sonnet-5-6")
 COMPUTER_JOB_BUDGET_CENTS = int(os.getenv("COMPUTER_JOB_BUDGET_CENTS", "150"))     # hard cap per job, platform-enforced
 COMPUTER_MAX_JOBS_PER_DAY = int(os.getenv("COMPUTER_MAX_JOBS_PER_DAY", "5"))       # per person, rolling 24h
 COMPUTER_MAX_ACTIVE_PER_USER = int(os.getenv("COMPUTER_MAX_ACTIVE_PER_USER", "1"))
@@ -499,7 +505,17 @@ MEMORY_EXTRACTOR_MODEL = os.getenv("MEMORY_EXTRACTOR_MODEL", "claude-sonnet-5")
 # thinking replay across turns), $4/$20 vs $5/$25 and cache reads at $0.20/M vs $0.50/M.
 # Rollback = AGENT_LOOP_MODEL=claude-opus-4-8 in Railway (no code change). Gate was the
 # tier-2 anchors (heartbeat, daily rhythm, meal routing/estimation, voice, onboarding).
-AGENT_LOOP_MODEL = os.getenv("AGENT_LOOP_MODEL", "claude-opus-5-5")
+# 2026-12-25: Opus 5.5 → Sonnet 5.6 (released 12-21; $2/$10, half of Opus 5.5 on every line, same request surface:
+# 0 API errors and 0 refusals in ~750 live calls). Tested 12-24 at medium effort: the core release check passed 128 of
+# 129 moments (the one miss, a wording check, passed 3 of 3 on a rerun); 80 real reply turns replayed from the saved
+# context, judged blind against Opus 5.5 replayed the same way, came out even (12 to 11 and 15 to 8 of 28); the live
+# photo tests passed 23 of 23 on both. A reply turn cost 54% of Opus (Sonnet writes a little more) and took the same
+# time. Every job that reads this setting moves with it: replies, check-ins, reminders, second looks, the person page.
+# Checked live on Sonnet 5.6 on 12-25, on top of the shared tool list (#560): its live test passed 5 of 5 (the
+# message that withdraws or swaps a person's tools is accepted and reads the stored copy), and the keep-alive ping
+# (max_tokens=0, with and without diagnostics) read the stored copy and wrote nothing.
+# Rollback = AGENT_LOOP_MODEL=claude-opus-5-5 and COACH_MODEL=claude-opus-5-5 (no code change).
+AGENT_LOOP_MODEL = os.getenv("AGENT_LOOP_MODEL", "claude-sonnet-5-6")
 # How hard the coach thinks before a reply (output_config.effort: low | medium | high). At low it writes with no
 # thinking at all, and a text that carries a direct question plus something it could look up gets the question
 # answered and the rest ignored (2026-12-17, user 110: asked for dinner portions and named the restaurant; replayed
@@ -2222,9 +2238,6 @@ GUESS_AS_OPTIONS_ENABLED = os.getenv("GUESS_AS_OPTIONS_ENABLED", "true").lower()
 # The summary writer keeps food numbers as foods eaten before, never as food on hand (app.py; a protein bar last
 # eaten abroad was suggested for someone's bag five mornings running).
 EATEN_BEFORE_NOT_ON_HAND_ENABLED = os.getenv("EATEN_BEFORE_NOT_ON_HAND_ENABLED", "true").lower() == "true"       # on for everyone (trial.ON_FOR_EVERYONE)
-# A text the team typed by hand is marked as such in the coach's view of the thread, and someone whose watch is
-# already connected reads as ready in the capability index (agent_loop, capability_index).
-TEAM_TEXTS_AND_WATCH_STATUS_ENABLED = os.getenv("TEAM_TEXTS_AND_WATCH_STATUS_ENABLED", "false").lower() == "true"
 # The background lesson writer on LESSONS_MODEL with the instruction that asks for the miss and the person's words,
 # shown the lessons already held, and yielding to a lesson archived this turn (lessons.py). Off: the writer as it was.
 LESSONS_FROM_CORRECTIONS_ENABLED = os.getenv("LESSONS_FROM_CORRECTIONS_ENABLED", "true").lower() == "true"       # on for everyone (trial.ON_FOR_EVERYONE)
@@ -2234,6 +2247,10 @@ LESSONS_FROM_CORRECTIONS_ENABLED = os.getenv("LESSONS_FROM_CORRECTIONS_ENABLED",
 # cheapest place for their protein or groceries (computer.COACHING_JOBS; founder 2026-12-24, "yeah i like these").
 # Off: the description everyone has had since 2026-12-14, which leads with study rooms and flights.
 COMPUTER_FOR_COACHING_ENABLED = os.getenv("COMPUTER_FOR_COACHING_ENABLED", "false").lower() == "true"
+# Before the coach looks anything up or sends its computer it breaks the ask down to the decision behind it and the
+# facts that decide it, and it sizes a computer job quick or full (ask_breakdown.py; founder 2026-12-26: "we first
+# break down each task. like going back to first principles"). Off: nothing is said and every job is one size.
+ASK_BREAKDOWN_ENABLED = os.getenv("ASK_BREAKDOWN_ENABLED", "false").lower() == "true"
 # Something they will copy or tap (a link, a code, an address, an email, a number) goes alone in its own text, on
 # every path (data_layout.COPYABLE, under the shape pointer every context ends on; founder 2026-12-24, "yeah do this
 # also"). Off: nothing is said about it, and a file link the computer's text forgot is added on a new line as before.
