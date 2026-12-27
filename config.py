@@ -1755,6 +1755,13 @@ WATER_STICKER_SET = os.getenv("WATER_STICKER_SET", "sketch").strip().lower()
 # the water offer leaves the kickoff and arrives via its sweep (~30 min after the
 # conversation goes quiet) so only one code-answered question holds the floor.
 CARD_SETUP_ENABLED = os.getenv("CARD_SETUP_ENABLED", "false").lower() == "true"
+# The first card at workout time goes out by itself (founder 2026-12-27, user 133: eight texts and the card landed in
+# 20 seconds while he stood in the gym: the two add-on lines, a two-bubble note with a form video, the card, the
+# layout line, then the coach's own two bubbles saying the same numbers). With this on, nothing is texted before or
+# after a first card; the coach's reply is the only words, and its tool result says what the person has not been told
+# (first card, where the weights came from, that the card is an add-on one tap installs). Later cards are unchanged.
+# The at-home setup card and a blank card are unchanged too.
+FIRST_CARD_ALONE_ENABLED = os.getenv("FIRST_CARD_ALONE_ENABLED", "true").lower() == "true"
 # Setup sequence (setup_sequence.py, founder 2026-10-09): after the summary and the rundown,
 # the rest of setup goes out ONE step at a time — the connect offers (calendar, bcourses,
 # wearable) first, the first card LAST — each step when the previous one was answered or

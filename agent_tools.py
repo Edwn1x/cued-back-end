@@ -482,6 +482,20 @@ def _inbound_body(message_id) -> str | None:
         session.close()
 
 
+def _first_card_alone_note(r: dict) -> str:
+    """What the coach is told when a first card went out by itself (workouts/start.py, FIRST_CARD_ALONE_ENABLED):
+    the facts the person has not been given, since no code-sent text went with the card. Facts, not a script."""
+    src = ("a starting guess from their stats, since nothing is known about what they lift" if r.get("estimated")
+           else "set from what they told you they lift")
+    add_on = (" They have never opened a card: it is an iMessage add-on that is not on their phone yet, and one tap "
+              "on the card adds it (nothing goes on their home screen, they never leave Messages)."
+              if r.get("needs_add_on") else "")
+    return (" This is their first card, and it went out by itself: nothing was texted before it or after it, so "
+            f"your reply is the only words they get with it. Keep it short, they are about to lift. The weights are "
+            f"{src}; they can change any number on the card, and what they log is what next time is built from."
+            f"{add_on}")
+
+
 def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=None) -> str:
     from workouts.start import start_workout_session
     one_off = tool_input.get("exercises")
@@ -533,7 +547,11 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
     # this turn is "the card speaking". A parked or refused one is not.
     set_turn_note(user_id, "card_sent", r.get("surface") in ("card", "messages"))
     first = ""
-    if r.get("first"):
+    alone = bool(r.get("alone"))
+    silent = "" if alone else " Reply with exactly [silent]."      # a card that went alone has no other words
+    if alone:
+        first = _first_card_alone_note(r)
+    elif r.get("first"):
         first = (" First card: the intro already told them the weights are a guess from their stats they can edit."
                  if r.get("estimated") else " First card: the intro already said the weights are from what they told you.")
     if r.get("blank"):
@@ -542,8 +560,8 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
                 f"that template_key. Otherwise reply with exactly [silent].")
     if r.get("one_off"):
         return (f"ok: {r['template_key']} session #{r['session_id']} sent as a {how} ({r['sets']} sets) from your "
-                f"one-off list — NOT saved as their routine (their usual {r['template_key']} day is untouched).{first} "
-                f"Reply with exactly [silent].")
+                f"one-off list — NOT saved as their routine (their usual {r['template_key']} day is untouched).{first}"
+                f"{silent}")
     base = f"ok: {r['template_key']} session #{r['session_id']} sent as a {how} ({r['sets']} sets).{first}"
     card = ", ".join(r.get("card") or [])
     if r.get("plan_text") and getattr(config, "CARD_PLAN_TEXT_SILENT_ENABLED", True):
@@ -565,7 +583,9 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
         if card:
             line += f" The card shows: {card} — if you name a weight, it is one of THESE, never another number."
         return base + " " + line
-    return base + " Reply with exactly [silent]."
+    if alone and card:
+        return base + f" The card shows: {card}. If you name a weight, it is one of these."
+    return base + silent
 
 
 def _defaults_again_note(key: str) -> str:
@@ -940,11 +960,16 @@ def handle_set_lift_anchors(user_id: int, tool_input: dict, *, message_id=None) 
             logger.info("LIFT_ANCHORS_SENT_PENDING_CARD user=%s key=%s session=%s setup=%s", user_id, pending, sr["session_id"], setup)
             base = (f"ok: saved {saved}{rej}. Their {sr['template_key']} session #{sr['session_id']} already went out "
                     f"as a {how} ({sr['sets']} sets) starting from these numbers.")
+            if sr.get("alone"):
+                base += _first_card_alone_note(sr)
+                shown = ", ".join(sr.get("card") or [])
+                if shown:
+                    base += f" The card shows: {shown}. If you name a weight, it is one of these."
             if sr.get("used_default") and sr.get("defaults_noted_today"):
                 return base + " " + _defaults_again_note(sr["template_key"])
             if sr.get("used_default"):
                 return base + " " + _defaults_instruction(sr["template_key"], beginner=bool(sr.get("novice")))
-            return base + " Reply with exactly [silent]."
+            return base + ("" if sr.get("alone") else " Reply with exactly [silent].")
         except Exception as e:  # noqa: BLE001 — anchors are saved regardless
             logger.warning("LIFT_ANCHORS_PENDING_CARD_FAILED user=%s key=%s err=%s", user_id, pending, e)
             return f"ok: saved {saved}{rej} — but the card didn't send ({e}); call start_workout_session."
