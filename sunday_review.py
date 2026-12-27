@@ -201,9 +201,10 @@ def _promises_part(promises: list[str] | None, folded: list[str] | None = None) 
         out += ("Still open from before, what you said you'd come back to: " + "; ".join(promises) + ". If they say "
                 "yes, the sit-down is where a look back at their week happens, so one of these that is about their "
                 "week or how they are doing is now part of this sit-down, not a separate thing for later. Close it "
-                "(close_commitment, saying it is folded into the sit-down) in this reply, not at the end, and cover "
-                "what it promised over the sit-down's texts. Left open, it goes off on its own at its time as a "
-                "second review of the same week. One that is about something else stays open.\n")
+                "(close_commitment, as done and not dropped, since the review is happening here; say it is folded "
+                "into the sit-down) in this reply, not at the end, and cover what it promised over the sit-down's "
+                "texts. Left open, it goes off on its own at its time as a second review of the same week. One that "
+                "is about something else stays open.\n")
     if folded:
         out += ("Closed since this sit-down began, so it will not come back on its own: " + "; ".join(folded) + ". "
                 "If it was folded into the sit-down, this is the only place it happens now: go over each thing it "
