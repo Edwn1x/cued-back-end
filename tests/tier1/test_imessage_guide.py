@@ -118,6 +118,16 @@ def test_a_wrong_word_is_changed_in_place_and_the_first_wording_is_kept(db, imes
     assert _rows(db, user)[-1].edited_from.startswith("Rest up. Tomorrow is legs"), "the first wording, not the second"
 
 
+def test_an_edit_changes_the_words_named_and_nothing_else(db, imessage_on, sidecar):
+    """The rest of the text reaches the phone exactly as it stood: a middle initial stays an initial, "a.m." stays
+    lowercase. Until 2026-12-27 an edited text was re-spelled on its way out, like every other text."""
+    user = _person(db)
+    _coach_said(db, user, "Dinner with W Holt at 7. Run at 6 a.m. tomorrow, ok?")
+    _tool(user, "edit_my_text", {"find": "at 7", "replace": "at 8"})
+    (route, sent), = sidecar
+    assert route == "edit" and sent["text"] == "Dinner with W Holt at 8. Run at 6 a.m. tomorrow, ok?"
+
+
 @pytest.mark.parametrize("body,kw,find,why", [
     ("Tomorrow is legs.", {"minutes_ago": 20}, "Tomorrow is legs", "too old"),
     ("Tomorrow is legs.", {}, "Tomorrow is pull", "none of your recent texts"),

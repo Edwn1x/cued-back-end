@@ -334,7 +334,7 @@ def test_first_text_names_the_inviter_once_first_name_only(db, sms_capture, monk
     jake = make_user(db, name="Jake", onboarding_step=0, referred_by_user_id=kate.id)
     assert oa.send_onboarding_hook(jake.id) is True
     bodies = [b for _p, b in sms_capture]
-    assert len(bodies) == 1 and bodies[0].startswith("hey Jake, it's cued. kate said u'd be down.")
+    assert len(bodies) == 1 and bodies[0].startswith("Hey Jake, it's cued. Kate said you'd be down.")
     assert bodies[0].lower().count("kate") == 1 and "smith" not in bodies[0].lower()
 
 
@@ -388,8 +388,8 @@ def test_inviter_is_told_once_when_the_friend_finishes_setup(db, sms_capture):
     kate, _code = _kate(db)
     jake = _friend(db, kate)
     assert invites.notify_joined_sweep() == 1
-    assert sms_capture == [(kate.phone, "jake just joined off your link \U0001F525")]
-    assert _out(db, kate.id) == [("invite_joined", "jake just joined off your link \U0001F525")]
+    assert sms_capture == [(kate.phone, "Jake just joined off your link \U0001F525")]
+    assert _out(db, kate.id) == [("invite_joined", "Jake just joined off your link \U0001F525")]
     db.expire_all()
     assert db.get(type(jake), jake.id).invite_join_notified_at is not None
     assert invites.notify_joined_sweep() == 0 and len(sms_capture) == 1, "never twice"
@@ -407,11 +407,11 @@ def test_a_typed_code_reads_as_the_code_and_two_friends_share_one_line(db, sms_c
     kate, _code = _kate(db)
     _friend(db, kate, "Jake", source="hero")
     assert invites.notify_joined_sweep() == 1
-    assert sms_capture[-1][1] == "jake just joined with your code \U0001F525"
+    assert sms_capture[-1][1] == "Jake just joined with your code \U0001F525"
     _friend(db, kate, "Mia")
     _friend(db, kate, "Theo Park")
     assert invites.notify_joined_sweep() == 1
-    assert sms_capture[-1][1] == "mia and theo just joined off your link \U0001F525"
+    assert sms_capture[-1][1] == "Mia and Theo just joined off your link \U0001F525"
 
 
 def test_the_line_waits_out_quiet_hours_then_goes_without_just(db, sms_capture, monkeypatch):
@@ -425,7 +425,7 @@ def test_the_line_waits_out_quiet_hours_then_goes_without_just(db, sms_capture, 
     assert db.get(type(jake), jake.id).invite_join_notified_at is None, "held, not dropped"
     monkeypatch.setattr(heartbeat, "_in_standing_quiet_hours", lambda user, **kw: False)
     assert invites.notify_joined_sweep() == 1
-    assert sms_capture[-1][1] == "jake joined off your link \U0001F525"
+    assert sms_capture[-1][1] == "Jake joined off your link \U0001F525"
 
 
 def test_the_line_waits_for_a_goodnight_and_a_hold(db, sms_capture, monkeypatch):
@@ -478,4 +478,4 @@ def test_join_line_never_carries_a_count_or_a_reward():
         text = invites.joined_text(friends, now)
         assert not any(ch.isdigit() for ch in text), text
         assert "invite" not in text and "left" not in text
-    assert invites.joined_text(friends, now) == "abe, bea, cy and dee just joined off your link \U0001F525"
+    assert invites.joined_text(friends, now) == "Abe, Bea, Cy and Dee just joined off your link \U0001F525"

@@ -645,7 +645,7 @@ def _react_to_latest_inbound(user_id: int, emoji: str) -> None:
 
 # Phase 6: the single agent loop is the sole responder. When it fails or the lever is
 # off, this is the one safe line the user gets — lowercase, in the coach's voice.
-SAFE_GLITCH_REPLY = "sorry, glitched for a sec — say that again?"
+SAFE_GLITCH_REPLY = "Sorry, glitched for a sec — say that again?"
 
 
 _QUESTION_NAME_RE = re.compile(
@@ -883,7 +883,7 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
                 gline = None
             if gline:
                 send_sms(user.phone, gline, user_id=user.id, message_type="gym_reply")
-                if gline.startswith("bet — i'll handle it from now on"):
+                if gline.startswith("Got it — I'll handle it from now on"):
                     from gym_beats import propose as _gym_propose
                     s2 = get_session()
                     try:
@@ -1842,10 +1842,10 @@ def _process_inbound(session, user, from_number, body, message_sid, image_url, i
 
         import random
         response = random.choice([
-            "night. get some real sleep.",
-            "sleep well. talk tomorrow.",
-            "night, rest up.",
-            "get some rest. hit me up in the morning.",
+            "Night. Get some real sleep.",
+            "Sleep well. Talk tomorrow.",
+            "Night, rest up.",
+            "Get some rest. Hit me up in the morning.",
         ])
         send_sms(user.phone, response, user_id=user.id, message_type="goodnight")
         # Cancel any pending buffer so it doesn't flush after goodnight

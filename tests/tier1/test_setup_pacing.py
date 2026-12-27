@@ -81,8 +81,8 @@ def test_one_short_menu_then_nothing_more_from_code(db, owed, sms_capture):
     out = _out(db, user)
     assert [t for t, _b in out] == ["setup_menu"]
     body = out[0][1]
-    assert body.startswith("want to connect any of these:") and body.count("?") == 1 and len(body) < 160
-    assert "google calendar" in body and "canvas" in body and "water reminders" in body
+    assert body.startswith("Want to connect any of these:") and body.count("?") == 1 and len(body) < 160
+    assert "Google calendar" in body and "Canvas" in body and "water reminders" in body
     assert _step(db, user) is None                      # the calendar, canvas, water and card steps never follow on their own
 
 
@@ -93,7 +93,7 @@ def test_the_menu_lists_only_what_this_person_can_still_set_up(db, owed, sms_cap
     owed["water"] = False                               # already on
     ss.run_step(user.id, "menu", trigger="inbound")
     body = _out(db, user)[0][1]
-    assert "google calendar" in body and "canvas" not in body and "water" not in body
+    assert "Google calendar" in body and "canvas" not in body and "water" not in body
 
 
 def test_a_berkeley_student_sees_bcourses_by_name(db, owed, sms_capture):
@@ -101,7 +101,7 @@ def test_a_berkeley_student_sees_bcourses_by_name(db, owed, sms_capture):
     user = _done(db, place_id="berkeley", school="uc berkeley")
     ss.run_step(user.id, "menu", trigger="inbound")
     body = _out(db, user)[0][1]
-    assert "bcourses" in body and "canvas" not in body
+    assert "bCourses" in body and "canvas" not in body
 
 
 def test_with_nothing_left_to_set_up_there_is_no_menu(db, owed):

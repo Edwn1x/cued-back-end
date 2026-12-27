@@ -1,9 +1,9 @@
 """
 Tier-2 (live) anchors for plain voice (2026-11-09, user 94: Robert, 67). Binary, x3.
 
-  1. Robert answers the hook in standard English → the MODEL's own reply (before the code
-     re-spelling) is standard English too: no u / ur / rn / ngl, a capital letter opens it, no
-     Berkeley, at most one question. And what actually goes out is the same or better.
+  1. Robert answers the hook in standard English → the MODEL's own reply is standard English too:
+     no u / ur / rn / ngl, a capital letter opens it, no Berkeley, at most one question. Since
+     2026-12-27 nothing re-spells a text on its way out, so what is sent IS what the model wrote.
   2. Post-setup, a plain lunch question gets a plain answer from the coach loop.
 Run: pytest tests/tier2/test_plain_voice_live.py --run-tier2 -s
 """
@@ -21,8 +21,8 @@ pytestmark = pytest.mark.tier2
 
 CAMPUS_RE = re.compile(r"\b(berkeley|student|major|campus|class(es)?|dining hall|rsf|midterm|semester|dorm)\b", re.I)
 SLANG_RE = re.compile(r"\b(u|ur|r|rn|ngl|tbh|idk|ig|lmk|tmr|tmrw|gonna|wanna|ima|im|hella|wyd|wya|alr|mb|lw|lwk|atp|fr|prolly|bruhh?|lol)\b")
-HOOK = ("hey Robert, it's cued. ur in. quick setup before i can actually help: gonna get to know u a bit over "
-        "the next few texts, then run u through everything i can do. how's ur day going")
+HOOK = ("Hey Robert, it's cued. You're in. Quick setup before I can actually help: going to get to know you a bit "
+        "over the next few texts, then run you through everything I can do. How's your day going")
 
 
 @pytest.fixture(autouse=True)
@@ -50,30 +50,18 @@ def _first_alpha_upper(s: str) -> bool:
 @pytest.mark.parametrize("first", ["Doing fine, thanks. Just got back from the hardware store.", "Good. Quiet day so far."])
 def test_robert_gets_plain_english_from_the_model_itself(db, sms_capture, monkeypatch, first):
     import onboarding_agent as oa
-    import plain_voice
     from sms import send_sms
-    raw: list[str] = []
-    real = plain_voice.plainify
-
-    def _spy(text):
-        raw.append(text)
-        return real(text)
-    monkeypatch.setattr(plain_voice, "plainify", _spy)
     for i in range(3):
         u = _robert(db)
         send_sms(u.phone, HOOK, user_id=u.id, message_type="onboarding")
-        sms_capture.clear(); raw.clear()
+        sms_capture.clear()
         oa.handle_onboarding_reply(u, first)
         sent = [b for _p, b in sms_capture]
-        print(f"\n[{first!r} {i+1}] model={raw!r}\n   sent={sent!r}")
+        print(f"\n[{first!r} {i+1}] sent={sent!r}")
         body = " ".join(sent)
         assert sent and not CAMPUS_RE.search(body), sent
         assert body.count("?") <= 1, sent
-        # the model wrote standard English on its own — the code pass had little or nothing to do
-        model_text = " ".join(raw)
-        assert not SLANG_RE.search(model_text), raw
-        assert all(_first_alpha_upper(b) for b in model_text.split("\n") if b.strip() and b.strip() != "---"), raw
-        # and what went out is standard English, full stop
+        # what went out is what the model wrote, and it is standard English
         assert not SLANG_RE.search(body), sent
         assert all(_first_alpha_upper(b) for b in sent), sent
 

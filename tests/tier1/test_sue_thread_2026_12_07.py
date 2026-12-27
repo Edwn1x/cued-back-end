@@ -218,7 +218,7 @@ def test_offered_without_knowing_the_link_text_says_if_you_are_on_an_iphone(db, 
     assert "Do not ask them to confirm their phone" in out
     v = make_user(db, onboarding_step=3, preferred_channel="imessage", channel_failed_over=True, photon_user_id="p4")
     dispatch_tool("move_to_imessage", {}, v.id)
-    assert sent[1].startswith("tap this once")
+    assert sent[1].startswith("Tap this once")
 
 
 def test_the_tool_has_a_place_in_the_index():

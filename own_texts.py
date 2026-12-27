@@ -111,9 +111,8 @@ def handle_edit_my_text(user_id: int, tool_input: dict, *, message_id=None) -> s
         if len(pat.findall(row.body)) > 1:
             return "error: those words are in that text more than once: give a few more of the words around them"
         old = row.body
-        from plain_voice import for_user_id
         from agent_tools import has_leaked_tool_xml
-        new = for_user_id(user_id, pat.sub(lambda _m: replace, old, count=1))
+        new = pat.sub(lambda _m: replace, old, count=1)
         if new == old:
             return "ok: it already says that, nothing to change"
         if has_leaked_tool_xml(new):

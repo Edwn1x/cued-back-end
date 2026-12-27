@@ -68,7 +68,7 @@ def test_bodyweight_and_full_gym_exercises_and_cardio_rules():
     from workouts.program import build_program
     bw = build_program(_u(equipment="bodyweight", injuries=None, user_profile_memory=None, goal="general_fitness"))
     assert all("press machine" not in e for e in bw["exercises"]["upper"]) and "pushup" in bw["exercises"]["upper"]
-    assert bw["cardio"] is None and any("bodyweight" in r for r in bw["rationale"])
+    assert bw["cardio"] is None and any("Bodyweight" in r for r in bw["rationale"])
     gym = build_program(_u(equipment="full_gym", injuries=None, user_profile_memory=None))
     assert "bench press" in gym["exercises"]["upper"] and gym["cardio"] == {"what": "incline walk", "minutes": 15, "on": ["lower"]}   # fat loss → a finisher
     by_day = build_program(_u(workout_times={"by_day": {"mon": "07:00", "tue": "18:00", "thu": "07:00", "fri": "18:00"}}))
@@ -81,11 +81,11 @@ def test_the_brief_reads_like_a_coach_and_ends_on_the_days_question():
     assert describe_week(p) == "mon upper · tue lower · thu upper · fri lower at 10:30pm"
     b = program_brief(_u(), p)
     assert len(b) == 3
-    assert b[0].startswith("ok jayden, here's ur program. mon upper · tue lower · thu upper · fri lower at 10:30pm.")
-    assert "upper = chest press machine" in b[1] and "lower = leg press" in b[1] and "stairmaster" in b[1] and "wrist" in b[1]
-    assert b[2].startswith("how it moves: 3x10-12.") and "weight goes up next time" in b[2] and b[2].endswith("those days work, or wanna swap any?")
+    assert b[0].startswith("Ok Jayden, here's your program. Mon upper · tue lower · thu upper · fri lower at 10:30pm.")
+    assert "Upper = chest press machine" in b[1] and "Lower = leg press" in b[1] and "stairmaster" in b[1] and "wrist" in b[1]
+    assert b[2].startswith("How it moves: 3x10-12.") and "weight goes up next time" in b[2] and b[2].endswith("Those days work, or want to swap any?")
     for bubble in b:
-        assert bubble == bubble.lower() or "jayden" in bubble     # voice: lowercase
+        assert bubble[:1].isupper(), bubble                       # voice: standard English, written that way here
         assert len(bubble) < 420
 
 
@@ -160,12 +160,12 @@ def test_brief_goes_out_as_one_step_and_a_yes_locks_the_days_and_arms_the_remind
     u = _brief_user(db)
     assert send_program_brief(u.id) is True
     bodies = [b for _p, b in sms_capture]
-    assert any(b.startswith("ok jayden, here's ur program.") for b in bodies), bodies
-    assert any(b.endswith("those days work, or wanna swap any?") for b in bodies)
+    assert any(b.startswith("Ok Jayden, here's your program.") for b in bodies), bodies
+    assert any(b.endswith("Those days work, or want to swap any?") for b in bodies)
     db.expire_all(); assert not db.get(User, u.id).program.get("days_confirmed")
     sms_capture.clear()
     replies = driver.send(u, "yes that works")
-    assert replies == ["locked in. i'll ping u those days at 10:30pm. say 'stop the gym reminders' if u don't want that"], replies
+    assert replies == ["Locked in. I'll ping you those days at 10:30pm. Say 'stop the gym reminders' if you don't want that"], replies
     assert anthropic_stub.calls == [], "the yes must not reach the model"
     db.expire_all(); row = db.get(User, u.id)
     assert row.program["days_confirmed"] is True and row.confirmed_training_days == "mon,tue,thu,fri"
@@ -187,7 +187,7 @@ def test_a_list_or_a_swap_rebuilds_the_week_on_their_days(db, sms_capture, text,
     u = _brief_user(db)
     send_program_brief(u.id)
     line = handle_days_reply(u.id, text)
-    assert line and line.startswith("locked: "), line
+    assert line and line.startswith("Locked: "), line
     db.expire_all(); row = db.get(User, u.id)
     assert list(row.program["days"]) == expected_days and row.program["days_confirmed"] is True
     assert row.confirmed_training_days == ",".join(expected_days) and row.workout_days == ",".join(expected_days)
@@ -198,7 +198,7 @@ def test_no_asks_for_days_and_anything_else_is_a_normal_turn(db, sms_capture):
     from workouts.program import send_program_brief, handle_days_reply
     u = _brief_user(db)
     send_program_brief(u.id)
-    assert handle_days_reply(u.id, "nah") == "which days then? just list em"
+    assert handle_days_reply(u.id, "No") == "Which days then? Just list em"
     assert handle_days_reply(u.id, "why upper lower and not push pull legs?") is None
     assert _reminders(db, u.id, source="program") == []
     v = _brief_user(db, phone="+15550008882")
@@ -219,8 +219,8 @@ def test_completion_sends_the_brief_after_the_summary_and_defers_the_first_setup
     caplog.set_level(logging.INFO)
     oa._complete_onboarding(_row(u.id), "nothing")
     bodies = [b for _p, b in sms_capture]
-    i_sum = next(i for i, b in enumerate(bodies) if b.startswith("ok so far this is what i have"))
-    i_brief = next(i for i, b in enumerate(bodies) if b.startswith("ok jayden, here's ur program"))
+    i_sum = next(i for i, b in enumerate(bodies) if b.startswith("Ok so far this is what I have"))
+    i_brief = next(i for i, b in enumerate(bodies) if b.startswith("Ok Jayden, here's your program"))
     assert i_brief > i_sum
     assert "ONBOARDING_SETUP_KICKOFF_DEFERRED" in caplog.text and "CONNECT_LINK_SENT" not in caplog.text
     assert not any(b.startswith("first thing:") for b in bodies)

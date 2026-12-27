@@ -1515,7 +1515,7 @@ def build_loop_context(user, session) -> str:
 # Returned when the loop can't produce a clean reply but the turn's tool writes have
 # already persisted — a neutral ack beats raising into legacy (which would re-answer and
 # ignore the work done) or asking to resend (which would re-log). Rare with the raised cap.
-_LOOP_DEGRADE_REPLY = "got it."
+_LOOP_DEGRADE_REPLY = "Got it."
 
 
 def _join_text(content) -> str:
@@ -1901,7 +1901,7 @@ _DEAD_END_RE = re.compile(
 # The line it appends offers to estimate a MEAL. Simulated 2026-12-05: "so I can't get you a room … — give me the
 # size or send a pic and I'll log a solid estimate". It only belongs on a reply about a food's numbers.
 _FOOD_NUMBERS_RE = re.compile(r"\b(?:macros?|nutrition\w*|calories?|cals?|protein|carbs|labels?|numbers?)\b", re.I)
-_DEAD_END_FALLBACK = " — give me the size or send a pic and i'll log a solid estimate"
+_DEAD_END_FALLBACK = " — give me the size or send a pic and I'll log a solid estimate"
 
 
 def _dead_end_fallback(text: str, user_id: int) -> str:
@@ -2508,7 +2508,7 @@ def _apply_restatement_guard(user, text: str, combined_body: str, state: dict) -
                 if sid and react_to_message(user.id, sid, "like"):
                     state["reacted"] = True
                     return ""
-        return "got it"
+        return "Got it"
     except Exception as e:  # noqa: BLE001 — the guard must never cost a reply
         logger.warning("AGENT_LOOP_RESTATEMENT_GUARD_FAILED user=%s err=%s", user.id, e)
         return text

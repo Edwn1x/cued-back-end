@@ -316,7 +316,7 @@ def test_honest_fallback_flag_off_restores_the_old_line(db, anthropic_stub, sms_
     anthropic_stub.push(ToolUse("nothing_to_report", {"reason": "x", "message": "model line"}, id="toolu_n"))
     assert fire_due() == 1
     text = sms_capture[-1][1]
-    assert text.startswith("couldn't find it") and "find the CS61C midterm room" in text, text
+    assert text.startswith("Couldn't find it") and "find the CS61C midterm room" in text, text
 
 
 # ─── 4. the coach names the moves it prescribes ──────────────────────────────

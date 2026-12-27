@@ -97,7 +97,7 @@ def test_a_burrito_mid_setup_is_logged_then_the_next_ask_follows(db, sms_capture
     assert called["n"] == 0, "the questionnaire did not answer this one"
     assert db.query(Meal).filter(Meal.user_id == u.id).count() == 1
     assert out[0].startswith("chicken burrito, ~650 cal")
-    assert out[1] == "logged. back to setup real quick: ur height and weight?"
+    assert out[1] == "Logged. Back to setup real quick: your height and weight?"
     db.expire_all()
     assert db.get(User, u.id).onboarding_step == 2, "still in setup"
     # the next text is intake's again
@@ -127,7 +127,7 @@ def test_stats_riding_with_the_meal_land_and_the_ask_moves_on(db, sms_capture, a
     row = db.get(User, u.id)
     assert (row.height_ft, row.height_in, row.weight_lbs) == (5, 10, 170.0)
     out = [b for _p, b in sms_capture]
-    assert out[1].startswith("logged. back to setup real quick: ") and "height" not in out[1], "height/weight already in → the next field"
+    assert out[1].startswith("Logged. Back to setup real quick: ") and "height" not in out[1], "Height/weight already in → the next field"
 
 
 def test_a_loop_line_that_ends_on_a_question_gets_no_second_bubble(db, sms_capture, anthropic_stub, monkeypatch):
@@ -160,7 +160,7 @@ def test_continue_line_is_none_when_nothing_is_left(db):
                   current_split="ppl", cooking_situation="mix", diet="omnivore", injuries="none",
                   wake_time="09:00", sleep_time="01:00", existing_tools="none")
     assert continue_line(u) is None
-    assert continue_line(make_user(db, **MID)) == "logged. back to setup real quick: ur height and weight?"
+    assert continue_line(make_user(db, **MID)) == "Logged. Back to setup real quick: your height and weight?"
 
 
 def test_the_block_only_shows_during_a_marked_turn(db):

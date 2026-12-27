@@ -126,7 +126,7 @@ class GoogleHealthProvider(Provider):
             return None
 
     def connected_message(self, integ) -> str:
-        return "connected. i'll see ur sleep, steps and heart rate from here — no need to tell me"
+        return "Connected. I'll see your sleep, steps and heart rate from here — no need to tell me"
 
     def sync_now(self, user_id: int):
         """First backfill right after connect, so the next reply already has last night."""

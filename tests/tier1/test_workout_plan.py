@@ -210,11 +210,11 @@ def test_summary_lines_volume_prs_and_closer_on_the_briefs_card(db):
         s.close()
     summary = finish_session(ws.id, now=start + timedelta(minutes=48))
     text = format_summary(summary)
-    assert text.splitlines()[0] == "push · wed · 48 min"
-    assert text.splitlines()[1] == "bench press — 185×5 · 185×5 · 190×4 · 185×5"
-    assert text.splitlines()[2] == "incline db press — 65×10 · 65×9 · 65×8"
-    assert text.splitlines()[3] == "cable fly — 30×12 · 30×12 · 30×11"
-    assert text.splitlines()[4] == "tricep pushdown — 50×12 · 50×12 · 50×10"
+    assert text.splitlines()[0] == "Push · wed · 48 min"
+    assert text.splitlines()[1] == "Bench press — 185×5 · 185×5 · 190×4 · 185×5"
+    assert text.splitlines()[2] == "Incline db press — 65×10 · 65×9 · 65×8"
+    assert text.splitlines()[3] == "Cable fly — 30×12 · 30×12 · 30×11"
+    assert text.splitlines()[4] == "Tricep pushdown — 50×12 · 50×12 · 50×10"
     # Σ actual_weight × actual_reps over the brief's lines = 8,040 (the brief says 9,240;
     # the site spec file is missing — see PR notes). 1 PR: 190×4 over 185×3.
     assert summary["volume_lb"] == 8040 and summary["pr_count"] == 1

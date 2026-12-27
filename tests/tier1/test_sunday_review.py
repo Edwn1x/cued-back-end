@@ -99,7 +99,7 @@ def _sweep(now):
 def test_sunday_afternoon_a_poll_asks_for_ten_minutes_once(db, out):
     u = _user(db)
     assert _sweep(ASK_TIME) == 1
-    assert out["polls"] == [(u.id, "got 10 min to go over ur week?", ["yeah", "later today", "not this week"])]
+    assert out["polls"] == [(u.id, "Got 10 min to go over your week?", ["Yeah", "Later today", "Not this week"])]
     assert _state(db, u)["status"] == "asked" and _state(db, u)["week"] == SUN.isoformat()
     assert _sweep(ASK_TIME + timedelta(minutes=30)) == 0 and len(out["polls"]) == 1
 
@@ -124,7 +124,7 @@ def test_when_the_poll_cannot_go_it_is_asked_in_words(db, out):
     out["poll_result"] = "error: sending polls is not enabled — ask in words"
     assert _sweep(ASK_TIME) == 1
     words = _texts(db, u, "sunday_review")
-    assert len(words) == 1 and words[0].startswith("got 10 min to go over ur week?") and "later" in words[0] and "not this week" in words[0]
+    assert len(words) == 1 and words[0].startswith("Got 10 min to go over your week?") and "later" in words[0] and "not this week" in words[0]
 
 
 def test_the_coach_is_told_how_to_take_each_answer(db, out):
@@ -282,6 +282,32 @@ def test_the_no_line_comes_from_its_own_call_and_always_returns_something(db, mo
     assert "got finals coming up" in seen["instruction"] and "never about them" in seen["instruction"]
     monkeypatch.setattr(review, "_call", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")))
     assert sr.no_line(_row(db, u), "nah") == sr.NO_FALLBACK_LINE
+
+
+def test_the_two_line_writers_are_shown_standard_english(db, monkeypatch):
+    """Nothing re-spells a text on its way out any more (2026-12-27), so what a writer is shown is what it writes.
+    Live check that day, production's settings: told to "Speak TO them (u / ur)" under a lowercase example, the
+    "not this week" line came back as "All good, ur kid comes first. Here's ur week at a glance for whenever u get
+    a minute." once in 6; with the example and the direction in standard English, 0 in 18 (and 0 in 12 for the
+    line that goes with the card when they never answered)."""
+    import re
+    import sunday_review as sr
+    import week_progress
+    import workouts.review as review
+    u = _user(db)
+    seen = {}
+
+    def _call(user_id, site, system, instruction, max_tokens=0):
+        seen[site] = instruction
+        return "All good. Here's your week at a glance for whenever you feel like looking."
+    monkeypatch.setattr(review, "_call", _call)
+    sr.no_line(_row(db, u), "not this week, got finals coming up")
+    sr.write_line(_row(db, u), week_progress.progress(_row(db, u), db, now=ASK_TIME))
+    assert set(seen) == {"sunday.no_line", "sunday.line"}
+    for site, instruction in seen.items():
+        assert not re.search(r"\b(u|ur|rn|tmrw|gonna|wanna)\b", instruction), (site, instruction)
+        assert "here's your week at a glance" in instruction.lower(), (site, instruction)
+    assert "(you / your)" in seen["sunday.no_line"]
 
 
 def test_the_review_is_told_where_the_week_stands_to_open_on(db, out):

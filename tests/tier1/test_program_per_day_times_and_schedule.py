@@ -96,7 +96,7 @@ def test_ping_line_and_week_line_speak_per_day_times():
     prog = {"days": {"tue": "push", "thu": "pull", "fri": "legs", "sat": "push", "sun": "pull"},
             "times": {"tue": "17:00", "thu": "17:00", "fri": "17:05", "sat": "14:00", "sun": "14:00"}}
     assert program_ping_groups(prog) == [(["tue", "thu"], "17:00"), (["fri"], "17:05"), (["sat", "sun"], "14:00")]
-    assert _ping_line(prog) == "i'll ping u tue/thu 5pm, fri 5:05pm, sat/sun 2pm. say 'stop the gym reminders' if u don't want that"
+    assert _ping_line(prog) == "I'll ping you tue/thu 5pm, fri 5:05pm, sat/sun 2pm. Say 'stop the gym reminders' if you don't want that"
     assert describe_week(prog) == "tue push 5pm · thu pull 5pm · fri legs 5:05pm · sat push 2pm · sun pull 2pm"
     one = {"days": {"mon": "upper", "wed": "lower"}, "times": {"mon": "18:00", "wed": "18:00"}}
     assert describe_week(one) == "mon upper · wed lower at 6pm"
@@ -137,7 +137,7 @@ def test_program_ping_inside_a_class_block_still_sends_as_a_heads_up(db, program
         s.close()
     assert note and note[0] == "CE 93 lecture"
     assert _fire_one(rid, now) is True and len(sent) == 1
-    assert sent[0].startswith("reminder: gym") and "after CE 93 lecture, ur out at" in sent[0]
+    assert sent[0].startswith("Reminder: gym") and "after CE 93 lecture, you're out at" in sent[0]
     assert "REMINDER_SENT" in caplog.text and "calendar_block" not in caplog.text
     # a block that IS the gym adds nothing; no block adds nothing
     w = make_user(db, **JAMES, phone="+15550006002")

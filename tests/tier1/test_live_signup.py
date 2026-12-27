@@ -128,7 +128,7 @@ def test_no_link_sends_the_coachs_first_text_immediately(db, client, inline_hook
     assert u.onboarding_step == 1, "the hook moved them to step 1"
     rows = _outbound(db, u.id)
     assert [(m.channel, m.message_type) for m in rows] == [("sms", "onboarding")]
-    assert rows[0].body.startswith("hey Nate, it's cued. ur in. quick setup before i can actually help")
+    assert rows[0].body.startswith("Hey Nate, it's cued. You're in. Quick setup before I can actually help")
     assert "spot" not in rows[0].body, "the plain signup hook, not the waitlist-activation one"
     assert len(sms_capture) == 1
 
@@ -159,7 +159,7 @@ def test_with_a_link_the_hook_waits_for_their_first_blue_text(db, client, photon
     assert u.onboarding_step == 1 and u.imessage_opted_in_at is not None
     rows = _outbound(db, u.id)
     assert [(m.channel, m.message_type, m.delivery_status) for m in rows] == [("imessage", "onboarding", "sent")]
-    assert rows[0].body.startswith("hey Nate, it's cued. ur in.")
+    assert rows[0].body.startswith("Hey Nate, it's cued. You're in.")
     assert "on the list" not in rows[0].body and not any(m.message_type == "waitlist_hold" for m in rows)
     assert len(sidecar_ok) == 1 and sms_capture == []
     assert any("ONBOARDING_HOOK_ON_FIRST_TEXT" in r.getMessage() for r in caplog.records)
@@ -177,7 +177,7 @@ def test_no_iphone_sends_the_hook_by_sms_right_away(db, client, photon_on, imess
     u = _user(db, "+15105550404")
     assert u.preferred_channel == "sms" and u.onboarding_step == 1
     assert [(m.channel, m.message_type) for m in _outbound(db, u.id)] == [("sms", "onboarding")]
-    assert len(sms_capture) == 1 and "ur in" in sms_capture[0][1]
+    assert len(sms_capture) == 1 and "You're in" in sms_capture[0][1]
 
 
 def test_fallback_sweep_picks_up_a_live_signup_who_never_chose(db, client, photon_on, monkeypatch, sms_capture):
@@ -202,7 +202,7 @@ def test_fallback_sweep_picks_up_a_live_signup_who_never_chose(db, client, photo
     u = _user(db, "+15105550405")
     assert u.onboarding_step == 1
     assert [(m.channel, m.message_type) for m in _outbound(db, u.id)] == [("sms", "onboarding")]
-    assert len(sms_capture) == 1 and "ur in" in sms_capture[0][1]
+    assert len(sms_capture) == 1 and "You're in" in sms_capture[0][1]
 
 
 # ─── repeats ──────────────────────────────────────────────────────────────────
@@ -236,7 +236,7 @@ def test_leftover_waitlister_signing_up_again_is_activated_on_the_spot(db, clien
     assert u.name == "Nate" and u.goal == "fat_loss", "activated, not rewritten"
     rows = _outbound(db, u.id)
     assert [(m.channel, m.message_type, m.delivery_status) for m in rows] == [("imessage", "onboarding", "sent")]
-    assert rows[0].body.startswith("hey Nate, it's cued. ur spot's open.")
+    assert rows[0].body.startswith("Hey Nate, it's cued. Your spot's open.")
     assert sms_capture == []
     assert any("SIGNUP_LIVE_ACTIVATED_PENDING" in r.getMessage() for r in caplog.records)
 

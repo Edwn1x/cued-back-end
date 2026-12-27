@@ -2075,7 +2075,7 @@ IMESSAGE_HOLD_PROACTIVE_MAX_AGE_MIN = int(os.getenv("IMESSAGE_HOLD_PROACTIVE_MAX
 IMESSAGE_HOLD_NOTE_MIN_AGE_S = int(os.getenv("IMESSAGE_HOLD_NOTE_MIN_AGE_S", "120"))
 IMESSAGE_HOLD_NOTE = os.getenv(
     "IMESSAGE_HOLD_NOTE",
-    "heads up, my texts got stuck on my end for a bit. all good now, here's what i was gonna say",
+    "Heads up, my texts got stuck on my end for a bit. All good now, here's what I was going to say",
 )
 # Suppress a coach reply that is (normalized) identical to the last one sent to
 # the same user inside this window — the backstop for the buffer race that

@@ -90,7 +90,7 @@ def test_a_one_off_always_goes(db, on, anthropic_stub, sms_capture):
     r = _daily(db, u, text="call mom", recur=False)
     anthropic_stub.push("SKIP: no reason")
     assert reminders._fire_one(r.id, _now()) is True
-    assert [b for _, b in sms_capture] == ["reminder: call mom"]
+    assert [b for _, b in sms_capture] == ["Reminder: call mom"]
     ask = anthropic_stub.calls[-1]["messages"][0]["content"]
     assert "SKIP" not in ask                                   # a one-off is never offered the skip
 

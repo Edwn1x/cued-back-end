@@ -52,10 +52,10 @@ def _nudged(db, **kw):
 def test_the_food_ask_follows_their_clock(db):
     from onboarding_reengage import food_ask
     u = make_user(db, **STALLED)
-    assert food_ask(u, PT_8AM_UTC).endswith("what's breakfast?")
+    assert food_ask(u, PT_8AM_UTC).endswith("What's breakfast?")
     assert "count it up" in food_ask(u, PT_NOON_UTC) and "where ur at" not in food_ask(u, PT_NOON_UTC)   # no target to be 'at' yet
-    assert food_ask(u, PT_NOON_UTC).startswith("what have u eaten so far today?")
-    assert food_ask(u, PT_7PM_UTC).startswith("what did u eat today so far?") and "dinner" in food_ask(u, PT_7PM_UTC)
+    assert food_ask(u, PT_NOON_UTC).startswith("what have you eaten so far today?")
+    assert food_ask(u, PT_7PM_UTC).startswith("what did you eat today so far?") and "dinner" in food_ask(u, PT_7PM_UTC)
 
 
 def test_goal_phrase_reads_like_a_friend_not_a_form(db):
@@ -83,7 +83,7 @@ def test_model_copy_is_used_when_it_keeps_the_shape_and_the_template_is_the_floo
     assert len(out) == 2 and out[0].startswith("hey Karol, u cook all ur own meals") and out[1].endswith("pic or text works")
     # the brief carried their own words and the structure
     prompt = str(anthropic_stub.calls[-1]["messages"][0]["content"])
-    assert "i cook all my meals at home" in prompt and "never 'if you're serious'" in prompt and "what have u eaten so far today?" in prompt
+    assert "i cook all my meals at home" in prompt and "never 'if you're serious'" in prompt and "what have you eaten so far today?" in prompt
     # the second bubble is typed so it never counts as a second nudge
     from models import Message
     types = [m.message_type for m in db.query(Message).filter(Message.user_id == u.id, Message.direction == "out").order_by(Message.id)]
@@ -99,7 +99,7 @@ def test_model_copy_is_used_when_it_keeps_the_shape_and_the_template_is_the_floo
     anthropic_stub.reply_with(lambda kw: "hey Karol! if you're serious about your fitness journey, lock in. what's ur height and weight?")
     assert r.sweep(now=PT_NOON_UTC) == 1
     out = [b for _p, b in sms_capture]
-    assert len(out) == 1 and out[0].startswith("hey Karol, u signed up to build muscle and lean out") and "?" in out[0]
+    assert len(out) == 1 and out[0].startswith("Hey Karol, you signed up to build muscle and lean out") and "?" in out[0]
     assert "height" not in out[0] and "eaten" in out[0]
 
 
@@ -120,7 +120,7 @@ def test_second_nudge_is_smaller_and_still_about_food(db):
     from onboarding_reengage import nudge_text
     u = make_user(db, **STALLED)
     t = nudge_text(u, 2, replied=True, now=PT_7PM_UTC)
-    assert t.startswith("hey Karol, last one from me") and "pic" in t and t.endswith("no stress if not")
+    assert t.startswith("Hey Karol, last one from me") and "pic" in t and t.endswith("No stress if not")
     assert len(t) < len(nudge_text(u, 1, replied=True, now=PT_7PM_UTC))
 
 
@@ -181,7 +181,7 @@ def test_a_burrito_from_a_nudged_user_gets_logged_and_then_the_next_intake_ask_w
     assert called["onboarding"] == 0                                        # the questionnaire did NOT answer
     assert db.query(Meal).filter(Meal.user_id == u.id).count() == 1        # the meal is real
     assert out[0].startswith("chicken burrito, ~650 cal")
-    assert out[1].startswith("that's it, u just text me or send a pic") and "how much u actually need" in out[1]
+    assert out[1].startswith("That's it, you just text me or send a pic") and "how much you actually need" in out[1]
     assert out[1].endswith("ur height and weight?")                         # the next intake field, with the reason
     # the window is closed now: the next text is intake's
     sms_capture.clear()

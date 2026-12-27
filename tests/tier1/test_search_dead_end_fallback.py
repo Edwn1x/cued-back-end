@@ -25,7 +25,7 @@ def test_live_dead_end_gets_the_next_step_appended(db, caplog):
     user = make_user(db)
     with caplog.at_level(logging.INFO):
         out = agent_loop._dead_end_fallback(LIVE, user.id)
-    assert out == LIVE + " — give me the size or send a pic and i'll log a solid estimate"
+    assert out == LIVE + " — give me the size or send a pic and I'll log a solid estimate"
     assert "AGENT_LOOP_DEAD_END_BACKSTOP" in caplog.text
 
 
@@ -45,7 +45,7 @@ def test_other_phrasings_are_caught(db):
     import agent_loop
     user = make_user(db)
     for t in ["wasn't able to track down the label for that", "they don't list calories anywhere"]:
-        assert agent_loop._dead_end_fallback(t, user.id).endswith("i'll log a solid estimate")
+        assert agent_loop._dead_end_fallback(t, user.id).endswith("I'll log a solid estimate")
 
 
 def test_flag_off_is_a_noop(db, monkeypatch):

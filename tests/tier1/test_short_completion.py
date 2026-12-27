@@ -53,9 +53,9 @@ def test_summary_is_one_bubble_with_the_numbers_and_the_link(db):
     assert "\n---\n" not in s, "one bubble"
     head, link = s.rsplit("\n", 1)
     assert link == profile_url(u)
-    assert head.startswith("ok so far this is what i have: ur 5'6 141, training 4 days a week in the evenings, "
-                           "up around 11am down around 2am (my guess, fix it anytime), tryna lose fat")
-    assert ". so " in head and " cal and " in head and "g protein a day to start, we adjust in a few weeks. " in head
+    assert head.startswith("Ok so far this is what I have: you're 5'6 141, training 4 days a week in the evenings, "
+                           "up around 11am down around 2am (my guess, fix it anytime), trying to lose fat")
+    assert ". So " in head and " cal and " in head and "g protein a day to start, we adjust in a few weeks. " in head
     assert head.endswith(oa.SUMMARY_CLOSER_SHORT + ". " + oa.SUMMARY_FOOD_CLAUSE), "directive steps: the food clause rides the tail"
     assert "im thinking" not in head and oa.SUMMARY_CLOSER not in head
     assert len(head) < 340, len(head)
@@ -65,10 +65,10 @@ def test_summary_keeps_the_user_pick_and_clamp_wording(db):
     import onboarding_agent as oa
     u = _done(db, calorie_target=2000, protein_target=155, targets_source="user")
     s = oa._build_confirmation_summary(u)
-    assert "2000 cal and 155g protein a day to start, ur pick (i'd have said " in s
+    assert "2000 cal and 155g protein a day to start, your pick (I'd have said " in s
     s2 = oa._build_confirmation_summary(_done(db, phone="+15550100099", calorie_target=1800, protein_target=120),
-                                        clamp_note="1500 is too low for u")
-    assert "1500 is too low for u. so 1800 cal and 120g protein a day to start, we adjust in a few weeks" in s2
+                                        clamp_note="1500 is too low for you")
+    assert "1500 is too low for you. So 1800 cal and 120g protein a day to start, we adjust in a few weeks" in s2
 
 
 def test_summary_flag_off_restores_the_two_bubbles(db, monkeypatch):
@@ -76,7 +76,7 @@ def test_summary_flag_off_restores_the_two_bubbles(db, monkeypatch):
     monkeypatch.setattr(config, "ONBOARDING_SUMMARY_ONE_BUBBLE", False)
     s = oa._build_confirmation_summary(_done(db))
     first, second = s.split("\n---\n")
-    assert first.startswith("ok so far") and second.startswith("im thinking ") and oa.SUMMARY_CLOSER in second
+    assert first.startswith("Ok so far") and second.startswith("I'm thinking ") and oa.SUMMARY_CLOSER in second
 
 
 # ── the rundown: one bubble ────────────────────────────────────────────────────
@@ -86,8 +86,8 @@ def test_short_rundown_is_the_three_things_and_the_obstacle_line(db, all_on, mon
     monkeypatch.setattr(config, "BCOURSES_ENABLED", True)
     u = _done(db)
     r = build_short_rundown(u)
-    assert r == ("quick version: text me what u eat or send a pic, say 'starting workout' for a card, and i can hook "
-                 "into ur calendar + bcourses. " + OBSTACLE_LINES["knowledge"]), r
+    assert r == ("Quick version: text me what you eat or send a pic, say 'starting workout' for a card, and I can hook "
+                 "into your calendar + bCourses. " + OBSTACLE_LINES["knowledge"]), r
     assert len(r) < 260
 
 
@@ -96,10 +96,10 @@ def test_short_rundown_follows_the_gates(db, all_on, monkeypatch):
     monkeypatch.setattr(config, "BCOURSES_ENABLED", False)
     u = _done(db, biggest_obstacle=None, occupation="working")
     r = build_short_rundown(u)
-    assert "i can hook into ur calendar." in r and "bcourses" not in r and r.endswith(SHORT_RUNDOWN_CLOSER)
+    assert "I can hook into your calendar." in r and "bCourses" not in r and r.endswith(SHORT_RUNDOWN_CLOSER)
     monkeypatch.setattr(config, "LOG_WORKOUT_TOOL_ENABLED", False)
     r = build_short_rundown(u)
-    assert "starting workout" not in r and r.startswith("quick version: text me what u eat or send a pic, and i can hook")
+    assert "starting workout" not in r and r.startswith("Quick version: text me what you eat or send a pic, and I can hook")
     for f in ("LOG_MEAL_TOOL_ENABLED", "GCAL_ENABLED", "STRAVA_READ_ENABLED", "CANVAS_ENABLED", "GOOGLE_HEALTH_ENABLED"):
         monkeypatch.setattr(config, f, False)
     assert build_short_rundown(u) == "", "nothing enabled → no rundown"
@@ -131,8 +131,8 @@ def test_completion_is_summary_then_short_rundown(db, all_on, anthropic_stub, sm
     assert oa.handle_onboarding_reply(u, "idk my sleep schedule is cooked") is True
     b = _bodies(sms_capture)
     assert b[0] == "ima guess up around 11am and down by 2am, fix it anytime"
-    assert b[1].startswith("ok so far this is what i have: ur 5'6 141") and b[1].endswith(profile_url(u)) and ". so " in b[1]
-    assert b[2].startswith("quick version: text me what u eat or send a pic, say 'starting workout' for a card, and i can hook into ur calendar + bcourses. ")
+    assert b[1].startswith("Ok so far this is what I have: you're 5'6 141") and b[1].endswith(profile_url(u)) and ". So " in b[1]
+    assert b[2].startswith("Quick version: text me what you eat or send a pic, say 'starting workout' for a card, and I can hook into your calendar + bCourses. ")
     assert len(b) == 3, b
     assert sum(len(x) for x in b[1:]) < 650, "the summary + rundown together, well under the old 1741"
     assert "ONBOARDING_RUNDOWN_SENT" in caplog.text and "bubbles=1" in caplog.text
@@ -145,4 +145,4 @@ def test_rundown_style_tiered_restores_the_numbered_bubbles(db, all_on, monkeypa
     u = _done(db)
     assert oa._send_capability_rundown(u) is True
     b = _bodies(sms_capture)
-    assert b[0].startswith("oh and a quick rundown of how i work\n1. i track ur calories")
+    assert b[0].startswith("Oh and a quick rundown of how I work\n1. I track your calories")

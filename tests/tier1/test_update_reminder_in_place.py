@@ -140,7 +140,7 @@ def test_next_fire_says_the_new_text_and_carries_the_new_clip_once(db, sms_captu
     assert composed and "wall thoracic extension" in composed[-1] and "lean back over chair" not in composed[-1]
     db.expire_all()
     out = [m.body for m in db.query(Message).filter_by(user_id=u.id, direction="out").order_by(Message.id)]
-    assert out[-1].startswith("how-to clips") and "https://youtu.be/-TLJEN3Ri3c" in out[-1]
+    assert out[-1].startswith("How-to clips") and "https://youtu.be/-TLJEN3Ri3c" in out[-1]
     assert "oO9Zernkbxg" not in out[-1], "already-seen clips don't repeat"
 
 

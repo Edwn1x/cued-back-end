@@ -91,7 +91,7 @@ def test_summary_says_the_days_and_times(db):
                   workout_time="08:00", workout_times={"by_day": {"mon": "08:00", "wed": "08:00", "tue": "18:00", "thu": "18:00"}},
                   wake_time=None, sleep_time=None)
     s = oa._build_confirmation_summary(u)
-    assert s.startswith("ok so far this is what i have: ur 5'6 139, training 4 days a week, mornings mon/wed, evenings tue/thu, tryna lose fat"), s
+    assert s.startswith("Ok so far this is what I have: you're 5'6 139, training 4 days a week, mornings mon/wed, evenings tue/thu, trying to lose fat"), s
     sp = oa._build_system_prompt(u)
     assert "Workout time: mornings mon/wed, evenings tue/thu" in sp
 

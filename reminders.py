@@ -36,6 +36,7 @@ from zoneinfo import ZoneInfo
 
 import config
 from models import Message, Reminder, User, get_session
+from plain_voice import cap_first
 
 logger = logging.getLogger("cued.reminders")
 
@@ -578,10 +579,10 @@ def _compose(user, row: Reminder) -> str:
     failure → the plain line; the promise is kept either way. When the reminder may go out
     as a poll (_poll_ok) the line can come back as 'question\nPOLL: a / b / c' — _fire_one
     splits it; otherwise any POLL line is dropped here."""
-    fallback = f"reminder: {row.text}"
+    fallback = f"Reminder: {row.text}"
     in_block = _program_block_note(user, row)
     if in_block:
-        fallback += f" — after {in_block[0]}, ur out at {in_block[1]}"
+        fallback += f" — after {in_block[0]}, you're out at {in_block[1]}"
     try:
         from agent_loop import _join_text, _voice_prompt, stable_cache_control
         from cost_tracking import track
@@ -917,8 +918,8 @@ def _send_demo_links_once(user, row: Reminder) -> bool:
         demos = demo_links_for_reminder(user, row.text)
         if not demos:
             return False
-        lines = "\n".join(f"{name}\n{url}" for name, url in demos.items())
-        send_sms(user.phone, f"how-to clips, about a minute each:\n{lines}", user_id=user.id, message_type="reminder")
+        lines = "\n".join(f"{cap_first(name)}\n{url}" for name, url in demos.items())
+        send_sms(user.phone, f"How-to clips, about a minute each:\n{lines}", user_id=user.id, message_type="reminder")
         keys = [k for k in (_resolve(n) for n in demos) if k]
         mark_demos_seen(user.id, keys)
         logger.info("REMINDER_DEMO_LINKS_SENT user=%s id=%s keys=%s", user.id, row.id, keys)
@@ -1145,7 +1146,7 @@ def _quiet_checkin_text(row: Reminder) -> str:
         what = "the gym pings"
     else:
         what = f"the '{row.text}' reminders"
-    return f"been a min. still want {what}? 👍 and they stay, say stop and they're gone"
+    return f"Been a min. Still want {what}? 👍 and they stay, say stop and they're gone"
 
 
 def _fire_one(rid: int, now: datetime) -> bool:
@@ -1367,7 +1368,7 @@ def _fire_one(rid: int, now: datetime) -> bool:
                 session.commit()
                 return True
             if (composed or "").strip().upper().startswith("HOLD:"):
-                composed = f"reminder: {row.text}"          # a one-off always goes
+                composed = f"Reminder: {row.text}"          # a one-off always goes
             if (composed or "").strip().upper().startswith(SKIP_PREFIX):
                 why = composed.strip()[len(SKIP_PREFIX):].strip()[:160]
                 if row.recur_days or row.every_hours:
@@ -1377,9 +1378,9 @@ def _fire_one(rid: int, now: datetime) -> bool:
                     session.commit()
                     logger.info("REMINDER_SKIPPED_BY_COACH user=%s id=%s why=%r next=%s", user.id, rid, why, row.fire_at)
                     return False
-                composed = f"reminder: {row.text}"          # a one-off always goes
+                composed = f"Reminder: {row.text}"          # a one-off always goes
             text, options = _split_poll(composed)
-            text = text or f"reminder: {row.text}"
+            text = text or f"Reminder: {row.text}"
             as_poll = False
             if options and not row.every_hours:
                 from polls import QUESTION_OUT_PREFIX, poll_row_body, reminder_topic, send_poll_to_user

@@ -1,30 +1,29 @@
-"""plain_voice — standard English for the people who don't text in slang.
+"""plain_voice — who is written to in which register, and the words the model is given for it.
 
-identity.md is a Berkeley friend: lowercase, "u / ur / rn / ngl", the whole register. Right for
-a 19-year-old on campus, wrong for a 67-year-old the founder met at a print shop (live
-2026-11-09, user 94). Founder: "for older folks, like robert, we drop the whole slang spelling
-and all of that. we type out normally and text like a normal regular person."
+The coach began as a lowercase campus-slang voice ("u / ur / rn / ngl"), in the prompt and in the texts the code
+writes. On 2026-11-09 a 67-year-old joined (user 94) and the founder said: "for older folks, like robert, we drop
+the whole slang spelling and all of that. we type out normally and text like a normal regular person." On
+2026-12-04 he retired the slang for everyone.
 
-One gate, two halves:
-  • plain_voice(user): users.plain_voice set by hand wins (True / False); otherwise a sign-up
-    age at or past PLAIN_VOICE_MIN_AGE. PLAIN_VOICE_ENABLED=false turns the whole thing off.
-  • The model is TOLD (prompt_block → every system prompt that carries per-user context), and
-    everything that reaches sms.send_sms for that user is RE-SPELLED in code (plainify):
-    u → you, ur → your / you're, rn → right now, im → I'm, and a capital letter opens each
-    sentence. The code pass is what covers the hundreds of code-owned templates (the kickoff,
-    the setup steps, the pings, the briefing) without a second copy of each; the prompt is
-    what keeps the model from writing slang the pass doesn't know.
-Warmth, length, one question at a time: unchanged. This is spelling and register, not who the
-coach is.
+What is here:
+  • the gate (plain_voice, register): users.plain_voice set by hand wins; otherwise standard English for everyone
+    once STANDARD_VOICE_ENABLED is on, and by sign-up age before that. PLAIN_VOICE_ENABLED=false turns it off.
+  • what the model is told (prompt_block, STANDARD_BLOCK): the per-person system block.
+  • cap_first: the capital that opens a sentence the code builds from a piece of data ("push day", a name).
+  • plainify / respell_prompt: the old spelling to the new, used on PROMPT text only, when the app starts
+    (prompt_places.py) and by scripts/respell_voice_prompt.py.
+
+What is no longer here (2026-12-27): from 2026-11-09 every outgoing text was re-spelled in sms.send_sms, because
+the hundreds of texts the code writes were still stored in slang. That step also rewrote what the model wrote,
+which was already standard English: in four weeks it changed 4 of about 370 model-written texts, two of them for
+the worse ("on W Benjamin Holt" went out as "on With Benjamin Holt"), and fixed no slang in any. The texts the
+code writes are now in standard English where they are written, and a text goes out as written.
 """
 from __future__ import annotations
 
-import logging
 import re
 
 import config
-
-logger = logging.getLogger(__name__)
 
 
 # ─── the gate ────────────────────────────────────────────────────────────────
@@ -55,50 +54,6 @@ def register(user) -> str | None:
     if getattr(user, "plain_voice", None) is True or _older_adult(user):
         return "adult"
     return "standard" if getattr(config, "STANDARD_VOICE_ENABLED", False) else "adult"
-
-
-def plain_voice_for(user_id) -> bool:
-    """The gate from a user id (sms.send_sms has no row in hand). Never raises."""
-    if not user_id or not getattr(config, "PLAIN_VOICE_ENABLED", True):
-        return False
-    try:
-        from models import get_session, User
-        session = get_session()
-        try:
-            row = session.query(User.age, User.plain_voice).filter(User.id == user_id).first()
-        finally:
-            session.close()
-    except Exception as e:  # noqa: BLE001 — a lookup failure must never block a send
-        logger.warning("PLAIN_VOICE_LOOKUP_FAILED user=%s err=%s", user_id, e)
-        return False
-    if not row:
-        return False
-
-    class _U:
-        age, plain_voice = row[0], row[1]
-    return plain_voice(_U)
-
-
-def register_for(user_id) -> str | None:
-    """register() from a user id. Never raises."""
-    if not user_id or not getattr(config, "PLAIN_VOICE_ENABLED", True):
-        return None
-    try:
-        from models import get_session, User
-        session = get_session()
-        try:
-            row = session.query(User.age, User.plain_voice).filter(User.id == user_id).first()
-        finally:
-            session.close()
-    except Exception as e:  # noqa: BLE001
-        logger.warning("PLAIN_VOICE_LOOKUP_FAILED user=%s err=%s", user_id, e)
-        return None
-    if not row:
-        return None
-
-    class _U:
-        age, plain_voice = row[0], row[1]
-    return register(_U)
 
 
 # ─── what the model is told ──────────────────────────────────────────────────
@@ -143,7 +98,18 @@ STANDARD_BLOCK = (
 )
 
 
-# ─── what the code re-spells ─────────────────────────────────────────────────
+# ─── a sentence the code builds ──────────────────────────────────────────────
+
+def cap_first(text: str) -> str:
+    """The text with its first letter capital. For a sentence that opens with a piece of data the code holds
+    in lowercase (a day's label, an exercise, what they asked for); '' → ''. A name written with a small first
+    letter and a capital inside it (bCourses, iPhone) is left as it is."""
+    if not text or any(c.isupper() for c in text.split(None, 1)[0][1:]):
+        return text
+    return text[:1].upper() + text[1:]
+
+
+# ─── the old spelling to the new, for prompt text ────────────────────────────
 
 _URL_RE = re.compile(r"https?://\S+|\b[\w.-]+\.(?:fit|com|edu|org|net|codes|io|app)(?:/\S*)?|\S+@\S+\.\S+", re.I)
 
@@ -275,21 +241,6 @@ def plainify(text: str, *, keep: tuple = ()) -> str:
     t = _SENTENCE_START_RE.sub(
         lambda m: m.group(0) if _LINK_START_RE.match(t, m.start(2)) else m.group(1) + m.group(2).upper(), t)
     return t
-
-
-def for_user(user, text: str) -> str:
-    """plainify when the gate says so, else the text as written."""
-    reg = register(user)
-    if reg is None:
-        return text
-    return plainify(text, keep=KEPT_ABBREVIATIONS if reg == "standard" else ())
-
-
-def for_user_id(user_id, text: str) -> str:
-    reg = register_for(user_id)
-    if reg is None:
-        return text
-    return plainify(text, keep=KEPT_ABBREVIATIONS if reg == "standard" else ())
 
 
 # ── prompts: re-spell the quoted examples of a prompt file ────────────────────

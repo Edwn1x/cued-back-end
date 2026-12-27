@@ -62,9 +62,9 @@ def is_trigger(trimmed: str) -> bool:
     return bool(_TRIGGER_RE.match(trimmed or ""))
 
 
-CONFIRM_MSG = ("wanna stop all texts from me? reply STOP again to opt out for good, "
-               "or 'pause' to take a few days off. anything else and we're good")
-GOODBYE_MSG = "you're off the texts. text me anytime and i'm right back"
+CONFIRM_MSG = ("Want to stop all texts from me? Reply STOP again to opt out for good, "
+               "or 'pause' to take a few days off. Anything else and we're good")
+GOODBYE_MSG = "You're off the texts. Text me anytime and I'm right back"
 
 
 def _naive_utcnow() -> datetime:
@@ -110,8 +110,8 @@ def handle_optout_flow(session, user, body: str, *, message_id=None, channel: st
             user.quiet_until = _naive_utcnow() + timedelta(days=config.STOP_PAUSE_DAYS)
             session.commit()
             try:
-                send_sms(user.phone, f"cool, going quiet for {config.STOP_PAUSE_DAYS} days. "
-                         "text me anytime and i'm back", user_id=user.id, message_type="optout_pause")
+                send_sms(user.phone, f"Cool, going quiet for {config.STOP_PAUSE_DAYS} days. "
+                         "Text me anytime and I'm back", user_id=user.id, message_type="optout_pause")
             except Exception:
                 logger.exception("OPTOUT_PAUSE_SEND_FAILED user=%s", user.id)
             logger.info("OPTOUT_PAUSED user=%s days=%s", user.id, config.STOP_PAUSE_DAYS)

@@ -85,8 +85,8 @@ def test_a_working_adult_is_asked_about_work_not_a_major(db):
     assert "what do u do for work" in hints["occupation"] and "ASSUME a UC Berkeley" not in hints["occupation"]
     assert "campus" not in hints["activity_level"] and "dining hall" not in hints["cooking_situation"]
     plain = {f[0]: oa._plain(f, u) for f in oa._get_missing_fields(u)}
-    assert plain["occupation"] == "what u do for work"
-    assert plain["cooking_situation"] == "if u cook most nights or mostly eat out"
+    assert plain["occupation"] == "what you do for work"
+    assert plain["cooking_situation"] == "if you cook most nights or mostly eat out"
     prompt = oa._build_system_prompt(u)
     assert "A number texting cued is a\n  Berkeley student" not in prompt
     assert "NOT that they're a student" in prompt
@@ -98,7 +98,7 @@ def test_a_student_age_sign_up_keeps_the_assumption(db):
     hints = dict(oa._get_missing_fields(u))
     assert "ASSUME a UC Berkeley student" in hints["occupation"]
     assert "walking around campus" in hints["activity_level"] and "dining hall" in hints["cooking_situation"]
-    assert oa._plain(("occupation", ""), u).startswith("what u do (im assuming berkeley student")
+    assert oa._plain(("occupation", ""), u).startswith("what you do (I'm assuming Berkeley student")
     assert oa._plain(("occupation", "")) == oa.PLAIN_ASKS["occupation"]
     prompt = oa._build_system_prompt(u)
     assert "im assuming ur a berkeley student? what major" in prompt
@@ -108,7 +108,7 @@ def test_a_student_age_sign_up_keeps_the_assumption(db):
 def test_the_nudge_ask_for_a_working_adult_has_no_major(db):
     import onboarding_reengage as r
     u = _signup(db, height_ft=5, height_in=5, weight_lbs=125)
-    assert r._next_ask(u) == "what u do for work"
+    assert r._next_ask(u) == "what you do for work"
 
 
 # ─── 3. the nudge names their goals ───────────────────────────────────────────

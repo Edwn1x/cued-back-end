@@ -368,7 +368,7 @@ def test_no_write_restatement_60s_after_the_outbound_is_suppressed_to_got_it(db,
     anthropic_stub.push(RESTATEMENT)
     with caplog.at_level(logging.INFO, logger="cued.agent_loop"):
         out = run_agent_loop(user, "", "freeform")
-    assert out == "got it"
+    assert out == "Got it"
     line = next(r.message for r in caplog.records if "AGENT_LOOP_RESTATEMENT_SUPPRESSED" in r.message)
     assert f"user={user.id}" in line and "figure=555" in line
 
@@ -461,7 +461,7 @@ def test_13_16_sequence_with_a_late_photo_yields_one_substantive_reply(
 
     assert len(turns) == 2 and _has_image(turns[1])
     bodies = [b for (_p, b) in sms_capture]
-    assert bodies == [PREV_REPLY, "got it"]
+    assert bodies == [PREV_REPLY, "Got it"]
     assert not any("already in" in b for b in bodies)
 
 

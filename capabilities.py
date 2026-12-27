@@ -199,7 +199,7 @@ CAPABILITIES: list[Capability] = [
         relevance=lambda u: 9 if "dining" in (getattr(u, "cooking_situation", "") or "").lower() else 3,
         used=None,
         reveal_when="they mention a dining hall or ask what to eat on campus",
-        section="food", rundown="i know all the dining hall macros, just ask about any of them",
+        section="food", rundown="I know all the dining hall macros, just ask about any of them",
     ),
     Capability(
         id="saved_menus",
@@ -220,7 +220,7 @@ CAPABILITIES: list[Capability] = [
         relevance=lambda u: 7 if "cook" in (getattr(u, "cooking_situation", "") or "").lower() else 4,
         used=lambda session, u: session.query(__import__("models").PantryItem.id).filter_by(user_id=u.id).first() is not None,
         reveal_when="they mention groceries, a store run, or not knowing what to cook",
-        section="food", rundown="a pic of a grocery receipt and i know what u got at home",
+        section="food", rundown="a pic of a grocery receipt and I know what you got at home",
     ),
     Capability(
         id="cook_from_fridge",
@@ -241,7 +241,7 @@ CAPABILITIES: list[Capability] = [
         relevance=lambda u: 6,
         used=lambda session, u: session.query(__import__("models").Message.id).filter_by(user_id=u.id, direction="out", message_type="gym_line_d1").first() is not None,
         reveal_when="they complain the gym's packed or ask about the crowd",
-        section="campus", rundown="i know how full rsf is at any given time, and when it's packed i send u the line link",
+        section="campus", rundown="I know how full RSF is at any given time, and when it's packed I send you the line link",
     ),
     Capability(
         id="gym_quiet",
@@ -252,7 +252,7 @@ CAPABILITIES: list[Capability] = [
         relevance=lambda u: 6,
         used=lambda session, u: session.query(__import__("models").Message.id).filter_by(user_id=u.id, direction="out", message_type="gym_dead").first() is not None,
         reveal_when="they ask to be told when the gym is empty / under N% — say what code already does; the threshold isn't per person",
-        section="campus", rundown="on training days i ping u when rsf is quiet",
+        section="campus", rundown="on training days I ping you when RSF is quiet",
     ),
     Capability(
         id="study_rooms",
@@ -263,7 +263,7 @@ CAPABILITIES: list[Capability] = [
         relevance=lambda u: 7 if (getattr(u, "occupation", "") or "").lower().startswith("student") else 3,
         used=lambda session, u: session.query(__import__("models").Message.id).filter_by(user_id=u.id, direction="out", message_type="study_room_link").first() is not None,
         reveal_when="they mention studying, a group project, a midterm coming up, or ask where to go / what's open",
-        section="campus", rundown="i can find empty library rooms to book for study sessions",
+        section="campus", rundown="I can find empty library rooms to book for study sessions",
     ),
     Capability(
         id="referral_code",
@@ -274,7 +274,7 @@ CAPABILITIES: list[Capability] = [
         relevance=lambda u: 3,
         used=None,
         reveal_when="they mention a friend who wants in, ask how friends sign up, or ask about their code",
-        section="extras", rundown="u have a referral code too, ask me for it whenever", rundown_order=90,
+        section="extras", rundown="you have a referral code too, ask me for it whenever", rundown_order=90,
     ),
     Capability(
         id="stat_cards",
@@ -287,7 +287,7 @@ CAPABILITIES: list[Capability] = [
             __import__("models").Message.user_id == u.id,
             __import__("models").Message.message_type.like("stat_card_%")).first() is not None,
         reveal_when="they ask how packed the gym is, how today's numbers look, or what their week looks like",
-        section="workouts", rundown="ask 'how am i doing today' and i drop a quick card in the chat",
+        section="workouts", rundown="ask 'how am I doing today' and I drop a quick card in the chat",
     ),
     Capability(
         id="charts",
@@ -328,7 +328,7 @@ CAPABILITIES: list[Capability] = [
         relevance=lambda u: 6 if (getattr(u, "occupation", "") or "").lower() == "student" else 4,
         used=_reminders_set,
         reveal_when="they mention forgetting things, or a fixed daily/weekly slot they want held",
-        section="extras", rundown="any reminder u want, just say 'remind me…' and it shows up on time",
+        section="extras", rundown="any reminder you want, just say 'remind me…' and it shows up on time",
     ),
     Capability(
         id="water_reminders",
@@ -339,7 +339,7 @@ CAPABILITIES: list[Capability] = [
         relevance=lambda u: 8 if getattr(u, "water_offer_status", None) in (None, "lapsed") else 3,
         used=_interval_reminder_set,
         reveal_when="they mention headaches, low energy, or forgetting to drink",
-        section="extras", rundown="hydration: say 'remind me to drink water' and i nudge u every couple hours while ur up",
+        section="extras", rundown="hydration: say 'remind me to drink water' and I nudge you every couple hours while you're up",
         rundown_order=10,
     ),
     Capability(
@@ -473,7 +473,7 @@ CAPABILITIES: list[Capability] = [
         relevance=lambda u: 9 if getattr(u, "food_logger", None) else 3,
         used=_app_meals_logged,
         reveal_when="they mention another food app, or ask to connect one",
-        section="food", rundown="still logging in another app? screenshot ur diary and i take the numbers as printed",
+        section="food", rundown="still logging in another app? Screenshot your diary and I take the numbers as printed",
         rundown_if=lambda u: _names_a_food_app(u),
     ),
     Capability(
@@ -568,12 +568,12 @@ INTERNAL_TOOLS = frozenset({"react_to_message", "reply_in_thread", "send_poll", 
                             "edit_my_text", "send_with_effect"})
 
 OBSTACLE_LINES = {
-    "consistency": "you said staying consistent is the hard part — that's where i'll be on you most",
-    "nutrition": "you said food is the hard part — that's where i'll earn my keep",
-    "knowledge": "you said not knowing what to do is the hard part — ask me anything, no dumb questions",
-    "time": "you said time is the hard part — i'll keep everything quick and fit it around your day",
-    "motivation": "you said motivation is the hard part — i'll be the reason you show up on the off days",
-    "injuries": "you said injuries are the hard part — i'll work around them, not through them",
+    "consistency": "You said staying consistent is the hard part — that's where I'll be on you most",
+    "nutrition": "You said food is the hard part — that's where I'll earn my keep",
+    "knowledge": "You said not knowing what to do is the hard part — ask me anything, no dumb questions",
+    "time": "You said time is the hard part — I'll keep everything quick and fit it around your day",
+    "motivation": "You said motivation is the hard part — I'll be the reason you show up on the off days",
+    "injuries": "You said injuries are the hard part — I'll work around them, not through them",
 }
 
 
@@ -582,37 +582,37 @@ OBSTACLE_LINES = {
 # sub-line each when enabled (and rundown_if). A section appears only when its gate
 # capability is enabled (or any of its sub-lines is). Everything with section=None is
 # SHOW, don't tell. Weather is deliberately absent: the morning brief shows it.
-RUNDOWN_INTRO = "oh and a quick rundown of how i work"
+RUNDOWN_INTRO = "Oh and a quick rundown of how I work"
 
 
 def _food_lines(user):
-    return ["tell me what u ate (food scale = even better)", "or a pic of the plate"]
+    return ["tell me what you ate (food scale = even better)", "or a pic of the plate"]
 
 
 def _workout_lines(user):
     return ["say 'starting workout'",
-            "a card shows up and u check off each set, like a checklist",
-            "or just text me what u hit and i log it that way"]
+            "a card shows up and you check off each set, like a checklist",
+            "or just text me what you hit and I log it that way"]
 
 
 def _connect_title(user):
     bc = config.BCOURSES_ENABLED and _is_student(user)
-    return "i can connect to ur calendar and bcourses" if bc else "i can connect to ur google calendar"
+    return "I can connect to your calendar and bCourses" if bc else "I can connect to your Google calendar"
 
 
 def _connect_lines(user):
     bc = config.BCOURSES_ENABLED and _is_student(user)
-    out = ["just tell me u want to connect it" + (" (both, or either)" if bc else ""),
-           "i plan workouts around ur schedule"]
+    out = ["just tell me you want to connect it" + (" (both, or either)" if bc else ""),
+           "I plan workouts around your schedule"]
     if bc:
-        out.append("remind u of due dates and meetings")
+        out.append("remind you of due dates and meetings")
     if _is_student(user):
-        out.append("help u plan around midterms and study sessions")
+        out.append("help you plan around midterms and study sessions")
     try:
         from connect_offers import has_wearable, device_label
         # The wearable line waits for Google's API approval (GOOGLE_HEALTH_OFFER_ENABLED).
         if config.GOOGLE_HEALTH_ENABLED and getattr(config, "GOOGLE_HEALTH_OFFER_ENABLED", False) and has_wearable(user):
-            out.append(f"and ur {device_label(user)}: sleep, steps, heart rate, so i plan around how ur recovering")
+            out.append(f"and your {device_label(user)}: sleep, steps, heart rate, so I plan around how you're recovering")
     except Exception:  # noqa: BLE001
         pass
     return out
@@ -621,17 +621,17 @@ def _connect_lines(user):
 def _extras_tail(user):
     tools = (getattr(user, "existing_tools", None) or "").strip().lower()
     if tools and tools != "none":
-        return ["and feel free to share anything from apps u already use, screenshots work"]
+        return ["and feel free to share anything from apps you already use, screenshots work"]
     return []
 
 
 RUNDOWN_SECTIONS = [
     # key, title, fixed lines, gate capability ids (section shows if ANY is enabled), tail lines
-    ("food", lambda u: "i track ur calories", _food_lines, ("log_meals",), lambda u: []),
-    ("workouts", lambda u: "i track ur workouts and weights at the gym", _workout_lines, ("log_workouts",), lambda u: []),
+    ("food", lambda u: "I track your calories", _food_lines, ("log_meals",), lambda u: []),
+    ("workouts", lambda u: "I track your workouts and weights at the gym", _workout_lines, ("log_workouts",), lambda u: []),
     ("connect", _connect_title, _connect_lines, ("connect_accounts",), lambda u: []),
-    ("campus", lambda u: "rsf, libraries, and study rooms", lambda u: [], (), lambda u: []),
-    ("extras", lambda u: "and lastly, nice to haves", lambda u: [], (), _extras_tail),
+    ("campus", lambda u: "RSF, libraries, and study rooms", lambda u: [], (), lambda u: []),
+    ("extras", lambda u: "And lastly, nice to haves", lambda u: [], (), _extras_tail),
 ]
 
 
@@ -662,8 +662,8 @@ def rundown_sections(user) -> list[tuple[str, str, list[str]]]:
     return out
 
 
-SHORT_RUNDOWN_INTRO = "quick version: "
-SHORT_RUNDOWN_CLOSER = "ask me anything, no dumb questions"
+SHORT_RUNDOWN_INTRO = "Quick version: "
+SHORT_RUNDOWN_CLOSER = "Ask me anything, no dumb questions"
 
 
 def build_short_rundown(user) -> str:
@@ -676,12 +676,12 @@ def build_short_rundown(user) -> str:
     enabled = {c.id for c in available(user)}
     clauses = []
     if "log_meals" in enabled:
-        clauses.append("text me what u eat or send a pic")
+        clauses.append("text me what you eat or send a pic")
     if "log_workouts" in enabled:
         clauses.append("say 'starting workout' for a card")
     if "connect_accounts" in enabled:
         bc = config.BCOURSES_ENABLED and _is_student(user)
-        clauses.append("i can hook into ur calendar" + (" + bcourses" if bc else ""))
+        clauses.append("I can hook into your calendar" + (" + bCourses" if bc else ""))
     if not clauses:
         return ""
     body = clauses[0] if len(clauses) == 1 else ", ".join(clauses[:-1]) + ", and " + clauses[-1]

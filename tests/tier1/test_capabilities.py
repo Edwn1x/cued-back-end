@@ -77,7 +77,7 @@ def test_rundown_leads_with_the_founders_top_three_and_closes_on_the_obstacle(al
     assert "dining_halls" not in lead          # he cooks; dining halls rank low
     ctx = rundown_context(u)
     assert ctx.startswith("LEAD WITH")
-    assert "CLOSE ON: you said staying consistent is the hard part" in ctx
+    assert "CLOSE ON: You said staying consistent is the hard part" in ctx
 
 
 def test_rundown_never_names_a_disabled_capability(all_on, monkeypatch):
@@ -129,12 +129,12 @@ def test_completion_sends_the_rundown_as_a_second_bubble(db, all_on, anthropic_s
     assert onboarding_agent.handle_onboarding_reply(user, "sounds good") is True
     bodies = [b for _, b in sms_capture]
     assert len(bodies) in (4, 5), bodies                # reaction, the code summary (2 bubbles), the code rundown (1-2 bubbles)
-    assert bodies[0].startswith("locked in") and bodies[1].startswith("ok so far this is what i have: ur 5'6 139")
-    assert bodies[3].startswith("oh and a quick rundown of how i work\n1. i track ur calories\n- tell me what u ate")
+    assert bodies[0].startswith("locked in") and bodies[1].startswith("Ok so far this is what I have: you're 5'6 139")
+    assert bodies[3].startswith("Oh and a quick rundown of how I work\n1. I track your calories\n- tell me what you ate")
     rundown = "\n".join(bodies[3:])
     # (the SMS path normalizes the em dash, so match either side of it)
-    assert "you said staying consistent is the hard part" in rundown and \
-        rundown.rstrip().endswith("that's where i'll be on you most"), bodies[3:]
+    assert "You said staying consistent is the hard part" in rundown and \
+        rundown.rstrip().endswith("that's where I'll be on you most"), bodies[3:]
     from profile_page import profile_url
     assert profile_url(user) in bodies[2] and "http" not in rundown   # the link rides with the numbers only
     assert len(seen) == 1, "the summary and the rundown are code's — the model writes only the reaction"
@@ -153,7 +153,7 @@ def test_rundown_flag_off_sends_only_the_kickoff(db, all_on, anthropic_stub, sms
         s.close()
     anthropic_stub.reply_with(lambda kw: "{}" if _is_field_extract(kw) else "locked in")
     assert onboarding_agent.handle_onboarding_reply(user, "sounds good") is True
-    assert len(sms_capture) == 3 and sms_capture[1][1].startswith("ok so far")   # reaction + summary (2), no rundown
+    assert len(sms_capture) == 3 and sms_capture[1][1].startswith("Ok so far")   # reaction + summary (2), no rundown
 
 
 # ─── contextual reveals in the coach loop ───────────────────────────────────

@@ -32,6 +32,7 @@ import re
 from datetime import datetime, timezone, timedelta
 
 import config
+from plain_voice import cap_first
 
 logger = logging.getLogger("cued.setup_sequence")
 
@@ -77,8 +78,8 @@ def owns(user, now: datetime | None = None) -> bool:
 # feature up when it fits what they are talking about (the THINGS THEY HAVEN'T USED YET block it
 # already gets, and send_connect_link / set_reminder). Nothing goes while a workout is open.
 MENU_TYPE = "setup_menu"
-MENU_LEAD = "want to connect any of these:"
-MENU_TAIL = "say which, or skip it"
+MENU_LEAD = "Want to connect any of these:"
+MENU_TAIL = "Say which, or skip it"
 
 
 def coach_led(user) -> bool:
@@ -96,10 +97,10 @@ def menu_items(session, user) -> list[str]:
         from connect_offers import first_offer_candidates
         for _kind, provider, _text in first_offer_candidates(session, user):
             if provider == "gcal":
-                items.append("google calendar (i plan around ur week)")
+                items.append("Google calendar (I plan around your week)")
             elif provider == "bcourses":
                 import place_profiles
-                items.append(("bcourses" if place_profiles.uses_berkeley(user) else "canvas") + " (ur due dates)")
+                items.append(("bCourses" if place_profiles.uses_berkeley(user) else "Canvas") + " (your due dates)")
     except Exception as e:  # noqa: BLE001
         logger.warning("SETUP_MENU_OFFERS_FAILED user=%s err=%s", getattr(user, "id", None), e)
     if _water_due(session, user):
@@ -111,15 +112,15 @@ def menu_text(items: list[str]) -> str:
     return f"{MENU_LEAD} {', '.join(items)}? {MENU_TAIL}"
 
 
-MENU_POLL_TITLE = "want to connect any of these?"
+MENU_POLL_TITLE = "Want to connect any of these?"
 MENU_POLL_TOPIC = "setup menu"
-MENU_POLL_SKIP = "skip for now"
+MENU_POLL_SKIP = "Skip for now"
 
 
 def menu_poll_options(items: list[str]) -> list[str]:
     """The menu's items as poll options: the name without its reason, and a way to say no. iMessage polls take
     four options at most, so three items and the skip."""
-    short = [i.split(" (")[0].strip() for i in items][:max(1, int(getattr(config, "POLL_MAX_OPTIONS", 4)) - 1)]
+    short = [cap_first(i.split(" (")[0].strip()) for i in items][:max(1, int(getattr(config, "POLL_MAX_OPTIONS", 4)) - 1)]
     return short + [MENU_POLL_SKIP]
 
 
@@ -238,7 +239,7 @@ def step_lead(session, user) -> str:
          .filter(Message.user_id == user.id, Message.direction == "out", Message.message_type.in_(STEP_TYPES)))
     if anchor is not None:
         q = q.filter(Message.created_at > anchor)
-    return "next:" if q.first() is not None else "first thing:"
+    return "Next:" if q.first() is not None else "First thing:"
 
 
 def late_card_due(session, user) -> bool:

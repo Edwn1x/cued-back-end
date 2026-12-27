@@ -89,9 +89,9 @@ def test_completion_sends_the_two_bubble_summary_and_defers_the_card(db, seq_on,
     u = _user(db)
     oa._complete_onboarding(_u(u.id), "yes")
     b = sidecar_ok
-    assert b[0] == ("ok so far this is what i have: ur 5'10 170, training 4 days a week in the evenings, "
-                    "up at 12am down by 11:59pm, tryna lose fat while building muscle and getting stronger"), b[0]
-    assert b[1].startswith("im thinking ") and " cal and " in b[1] and oa.SUMMARY_CLOSER in b[1], b[1]
+    assert b[0] == ("Ok so far this is what I have: you're 5'10 170, training 4 days a week in the evenings, "
+                    "up at 12am down by 11:59pm, trying to lose fat while building muscle and getting stronger"), b[0]
+    assert b[1].startswith("I'm thinking ") and " cal and " in b[1] and oa.SUMMARY_CLOSER in b[1], b[1]
     assert b[1].endswith("\n" + profile_url(_u(u.id))), b[1]
     assert len(b) == 2 and card_ok["sent"] == []
     row = _u(u.id)
@@ -106,7 +106,7 @@ def test_a_workout_ask_still_gets_the_card_right_then(db, seq_on, sidecar_ok, ca
     u = _user(db)
     oa._complete_onboarding(_u(u.id), "send me the workout", early=True)
     assert sidecar_ok[2:4] == list(EXTENSION_INTRO) and sidecar_ok[-3:-1] == list(BREAKDOWN_SETUP)
-    assert sidecar_ok[-1].startswith("one thing — those are starter push day exercises")   # the defaults note
+    assert sidecar_ok[-1].startswith("One thing — those are starter push day exercises")   # the defaults note
     assert len(card_ok["sent"]) == 1 and _u(u.id).card_setup_at
 
 
@@ -279,11 +279,11 @@ def test_context_line_says_the_setup_card_is_not_a_session(db, seq_on, sidecar_o
 # ── copy ──────────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("goal, want", [
-    ("muscle_building", "tryna build muscle"),
-    ("fat_loss,muscle_building", "tryna lose fat while building muscle"),
-    ("fat_loss,muscle_building,strength", "tryna lose fat while building muscle and getting stronger"),
-    ("general_fitness", "tryna get healthier"),
-    (None, "tryna get healthier"),
+    ("muscle_building", "trying to build muscle"),
+    ("fat_loss,muscle_building", "trying to lose fat while building muscle"),
+    ("fat_loss,muscle_building,strength", "trying to lose fat while building muscle and getting stronger"),
+    ("general_fitness", "trying to get healthier"),
+    (None, "trying to get healthier"),
 ])
 def test_goal_clause(goal, want):
     from onboarding_agent import _goal_clause
@@ -293,16 +293,16 @@ def test_goal_clause(goal, want):
 def test_hook_promises_the_setup_and_the_walkthrough_not_the_card():
     from onboarding_agent import HOOK_TEMPLATES, HOOK_ACTIVATED_TEXT
     for t in (HOOK_TEMPLATES[0]["text"], HOOK_ACTIVATED_TEXT):
-        assert "quick setup before i can actually help" in t and "run u through everything i can do" in t
+        assert "Quick setup before I can actually help" in t and "run you through everything I can do" in t
         assert "first workout" not in t
 
 
 def test_the_tour_ends_by_saying_what_happens_next():
     from workouts.card_setup import BREAKDOWN, BREAKDOWN_SETUP, TOUR, TOUR_OFFER, EXTENSION_INTRO
     assert BREAKDOWN == (TOUR_OFFER,) and BREAKDOWN_SETUP[0] == TOUR_OFFER, "the tour is hidden: one offer line"
-    assert TOUR_OFFER.startswith("lmk if the layout's confusing") and BREAKDOWN_SETUP[-1].startswith("nothing to do rn")
-    assert len(TOUR) == 3 and "slide the bar" in TOUR[-1]
-    assert "gamepigeon" in EXTENSION_INTRO[1] and EXTENSION_INTRO[1].endswith("tap the card below to add it")
+    assert TOUR_OFFER.startswith("Let me know if the layout's confusing") and BREAKDOWN_SETUP[-1].startswith("Nothing to do right now")
+    assert len(TOUR) == 3 and "Slide the bar" in TOUR[-1]
+    assert "gamepigeon" in EXTENSION_INTRO[1] and EXTENSION_INTRO[1].endswith("Tap the card below to add it")
 
 
 def test_columns_and_scheduler_job():

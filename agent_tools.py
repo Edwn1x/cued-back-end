@@ -4983,12 +4983,12 @@ def handle_move_to_imessage(user_id: int, tool_input: dict, *, message_id=None) 
     import sms as _sms
     if (tool_input or {}).get("knows_iphone") is False:
         body = _sms.normalize_for_sms(
-            f"if you're on an iPhone: tap this once and send the text it opens, and i'll pick up over there on "
-            f"iMessage: {link}\n\nnot on an iPhone? skip this, texting here works fine")
+            f"If you're on an iPhone: tap this once and send the text it opens, and I'll pick up over there on "
+            f"iMessage: {link}\n\nNot on an iPhone? Skip this, texting here works fine")
     else:
         body = _sms.normalize_for_sms(
-            f"tap this once and send the text it opens, i'll pick up over there: {link}\n\n"
-            f"if my reply doesn't show up there, save that number as a contact, iphone hides new numbers sometimes")
+            f"Tap this once and send the text it opens, I'll pick up over there: {link}\n\n"
+            f"If my reply doesn't show up there, save that number as a contact, iPhone hides new numbers sometimes")
     try:
         sid = _sms._send_single(phone, body)
     except Exception as e:  # noqa: BLE001
