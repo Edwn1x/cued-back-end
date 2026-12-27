@@ -652,6 +652,10 @@ NO_WAIT_PHOTO_FLOOR_S = float(os.getenv("NO_WAIT_PHOTO_FLOOR_S", "12"))
 # on 120 bubble gaps over four days, bubbles landed 2.9s apart on average, 1.5s of it this pause (most bubbles are long
 # enough to draw the 1.75 cap) and a median 0.6s the send itself. Now 150 chars/s in [0.25, 0.75]: about 0.85s less per
 # extra bubble. Sends stay one after another, so the order they land in is unchanged.
+# The most bubbles one message goes out as (sms.bubble_cap). Was a fixed 3 until 2026-12-27, which folded every
+# part after the second into one long bubble without saying so. 8 is a ceiling for a broken reply, not a
+# style rule: the coach writes more than three parts about once in 600 replies.
+BUBBLE_CAP = int(os.getenv("BUBBLE_CAP", "8"))
 BUBBLE_PAUSE_MIN_S = float(os.getenv("BUBBLE_PAUSE_MIN_S", "0.25"))
 BUBBLE_PAUSE_MAX_S = float(os.getenv("BUBBLE_PAUSE_MAX_S", "0.75"))
 BUBBLE_PAUSE_CHARS_PER_S = float(os.getenv("BUBBLE_PAUSE_CHARS_PER_S", "150"))

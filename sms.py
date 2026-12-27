@@ -279,14 +279,27 @@ def _imessage_body(body: str) -> str:
     return "\n\n".join(parts) if parts else body
 
 
-BUBBLE_CAP = 3
+def bubble_cap() -> int:
+    """The most bubbles one message goes out as (config.BUBBLE_CAP). It was 3 until 2026-12-27: a text written in six
+    parts went out as two bubbles and one very long one, with nothing said about it. The founder: "this shouldve been
+    broken up into seperate messages". Over two weeks the coach wrote more than three parts in 1 reply of 611, so the
+    limit was not holding anything back; it only folded the few messages that were meant to be longer. What is left
+    is a ceiling for a broken reply: `---` also turns up inside a table's ruled line, and without any ceiling one
+    such reply is a dozen texts."""
+    try:
+        return max(1, int(getattr(config, "BUBBLE_CAP", 8)))
+    except (TypeError, ValueError):
+        return 8
 
 
-def split_bubbles(body: str, cap: int = BUBBLE_CAP) -> list[str]:
-    """Split a coach reply into bubbles on `---`; each is one send. Up to `cap`;
-    extras fold into the last (blank-line joined). Voice rewrite 2026-09-15."""
+def split_bubbles(body: str, cap: int | None = None) -> list[str]:
+    """Split a coach reply into bubbles on `---`; each is one send. Up to `cap` (bubble_cap() when not given);
+    extras fold into the last (blank-line joined), and that is logged: a fold is never silent."""
+    cap = bubble_cap() if cap is None else cap
     parts = [p.strip() for p in re.split(r"\s*---\s*", _breaks(body)) if p.strip()]
     if len(parts) > cap:
+        logger.warning("BUBBLES_FOLDED parts=%d cap=%d folded_chars=%d", len(parts), cap,
+                       len("\n\n".join(parts[cap - 1:])))
         parts = parts[:cap - 1] + ["\n\n".join(parts[cap - 1:])]
     return parts if parts else [body]
 
@@ -301,7 +314,7 @@ def bubble_delay(part: str) -> float:
 
 
 def split_message(body: str) -> list[str]:
-    """Back-compat alias — both channels split on `---` up to BUBBLE_CAP now."""
+    """Back-compat alias — both channels split on `---` up to bubble_cap() now."""
     return split_bubbles(body)
 
 
