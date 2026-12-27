@@ -217,6 +217,10 @@ _URE_NOT_ING = {"morning", "evening", "thing", "something", "nothing", "anything
 _UR_RE = re.compile(r"(?<![\w'’])([uU]r)(?![\w'’])(\s+([\w'’]+))?")
 _SENTENCE_START_RE = re.compile(r"(^|[.!?…]\s+|\n\s*)([a-z])")
 _LINK_START_RE = re.compile(r"(?:https?://|www\.)\S|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/\S", re.I)
+# A full stop that closes one of these is not the end of a sentence when a small letter follows. Production
+# 2026-12-26 (user 51): "from 10 a.m. to 4:30 p.m." went out as "from 10 a.m. To 4:30 p.m." (and 2026-12-19,
+# "10 a.m.–4 p.m. On scheduled operating days").
+_NOT_AN_END_RE = re.compile(r"(?:(?<![A-Za-z])[ap]\.m|\be\.g|\bi\.e|\bvs)\.\s+$", re.I)
 
 
 def _ur(m) -> str:
@@ -277,7 +281,8 @@ def plainify(text: str, *, keep: tuple = ()) -> str:
         t = t.replace(f"\x00{i}\x00", u)
     # A sentence that starts with a link keeps the link as it is ("Https://…" went out as a bubble, 2026-12-05).
     t = _SENTENCE_START_RE.sub(
-        lambda m: m.group(0) if _LINK_START_RE.match(t, m.start(2)) else m.group(1) + m.group(2).upper(), t)
+        lambda m: m.group(0) if (_LINK_START_RE.match(t, m.start(2)) or _NOT_AN_END_RE.search(t, max(0, m.start(2) - 8), m.start(2)))
+        else m.group(1) + m.group(2).upper(), t)
     return t
 
 
