@@ -19,6 +19,7 @@ plan, not a session.
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 from datetime import datetime, timezone, timedelta
@@ -44,6 +45,46 @@ def _naive_utcnow() -> datetime:
 
 def said_for_later(text: str) -> bool:
     return bool(_LATER_RE.search(text or ""))
+
+
+# What reaches the sweep was picked by a keyword match on the way in, so it is read here before it is believed.
+_READ_PROMPT = """Someone texted their fitness coach the message below. Nothing was logged for it.
+
+Did the message say that they are training right now, are on their way to train now, or have already trained today?
+A question, a maybe, a plan for a later time or another day, saying they will not train, choosing something else
+instead, and talk about gyms, equipment or exercises in general are all "no".
+
+Message: {said}
+
+Return ONLY valid JSON: {{"trained": true or false}}"""
+
+
+def read_said(said: str, *, user_id=None, client=None) -> bool | None:
+    """True when what they said is a session that happened (or was under way), False when it is not, None when the
+    read failed. One small-model call. Never raises."""
+    try:
+        from llm_client import make_client
+        client = client or make_client()
+        model = config.SAID_SESSION_READ_MODEL
+        settings = {"max_tokens": 600} if model.startswith("claude-haiku-4") else {"max_tokens": 2048, "output_config": {"effort": "low"}}
+        resp = client.messages.create(
+            model=model, messages=[{"role": "user", "content": _READ_PROMPT.format(said=" ".join((said or "").split())[:300])}],
+            **settings)
+        try:
+            from cost_tracking import track
+            track(user_id, "said_session.read", model, resp)
+        except Exception:  # pragma: no cover: cost tracking never blocks this
+            pass
+        raw = next((b.text for b in (resp.content or [])
+                    if getattr(b, "type", "text") == "text" and getattr(b, "text", None)), "")
+        raw = raw.strip().replace("```json", "").replace("```", "").strip()
+        if "{" in raw and "}" in raw:
+            raw = raw[raw.index("{"):raw.rindex("}") + 1]
+        answer = json.loads(raw).get("trained")
+        return answer if isinstance(answer, bool) else None
+    except Exception as e:  # noqa: BLE001
+        logger.warning("SAID_SESSION_READ_FAILED user=%s err=%s", user_id, e.__class__.__name__)
+        return None
 
 
 def _local_day_bounds(user, at_naive_utc: datetime):
@@ -119,6 +160,14 @@ def _settle_one(uid: int, said: str, started: datetime, now: datetime) -> bool:
             logger.info("SAID_SESSION_SKIPPED user=%s reason=card_session said=%r", uid, said[:80])
             _mark(uid, "card")
             return False
+        if getattr(config, "SAID_SESSION_READ_ENABLED", False):
+            trained = read_said(said, user_id=uid)
+            if trained is None:
+                return False                     # the read failed: nothing is written, and the next sweep asks again
+            if not trained:
+                logger.info("SAID_SESSION_SKIPPED user=%s reason=not_a_session said=%r", uid, said[:80])
+                _mark(uid, "not_a_session")
+                return False
         from split_pointer import parse_named_split_day, cycle_for
         named = parse_named_split_day(said)
         cycle = cycle_for(user)

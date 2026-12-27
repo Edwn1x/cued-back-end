@@ -19,6 +19,26 @@ PPL = dict(current_split="ppl", split_pointer_day="push", user_timezone="America
 LIVE = "Hitting the gym now, just doing upper"
 
 
+READS: list = []
+
+
+@pytest.fixture(autouse=True)
+def _read(monkeypatch):
+    """The read of what they said (one small-model call) answers "yes, a session" here unless a test sets ANSWER;
+    the tests of the read itself give `read_said` a client of their own."""
+    import workouts.said_sessions as ss
+    READS.clear()
+    ANSWER.clear()
+
+    def fake(said, *, user_id=None, client=None):
+        READS.append(said)
+        return ANSWER[0] if ANSWER else True
+    monkeypatch.setattr(ss, "read_said", fake)
+
+
+ANSWER: list = []
+
+
 def _now():
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
@@ -168,3 +188,76 @@ def test_the_flag_off_writes_nothing(db, monkeypatch):
     u = make_user(db, **PPL)
     _said(u.id, LIVE)
     assert settle_said_sessions(_now()) == 0 and _rows(db, u.id) == []
+
+
+# ─── what they said is read before it becomes a session ──────────────────────
+class _Client:
+    """A stand-in for the model: answers with `text`, or raises it when it is an exception."""
+    def __init__(self, text):
+        self.text, self.asked = text, []
+        self.messages = self
+
+    def create(self, **kw):
+        self.asked.append(kw)
+        if isinstance(self.text, Exception):
+            raise self.text
+        from types import SimpleNamespace
+        return SimpleNamespace(content=[SimpleNamespace(type="text", text=self.text)],
+                               usage=SimpleNamespace(input_tokens=1, output_tokens=1))
+
+
+@pytest.mark.parametrize("text", [
+    "Why squat racks",                                                    # production 2026-12-26, user 51
+    "Probably wont be working out today, only got like 3 hours of sleep cause studying",   # 2026-11-13, user 51
+    "I haven\u2019t lifted much since in vietnam. i am looking around for a gym",          # 2026-12-14, user 110
+    '[picked "I\u2019ll run" on the poll "Push today?"]',                # 2026-12-21, user 51
+])
+def test_a_text_that_is_not_a_session_writes_nothing(db, caplog, text):
+    from workouts.said_sessions import settle_said_sessions
+    u = make_user(db, **PPL)
+    _said(u.id, text)
+    ANSWER.append(False)
+    with caplog.at_level("INFO"):
+        assert settle_said_sessions() == 0
+    assert _rows(db, u.id) == [] and READS == [text]
+    assert _state(db, u.id)["settled"] == "not_a_session" and "reason=not_a_session" in caplog.text
+    assert settle_said_sessions() == 0 and READS == [text], "asked once, not on every sweep"
+
+
+def test_a_failed_read_writes_nothing_and_is_asked_again(db):
+    from workouts.said_sessions import settle_said_sessions
+    u = make_user(db, **PPL)
+    _said(u.id, LIVE)
+    ANSWER.append(None)
+    assert settle_said_sessions() == 0 and _rows(db, u.id) == [] and "settled" not in _state(db, u.id)
+    ANSWER[0] = True
+    assert settle_said_sessions() == 1 and len(_rows(db, u.id)) == 1 and READS == [LIVE, LIVE]
+
+
+def test_a_plan_for_later_is_never_sent_to_the_read(db):
+    from workouts.said_sessions import settle_said_sessions
+    u = make_user(db, **PPL)
+    _said(u.id, "gym at 6")
+    assert settle_said_sessions() == 0 and READS == []
+
+
+def test_with_the_read_switched_off_every_candidate_is_written_as_before(db, monkeypatch):
+    import config
+    from workouts.said_sessions import settle_said_sessions
+    monkeypatch.setattr(config, "SAID_SESSION_READ_ENABLED", False)
+    u = make_user(db, **PPL)
+    _said(u.id, "Why squat racks")
+    assert settle_said_sessions() == 1 and READS == []
+
+
+def test_the_read_itself(monkeypatch):
+    import workouts.said_sessions as ss
+    monkeypatch.undo()                                  # the real read, with a client of its own
+    yes = _Client('{"trained": true}')
+    assert ss.read_said(LIVE, user_id=None, client=yes) is True
+    assert "Hitting the gym now, just doing upper" in yes.asked[0]["messages"][0]["content"]
+    assert ss.read_said("Why squat racks", client=_Client('```json\n{"trained": false}\n```')) is False
+    assert ss.read_said(LIVE, client=_Client("I think they trained")) is None
+    assert ss.read_said(LIVE, client=_Client('{"trained": "yes"}')) is None
+    assert ss.read_said(LIVE, client=_Client(RuntimeError("down"))) is None
+

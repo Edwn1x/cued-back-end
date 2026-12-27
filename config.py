@@ -977,6 +977,12 @@ LOG_EVENT_REPEAT_WEEKS_MAX = int(os.getenv("LOG_EVENT_REPEAT_WEEKS_MAX", "16"))
 SAID_SESSION_SETTLE_ENABLED = os.getenv("SAID_SESSION_SETTLE_ENABLED", "true").lower() == "true"
 SAID_SESSION_SETTLE_MIN = int(os.getenv("SAID_SESSION_SETTLE_MIN", "90"))
 SAID_SESSION_SWEEP_MINUTES = int(os.getenv("SAID_SESSION_SWEEP_MINUTES", "15"))
+# What they said is READ before it becomes a session (workouts/said_sessions.read_said, one small-model call per
+# candidate, in the sweep and never on the reply path). The texts that reach the sweep were picked by keywords, and
+# of the 13 rows it had written by 2026-12-26 ten were not sessions: "Why squat racks", "Probably wont be working out
+# today", "i am looking around for a gym", a poll answer of "I'll run". Off = every candidate is written, as before.
+SAID_SESSION_READ_ENABLED = os.getenv("SAID_SESSION_READ_ENABLED", "true").lower() == "true"
+SAID_SESSION_READ_MODEL = os.getenv("SAID_SESSION_READ_MODEL", "claude-haiku-5-5")
 # Logger bridge (rewrite/logger-bridge): a user still logging food in another app.
 # Gates the OTHER FOOD LOGGER context block, the diary-screenshot rules, parity
 # lines and nightly graduation. Live 2026-09-19: user 32's MyNetDiary screenshot
