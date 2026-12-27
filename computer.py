@@ -312,11 +312,33 @@ def start(user, row) -> str:
                 "amount": str(int(config.COMPUTER_JOB_BUDGET_CENTS)), "currency": "USD"}}},
         )
         session_id = created.id
+    else:
+        _own_budget(client, session_id)
     client.beta.sessions.events.send(
         session_id=session_id,
         events=[{"type": "user.message", "content": [{"type": "text", "text": _brief_message(user, state["brief"])}]}],
     )
     return session_id
+
+
+def _own_budget(client, session_id: str) -> None:
+    """A job that picks up an earlier one gets one job's budget of its own, counted from what the session has
+    spent so far. The spending limit sits on the session, so without this the two shared one limit; and a session
+    that stopped AT its limit takes no new message at all (the platform answers 400): the first real job that hit
+    it (2026-12-26, a birthday plan, $1.56 in 7.8 minutes) ended with "Want me to finish it?", and yes could not
+    have worked. Raising the limit also lets the work it had paused carry on by itself, before our message.
+    Best effort: if the limit cannot be moved the message is still tried, as before."""
+    try:
+        spent = _usage_totals(client.beta.sessions.retrieve(session_id=session_id).usage)["cents"]
+        if spent is None:
+            return
+        cap = int(spent) + int(config.COMPUTER_JOB_BUDGET_CENTS)
+        # The installed SDK does not type `budget` on update either; the API takes a new limit above what is spent.
+        client.beta.sessions.update(session_id, extra_body={"budget": {"type": "limit", "max_list_cost": {
+            "amount": str(cap), "currency": "USD"}}})
+        logger.info("COMPUTER_BUDGET_MOVED session=%s spent=%s limit=%s", session_id, spent, cap)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("COMPUTER_BUDGET_NOT_MOVED session=%s err=%s", session_id, e.__class__.__name__)
 
 
 def interrupt(session_id: str) -> None:
@@ -340,6 +362,10 @@ def poll(session_id: str) -> dict:
     if sess.status != "idle":
         return {"state": "working"}
     page = client.beta.sessions.events.list(session_id=session_id, order="desc", limit=100)
+    # A message of ours still waiting its turn (no `processed_at` yet): the idle we are looking at belongs to
+    # the work before it. That is the pause between a picked-up job's resumed work and our message.
+    if any(getattr(ev, "type", "") == "user.message" and getattr(ev, "processed_at", "") is None for ev in page.data):
+        return {"state": "working"}
     for ev in page.data:
         t = getattr(ev, "type", "")
         if t == "user.message":
