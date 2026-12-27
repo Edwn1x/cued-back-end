@@ -732,6 +732,13 @@ def build_loop_context(user, session) -> str:
         photos = render_recent_photos_block(getattr(user, "recent_photos", None))
         if photos:
             parts.append(photos)
+    try:
+        import photo_keep as _photo_keep
+        kept = _photo_keep.context_block(user, session) if config.READ_IMAGE_ENABLED else ""
+        if kept:
+            parts.append(kept)                       # the ones still held, which look_at_photo can show again
+    except Exception as e:  # noqa: BLE001 — context must never fail on this
+        logger.warning("KEPT_PHOTOS_BLOCK_FAILED user=%s err=%s", getattr(user, "id", None), e)
 
     # 3. Events, lifecycle-aware (memory-freshness Fix 1). Upcoming vs passed is a
     # FACT computed from the row's datetimes — the model must never infer it from a
@@ -1127,7 +1134,8 @@ def build_loop_context(user, session) -> str:
         def _prov(m):
             if m.source == "app":
                 return " (from their app)"
-            return " (portion guessed)" if m.confidence == "low" else ""
+            import meal_parts as _mp
+            return (" (portion guessed)" if m.confidence == "low" else "") + _mp.context_note(m)
         ml = "\n".join(
             f"[id {m.id}] {_t(m.eaten_at)} {m.description} — {m.calories or 0}cal/{m.protein_g or 0}g protein{_prov(m)}"
             for m in meals)
@@ -2565,12 +2573,15 @@ def reply_tools(user) -> list:
     if config.LOG_WORKOUT_TOOL_ENABLED:
         from agent_tools import LOG_WORKOUT_TOOL
         tools.append(LOG_WORKOUT_TOOL)
+    import meal_parts as _meal_parts
     if config.MANAGE_LOG_TOOL_ENABLED:
         from agent_tools import MANAGE_LOG_TOOL
-        tools.append(MANAGE_LOG_TOOL)
+        # theirs says how an amount is corrected, when their meals carry one (meal_parts.py)
+        tools.append(MANAGE_LOG_TOOL if everyone else _meal_parts.manage_log_tool(user, MANAGE_LOG_TOOL))
     if config.LOG_MEAL_TOOL_ENABLED:
         from agent_tools import LOG_MEAL_TOOL
-        tools.append(LOG_MEAL_TOOL)
+        # the amount eaten and the numbers it is multiplied from, for the people that is on for
+        tools.append(LOG_MEAL_TOOL if everyone else _meal_parts.tool(user, LOG_MEAL_TOOL))
     if config.SET_FOOD_LOGGER_TOOL_ENABLED:
         from agent_tools import SET_FOOD_LOGGER_TOOL
         tools.append(SET_FOOD_LOGGER_TOOL)
@@ -2808,6 +2819,12 @@ def reply_tools(user) -> list:
         tools.extend(_day_one_tools.tools())              # set_plan: the plan, set together once they agree
         import charts as _charts_tools
         tools.extend(_charts_tools.tools())               # days side by side, or a change over time, as a picture
+        if not everyone:
+            import food_reference as _food_reference
+            tools = _food_reference.tools_for(user, tools)    # in the place of usda_food_lookup, for the people it is on for
+            if config.READ_IMAGE_ENABLED:
+                import photo_keep as _photo_keep
+                tools.extend(_photo_keep.tools(user))         # look again at a photo they texted in the last hours
     except Exception as e:  # noqa: BLE001 — never cost a turn
         logger.warning("GOAL_TOOLS_FAILED user=%s err=%s", _uid, e)
     return tools
@@ -2923,6 +2940,14 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         _rm = _repeat_meal_block(user, combined_body, session)
         if _rm:
             context += "\n\n" + _rm
+        # What they eat from (their bowl, their scoop), kept once known, for the people the portions build is on for.
+        try:
+            import meal_portions as _meal_portions_note
+            _pn = _meal_portions_note.note(user)
+            if _pn:
+                context += "\n\n" + _pn
+        except Exception as e:  # noqa: BLE001 — never cost a turn
+            logger.warning("MEAL_PORTIONS_NOTE_FAILED user=%s err=%s", user.id, e)
         # An explicit ask for a form video → the verified library clips for the moves named, as-is
         # (live 2026-10-28: "reference vids pls" → a broken search, wall angels was on file).
         _da = _demo_ask_block(user, combined_body, session)
@@ -2966,7 +2991,8 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
     # cache breakpoint so the voice prefix cache is unaffected.
     estimation = None
     if image_data and config.READ_IMAGE_ENABLED and config.MEAL_ESTIMATION_PROMPT_ENABLED:
-        estimation = _meal_estimation_prompt()
+        import meal_portions as _meal_portions
+        estimation = _meal_portions.estimation_prompt(user, _meal_estimation_prompt())   # the same text, for everyone the meal builds are off for
 
     # Phase E routing (label → history → dining → USDA → web → ask) rides EVERY
     # reactive turn: meals arrive mostly as text and there's no pre-classifier. It's
@@ -3606,6 +3632,9 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
             # A PDF read this turn leaves the same cross-turn note a photo does (the file
             # is gone next turn; the caption carries its "[file attached: name]" marker).
             _persist_recent_photo(user.id, image_data or (docs[0] if docs else None), combined_body, text)
+            if images and config.READ_IMAGE_ENABLED:
+                import photo_keep as _photo_keep
+                _photo_keep.keep(user, images, combined_body)   # a few hours, so a correction can look again
             from plain_voice import plain_voice as _plain_voice
             if config.LOWERCASE_REPLIES_ENABLED and not _plain_voice(user):
                 from voice_norm import lowercase_lead

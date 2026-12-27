@@ -1847,6 +1847,13 @@ def handle_log_meal(user_id: int, tool_input: dict, *, message_id=None) -> str:
         return "error: description required"
 
     from_app = _canon_app(tool_input.get("from_app"))
+    import meal_parts
+    if meal_parts.on(user_id):
+        # An item given as an amount eaten and the numbers for a known amount: code multiplies (meal_parts.py).
+        # One that cannot be worked out is refused whole, like an item missing a macro.
+        items, err = meal_parts.resolve_items(items, printed_only=bool(from_app))
+        if err:
+            return err
     if not from_app:
         # §4: all four macros on every ESTIMATE (app rows are printed-only, blanks allowed).
         for it in items:
@@ -1973,7 +1980,7 @@ def handle_log_meal(user_id: int, tool_input: dict, *, message_id=None) -> str:
     # THIS batch share it; a later separate call gets its own id (never merges meals).
     group_id = uuid.uuid4().hex if config.MEAL_GROUP_ENABLED else None
 
-    logged, guessed = [], []
+    logged, guessed, with_parts = [], [], []
     session = get_session()
     try:
         for it, when_i in zip(items, item_when):
@@ -1989,11 +1996,14 @@ def handle_log_meal(user_id: int, tool_input: dict, *, message_id=None) -> str:
                 source=source, log_type="app_reported" if from_app else "user_reported",
                 confidence="high" if from_app else ("low" if is_guess else None),
                 notes=notes, eaten_at=when_i, meal_group_id=group_id,
+                parts=it.get("_parts"),
             )
             session.add(meal)
             session.flush()
             logged.append((meal.id, meal.description, it.get("calories") or 0,
                            it.get("protein_g") or 0, saw))
+            if it.get("_parts"):
+                with_parts.append((meal.id, it["_parts"], {m: it.get(m) for m in meal_parts.MACROS}))
             if is_guess:
                 guessed.append((meal.id, meal.description))
         session.commit()
@@ -2052,13 +2062,36 @@ def handle_log_meal(user_id: int, tool_input: dict, *, message_id=None) -> str:
             # use the app — record the coexist (no-op when state already exists).
             from food_logger import app_write_side_effects
             app_write_side_effects(user_id, app=from_app)
-    if guessed:
+    import meal_portions
+    if guessed and meal_portions.on(user_id):
+        # The amounts sized by eye, with the calories resting on each, largest first (meal_portions.py).
+        cal_of = {mid: cal for mid, _d, cal, _p, _s in logged}
+        tail += meal_portions.guessed([(m, d, cal_of.get(m, 0)) for m, d in guessed],
+                                      sum(c for _m, _d, c, _p, _s in logged))
+    elif guessed:
         # §1 affordance-in-tool-result: the reply names EVERY guess in one line so the
         # user corrects all of them at once (Sep 22: asked about two of four, three turns).
         names = ", ".join(f"'{d}' [id {m}]" for m, d in guessed)
         tail += (f" | portions guessed: {names} — say every guessed portion in ONE line so they can "
                  "fix any of them at once (\"2 eggs, 3/4 cup yogurt, 2 toasts — fix any of those\"); "
                  "a correction is a manage_log edit on that id")
+
+    import food_reference
+    on_file_ids = set()
+    if with_parts and food_reference.on(user_id):
+        # What is held here about each food (food_reference.py): a number read off a label or a maker's page is
+        # kept for the next person, and an item logged on the coach's own estimate is compared with the table.
+        refined_ids = {r[0] for r in refined}
+        for mid, parts, totals in with_parts:
+            if mid in refined_ids:
+                continue                     # the dining menu's numbers replaced it
+            food_reference.remember_known(parts)
+            said = food_reference.after_log(parts, totals)
+            if said:
+                logger.info("FOOD_REFERENCE_FAR user=%s meal_id=%s %s", user_id, mid, said[:160])
+                tail += f" | [id {mid}] {said}"
+                if "On file from an earlier reading" in said:
+                    on_file_ids.add(mid)     # the posted number is already here: no search to ask for
 
     if getattr(config, "LOG_MEAL_BRAND_HINT_ENABLED", True) and not from_app:
         # Named brand / chain / venue with published nutrition, written with no search this
@@ -2068,11 +2101,26 @@ def handle_log_meal(user_id: int, tool_input: dict, *, message_id=None) -> str:
         from named_brands import names_brand, has_source_tag
         searched = bool(_TURN_STATE.get(user_id, {}).get("web_search_used"))
         refined_ids = {r[0] for r in refined}
+        basis_of = {mid: (parts.get("ref") or {}).get("basis") for mid, parts, _t in with_parts}
         for mid, desc, _cal, _pro, _saw in logged:
             if mid in refined_ids:
                 continue  # menu-matched — the hall is its source
             brand = names_brand(desc)
             if not brand:
+                continue
+            if mid in on_file_ids:
+                continue  # the result already gives the number on file for it (food_reference.py)
+            if basis_of.get(mid) in ("label", "official", "menu", "history"):
+                # logged with its amount and a stated source (meal_parts.py): the numbers are not a guess
+                logger.info("LOG_MEAL_BRAND_SOURCED user=%s meal_id=%s brand=%r basis=%s desc=%r",
+                            user_id, mid, brand, basis_of[mid], desc[:60])
+                continue
+            if mid in basis_of:
+                logger.info("LOG_MEAL_BRAND_UNSOURCED user=%s meal_id=%s brand=%r desc=%r", user_id, mid, brand, desc[:60])
+                tail += (f" | '{desc}' [id {mid}] names a brand ({brand}) and its numbers are your own estimate. "
+                         "The maker posts them: look them up (food_reference first, then web_search for the "
+                         f"brand's OFFICIAL nutrition), then manage_log edit id {mid} `reference` to the posted "
+                         "numbers with basis official; say 'estimate' only if the brand posts nothing")
                 continue
             if searched or has_source_tag(desc):
                 logger.info("LOG_MEAL_BRAND_SOURCED user=%s meal_id=%s brand=%r searched=%s desc=%r",
@@ -3354,6 +3402,27 @@ def handle_manage_log(user_id: int, tool_input: dict, *, message_id=None) -> str
         noop_note = None
         from_app = _canon_app(tool_input.get("from_app")) if entity == "meal" else None
         old_cal = getattr(row, "calories", None)
+        amounts_note = ""
+        if entity == "meal":
+            # A meal logged as an amount and the numbers it is multiplied from (meal_parts.py): a correction to
+            # the amount, the share eaten or the reference sets all four totals in code. A finished number edited
+            # directly on such a row drops the amount, since the totals no longer follow from it.
+            import meal_parts
+            _now_iso = _naive_utcnow().isoformat()
+            if meal_parts.wants_edit(fields):
+                p_applied, p_err = meal_parts.apply_edit(row, fields, audit, _now_iso)
+                if p_err:
+                    return p_err
+                applied.update(p_applied)
+                fields = {k: v for k, v in fields.items()
+                          if k not in meal_parts.EDIT_KEYS and k not in meal_parts.MACROS and k != "description"}
+                amounts_note = (f" | now '{row.description}': {row.calories or 0} cal, {row.protein_g or 0} g protein, "
+                                f"{row.carbs_g or 0} g carbs, {row.fat_g or 0} g fat, worked out from the amount")
+                if not p_applied and not fields:
+                    return (f"ok: meal id={entry_id} already had that amount and reference; nothing changed "
+                            f"('{row.description}', {row.calories or 0} cal)")
+            else:
+                meal_parts.after_direct_edit(row, fields, audit, _now_iso)
         # A day move (event_date) must land BEFORE a time move (event_time) in the
         # same call — event_time reads its target day off the row's CURRENT
         # occurred_at, so a combined {"date": ..., "starts_at": ...} edit only lands
@@ -3524,8 +3593,8 @@ def handle_manage_log(user_id: int, tool_input: dict, *, message_id=None) -> str
             from food_logger import app_write_side_effects
             app_write_side_effects(user_id, app=from_app)
         if noop_note:
-            return f"ok: edited {entity} id={entry_id} ({applied}). {noop_note}" + day + parity
-        return f"ok: edited {entity} id={entry_id} ({applied})" + day + parity
+            return f"ok: edited {entity} id={entry_id} ({applied}). {noop_note}" + amounts_note + day + parity
+        return f"ok: edited {entity} id={entry_id} ({applied})" + amounts_note + day + parity
     finally:
         session.close()
 
@@ -8217,6 +8286,12 @@ _HANDLERS = {
     "match_meal_history": handle_match_meal_history,
     "match_dining_item": handle_match_dining_item,
     "usda_food_lookup": handle_usda_food_lookup,
+    # What a food holds, from the table and the saved look-ups held here (food_reference.py).
+    "food_reference": lambda user_id, tool_input, **kw: __import__("food_reference").handle_food_reference(
+        user_id, tool_input, **kw),
+    # A photo they texted in the last few hours, handed back to look at again (photo_keep.py).
+    "look_at_photo": lambda user_id, tool_input, **kw: __import__("photo_keep").handle_look_at_photo(
+        user_id, tool_input, **kw),
 }
 
 
@@ -8229,6 +8304,7 @@ READ_ONLY_TOOLS = frozenset({
     "get_weather", "lookup_events", "schedule_rundown", "get_dining_menu",
     "match_meal_history", "match_dining_item", "usda_food_lookup", "find_study_space",
     "react_to_message", "reply_in_thread", "send_with_effect",
+    "food_reference", "look_at_photo",
 })
 
 

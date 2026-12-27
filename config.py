@@ -2239,6 +2239,30 @@ COMPUTER_FOR_COACHING_ENABLED = os.getenv("COMPUTER_FOR_COACHING_ENABLED", "fals
 # also"). Off: nothing is said about it, and a file link the computer's text forgot is added on a new line as before.
 COPYABLE_OWN_TEXT_ENABLED = os.getenv("COPYABLE_OWN_TEXT_ENABLED", "false").lower() == "true"
 
+# Better meal estimates (2026-12-26, founder: "go ahead and do 1-4"). Four builds, each off by default and asked
+# through trial.on (the founder's account first). Off: log_meal, the prompts and the tool results are what they were.
+# Measured by scripts/meal_truth.py (meals with known true numbers, run through the coach's real path).
+#
+# The coach gives each food's amount eaten and the numbers it has with the amount they are for, and code multiplies
+# (meal_parts.py). Of the calorie numbers changed after logging in the 30 days to 2026-12-26, a quarter were a clean
+# half, double or triple: arithmetic done in the model's head. A correction to the amount is one field.
+MEAL_AMOUNTS_ENABLED = os.getenv("MEAL_AMOUNTS_ENABLED", "false").lower() == "true"
+# A reference number held here (food_reference.py): USDA's tables in the repository, and the numbers the coach has
+# already read off a label or a maker's page, shared. One tool in place of usda_food_lookup, and after a log an
+# item on the coach's own estimate is compared with them. Items carry where their numbers came from only with
+# MEAL_AMOUNTS_ENABLED, so the comparison and the saving of look-ups need both.
+FOOD_REFERENCE_ENABLED = os.getenv("FOOD_REFERENCE_ENABLED", "false").lower() == "true"
+# Portions (meal_portions.py): the amounts sized by eye are listed with the calories resting on each, largest
+# first; the photo block asks for cooking fat as its own line and for the sizes of the things they eat from to be
+# kept once they are known.
+MEAL_PORTIONS_ENABLED = os.getenv("MEAL_PORTIONS_ENABLED", "false").lower() == "true"
+# A texted photo is kept MEAL_PHOTO_KEEP_HOURS so the coach can look at it again when they correct what it read
+# (photo_keep.py, tool look_at_photo). Off: the picture is gone when its turn ends, as before.
+MEAL_PHOTO_KEPT_ENABLED = os.getenv("MEAL_PHOTO_KEPT_ENABLED", "false").lower() == "true"
+MEAL_PHOTO_KEEP_HOURS = float(os.getenv("MEAL_PHOTO_KEEP_HOURS", "6"))
+MEAL_PHOTO_KEEP_MAX = int(os.getenv("MEAL_PHOTO_KEEP_MAX", "6"))                 # per person, newest kept
+MEAL_PHOTO_KEEP_MAX_EDGE = int(os.getenv("MEAL_PHOTO_KEEP_MAX_EDGE", "1568"))    # px, long edge, as stored
+
 # What the coach saw on each reply turn, kept TURN_CONTEXT_KEEP_DAYS (turn_context.py), so a real moment can be frozen
 # exactly for the release check. Read by nothing that talks to people.
 TURN_CONTEXT_SAVE_ENABLED = os.getenv("TURN_CONTEXT_SAVE_ENABLED", "false").lower() == "true"
