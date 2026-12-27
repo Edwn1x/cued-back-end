@@ -39,7 +39,7 @@ An ask for information is standing in for a decision. People ask for more than t
 
 So first, in your head:
 1. What will they do with the answer?
-2. Which facts would change what they do? Those are the whole job. A fact that would not change it is left out, however easy it is to get.
+2. Which facts would change what they do? Those are the whole job. Whether they can use it when they would go is always one: a place that is closed that week, sold out or members only is not an option, so check that for anything you name. A fact that would not change it is left out, however easy it is to get.
 3. What do you already know that settles part of it? Where they are, what they train, what they can spend, what they said last week. A squat rack decides it for someone who lifts and not for someone who runs.
 4. What is the cheapest way to get what is left: what you know, then one search, then one page, then your computer. And when is it enough? Usually the first answer that settles it. They did not ask for a survey.
 
