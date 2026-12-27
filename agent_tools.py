@@ -2219,11 +2219,45 @@ SET_REMINDER_TOOL = {
 }
 
 
-def set_reminder_tool() -> dict:
+def set_reminder_tool(user=None) -> dict:
     """The set_reminder tool as offered THIS turn. With WATER_REMINDERS_ENABLED it gains
     `every_hours` (an interval reminder between their wake and sleep, every day) and
     names hydration as the canonical use; `time` becomes optional for that shape. Flag
-    off → exactly SET_REMINDER_TOOL. The engine accepts every_hours either way."""
+    off → exactly SET_REMINDER_TOOL. The engine accepts every_hours either way.
+
+    `user`: whose turn it is. With REMINDER_FOLLOWS_ENABLED (or for someone on the trial list) the tool also takes
+    `after`, a reminder that follows a logged meal or workout. `user=None` is the list everyone is sent
+    (shared_tools.py): it changes only when the switch itself is on."""
+    import reminders as _reminders
+    base = _set_reminder_base()
+    if not _reminders.follows_on(user):
+        return base
+    tool = copy.deepcopy(base)
+    tool["description"] += (
+        " When what they asked for comes AFTER something they do, not at a time on the clock ('after lunch', 'once "
+        "I've eaten', 'after dessert', 'when I'm done at the gym'), pass `after`: code sends it that many minutes "
+        "after they log the meal or the workout, whenever that is that day. `time` is then when it goes on a day "
+        "they log nothing, so make it the latest that still makes sense. Do not guess a clock time for something "
+        "that follows a meal."
+    )
+    tool["input_schema"]["properties"]["after"] = {
+        "type": "object",
+        "description": "send it after something they log, instead of at a fixed time",
+        "properties": {
+            "what": {"type": "string", "enum": ["meal", "workout"]},
+            "delay_min": {"type": "integer", "description": "minutes after it is logged (default 30)"},
+            "from": {"type": "string",
+                     "description": "local 'HH:MM' (24h): only one logged from this time on counts, e.g. '11:00' for "
+                                    "lunch, '17:30' for dinner. Omit for the 3 hours before `time`."},
+        },
+        "required": ["what"],
+    }
+    tool["input_schema"]["properties"]["time"]["description"] += \
+        "; with `after`, the time it goes on a day nothing is logged"
+    return tool
+
+
+def _set_reminder_base() -> dict:
     if not config.WATER_REMINDERS_ENABLED:
         return SET_REMINDER_TOOL
     tool = copy.deepcopy(SET_REMINDER_TOOL)
@@ -2540,10 +2574,12 @@ UPDATE_REMINDER_TOOL = {
 
 
 def handle_set_reminder(user_id: int, tool_input: dict, *, message_id=None) -> str:
-    from reminders import create_reminder, describe, _tz
+    from reminders import create_reminder, describe, follows_on, nearby_note, _tz
+    # `after` (a reminder that follows a logged meal or workout) is read only for someone the build is on for.
+    after = tool_input.get("after") if follows_on(user_id) else None
     r = create_reminder(user_id, tool_input.get("text"), tool_input.get("time"),
                         days=tool_input.get("days"), date_str=tool_input.get("date"), source="model",
-                        every_hours=tool_input.get("every_hours"))
+                        every_hours=tool_input.get("every_hours"), after=after)
     if "error" in r:
         return f"error: {r['error']}"
     session = get_session()
@@ -2552,9 +2588,11 @@ def handle_set_reminder(user_id: int, tool_input: dict, *, message_id=None) -> s
         row = session.get(Reminder, r["id"])
         user = session.get(User, user_id)
         note = f"; {r['note']} — tell them that in your reply" if r.get("note") else ""
-        return f"ok: reminder set — {describe(row, _tz(user.user_timezone if user else None), user)}{note}"
+        out = f"ok: reminder set — {describe(row, _tz(user.user_timezone if user else None), user)}{note}"
     finally:
         session.close()
+    near = nearby_note(user_id, r["id"])       # None unless one-text-per-moment is on for them and one is close
+    return f"{out}\n{near}" if near else out
 
 
 def handle_save_routine(user_id: int, tool_input: dict, *, message_id=None) -> str:

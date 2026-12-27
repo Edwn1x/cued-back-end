@@ -1417,6 +1417,13 @@ class Reminder(Base):
     held_reason = Column(String(160))
     held_until = Column(DateTime)
     deferred_since = Column(DateTime, default=None)   # first gate of the CURRENT slide; cleared on send (reminders._interval_gate max-defer)
+    # Tied to something they do, not only the clock (reminders.follow_logged): 'meal' | 'workout'. It goes
+    # follow_delay_min after one is logged from follows_from ('HH:MM' local) on; local_time is the time it goes on a
+    # day nothing is logged. followed_at: when the one it last moved for happened (naive UTC).
+    follows = Column(String(10), default=None)
+    follow_delay_min = Column(Integer, default=None)
+    follows_from = Column(String(5), default=None)
+    followed_at = Column(DateTime, default=None)
 
 
 class HeldOutbound(Base):
