@@ -153,8 +153,8 @@ def test_a_stay_with_no_zone_keeps_the_clock_and_says_so(db):
 def test_a_made_up_zone_is_refused_and_one_off_reminders_are_left_alone(db, monkeypatch):
     import reminders
     from models import Reminder
-    # The reminder's own clock is pinned to the day the rest of this file runs on. Left on the real clock, the
-    # one-off below was in the past from 2026-12-26 and this test failed on every pull request.
+    # The reminder's clock is the test's own day. Read from the real one, "2026-12-25" became a date in the past on
+    # 2026-12-26 and this test began to fail for every pull request.
     monkeypatch.setattr(reminders, "_naive_utcnow", lambda: datetime(2026, 12, 10, 17, 0))
     u = _user(db)
     assert _call(u, {**VIETNAM, "timezone": "Vietnam time"}, turn=1).startswith("error: timezone must be an IANA name")
