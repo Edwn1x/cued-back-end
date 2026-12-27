@@ -29,6 +29,7 @@ SWITCHES = (
     "COMPUTER_FOR_COACHING_ENABLED",            # the computer's tool leads with the jobs that serve the coaching
     "COPYABLE_OWN_TEXT_ENABLED",                # a link, a code or an address goes alone in its own text
     "INBOUND_PDF_ENABLED",                      #      a PDF texted in is read as a document (inbound_files.py)
+    "SUNDAY_REVIEW_REMINDERS_ENABLED",          #      (2026-12-27) the sit-down looks at their standing reminders
     # 2026-12-26, the same way.
     "ASK_BREAKDOWN_ENABLED",                    #      an ask is broken down before any look-up; computer jobs are sized
 )
