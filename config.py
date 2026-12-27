@@ -287,7 +287,12 @@ COMPUTER_USER_IDS = frozenset(
     int(x) for x in os.getenv("COMPUTER_USER_IDS", "").replace(" ", "").split(",") if x.isdigit())
 COMPUTER_AGENT_ID = os.getenv("COMPUTER_AGENT_ID", "").strip()
 COMPUTER_ENVIRONMENT_ID = os.getenv("COMPUTER_ENVIRONMENT_ID", "").strip()
-COMPUTER_MODEL = os.getenv("COMPUTER_MODEL", "claude-opus-5-5")
+# The worker's model. Sonnet 5.6, was Opus 5.5: on 2026-12-26 three made-up jobs were run on both (a printable
+# schedule, a restaurant's nutrition calculator, gyms with day-pass prices); Sonnet's came back as good or better,
+# for $0.57 against $1.46. The worker is stored on Anthropic's side, so this default reaches jobs only when
+# `scripts/computer_setup.py --update` is run after the merge; until then jobs run on the stored worker and their
+# cost is filed under the model they really ran on (computer._record_cost).
+COMPUTER_MODEL = os.getenv("COMPUTER_MODEL", "claude-sonnet-5-6")
 COMPUTER_JOB_BUDGET_CENTS = int(os.getenv("COMPUTER_JOB_BUDGET_CENTS", "150"))     # hard cap per job, platform-enforced
 COMPUTER_MAX_JOBS_PER_DAY = int(os.getenv("COMPUTER_MAX_JOBS_PER_DAY", "5"))       # per person, rolling 24h
 COMPUTER_MAX_ACTIVE_PER_USER = int(os.getenv("COMPUTER_MAX_ACTIVE_PER_USER", "1"))

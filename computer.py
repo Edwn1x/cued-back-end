@@ -495,10 +495,18 @@ def _record_cost(user_id: int, session_id: str, state: dict) -> None:
     try:
         from cost_tracking import _model_key, compute_cost
         from models import TokenUsage
-        totals = _usage_totals(_client().beta.sessions.retrieve(session_id=session_id).usage)
+        sess = _client().beta.sessions.retrieve(session_id=session_id)
+        totals = _usage_totals(sess.usage)
         seen = state.get("usage_seen") or {}
         delta = {k: max(0, (v or 0) - int(seen.get(k) or 0)) for k, v in totals.items()}
-        mk = _model_key(config.COMPUTER_MODEL)
+        # Filed under the model the job really ran on. A session keeps the worker as it was when the job
+        # started, and the stored worker moves with `scripts/computer_setup.py --update`, not with a deploy:
+        # a job on a worker older than the code says so here, so a push that was owed and not run shows.
+        ran_on = str(getattr(getattr(getattr(sess, "agent", None), "model", None), "id", None) or config.COMPUTER_MODEL)
+        if ran_on != config.COMPUTER_MODEL:
+            logger.warning("COMPUTER_WORKER_BEHIND session=%s ran_on=%s code=%s (run scripts/computer_setup.py --update)",
+                           session_id, ran_on, config.COMPUTER_MODEL)
+        mk = _model_key(ran_on)
         if mk is None:
             return
         if totals["cents"] is not None:
