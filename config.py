@@ -2248,15 +2248,22 @@ COPYABLE_OWN_TEXT_ENABLED = os.getenv("COPYABLE_OWN_TEXT_ENABLED", "false").lowe
 # half, double or triple. A correction to the amount is one field, and the row keeps what its numbers are per.
 # Measured the same day: with the numbers stated in a text the coach already multiplies correctly (49 of 50 with
 # this off), so this is about corrections and a record of where a number came from, not a more accurate first log.
+#
+# What the four cost, measured the same day against the same turns with them off. Text meals and corrections: the
+# same price and the same time. A photo on gpt-6.2-sol: no slower (13.4 s against 15.6 s), 0.3 cent more, a little
+# closer. A photo on Opus 5.5: the same price and the same tokens call for call, and 1 to 2 seconds slower
+# (10 s to 12 s over 60 plates, 9.5 s to 10.2 s over 9), all of it inside the model calls and not explained.
+# Settle that before any of these is on for everyone. When one is, it rides the shared tool list
+# (agent_loop.reply_tools), so nobody's tools are sent as their own block.
 MEAL_AMOUNTS_ENABLED = os.getenv("MEAL_AMOUNTS_ENABLED", "false").lower() == "true"
 # A reference number held here (food_reference.py): USDA's tables in the repository, and the numbers the coach has
 # already read off a label or a maker's page, shared. One tool in place of usda_food_lookup, and after a log an
 # item on the coach's own estimate is compared with them. Items carry where their numbers came from only with
 # MEAL_AMOUNTS_ENABLED, so the comparison and the saving of look-ups need both.
 FOOD_REFERENCE_ENABLED = os.getenv("FOOD_REFERENCE_ENABLED", "false").lower() == "true"
-# Portions (meal_portions.py): the amounts sized by eye are listed with the calories resting on each, largest
-# first; the photo block asks for cooking fat as its own line and for the sizes of the things they eat from to be
-# kept once they are known.
+# Portions (meal_portions.py): after a log the amounts sized by eye are listed with the calories resting on each,
+# largest first, and one short block asks for the size of what they eat from every day to be kept once it is
+# known. Nothing is added to a photo turn (two added paragraphs cost thinking time and bought no accuracy).
 MEAL_PORTIONS_ENABLED = os.getenv("MEAL_PORTIONS_ENABLED", "false").lower() == "true"
 # A texted photo is kept MEAL_PHOTO_KEEP_HOURS so the coach can look at it again when they correct what it read
 # (photo_keep.py, tool look_at_photo). Off: the picture is gone when its turn ends, as before.

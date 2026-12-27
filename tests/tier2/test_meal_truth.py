@@ -15,7 +15,10 @@ Skipped unless MEAL_TRUTH_SET names a set file (so a plain `pytest --run-tier2 t
                        "then" is a list of texts the person sends afterwards (a correction), and the truth is
                        what should be on the day once they have all been answered
     MEAL_TRUTH_OUT     where each case's result is appended, one JSON line (required with MEAL_TRUTH_SET)
-    MEAL_TRUTH_BUILD   off (default) or on: the four meal-estimate switches, for everyone in the run
+    MEAL_TRUTH_BUILD   off (default) or on: the four meal-estimate switches, for everyone in the run; or the
+                       names of the ones to turn on, separated by commas
+    MEAL_TRUTH_CUE     a sentence added to the text of every case that has a photo: what the person says about
+                       its scale ("the plate is 10 inches across"), to see what such a cue is worth
     MEAL_TRUTH_ONLY    run only the cases whose id contains this
     MEAL_TRUTH_LIMIT   at most this many cases
 
@@ -124,9 +127,46 @@ def live(monkeypatch):
     key = _usda_key()
     monkeypatch.setattr(config, "USDA_LOOKUP_TOOL_ENABLED", bool(key))     # the tool only when there is a key for it
     monkeypatch.setattr(config, "USDA_API_KEY", key)
-    build = (os.environ.get("MEAL_TRUTH_BUILD") or "off").strip().lower() == "on"
+    asked = (os.environ.get("MEAL_TRUTH_BUILD") or "off").strip()
+    build = asked.lower() == "on"
+    # "on", "off", or the switches to turn on by name, to see what one of them costs or buys alone
+    named = {n.strip().upper() for n in asked.split(",")} & set(BUILD_SWITCHES)
     for name in BUILD_SWITCHES:
-        monkeypatch.setattr(config, name, build, raising=False)
+        monkeypatch.setattr(config, name, build or name in named, raising=False)
+
+    if os.environ.get("MEAL_TRUTH_OTHER_PREFIX"):
+        # A control for timing: the same coach with one unused tool added, so the request's stored prefix is a
+        # new one. What that alone costs in seconds is not a cost of any build measured against the usual prefix.
+        import agent_loop
+        real_tools = agent_loop.reply_tools
+        monkeypatch.setattr(agent_loop, "reply_tools", lambda user=None, *a, **kw: list(real_tools(user, *a, **kw)) + [
+            {"name": "unused_marker", "description": "Not a tool to call. It marks a test run.",
+             "input_schema": {"type": "object", "properties": {}}}])
+
+    usage_log = os.environ.get("MEAL_TRUTH_USAGE_LOG")
+    if usage_log:
+        # Each reply call as the API reports it: how long it took, its whole usage record, and what kinds of
+        # block came back. For asking where a turn's seconds go when the token counts do not say.
+        import agent_loop as _al
+        real_create = _al.client.messages.create
+
+        def create(**kw):
+            t0 = time.perf_counter()
+            resp = real_create(**kw)
+            try:
+                row = {"ms": round((time.perf_counter() - t0) * 1000), "build": asked,
+                       "usage": resp.usage.model_dump() if hasattr(resp.usage, "model_dump") else str(resp.usage),
+                       "blocks": [[b.type, len(getattr(b, "thinking", None) or getattr(b, "text", None)
+                                                  or json.dumps(getattr(b, "input", None) or {}))]
+                                  for b in resp.content],
+                       "tools": len(kw.get("tools") or []), "stop": resp.stop_reason}
+                with open(usage_log, "a") as f:
+                    f.write(json.dumps(row, default=str) + "\n")
+            except Exception:  # noqa: BLE001 — a probe never costs the run
+                pass
+            return resp
+
+        monkeypatch.setattr(_al.client.messages, "create", create)
 
     # iMessage, as nearly everyone is; the sidecar is a stub and every send is captured.
     monkeypatch.setattr(config, "IMESSAGE_CHANNEL_ENABLED", True)
@@ -155,7 +195,7 @@ def live(monkeypatch):
     monkeypatch.setattr(sms, "_send_imessage", lambda phone, body, reply_to=None, effect=None: (
         sent.append(("send", body)), f"PH{len(sent)}")[1])
     monkeypatch.setattr(sms, "outage_active", lambda: False)
-    return {"build": "on" if build else "off", "usda": bool(key), "sent": sent}
+    return {"build": "on" if build else (",".join(sorted(named)) or "off"), "usda": bool(key), "sent": sent}
 
 
 def _rows(user_id: int) -> list[dict]:
@@ -180,6 +220,9 @@ def _cost() -> tuple[float, int, dict]:
                   "cache_write": sum(r.cache_creation_input_tokens or 0 for r in rows),
                   "cache_read": sum(r.cache_read_input_tokens or 0 for r in rows),
                   "output": sum(r.output_tokens or 0 for r in rows)}
+        tokens["by_call"] = [[r.site, r.model, r.input_tokens or 0, r.cache_creation_input_tokens or 0,
+                              r.cache_read_input_tokens or 0, r.output_tokens or 0]
+                             for r in sorted(rows, key=lambda r: r.id)]
         return round(sum(r.cost_usd or 0.0 for r in rows), 5), len(rows), tokens
     finally:
         s.close()
@@ -198,6 +241,9 @@ def test_meal_truth_case(case, db, live):
                      gender="male", age=24, height_ft=5, height_in=10, weight_lbs=175, workout_days="4",
                      calorie_target=2300, protein_target=160)
     image = _image_block(case["image"]) if case.get("image") else None
+    cue = (os.environ.get("MEAL_TRUTH_CUE") or "").strip()
+    if image and cue:
+        case = {**case, "text": f"{case['text']}. {cue}"}
     result = {"id": case["id"], "kind": case.get("kind") or "other", "text": case["text"], "truth": case["truth"],
               "source": case.get("source"), "build": live["build"], "usda": live["usda"]}
     t0 = time.time()
@@ -212,6 +258,7 @@ def test_meal_truth_case(case, db, live):
     state = agent_tools.peek_turn_state(user.id)
     trace = list(state.get("trace") or [])
     result["model"] = state.get("model")
+    result["timing"] = state.get("timing")       # where the first turn's time went: context, each model call, tools
     # What they send afterwards (a correction), each answered as its own turn; the truth is the day after the last.
     for follow in case.get("then") or []:
         result.setdefault("first_total", {f: sum((r[f] or 0) for r in _rows(user.id))

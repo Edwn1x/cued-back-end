@@ -12,10 +12,16 @@ when part was eaten. From production:
 
 What this does. For the people it is on for, log_meal takes, per item:
 
-    eaten      {amount, unit, share?}        4 eggs · 340 g · 5 oz of which 0.3 was eaten
-    reference  {amount, unit, calories, protein_g, carbs_g, fat_g, basis, source?}
-                                             the numbers the coach has, and the amount they are for:
-                                             1 egg · 100 g · 4 oz · 2 tbsp · 1 bowl
+    ate        how much they ate             '4 eggs' · '340 g' · '5 oz' (with share 0.3 when part was eaten)
+    per        the amount the numbers are for '1 egg' · '100 g' · '4 oz' · '2 tbsp'; left out when the numbers
+                                             are already for the amount in `ate` (a portion sized by eye)
+    calories, protein_g, carbs_g, fat_g      for the `per` amount, as the coach has them
+    basis      where they came from          left out for the coach's own estimate
+
+(one short field each, and `per` only where there is one, so a logged food takes about as many words to write as
+it did before. The first form of this, an `eaten` object and a `reference` object on every item, cost 65% more
+words per food and two seconds on a photo turn, for no gain in accuracy: a plate sized by eye has no label to
+multiply from. Code still reads that form.)
 
 and code works out the four totals (reference × eaten ÷ reference amount), converting between grams, ounces and
 pounds, and between cups, tablespoons, teaspoons, millilitres and fluid ounces. The amount and the reference are
@@ -119,8 +125,63 @@ def _num(value) -> float | None:
         return None
 
 
+_NUMBER = re.compile(r"^\s*(?:~|≈|about|around|approx\.?|roughly)?\s*"
+                     r"(?:(\d+)\s+(\d+)\s*/\s*(\d+)|(\d+)\s*/\s*(\d+)|(\d*\.?\d+))\s*(.*?)\s*$", re.I)
+
+
+def quantity(text) -> tuple[float, str] | None:
+    """A number and its unit as the coach writes them: '340 g' → (340.0, 'g'), '4 eggs' → (4.0, 'eggs'),
+    '1 1/2 cups' → (1.5, 'cups'), '1/8 cup' → (0.125, 'cup'). None when it does not read as one."""
+    if isinstance(text, (int, float)) and not isinstance(text, bool):
+        return float(text), ""
+    m = _NUMBER.match(str(text or ""))
+    if not m:
+        return None
+    whole, num, den, f_num, f_den, plain, unit = m.groups()
+    try:
+        if whole is not None:
+            n = int(whole) + int(num) / int(den)
+        elif f_num is not None:
+            n = int(f_num) / int(f_den)
+        else:
+            n = float(plain)
+    except (ValueError, ZeroDivisionError):
+        return None
+    return n, unit.strip(" .,")
+
+
+FLAT_KEYS = ("ate", "per", "share", "basis", "filled_in")
+
+
 def has_parts(item: dict) -> bool:
-    return isinstance(item.get("eaten"), dict) or isinstance(item.get("reference"), dict)
+    return ("ate" in item or "per" in item
+            or isinstance(item.get("eaten"), dict) or isinstance(item.get("reference"), dict))
+
+
+def _nested(item: dict) -> tuple[dict | None, str | None]:
+    """An item as the tool takes it (`ate`, `per`, the four numbers beside them) as the eaten / reference pair
+    the rest of this module works on. An item already given as that pair passes through."""
+    if isinstance(item.get("eaten"), dict) or isinstance(item.get("reference"), dict):
+        return item, None
+    name = (item.get("description") or "").strip()
+    if item.get("ate") in (None, ""):
+        return None, (f"error: '{name}' needs `ate` (how much they ate: '4 eggs', '340 g') beside `per` (the "
+                      "amount the four numbers are for: '1 egg', '100 g'). Nothing was logged.")
+    ate = quantity(item.get("ate"))
+    # No `per`: the numbers are for exactly the amount in `ate` (the coach's own estimate of a plate, sized whole).
+    per = ate if item.get("per") in (None, "") else quantity(item.get("per"))
+    if ate is None:
+        return None, (f"error: '{name}': `ate` is a number and a unit ('4 eggs', '340 g', '1.5 cups'); "
+                      f"{item.get('ate')!r} does not read as one. Nothing was logged.")
+    if per is None:
+        return None, (f"error: '{name}': `per` is a number and a unit ('1 egg', '100 g', '2 tbsp'); "
+                      f"{item.get('per')!r} does not read as one. Nothing was logged.")
+    eaten = {"amount": ate[0], "unit": ate[1]}
+    if item.get("share") is not None:
+        eaten["share"] = item["share"]
+    ref = {"amount": per[0], "unit": per[1] or ate[1], **{m: item.get(m) for m in MACROS},
+           "basis": item.get("basis"), "filled_in": item.get("filled_in"), "source": item.get("source")}
+    return {**item, "eaten": eaten, "reference": ref}, None
 
 
 def _g(n: float) -> str:
@@ -178,16 +239,20 @@ def check(item: dict, *, printed_only: bool = False) -> tuple[dict | None, str |
     {"label", "eaten": {amount, unit, share?}, "ref": {amount, unit, the four numbers, basis, source?}}.
     `printed_only`: a food-app diary screenshot, where a number that is not printed stays blank."""
     name = (item.get("description") or "").strip()
+    item, err = _nested(item)
+    if err:
+        return None, err
     eaten, ref = item.get("eaten"), item.get("reference")
     if not isinstance(eaten, dict) or not isinstance(ref, dict):
-        return None, (f"error: '{name}' needs both `eaten` (how much they ate) and `reference` (the numbers you "
-                      "have and the amount they are for). Nothing was logged.")
+        return None, (f"error: '{name}' needs both `ate` (how much they ate) and `per` (the amount the numbers "
+                      "you have are for). Nothing was logged.")
     amount, r_amount = _num(eaten.get("amount")), _num(ref.get("amount"))
     unit, r_unit = str(eaten.get("unit") or "").strip(), str(ref.get("unit") or "").strip()
     if amount is None or amount <= 0 or not unit:
-        return None, f"error: '{name}': eaten needs an amount above 0 and a unit. Nothing was logged."
+        return None, (f"error: '{name}': `ate` needs an amount above 0 and a unit ('4 eggs', '340 g'). "
+                      "Nothing was logged.")
     if r_amount is None or r_amount <= 0 or not r_unit:
-        return None, (f"error: '{name}': reference needs the amount its numbers are for (1 egg, 100 g, 2 tbsp) "
+        return None, (f"error: '{name}': `per` needs the amount its numbers are for ('1 egg', '100 g', '2 tbsp') "
                       "and that unit. Nothing was logged.")
     share = eaten.get("share")
     if share is not None:
@@ -207,7 +272,7 @@ def check(item: dict, *, printed_only: bool = False) -> tuple[dict | None, str |
         numbers[m] = v
     missing = [m for m in MACROS if numbers[m] is None]
     if missing and not printed_only:
-        return None, (f"error: '{name}': reference needs calories, protein_g, carbs_g and fat_g (0 is fine); missing "
+        return None, (f"error: '{name}' needs calories, protein_g, carbs_g and fat_g for that amount (0 is fine); missing "
                       f"{', '.join(missing)}. A blank drops out of the day's totals. Nothing was logged.")
     basis = str(ref.get("basis") or "").strip().lower()
     if basis not in BASES:
@@ -251,7 +316,7 @@ def resolve_items(items: list[dict], *, printed_only: bool = False) -> tuple[lis
         if err:
             logger.info("MEAL_PARTS_REFUSED desc=%r why=%s", (it.get("description") or "")[:40], err[:120])
             return [], err
-        done = {k: v for k, v in it.items() if k not in ("eaten", "reference", *MACROS)}
+        done = {k: v for k, v in it.items() if k not in ("eaten", "reference", "source", *FLAT_KEYS, *MACROS)}
         done.update(compute(parts["eaten"], parts["ref"]))
         done["description"] = described(parts)
         done["_parts"] = parts
@@ -366,73 +431,63 @@ _ITEM = {
         "description": {"type": "string",
                         "description": "the food and how it was made, WITHOUT the amount: 'fried eggs', 'white rice, "
                                        "cooked', 'Chomps original beef stick'. Code adds the amount."},
-        "eaten": {
-            "type": "object",
-            "description": "how much of it they ate",
-            "properties": {
-                "amount": {"type": "number", "description": "the number: 4, 340, 1.5"},
-                "unit": {"type": "string",
-                         "description": "g, oz, lb, cup, tbsp, tsp, ml, fl oz, or the thing counted: egg, slice, "
-                                        "piece, stick, bowl, serving"},
-                "share": {"type": "number",
-                          "description": "only when they ate PART of that amount: the part, 0 to 1 (0.5 for half, "
-                                         "0.3 for 'about 30%'). Leave out when they ate all of it."},
-            },
-            "required": ["amount", "unit"],
-        },
-        "reference": {
-            "type": "object",
-            "description": "the numbers you have, exactly as you have them, and the amount they are for",
-            "properties": {
-                "amount": {"type": "number", "description": "the amount the four numbers below are for: 1 (egg), 100 (g), 2 (tbsp), 4 (oz)"},
-                "unit": {"type": "string", "description": "its unit; the same kind as eaten.unit (a weight with a weight, a count with the same thing counted)"},
-                "calories": {"type": "number"}, "protein_g": {"type": "number"},
-                "carbs_g": {"type": "number"}, "fat_g": {"type": "number"},
-                "basis": {"type": "string", "enum": list(BASES),
-                          "description": "where these four numbers come from: label (printed on the package, menu "
-                                         "board or receipt, in a photo or quoted by them) | official (the maker's or "
-                                         "restaurant's own posted number, found by search) | menu (the dining hall "
-                                         "menu) | reference (a food reference table) | history (their own earlier "
-                                         "log) | guess (your own estimate of what this food holds)"},
-                "filled_in": {"type": "array", "items": {"type": "string", "enum": list(MACROS)},
-                              "description": "when the label, page or their words gave only some of the four "
-                                             "numbers and you filled in the rest yourself: the ones you filled in "
-                                             "(['carbs_g', 'fat_g']). Leave out when all four came from the source."},
-                "source": {"type": "string", "description": "optional: the page or the words the numbers came from"},
-            },
-            "required": ["amount", "unit", "calories", "protein_g", "carbs_g", "fat_g", "basis"],
-        },
+        "ate": {"type": "string",
+                "description": "how much of it they ate, a number and a unit: '4 eggs', '340 g', '1.5 cups', '5 oz', "
+                               "'1 bowl'. Units: g, oz, lb, cup, tbsp, tsp, ml, fl oz, or the thing counted."},
+        "per": {"type": "string",
+                "description": "the amount the four numbers below are for, whenever that is not the amount in `ate`: "
+                               "a label's serving, a table's 100 g, one of a counted thing ('1 egg', '100 g', "
+                               "'2 tbsp', '4 oz'). Same kind of unit as `ate` (a weight with a weight, a count with "
+                               "the same thing counted). Leave out when the numbers are already for exactly the "
+                               "amount in `ate` (your own estimate of a portion, a whole item with one posted number)."},
+        "calories": {"type": "number", "description": "for the `per` amount as you have it, never scaled by you; "
+                                                      "with no `per`, for the amount in `ate`"},
+        "protein_g": {"type": "number"}, "carbs_g": {"type": "number"}, "fat_g": {"type": "number"},
+        "share": {"type": "number",
+                  "description": "only when they ate PART of `ate`: the part, 0 to 1 (0.5 for half, 0.3 for 'about "
+                                 "30%'). Leave out when they ate all of it."},
+        "basis": {"type": "string", "enum": list(BASES),
+                  "description": "where the four numbers come from, when it is not your own estimate: label (printed "
+                                 "on the package, menu board or receipt, in a photo or quoted by them) | official "
+                                 "(the maker's or restaurant's own posted number, found by search) | menu (the "
+                                 "dining hall menu) | reference (a food reference table) | history (their own "
+                                 "earlier log). Leave out for your own estimate of what the food holds."},
+        "filled_in": {"type": "array", "items": {"type": "string", "enum": list(MACROS)},
+                      "description": "when the label, page or their words gave only some of the four numbers and "
+                                     "you filled in the rest: the ones you filled in (['carbs_g', 'fat_g'])"},
         "portion_guessed": {"type": "boolean",
-                            "description": "true when you sized eaten.amount by eye (a photo, 'a bowl of'), not "
-                                           "from an amount they stated or a printed one"},
+                            "description": "true when you sized `ate` by eye (a photo, 'a bowl of'), not from an "
+                                           "amount they stated or a printed one"},
         "saw_similar": {"type": "array", "items": {"type": "integer"},
                         "description": "ids of similar already-logged meals you saw and judged to be a distinct serving"},
         "eaten_at_hint": {"type": "string", "description": "this item's own time cue when it differs from the call's"},
     },
-    "required": ["description", "eaten", "reference"],
+    "required": ["description", "ate", "calories", "protein_g", "carbs_g", "fat_g"],
 }
 
 LOG_MEAL_TOOL = {
     "name": "log_meal",
     "description": (
         "Log food the user reports eating, one entry in `items` per food. For each you say what it was, how much "
-        "of it they ate (`eaten`), and the numbers you have with the amount those numbers are for (`reference`). "
-        "Code multiplies: pass the numbers as you have them and never scale them yourself. Four fried eggs at 90 "
-        "calories an egg: eaten {amount 4, unit egg}, reference {amount 1, unit egg, calories 90, …}. 340 g of "
-        "raspberries off a tub that says 52 calories per 100 g: eaten {340, g}, reference {100, g, 52, …}. About a "
-        "third of a 5 oz portion, the package giving 140 calories per 4 oz: eaten {5, oz, share 0.33}, reference "
-        "{4, oz, 140, …}. A restaurant bowl with one posted number for the whole bowl: eaten {1, bowl}, reference "
-        "{1, bowl, …}. The two units have to be the same kind; if the numbers you have are per 100 g and all you "
-        "know is 'a cup', say the grams you take a cup of that food to be as eaten.amount and set portion_guessed. "
-        "All four numbers go in every reference (0 is fine); an item missing one is refused, because a blank "
-        "drops out of the day's totals. `basis` says where the four numbers came from, and portion_guessed says "
-        "the amount was sized by eye; the result tells you which amounts were guessed and how much of the meal "
-        "rests on each. READ-BEFORE-WRITE: first check 'TODAY'S LOGGED MEALS' in your context. If this is the "
+        "of it they ate (`ate`), and the four numbers you have. When those numbers are for some other amount (a "
+        "label's serving, 100 g, one egg), say which in `per` and code multiplies: pass them as you have them and "
+        "never scale them yourself. Four fried eggs at 90 calories an egg: ate '4 eggs', per '1 egg', calories 90. "
+        "340 g of raspberries off a tub that says 52 calories per 100 g: ate '340 g', per '100 g', calories 52. "
+        "About a third of a 5 oz portion, the package giving 140 calories per 4 oz: ate '5 oz', share 0.33, per "
+        "'4 oz', calories 140. When the numbers are already for what they ate (your estimate of the chicken on a "
+        "plate: ate '5 oz', calories 230; a restaurant bowl with one posted number: ate '1 bowl'), leave `per` "
+        "out. `ate` and `per` have to be the same kind of unit; if the numbers you have are per 100 g and all you "
+        "know is 'a cup', give `ate` as the grams you take a cup of that food to be and set portion_guessed. All "
+        "four numbers go in every item (0 is fine); "
+        "an item missing one is refused, because a blank drops out of the day's totals. `basis` says where the "
+        "four numbers came from when that is not your own estimate, and portion_guessed says the amount was sized "
+        "by eye; the result tells you which amounts were guessed and how much of the meal rests on each. "
+        "READ-BEFORE-WRITE: first check 'TODAY'S LOGGED MEALS' in your context. If this is the "
         "SAME serving already logged, do NOT log it again — reference the existing entry instead. If it's a "
         "genuine SECOND serving of something similar, log it and set saw_similar to the id(s) of the similar "
         "entries you saw. If you're unsure whether it's a repeat, ask one short question before logging. A "
-        "screenshot of THEIR food-app diary: pass from_app (the app id), and for each line eaten {1, entry} with "
-        "reference {1, entry, the printed numbers, basis label}; a number the screenshot doesn't show is left out, "
+        "screenshot of THEIR food-app diary: pass from_app (the app id), and for each line ate '1 entry', the "
+        "printed numbers and basis label; a number the screenshot doesn't show is left out, "
         "never filled with a guess; code refuses to add a second row for a meal slot you already estimated and "
         "tells you which row to manage_log-edit instead. A meal from an EARLIER day ('last night's dinner', "
         "'yesterday I had…'): pass `date` ('yesterday' or YYYY-MM-DD) so it lands on that day. A TIME cue for today "

@@ -2577,11 +2577,11 @@ def reply_tools(user) -> list:
     if config.MANAGE_LOG_TOOL_ENABLED:
         from agent_tools import MANAGE_LOG_TOOL
         # theirs says how an amount is corrected, when their meals carry one (meal_parts.py)
-        tools.append(MANAGE_LOG_TOOL if everyone else _meal_parts.manage_log_tool(user, MANAGE_LOG_TOOL))
+        tools.append(_meal_parts.manage_log_tool(user, MANAGE_LOG_TOOL))
     if config.LOG_MEAL_TOOL_ENABLED:
         from agent_tools import LOG_MEAL_TOOL
         # the amount eaten and the numbers it is multiplied from, for the people that is on for
-        tools.append(LOG_MEAL_TOOL if everyone else _meal_parts.tool(user, LOG_MEAL_TOOL))
+        tools.append(_meal_parts.tool(user, LOG_MEAL_TOOL))
     if config.SET_FOOD_LOGGER_TOOL_ENABLED:
         from agent_tools import SET_FOOD_LOGGER_TOOL
         tools.append(SET_FOOD_LOGGER_TOOL)
@@ -2819,12 +2819,13 @@ def reply_tools(user) -> list:
         tools.extend(_day_one_tools.tools())              # set_plan: the plan, set together once they agree
         import charts as _charts_tools
         tools.extend(_charts_tools.tools())               # days side by side, or a change over time, as a picture
-        if not everyone:
-            import food_reference as _food_reference
-            tools = _food_reference.tools_for(user, tools)    # in the place of usda_food_lookup, for the people it is on for
-            if config.READ_IMAGE_ENABLED:
-                import photo_keep as _photo_keep
-                tools.extend(_photo_keep.tools(user))         # look again at a photo they texted in the last hours
+        # The meal builds (trial.py): for the list everyone is sent (user None) each answers by its switch alone,
+        # so a build given to everyone is on the shared list, stored once, and not re-sent after each person's text.
+        import food_reference as _food_reference
+        tools = _food_reference.tools_for(user, tools)        # in the place of usda_food_lookup, where it is on
+        if config.READ_IMAGE_ENABLED:
+            import photo_keep as _photo_keep
+            tools.extend(_photo_keep.tools(user))             # look again at a photo they texted in the last hours
     except Exception as e:  # noqa: BLE001 — never cost a turn
         logger.warning("GOAL_TOOLS_FAILED user=%s err=%s", _uid, e)
     return tools

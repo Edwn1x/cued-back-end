@@ -9,9 +9,9 @@ logged day two thirds of the calories rested on such a guess. Three things were 
   of rice and two cups of arugula were asked about in the same breath, though being a third off on the first
   moves the day by 100 calories and on the second by 3.
 
-  fat used in cooking was folded into a food's number or left out, so it could not be seen or taken off. (The
-  first form of this build told the coach to add it to every cooked plate; on 30 weighed plates that added about
-  100 calories a plate and made the totals worse, so it is counted where it shows or was said, as its own line.)
+  fat used in cooking was folded into a food's number or left out. (The first form of this build told the coach
+  to add it to every cooked plate as its own line; on 30 weighed plates that added about 100 calories a plate and
+  made the totals worse. A milder rule changed nothing and cost thinking time, so nothing is said about it now.)
 
   the size of the bowl, mug or scoop a person eats from every day was worked out again from every photo, and
   never kept once they had said it.
@@ -23,20 +23,26 @@ same way run after run: the miss is in reading size from the picture. With these
 10% of the truth 4 to 10 of 30). Nothing here reads a picture better; what it adds is for the turns after the
 picture, which a set of single photos cannot score.
 
+Two things tried on the picture itself the same day, with these builds off (60 plates, how far the calories
+typically were from the truth): Opus 5.5 34%, Sonnet 5.6 37%, gpt-6.2-sol 25%, Fable 5.2 34% (30 plates). Every
+Claude model read high (Opus +17%, Sonnet +33%); gpt-6.2-sol read small plates high and big plates low. Telling
+the coach the true width of the frame ("the whole photo is about 19 inches wide", checked against the depth
+images) helped none of them: Opus 31% but leaning +26% (small plates +71%), Sonnet 63%, gpt-6.2-sol 32%, Fable
+56%. Given the scale they saw more food, so the miss is not a missing ruler. These are overhead cafeteria photos
+of large plates, each run once.
+
 What this does, for the people it is on for.
 
   guessed(rows, meal_calories)   the log_meal result's line about the amounts sized by eye: each with the
                                  calories resting on it, largest first, and what share of the meal they are.
                                  A fact; which to ask about is the coach's call.
-  PORTIONS                       paragraphs added to the photo block: which guesses matter, cooking fat as its
-                                 own item where it shows, and keeping what they eat from once it is known.
   note(user)                     one short block on every reply turn, for the text meals: the same rule about
                                  what they eat from.
 
   estimation_prompt(user, text)  the photo block (prompts/meal_estimation.md) for this person: its paragraph on
                                  putting the portion in the description is replaced when their log_meal takes
-                                 amounts (meal_parts.py), PORTIONS is added when this is on, and a line about
-                                 the kept photo when photo_keep.py is on. For everyone else, `text` unchanged.
+                                 amounts (meal_parts.py). Nothing else is added to a photo turn. For everyone
+                                 else, `text` unchanged.
 """
 from __future__ import annotations
 
@@ -44,7 +50,6 @@ import logging
 
 import trial
 import meal_parts
-import photo_keep
 
 logger = logging.getLogger(__name__)
 
@@ -77,40 +82,15 @@ OLD_END = "that row, never a re-log.\n"
 
 AMOUNTS = (
     "**Give each food its amount, flag the ones you sized by eye, and log now.** In log_meal every item carries "
-    "how much they ate (`eaten`: 6 oz, 1.5 cups, 2 eggs) and the numbers you have with the amount those numbers "
-    "are for (`reference`: per 100 g, per egg, per cup). Code does the multiplying, so pass the numbers as you "
-    "know them and never scale them yourself. The description is the food and how it was made, with no amount "
-    "in it; code adds the amount. Set `portion_guessed: true` on every item whose amount you sized by eye (how "
+    "how much they ate (`ate`: '6 oz', '1.5 cups', '2 eggs') and its four numbers. A printed number (a label, a "
+    "menu board) goes in as printed with the amount it is for in `per`, and code multiplies; your own estimate "
+    "of a portion goes in for the amount in `ate`, with no `per`. The description is the food and how it was "
+    "made, with no amount in it; code adds the amount. Set `portion_guessed: true` on every item whose amount "
+    "you sized by eye (how "
     "many eggs, how much yogurt, the spread on the toast). Log NOW with your best amounts rather than asking "
     "first, then say the amounts you guessed in ONE line so they can fix any of them at once (\"logged ~740: 2 "
     "eggs, 3/4 cup yogurt, 2 toasts w/ avocado + jam, fix any of those\"). A correction is a manage_log edit of "
     "that row's `amount`, never a re-log.\n"
-)
-
-PORTIONS = (
-    "**Which guesses matter.** The log_meal result lists the amounts you sized by eye with the calories resting "
-    "on each, largest first. The ones at the top are where being off changes their day, and they are the ones "
-    "worth saying back; a guess with a handful of calories on it (the greens, a squeeze of lemon) needs no "
-    "mention.\n\n"
-    "**Fat used in cooking, when you can see it or they said it.** A sheen on the vegetables, a pool on the plate, "
-    "a crust from the fryer, a dressed salad, or their own words (\"fried in butter\") are what to go by. Then give "
-    "it its own item (\"cooking oil\", \"butter on the toast\", \"dressing\") sized by what you see, usually a "
-    "teaspoon or two for one plate and seldom a full tablespoon, with `portion_guessed: true`, rather than folding "
-    "it into the food's number: then it is in view, and \"no oil, air fryer\" takes one row off. When nothing "
-    "shows it and they did not say, add none: a spoonful added to every cooked plate by habit made the totals of "
-    "weighed plates worse (2026-12-26). A reference entry that already counts the fat (\"fried with oil\", \"made "
-    "with butter\") needs no second line.\n\n"
-    "**What they eat from, once you know it.** The size of their own bowl, mug, glass, shaker or scoop, and "
-    "their usual amount of a staple (\"his rice bowl holds about 2 cups\", \"her scoop of whey is 31 g\", \"his "
-    "usual chicken is 6 oz cooked\"), settles an amount a picture cannot. When they tell you one, or a "
-    "correction shows one, keep it with remember (food_preferences), one line with the number in it. When one "
-    "is on file, use it for the amount, and that amount is not a guess.\n"
-)
-
-KEPT = (
-    "**This photo stays with you for a few hours.** look_at_photo shows you the picture again, so for this photo "
-    "\"the image is gone next turn\" no longer holds. Still log now with your best amounts; when they correct "
-    "one and the picture would settle it, look again before you edit the row.\n"
 )
 
 # Every reply turn, for the meals that come as text.
@@ -128,7 +108,12 @@ def note(user) -> str:
 
 
 def estimation_prompt(user, text: str) -> str:
-    """The photo block as this person is sent it. `text` itself for everyone the builds are off for."""
+    """The photo block as this person is sent it. `text` itself for everyone the amounts build is off for.
+
+    Only the one paragraph is swapped. Two more were added at first (which guesses to say back, cooking fat as
+    its own line) and one about the kept photo; each cost about a second of thinking on every photo turn and
+    none moved accuracy on 60 weighed plates, so they are gone: the log result already says which guesses carry
+    the calories, and a kept photo is listed in the context of the turns that can use it."""
     out = text
     try:
         if meal_parts.on(user):
@@ -139,10 +124,6 @@ def estimation_prompt(user, text: str) -> str:
             else:
                 logger.warning("MEAL_ESTIMATION_PARAGRAPH_NOT_FOUND user=%s", getattr(user, "id", user))
                 out = out + "\n\n" + AMOUNTS
-        if on(user):
-            out = out.rstrip("\n") + "\n\n" + PORTIONS
-        if photo_keep.on(user):
-            out = out.rstrip("\n") + "\n\n" + KEPT
     except Exception as e:  # noqa: BLE001 — the block as everyone has it
         logger.warning("MEAL_ESTIMATION_PROMPT_FAILED user=%s err=%s", getattr(user, "id", user), e)
         return text

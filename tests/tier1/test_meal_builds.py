@@ -43,12 +43,15 @@ def _meals(user_id):
 
 
 def _item(description, amount, unit, per, per_unit, cal, pro=0, carbs=0, fat=0, basis="label", share=None, **more):
-    eaten = {"amount": amount, "unit": unit}
+    """An item as the tool takes it: `ate` and `per` as a number and a unit, the four numbers for `per`. The
+    coach's own estimate carries no basis."""
+    item = {"description": description, "ate": f"{amount:g} {unit}", "per": f"{per:g} {per_unit}",
+            "calories": cal, "protein_g": pro, "carbs_g": carbs, "fat_g": fat, **more}
     if share is not None:
-        eaten["share"] = share
-    return {"description": description, "eaten": eaten,
-            "reference": {"amount": per, "unit": per_unit, "calories": cal, "protein_g": pro, "carbs_g": carbs,
-                          "fat_g": fat, "basis": basis}, **more}
+        item["share"] = share
+    if basis != "guess":
+        item["basis"] = basis
+    return item
 
 
 # ─── the multiplication ──────────────────────────────────────────────────────
@@ -85,7 +88,9 @@ def test_code_multiplies_the_numbers_as_given(item, calories, protein):
     done, err = mp.resolve_items([item])
     assert err is None
     assert done[0]["calories"] == calories and done[0]["protein_g"] == protein
-    assert "eaten" not in done[0] and done[0]["_parts"]["ref"]["calories"] == item["reference"]["calories"]
+    assert not {"ate", "per", "share", "basis"} & set(done[0])
+    assert done[0]["_parts"]["ref"]["calories"] == item["calories"]
+    assert done[0]["_parts"]["ref"]["basis"] == item.get("basis", "guess")
 
 
 def test_the_description_is_the_food_then_the_amount():
@@ -95,6 +100,62 @@ def test_the_description_is_the_food_then_the_amount():
                                 _item("white rice, cooked", 1.5, "cups", 1, "cup", 205, 4, 45, 0.4)])
     assert [d["description"] for d in done] == ["fried eggs, 4 eggs", "roast turkey breast, 30% of 5 oz",
                                                 "white rice, cooked, 1.5 cups"]
+
+
+@pytest.mark.parametrize("text, reads", [
+    ("340 g", (340.0, "g")), ("4 eggs", (4.0, "eggs")), ("1.5 cups", (1.5, "cups")), ("1/8 cup", (0.125, "cup")),
+    ("1 1/2 cups", (1.5, "cups")), ("~6 oz", (6.0, "oz")), ("about 2 slices", (2.0, "slices")), (".5 cup", (0.5, "cup")),
+    ("12 fl oz", (12.0, "fl oz")), ("100g", (100.0, "g")), ("a bowl", None), ("", None), (None, None), ("1/0 cup", None),
+])
+def test_an_amount_is_read_as_a_number_and_its_unit(text, reads):
+    import meal_parts as mp
+    assert mp.quantity(text) == reads
+
+
+def test_an_amount_that_does_not_read_as_one_is_refused_and_the_older_pair_of_objects_still_logs():
+    import meal_parts as mp
+    done, err = mp.resolve_items([{"description": "rice", "ate": "a bowl", "per": "1 cup", "calories": 205,
+                                   "protein_g": 4, "carbs_g": 45, "fat_g": 0}])
+    assert done == [] and "`ate` is a number and a unit" in err and "Nothing was logged" in err
+    done, err = mp.resolve_items([{"description": "rice", "per": "1 cup", "calories": 205, "protein_g": 4,
+                                   "carbs_g": 45, "fat_g": 0}])
+    assert done == [] and "needs `ate`" in err
+    done, err = mp.resolve_items([{"description": "fried eggs", "eaten": {"amount": 4, "unit": "eggs"},
+                                   "reference": {"amount": 1, "unit": "egg", "calories": 90, "protein_g": 6,
+                                                 "carbs_g": 0, "fat_g": 7, "basis": "label", "source": "their words"}}])
+    assert err is None and done[0]["calories"] == 360 and done[0]["_parts"]["ref"]["source"] == "their words"
+
+
+def test_with_no_per_the_numbers_are_for_what_they_ate_and_a_correction_still_scales_them(db, on):
+    """A portion sized by eye has no label to multiply from: the coach gives its estimate for the amount, as it
+    always did, and the amount is its own field. "It was more like 6 oz" is still one edit."""
+    from agent_tools import handle_log_meal, handle_manage_log
+    user = make_user(db)
+    out = handle_log_meal(user.id, {"items": [{"description": "grilled chicken breast", "ate": "4 oz", "calories": 185,
+                                               "protein_g": 35, "carbs_g": 0, "fat_g": 4, "portion_guessed": True}]})
+    assert out.startswith("ok"), out
+    row = _meals(user.id)[0]
+    assert (row.description, row.calories, row.protein_g, row.confidence) == ("grilled chicken breast, 4 oz", 185, 35, "low")
+    assert row.parts["ref"] == {"amount": 4.0, "unit": "oz", "calories": 185.0, "protein_g": 35.0, "carbs_g": 0.0,
+                                "fat_g": 4.0, "basis": "guess"}
+    handle_manage_log(user.id, {"action": "edit", "entity": "meal", "id": row.id, "fields": {"amount": 6}})
+    row = _meals(user.id)[0]
+    assert (row.description, row.calories, row.protein_g, row.fat_g) == ("grilled chicken breast, 6 oz", 278, 52, 6)
+    handle_manage_log(user.id, {"action": "edit", "entity": "meal", "id": row.id, "fields": {"amount": 170, "unit": "g"}})
+    assert _meals(user.id)[0].calories == 277          # 170 g is 6 oz, give or take a gram
+
+
+def test_a_logged_food_takes_about_as_many_words_as_it_did_before():
+    """The tool's first form (an `eaten` object and a `reference` object) cost 65% more to write per food, which
+    is two seconds on a photo turn. One short field each keeps it near what a finished-numbers item costs."""
+    import json
+    was = {"description": "firm tofu cubes ~4 oz", "calories": 170, "protein_g": 20, "carbs_g": 4, "fat_g": 10,
+           "portion_guessed": True}
+    now = {"description": "firm tofu cubes", "ate": "4 oz", "calories": 170, "protein_g": 20, "carbs_g": 4, "fat_g": 10,
+           "portion_guessed": True}
+    assert len(json.dumps(now)) <= len(json.dumps(was)) * 1.1
+    off_a_label = _item("firm tofu", 115, "g", 100, "g", 144, 17, 3, 9, portion_guessed=True)
+    assert len(json.dumps(off_a_label)) <= len(json.dumps(was)) * 1.4
 
 
 def test_a_counted_unit_reads_as_a_plural_after_the_number_and_a_measure_is_left_alone():
@@ -178,11 +239,18 @@ def test_a_diary_screenshot_keeps_a_number_it_does_not_print_blank(db, on):
     assert (row.calories, row.protein_g, row.carbs_g, row.fat_g, row.source) == (420, 28, None, None, "app")
 
 
-def test_with_the_build_off_an_amount_item_is_refused_as_an_item_without_numbers(db):
+def test_numbers_that_say_what_amount_they_are_for_are_never_logged_as_the_total(db):
+    """The build off (nobody is offered this form then): an item that still arrives with `ate` and `per` is
+    multiplied, not written down with one egg's numbers as the meal's."""
     from agent_tools import handle_log_meal
     user = make_user(db)
     out = handle_log_meal(user.id, {"items": [_item("fried eggs", 4, "eggs", 1, "egg", 80, 6, 0, 6)]})
-    assert out.startswith("error:") and "needs calories" in out and _meals(user.id) == []
+    assert out.startswith("ok"), out
+    row = _meals(user.id)[0]
+    assert (row.description, row.calories, row.protein_g) == ("fried eggs, 4 eggs", 320, 24)
+    # and an item of finished numbers is what it always was
+    handle_log_meal(user.id, {"description": "banana", "calories": 105, "protein_g": 1, "carbs_g": 27, "fat_g": 0})
+    assert _meals(user.id)[1].parts is None
 
 
 # ─── a correction is one field ───────────────────────────────────────────────
@@ -355,7 +423,7 @@ def test_a_number_the_coach_filled_in_beside_a_label_is_not_kept_as_the_labels(d
     from models import KnownFood
     user = make_user(db)
     paratha = _item("Raya spring onion paratha", 2, "piece", 1, "piece", 240, 5, 28, 12, basis="label")
-    paratha["reference"]["filled_in"] = ["carbs_g", "fat_g", "not a number"]
+    paratha["filled_in"] = ["carbs_g", "fat_g", "not a number"]
     out = handle_log_meal(user.id, {"items": [paratha]})
     assert out.startswith("ok"), out
     row = _meals(user.id)[0]
@@ -374,7 +442,7 @@ def test_a_number_the_coach_filled_in_beside_a_label_is_not_kept_as_the_labels(d
     assert (kept.carbs_g, kept.fat_g, kept.times) == (30, 11, 2)
     # a calorie number that was itself filled in is not a reading at all
     guess = _item("Mystery bar", 1, "bar", 1, "bar", 200, 10, 20, 8, basis="label")
-    guess["reference"]["filled_in"] = ["calories"]
+    guess["filled_in"] = ["calories"]
     handle_log_meal(user.id, {"items": [guess]})
     assert db.query(KnownFood).count() == 1
 
@@ -383,7 +451,7 @@ def test_a_reference_edit_that_gives_a_number_stops_marking_it_filled_in(db, on)
     from agent_tools import handle_log_meal, handle_manage_log
     user = make_user(db)
     paratha = _item("Raya spring onion paratha", 2, "piece", 1, "piece", 240, 5, 28, 12, basis="label")
-    paratha["reference"]["filled_in"] = ["carbs_g", "fat_g"]
+    paratha["filled_in"] = ["carbs_g", "fat_g"]
     handle_log_meal(user.id, {"items": [paratha]})
     mid = _meals(user.id)[0].id
     handle_manage_log(user.id, {"action": "edit", "entity": "meal", "id": mid, "fields": {"reference": {"fat_g": 10}}})
@@ -441,7 +509,7 @@ def test_guessed_amounts_are_listed_by_the_calories_resting_on_them(db, on):
     assert "portions guessed" not in out and "ONE line" not in out
 
 
-def test_the_photo_block_is_swapped_and_added_to_only_where_each_build_is_on(db, monkeypatch):
+def test_the_photo_block_has_one_paragraph_swapped_and_nothing_added(db, monkeypatch):
     import meal_portions
     from agent_loop import _meal_estimation_prompt
     base = _meal_estimation_prompt()
@@ -453,13 +521,15 @@ def test_the_photo_block_is_swapped_and_added_to_only_where_each_build_is_on(db,
     amounts = meal_portions.estimation_prompt(user, base)
     assert meal_portions.OLD_START not in amounts and "portion in the description" not in amounts
     assert meal_portions.AMOUNTS in amounts and "**Read the whole frame on the first pass" in amounts
-    assert "Fat used in cooking" not in amounts and "look_at_photo" not in amounts
+    # the swap is about the same length as what it replaces: a photo turn is sent no more than it was
+    assert abs(len(amounts) - len(base)) < 500
 
+    # The other builds add nothing to a photo turn. Paragraphs about which guesses to say back, cooking fat and
+    # the kept photo were tried: each cost about a second of thinking a photo and none moved accuracy.
     monkeypatch.setattr(config, "MEAL_PORTIONS_ENABLED", True)
     monkeypatch.setattr(config, "MEAL_PHOTO_KEPT_ENABLED", True)
-    full = meal_portions.estimation_prompt(user, base)
-    assert full.startswith(amounts.rstrip("\n")) and "Fat used in cooking" in full and "What they eat from" in full
-    assert full.rstrip().endswith(meal_portions.KEPT.rstrip())
+    monkeypatch.setattr(config, "FOOD_REFERENCE_ENABLED", True)
+    assert meal_portions.estimation_prompt(user, base) == amounts
     assert meal_portions.note(user).startswith("## WHAT THEY EAT FROM")
 
 
@@ -535,7 +605,7 @@ def test_a_photo_turn_keeps_the_photo_and_the_next_turn_lists_it(db, on, monkeyp
     user = make_user(db)
     run_agent_loop(user, "lunch", "freeform", image_data=_photo())
     last = seen["system"][-1]["text"]
-    assert "Give each food its amount" in last and "This photo stays with you for a few hours" in last
+    assert "Give each food its amount" in last
     assert db.query(KeptPhoto).filter(KeptPhoto.user_id == user.id).count() == 1
     run_agent_loop(user, "the rice was more like 2 cups", "freeform")
     joined = "\n".join(b["text"] for b in seen["system"])
@@ -582,6 +652,8 @@ def test_everyone_else_is_offered_the_tools_they_had(pair):
 
     mine = by_name(me)
     assert mine["log_meal"] is meal_parts.LOG_MEAL_TOOL and "calories" not in mine["log_meal"]["input_schema"]["properties"]
+    item = mine["log_meal"]["input_schema"]["properties"]["items"]["items"]
+    assert {"ate", "per"} <= set(item["properties"]) and "ate" in item["required"] and "per" not in item["required"]
     assert mine["manage_log"] is not MANAGE_LOG_TOOL
     assert meal_parts.MANAGE_LOG_FIELDS_NOTE in mine["manage_log"]["input_schema"]["properties"]["fields"]["description"]
     assert meal_parts.MANAGE_LOG_FIELDS_NOTE not in MANAGE_LOG_TOOL["input_schema"]["properties"]["fields"]["description"]
@@ -641,3 +713,22 @@ def test_everyone_else_is_sent_the_photo_block_and_results_they_were(pair, db, a
     run_agent_loop(me, "lunch", "freeform", image_data=_photo())
     assert "Give each food its amount" in seen["system"][-1]["text"]
     assert db.query(KeptPhoto).filter(KeptPhoto.user_id == me.id).count() == 1
+
+
+def test_a_build_on_for_everyone_is_on_the_list_everyone_is_sent(pair, monkeypatch):
+    """Given to everyone (its default on), a build's tools are the shared list's own: stored once with the
+    standing instructions, not sent again after each person's text."""
+    import shared_tools
+    import meal_parts
+    from agent_loop import reply_tools
+    me, other = pair
+    for name in BUILDS:
+        monkeypatch.setattr(config, name, True)
+    shared = {t.get("name"): t for t in reply_tools(None)}
+    assert shared["log_meal"] is meal_parts.LOG_MEAL_TOOL and "food_reference" in shared and "look_at_photo" in shared
+    assert "usda_food_lookup" not in shared
+    assert meal_parts.MANAGE_LOG_FIELDS_NOTE in shared["manage_log"]["input_schema"]["properties"]["fields"]["description"]
+    for user in (me, other):
+        blocks = shared_tools.blocks(reply_tools(None), reply_tools(user))
+        moved = {b.get("tool", {}).get("name") or b.get("tool", {}).get("definition", {}).get("name") for b in blocks}
+        assert not moved & {"log_meal", "manage_log", "food_reference", "look_at_photo", "usda_food_lookup"}

@@ -1848,9 +1848,11 @@ def handle_log_meal(user_id: int, tool_input: dict, *, message_id=None) -> str:
 
     from_app = _canon_app(tool_input.get("from_app"))
     import meal_parts
-    if meal_parts.on(user_id):
+    if meal_parts.on(user_id) or any(isinstance(it, dict) and meal_parts.has_parts(it) for it in items):
         # An item given as an amount eaten and the numbers for a known amount: code multiplies (meal_parts.py).
-        # One that cannot be worked out is refused whole, like an item missing a macro.
+        # One that cannot be worked out is refused whole, like an item missing a macro. Asked of the item as
+        # well as of the switch: numbers that say what amount they are for are never written down as the total,
+        # whoever sent them (the tool that takes them is offered only where the switch is on).
         items, err = meal_parts.resolve_items(items, printed_only=bool(from_app))
         if err:
             return err
