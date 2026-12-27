@@ -234,8 +234,10 @@ def test_a_job_is_started_and_collected_within_seconds_on_its_own_clock(db, work
 def test_the_fast_sweep_does_not_fill_the_log_and_a_failed_run_still_shows():
     import logging
     import scheduler
-    f = scheduler._QuietFastSweep()
-    assert f in logging.getLogger("apscheduler.executors.default").filters
+    registered = [x for x in logging.getLogger("apscheduler.executors.default").filters
+                  if isinstance(x, scheduler._QuietFastSweep)]
+    assert len(registered) == 1
+    f = registered[0]
 
     def rec(level, msg):
         return logging.LogRecord("apscheduler.executors.default", level, __file__, 1, msg, None, None)
