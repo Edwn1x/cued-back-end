@@ -2866,6 +2866,15 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
                 context = f"{context}\n{_day_card}"
         except Exception as e:  # noqa: BLE001
             logger.warning("DAY_CARD_LINE_FAILED user=%s err=%s", user.id, e)
+        # The breakdown before any look-up or computer job (ask_breakdown.py): reply turns only, for the people
+        # it is on for.
+        try:
+            import ask_breakdown as _ask_breakdown
+            _ab = _ask_breakdown.context_block(user)
+            if _ab:
+                context = f"{context}\n\n{_ab}"
+        except Exception as e:  # noqa: BLE001
+            logger.warning("ASK_BREAKDOWN_BLOCK_FAILED user=%s err=%s", user.id, e)
         # Their own protein pick, two weeks on (adaptive_targets.protein_pick_note): reply turns only.
         if not continuation and (getattr(user, "onboarding_step", 0) or 0) >= 3:
             try:

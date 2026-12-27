@@ -622,9 +622,10 @@ def test_capability_entry_and_prompt_section_exist(db, worker):
 # dining and gym pages at schools other than Berkeley, a gym near home over break and what a day pass costs, the
 # cheapest place nearby for their protein powder or groceries.
 
-def test_the_tool_leads_with_the_jobs_that_serve_the_coaching(db, worker):
+def test_the_tool_leads_with_the_jobs_that_serve_the_coaching(db, worker, monkeypatch):
     import computer
     user = make_user(db, name="Sam")
+    monkeypatch.setattr(config, "ASK_BREAKDOWN_ENABLED", False)      # that build's own changes to the tool: below
     tool = computer.tool_for(user)
     d = tool["description"]
     for job in ("nutrition calculator", "dining hall", "day pass", "protein powder", "groceries"):
@@ -640,6 +641,7 @@ def test_with_the_switch_off_the_tool_is_the_one_everyone_has_now(db, worker, mo
     import computer
     user = make_user(db, name="Sam")
     monkeypatch.setattr(config, "COMPUTER_FOR_COACHING_ENABLED", False)
+    monkeypatch.setattr(config, "ASK_BREAKDOWN_ENABLED", False)
     assert computer.tool_for(user) is computer.USE_COMPUTER_TOOL
     d = computer.USE_COMPUTER_TOOL["description"]
     assert "nutrition calculator" not in d and "find three flights home under $200" in d
@@ -676,3 +678,61 @@ def test_a_file_link_the_text_forgot_is_sent_as_its_own_text(db, worker, anthrop
     from models import AgentTask
     db.expire_all()
     assert split_bubbles(db.get(AgentTask, tid).result) == sent[-2:]
+
+
+# ─── the ask is broken down first, and a job has a size (ASK_BREAKDOWN_ENABLED) ───────────────────────────────
+
+def test_the_coach_sizes_the_job_and_a_quick_one_tells_the_computer_how_little_to_hand_back(db, worker, sms_capture):
+    """The first real job (2026-12-26): two things asked, seven per gym in the brief, 57 steps, six minutes. Founder:
+    "take down a users request and break it down, distilling it to make it a really quick job and sometimes jobs
+    will be big and longer and thats fine"."""
+    import ask_breakdown
+    import computer
+    user = make_user(db, name="Sam")
+    tool = computer.tool_for(user)
+    assert tool["input_schema"]["required"] == ["job", "size"]
+    assert tool["input_schema"]["properties"]["size"]["enum"] == ["quick", "full"]
+    d = tool["description"]
+    for part in ("after you have broken the ask down", "`quick`", "`full`", "every extra thing in the brief is a minute they wait"):
+        assert part in d, part
+    for kept in ("sign in", "password", "continue_task_id", "fetch_page", "never guess", "nothing about their health"):
+        assert kept in d, kept
+    assert "size" not in computer.USE_COMPUTER_TOOL["input_schema"]["properties"], "the tool everyone has is not touched"
+
+    out = computer.handle_use_computer(user.id, {"job": JOB, "size": "quick"})
+    assert "a quick job, so about a minute or two" in out and "do not guess" in out
+    tid = int(out.split("task id=")[1].split(")")[0])
+    assert _task(db, tid).computer["size"] == "quick"
+    _sweep(db, tid)
+    text = worker.sent[0][1][0]["content"][0]["text"]
+    assert ask_breakdown.QUICK_LINE in text and text.index("SIZE: quick") < text.index("JOB:") and JOB in text
+
+
+def test_a_full_job_is_sent_exactly_as_jobs_always_were(db, worker, sms_capture):
+    import computer
+    user = make_user(db, name="Sam")
+    for given in ({"size": "full"}, {}, {"size": "enormous"}):       # no size, or one that is not a size: full
+        out = computer.handle_use_computer(user.id, {"job": JOB, **given})
+        assert "it takes a few minutes" in out
+        tid = int(out.split("task id=")[1].split(")")[0])
+        assert _task(db, tid).computer["size"] == "full"
+        _sweep(db, tid)
+        text = worker.sent[-1][1][0]["content"][0]["text"]
+        assert "SIZE:" not in text and text.endswith("JOB:\n" + JOB)
+        import agent_tasks
+        agent_tasks.cancel_task(user.id, tid)
+
+
+def test_with_the_breakdown_off_there_is_no_size_and_one_that_arrives_is_ignored(db, worker, sms_capture, monkeypatch):
+    import ask_breakdown
+    import computer
+    monkeypatch.setattr(config, "ASK_BREAKDOWN_ENABLED", False)
+    user = make_user(db, name="Sam")
+    assert "size" not in computer.tool_for(user)["input_schema"]["properties"]
+    assert ask_breakdown.context_block(user) is None
+    out = computer.handle_use_computer(user.id, {"job": JOB, "size": "quick"})
+    assert "it takes a few minutes" in out
+    tid = int(out.split("task id=")[1].split(")")[0])
+    assert "size" not in _task(db, tid).computer
+    _sweep(db, tid)
+    assert "SIZE:" not in worker.sent[0][1][0]["content"][0]["text"]

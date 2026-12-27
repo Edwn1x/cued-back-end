@@ -149,7 +149,7 @@ def _state(row) -> dict:
     return dict(row.computer or {})
 
 
-def create_job(user_id: int, brief: str, *, continue_task_id=None) -> dict:
+def create_job(user_id: int, brief: str, *, continue_task_id=None, size: str | None = None) -> dict:
     """Validate + store one job. Returns {"id"} or {"error"}. The computer's sweep starts it within seconds."""
     brief = (brief or "").strip()
     if len(brief) < BRIEF_MIN_CHARS:
@@ -174,6 +174,8 @@ def create_job(user_id: int, brief: str, *, continue_task_id=None) -> dict:
             return {"error": f"{today} computer jobs in the last day is the limit: say so plainly, and use "
                              "search / fetch_page for this one"}
         state = {"brief": brief, "phase": "queued"}
+        if size:
+            state["size"] = size                   # quick | full, set by the coach (ask_breakdown.py)
         if continue_task_id is not None:
             try:
                 prev = session.get(AgentTask, int(continue_task_id))
@@ -193,8 +195,8 @@ def create_job(user_id: int, brief: str, *, continue_task_id=None) -> dict:
                         source="model", runs=0, computer=state)
         session.add(row)
         session.commit()
-        logger.info("COMPUTER_JOB_CREATED user=%s id=%s continues=%s brief=%r",
-                    user_id, row.id, state.get("continues"), brief[:120])
+        logger.info("COMPUTER_JOB_CREATED user=%s id=%s continues=%s size=%s brief=%r",
+                    user_id, row.id, state.get("continues"), state.get("size"), brief[:120])
         return {"id": row.id}
     finally:
         session.close()
@@ -257,23 +259,29 @@ _COACHING_TOOL = {**USE_COMPUTER_TOOL,
 def tool_for(user) -> dict:
     """The tool as this person's coach reads it: the coaching jobs first when the switch is on for everyone or they
     are on the trial list (trial.py), else the description everyone has had since it shipped."""
+    import ask_breakdown
     import trial
-    return _COACHING_TOOL if trial.on("COMPUTER_FOR_COACHING_ENABLED", user) else USE_COMPUTER_TOOL
+    tool = _COACHING_TOOL if trial.on("COMPUTER_FOR_COACHING_ENABLED", user) else USE_COMPUTER_TOOL
+    return ask_breakdown.sized_tool(tool) if ask_breakdown.enabled(user) else tool
 
 
 def handle_use_computer(user_id: int, tool_input: dict, *, message_id=None) -> str:
+    import ask_breakdown
     ti = tool_input or {}
-    r = create_job(user_id, ti.get("job"), continue_task_id=ti.get("continue_task_id"))
+    size = ask_breakdown.size_of(user_id, ti)       # None unless the breakdown is on for them
+    r = create_job(user_id, ti.get("job"), continue_task_id=ti.get("continue_task_id"), size=size)
     if "error" in r:
         return f"error: {r['error']}"
-    return (f"ok: your computer is on it (task id={r['id']}). it takes a few minutes; when it finishes code hands "
+    how_long = "a quick job, so about a minute or two" if size == "quick" else "it takes a few minutes"
+    return (f"ok: your computer is on it (task id={r['id']}). {how_long}; when it finishes code hands "
             "you its report and you text them then. say in one line that you're on it. do not guess the result.")
 
 
 # ─── talking to the worker ───────────────────────────────────────────────────
 
-def _brief_message(user, brief: str) -> str:
-    """What the worker is told: the brief, the time, and where they are. Nothing else about them."""
+def _brief_message(user, brief: str, size: str | None = None) -> str:
+    """What the worker is told: the brief, the time, and where they are. Nothing else about them. A quick job
+    (ask_breakdown.py) also carries one line on how little to hand back and how soon."""
     try:
         tz = ZoneInfo(getattr(user, "user_timezone", None) or "America/Los_Angeles")
     except Exception:  # noqa: BLE001
@@ -288,6 +296,9 @@ def _brief_message(user, brief: str) -> str:
     lines = [f"NOW: {now_local.strftime('%A %Y-%m-%d %H:%M')} ({tz.key})"]
     if where:
         lines.append(f"THE PERSON IS IN / AT: {where}")
+    if size == "quick":
+        import ask_breakdown
+        lines.append(ask_breakdown.QUICK_LINE)
     lines.append("")
     lines.append("JOB:")
     lines.append(brief)
@@ -314,7 +325,8 @@ def start(user, row) -> str:
         session_id = created.id
     client.beta.sessions.events.send(
         session_id=session_id,
-        events=[{"type": "user.message", "content": [{"type": "text", "text": _brief_message(user, state["brief"])}]}],
+        events=[{"type": "user.message", "content": [{"type": "text",
+                                                       "text": _brief_message(user, state["brief"], state.get("size"))}]}],
     )
     return session_id
 
@@ -576,8 +588,9 @@ def step(task_id: int, now: datetime) -> str:
             state["minutes"] = round((now - started).total_seconds() / 60, 1)
             row.computer = state
             session.commit()
-            logger.info("COMPUTER_COLLECTED user=%s id=%s why=%s minutes=%s files=%d report_chars=%d",
-                        row.user_id, row.id, state["why"], state["minutes"], len(state["files"]), len(state["report"]))
+            logger.info("COMPUTER_COLLECTED user=%s id=%s why=%s minutes=%s size=%s cost=%s files=%d report_chars=%d",
+                        row.user_id, row.id, state["why"], state["minutes"], state.get("size"), state.get("cost_usd"),
+                        len(state["files"]), len(state["report"]))
             return "collected"
         except Exception as e:  # noqa: BLE001
             state["error"] = e.__class__.__name__
