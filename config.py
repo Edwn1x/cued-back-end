@@ -2242,6 +2242,10 @@ LESSONS_FROM_CORRECTIONS_ENABLED = os.getenv("LESSONS_FROM_CORRECTIONS_ENABLED",
 # cheapest place for their protein or groceries (computer.COACHING_JOBS; founder 2026-12-24, "yeah i like these").
 # Off: the description everyone has had since 2026-12-14, which leads with study rooms and flights.
 COMPUTER_FOR_COACHING_ENABLED = os.getenv("COMPUTER_FOR_COACHING_ENABLED", "false").lower() == "true"
+# Before the coach looks anything up or sends its computer it breaks the ask down to the decision behind it and the
+# facts that decide it, and it sizes a computer job quick or full (ask_breakdown.py; founder 2026-12-26: "we first
+# break down each task. like going back to first principles"). Off: nothing is said and every job is one size.
+ASK_BREAKDOWN_ENABLED = os.getenv("ASK_BREAKDOWN_ENABLED", "false").lower() == "true"
 # Something they will copy or tap (a link, a code, an address, an email, a number) goes alone in its own text, on
 # every path (data_layout.COPYABLE, under the shape pointer every context ends on; founder 2026-12-24, "yeah do this
 # also"). Off: nothing is said about it, and a file link the computer's text forgot is added on a new line as before.
