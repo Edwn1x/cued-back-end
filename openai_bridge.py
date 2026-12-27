@@ -34,7 +34,8 @@ What comes back. Every output item becomes a block, and each block keeps the ite
 append the assistant's `content` to the conversation as they always have; on the next call those items go back to
 OpenAI exactly as received, in order. That includes its reasoning items: without them the model loses its thread
 between a tool call and the reply. One thing is put into the form the rest of the code was written for: the
-marks OpenAI writes into a sentence for each searched source come out of the text (`_without_citations`).
+marks OpenAI writes into a sentence for each searched source come out of the text (`_without_citations`), and so
+does the model's own raw mark when the API left one in (`_without_raw_marks`).
 
 If OpenAI cannot answer (a refused key, the credits gone, an outage after retries), the caller falls back to
 Claude for the rest of that turn (`fallback`, `as_claude`), and a refused key or spent credits are not tried again
@@ -346,7 +347,30 @@ def _without_citations(text: str, notes) -> str:
         left, right = text[:start].rstrip(" \t"), text[end:].lstrip(" \t")
         joined = not left or not right or left[-1] == "\n" or right[0] in "\n.,;:!?)"
         text = left + ("" if joined else " ") + right
-    return text
+    return _without_raw_marks(text)
+
+
+# A source mark as the model itself writes it, before the API turns it into "([site](address))": it opens with
+# U+E200 and closes with U+E201, its parts ("cite", "turn0search1") split by U+E202. The API leaves it in the text,
+# with no `url_citation` to say where it sits, when the search it points at ran in an earlier call of the same turn
+# (2026-12-26: "...so his birthday timing works. <mark>" went to a person as "citeturn615224search1turn615224search3").
+# These are private-use characters: nothing a person should read has them, so the mark comes out wherever it is.
+_RAW_MARK = re.compile("[ \t]*\ue200[^\ue200\ue201\n]{0,400}\ue201")                 # whole
+_RAW_MARK_CUT = re.compile("[ \t]*\ue200[A-Za-z_]*(?:\ue202[A-Za-z0-9_]+)*")           # cut off before its close
+_PRIVATE_USE = re.compile("[\ue200-\ue2ff]")
+
+
+def _without_raw_marks(value):
+    """Text, or what a tool call was given (strings at any depth), without OpenAI's own source marks."""
+    if isinstance(value, dict):
+        return {k: _without_raw_marks(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_without_raw_marks(v) for v in value]
+    if not isinstance(value, str) or not _PRIVATE_USE.search(value):
+        return value
+    cleaned = _PRIVATE_USE.sub("", _RAW_MARK_CUT.sub("", _RAW_MARK.sub("", value)))
+    logger.info("OPENAI_RAW_SOURCE_MARK removed chars=%d", len(value) - len(cleaned))
+    return cleaned
 
 
 def reply_from(data: dict):
@@ -373,7 +397,7 @@ def reply_from(data: dict):
             except (TypeError, ValueError):
                 args = {}
             blocks.append(_block("tool_use", raw=item, id=item.get("call_id"), name=item.get("name"),
-                                 input=args if isinstance(args, dict) else {}))
+                                 input=_without_raw_marks(args) if isinstance(args, dict) else {}))
         elif kind == "web_search_call":
             action = item.get("action") or {}
             if action.get("type") in (None, "search"):

@@ -328,6 +328,36 @@ def test_citation_marks_come_out_of_the_text_and_a_link_they_asked_for_stays():
     assert ob._without_citations("plain", [{"type": "url_citation", "start_index": 3, "end_index": 99}]) == "plain"
 
 
+def test_the_models_own_raw_source_mark_never_reaches_a_person():
+    """2026-12-26, the founder's number: "...so his birthday timing works. citeturn615224search1turn615224search3"
+    was texted. The search had run in the turn's first call; in the second the model wrote its own source mark and
+    the API, with no source in that call to put there, left it in the text and listed no `url_citation` for it."""
+    mark = "\ue200cite\ue202turn615224search1\ue202turn615224search3\ue201"
+    sent = f"The driver has to be 21 with a valid license, so his birthday timing works. {mark}\n\nI’m checking slots for Tuesday."
+    block = ob.reply_from(_answer(_say(sent, None))[1]).content[0]
+    assert block.text == "The driver has to be 21 with a valid license, so his birthday timing works.\n\nI’m checking slots for Tuesday."
+    assert block.raw["content"][0]["text"] == sent, "what goes back to OpenAI is what it wrote"
+
+    assert ob._without_raw_marks(f"open till 9 {mark} and again at 7 {mark}.") == "open till 9 and again at 7."
+    # Cut off before its close (the reply hit its length): the mark goes, the words after it stay.
+    assert ob._without_raw_marks("closes at 4pm \ue200cite\ue202turn0search2 today") == "closes at 4pm today"
+    # A list of sources with a title in it, and a stray one of these characters on its own.
+    assert ob._without_raw_marks("hours below \ue200navlist\ue202RSF hours, winter\ue202turn0news1,turn0news2\ue201") == "hours below"
+    assert ob._without_raw_marks("fine\ue202 then") == "fine then"
+    # Everything else is left exactly as written: other alphabets, emoji, a real address.
+    for plain in ("ok 👍 café 日本語", "https://c.example/calc?turn0search1=1", "cite your source: turn 1, search 2"):
+        assert ob._without_raw_marks(plain) == plain
+
+    # The same mark inside what a tool call was given (a logged food's name, a computer brief) comes out too.
+    call = {"type": "function_call", "call_id": "c1", "name": "use_computer",
+            "arguments": json.dumps({"job": f"find GoCar slots {mark}", "notes": [f"dec 29 {mark}", 3]})}
+    data = _answer(_say("on it", None))[1]
+    data["output"].insert(0, call)
+    tool = next(b for b in ob.reply_from(data).content if b.type == "tool_use")
+    assert tool.input == {"job": "find GoCar slots", "notes": ["dec 29", 3]}
+    assert tool.raw["arguments"] == call["arguments"], "what goes back to OpenAI is what it wrote"
+
+
 # ─── what it costs ───────────────────────────────────────────────────────────
 
 def test_sol_is_priced_as_its_page_says_and_claudes_prices_are_untouched():
