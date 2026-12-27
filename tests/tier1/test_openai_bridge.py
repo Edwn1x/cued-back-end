@@ -328,6 +328,24 @@ def test_citation_marks_come_out_of_the_text_and_a_link_they_asked_for_stays():
     assert ob._without_citations("plain", [{"type": "url_citation", "start_index": 3, "end_index": 99}]) == "plain"
 
 
+def test_a_raw_citation_token_never_reaches_the_phone():
+    """Production 2026-12-26 (user 51): the model wrote its own citation token, in private-use characters and with
+    nothing in `annotations`, and "citeturn615224search1turn615224search3" was texted."""
+    sent = ("The driver has to be 21 with a valid license, so his birthday timing works. "
+            "\ue200cite\ue202turn615224search1\ue202turn615224search3\ue201\n\nI\u2019m checking slots for Tuesday.")
+    block = ob.reply_from(_answer(_say(sent))[1]).content[0]
+    assert block.text == ("The driver has to be 21 with a valid license, so his birthday timing works."
+                          "\n\nI\u2019m checking slots for Tuesday.")
+    assert block.raw["content"][0]["text"] == sent, "what goes back to OpenAI is what it wrote"
+    assert ob._without_citations("open until 9pm \ue200cite\ue202turn0search2\ue201 on Saturday", None) == "open until 9pm on Saturday"
+    assert ob._without_citations("closes at 7.\ue200cite\ue202turn0search2\ue201 Call first.", None) == "closes at 7. Call first."
+    assert ob._without_citations("a stray \ue202mark", None) == "a stray mark"
+    # a listed source and a raw token in one text: both come out
+    both = "565 cal. ([chipotle.com](https://c.example/n)) \ue200cite\ue202turn0search1\ue201"
+    note = {"type": "url_citation", "start_index": both.index("(["), "end_index": both.index("))") + 2}
+    assert ob._without_citations(both, [note]) == "565 cal."
+
+
 # ─── what it costs ───────────────────────────────────────────────────────────
 
 def test_sol_is_priced_as_its_page_says_and_claudes_prices_are_untouched():

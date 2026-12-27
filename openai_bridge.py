@@ -333,11 +333,19 @@ def _ours(block) -> bool:
     return getattr(block, "provider", None) == "openai"
 
 
+# The other shape a source arrives in: the model's own citation token, written between private-use characters
+# (U+E200 "cite" U+E202 "turn0search1" U+E201) and listed nowhere in `annotations`. Production 2026-12-26 (user 51):
+# "...so his birthday timing works. citeturn615224search1turn615224search3" reached the phone. Nothing a
+# person reads is written in U+E200 to U+E2FF, so a token and any stray character from that block come out.
+_RAW_MARK = re.compile("[ \t]*\ue200[^\ue200\ue201]{0,400}\ue201|[\ue200-\ue2ff]")
+
+
 def _without_citations(text: str, notes) -> str:
     """OpenAI writes a searched source into the sentence, as "([site](address))", and says where each one sits
     (`url_citation`, start and end). Claude keeps sources beside the text, and the coach texts what the text says,
     so the marks come out here. An address the model typed itself because the person asked for it is not a mark
-    and stays."""
+    and stays. Its raw citation tokens (`_RAW_MARK`) come out too, after the listed ones, whose positions count
+    the text as OpenAI wrote it."""
     spans = sorted(((n.get("start_index"), n.get("end_index")) for n in notes or [] if n.get("type") == "url_citation"),
                    key=lambda se: se[0] if isinstance(se[0], int) else -1, reverse=True)
     for start, end in spans:
@@ -346,7 +354,7 @@ def _without_citations(text: str, notes) -> str:
         left, right = text[:start].rstrip(" \t"), text[end:].lstrip(" \t")
         joined = not left or not right or left[-1] == "\n" or right[0] in "\n.,;:!?)"
         text = left + ("" if joined else " ") + right
-    return text
+    return _RAW_MARK.sub("", text)
 
 
 def reply_from(data: dict):
