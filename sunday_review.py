@@ -143,8 +143,79 @@ def settle(user_id: int, now: datetime | None = None) -> None:
             pass
 
 
-def context_block(user, now: datetime | None = None, *, standing: str | None = None) -> str | None:
-    """For a reply turn while the ask is open. `standing`: where the week stands, in one line."""
+def own_promises(user, session, now: datetime | None = None) -> list[str]:
+    """What the coach said it would come back to and has not yet, as the lines OPEN COMMITMENTS shows them.
+
+    Founder, 2026-12-27, on a coach promise to "review the 1,400-1,500 cal week" that was due three hours after
+    the same week's sit-down began: "that should be folded into this current sit down session and removed from
+    later". Code cannot tell which promise a sit-down covers, so the coach is shown them next to the sit-down
+    and closes the ones it covers. The sit-down's own "later" is not one of them: it is the sit-down."""
+    if session is None or not getattr(config, "SUNDAY_REVIEW_FOLDS_PROMISES_ENABLED", True):
+        return []
+    try:
+        import commitments
+        if not commitments.enabled():
+            return []
+        now = now or _utcnow()
+        tz = commitments._tz(user)
+        out = []
+        for r in commitments.open_items(user.id, session):
+            if r.who != "coach" or r.source == LEDGER_SOURCE:
+                continue
+            if r.due_at is None:
+                due = "no time set"
+            else:
+                due = ("was due " if r.due_at <= now else "due ") + commitments._when(r.due_at, tz, now)
+            out.append(f"[c{r.id}] {r.what} ({due})")
+        return out
+    except Exception as e:  # noqa: BLE001 — the sit-down still runs without it
+        logger.warning("SUNDAY_REVIEW_PROMISES_FAILED user=%s err=%s", getattr(user, "id", None), e)
+        return []
+
+
+def folded_promises(user, session) -> list[str]:
+    """What the coach said it would come back to and closed since this sit-down's ask went out. Once closed, a
+    promise is off OPEN COMMITMENTS, and with it what it promised to look at ("weight trend and intake"): this
+    keeps that in front of the coach until the sit-down is done."""
+    if session is None or not getattr(config, "SUNDAY_REVIEW_FOLDS_PROMISES_ENABLED", True):
+        return []
+    try:
+        import commitments
+        from models import Commitment
+        asked = _t(state(user).get("asked_at"))
+        if not commitments.enabled() or asked is None:
+            return []
+        rows = (session.query(Commitment)
+                .filter(Commitment.user_id == user.id, Commitment.who == "coach", Commitment.status == "done",
+                        Commitment.closed_at.isnot(None), Commitment.closed_at >= asked)
+                .order_by(Commitment.closed_at, Commitment.id).all())
+        return [r.what for r in rows if r.source != LEDGER_SOURCE]
+    except Exception as e:  # noqa: BLE001 — the sit-down still runs without it
+        logger.warning("SUNDAY_REVIEW_FOLDED_FAILED user=%s err=%s", getattr(user, "id", None), e)
+        return []
+
+
+def _promises_part(promises: list[str] | None, folded: list[str] | None = None) -> str:
+    out = ""
+    if promises:
+        out += ("Still open from before, what you said you'd come back to: " + "; ".join(promises) + ". If they say "
+                "yes, the sit-down is where a look back at their week happens, so one of these that is about their "
+                "week or how they are doing is now part of this sit-down, not a separate thing for later. Close it "
+                "(close_commitment, saying it is folded into the sit-down) in this reply, not at the end, and cover "
+                "what it promised over the sit-down's texts. Left open, it goes off on its own at its time as a "
+                "second review of the same week. One that is about something else stays open.\n")
+    if folded:
+        out += ("Closed since this sit-down began, so it will not come back on its own: " + "; ".join(folded) + ". "
+                "If it was folded into the sit-down, this is the only place it happens now: go over each thing it "
+                "promised, one text at a time, before you set next week's target.\n")
+    return out
+
+
+def context_block(user, now: datetime | None = None, *, standing: str | None = None,
+                  promises: list[str] | None = None, folded: list[str] | None = None) -> str | None:
+    """For a reply turn while the ask is open. `standing`: where the week stands, in one line.
+    `promises`: what the coach said it would come back to and has not yet (own_promises).
+    `folded`: the ones it closed since the ask went out (folded_promises)."""
     now = now or _utcnow()
     if not enabled():
         return None
@@ -176,6 +247,7 @@ def context_block(user, now: datetime | None = None, *, standing: str | None = N
         "- no / not this week → sunday_review_answer(answer='no'), then ONE small line that fits what they said "
         "(\"all good, here's ur week at a glance for whenever u feel like looking\") and send_stat_card(kind='progress'). "
         "No questions, no pitch. Never the card without the line.\n"
+        + _promises_part(promises, folded) +
         "If their text is about something else entirely, deal with that first; the question stays open.")
 
 
@@ -189,7 +261,8 @@ def for_reply_turn(user, session=None) -> str | None:
                 standing = week_progress.line(week_progress.progress(user, session))
             except Exception:  # noqa: BLE001
                 standing = None
-        return context_block(user, standing=standing)
+        return context_block(user, standing=standing, promises=own_promises(user, session),
+                             folded=folded_promises(user, session))
     except Exception as e:  # noqa: BLE001 — never cost a turn
         logger.warning("SUNDAY_REVIEW_BLOCK_FAILED user=%s err=%s", getattr(user, "id", None), e)
         return None

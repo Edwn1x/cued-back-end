@@ -90,6 +90,9 @@ GOAL_NOT_LOST_ENABLED = os.getenv("GOAL_NOT_LOST_ENABLED", "false").lower() == "
 # week; yes is a review ending in next week's target, later comes back, no (or no answer) gets one line
 # and the week card. Needs GOAL_RECORD_ENABLED. Off = the sweep does nothing.
 SUNDAY_REVIEW_ENABLED = os.getenv("SUNDAY_REVIEW_ENABLED", "false").lower() == "true"
+# The sit-down is shown what the coach said it would come back to and has not yet, and closes what it
+# covers, so the same week is not reviewed twice (sunday_review.own_promises). Off = the block as before.
+SUNDAY_REVIEW_FOLDS_PROMISES_ENABLED = os.getenv("SUNDAY_REVIEW_FOLDS_PROMISES_ENABLED", "true").lower() == "true"
 NIGHTLY_RECAP_SWEEP_MINUTES = int(os.getenv("NIGHTLY_RECAP_SWEEP_MINUTES", "10"))
 # Meals mid-setup (onboarding_meals.py, founder 2026-10-27): a meal text / any photo from a
 # user still in onboarding runs the normal agent loop (log_meal etc.), then code asks the
