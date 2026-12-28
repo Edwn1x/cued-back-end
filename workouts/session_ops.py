@@ -80,6 +80,47 @@ def refresh_closed_session(session_id: int) -> dict:
     return s
 
 
+def _mirror_rows(session, ws_id: int) -> list:
+    """The done sets a closed session writes to its `workouts` row: every loaded set, as always, and every done set
+    of a row that has a kind of its own (a hold has no reps and no pounds, and it still happened)."""
+    from workouts import kinds
+    rows = session.query(SetLog).filter(SetLog.session_id == ws_id, SetLog.done.is_(True)).order_by(SetLog.id).all()
+    return [s for s in rows if ((s.actual_weight and s.actual_reps) if kinds.stored(s) in (None, "load") else kinds.did(s))]
+
+
+def _mirror_exercises(done: list) -> list[dict]:
+    """The `workouts.exercises` entries for those sets. A loaded lift is written as it always was. A row of another
+    kind is written with its sets as text and no weight: 45 lb added to a pull-up must not read as a 45 lb lift."""
+    from workouts import kinds
+    exercises, order = {}, []
+    for s in done:
+        kind = kinds.stored(s)
+        if kind in (None, "load"):
+            if s.exercise not in exercises:
+                exercises[s.exercise] = {"name": s.exercise_label or s.exercise, "sets": 0, "reps": 0, "weight": 0.0, "detail": []}
+                order.append(s.exercise)
+            e = exercises[s.exercise]
+            e["sets"] += 1
+            e["detail"].append([float(s.actual_weight), int(s.actual_reps)])
+            if (float(s.actual_weight), int(s.actual_reps)) > (e["weight"], e["reps"]):
+                e["weight"], e["reps"] = float(s.actual_weight), int(s.actual_reps)
+            continue
+        if s.exercise not in exercises:
+            d = kinds.clean_detail(s.detail)
+            exercises[s.exercise] = {"name": (s.exercise_label or s.exercise) + (f" ({d})" if d else ""), "sets": 0,
+                                     "kind": kind, "texts": []}
+            order.append(s.exercise)
+        e = exercises[s.exercise]
+        e["sets"] += 1
+        e["texts"].append(kinds.set_text(s))
+        if kind == "reps":                           # plain reps keep the count the old readers know
+            e["reps"] = max(int(e.get("reps") or 0), int(s.actual_reps or 0))
+    for e in exercises.values():
+        if "texts" in e:
+            e["text"] = kinds.folded(e.pop("texts"))
+    return [exercises[k] for k in order]
+
+
 def refresh_legacy_mirror(session_id: int) -> int | None:
     """Rebuild the legacy `workouts` row that mirrors this session (user_notes
     'card session #N') from its done sets; create it if the close never mirrored."""
@@ -94,19 +135,7 @@ def refresh_legacy_mirror(session_id: int) -> int | None:
         if not w:
             session.close()
             return mirror_to_legacy(session_id)
-        done = [s for s in session.query(SetLog).filter(SetLog.session_id == ws.id, SetLog.done.is_(True)).order_by(SetLog.id).all()
-                if s.actual_weight and s.actual_reps]
-        exercises, order = {}, []
-        for s in done:
-            if s.exercise not in exercises:
-                exercises[s.exercise] = {"name": s.exercise_label or s.exercise, "sets": 0, "reps": 0, "weight": 0.0, "detail": []}
-                order.append(s.exercise)
-            e = exercises[s.exercise]
-            e["sets"] += 1
-            e["detail"].append([float(s.actual_weight), int(s.actual_reps)])
-            if (float(s.actual_weight), int(s.actual_reps)) > (e["weight"], e["reps"]):
-                e["weight"], e["reps"] = float(s.actual_weight), int(s.actual_reps)
-        w.exercises = [exercises[k] for k in order]
+        w.exercises = _mirror_exercises(_mirror_rows(session, ws.id))
         from sqlalchemy.orm.attributes import flag_modified
         flag_modified(w, "exercises")
         session.commit()
@@ -192,20 +221,29 @@ def card_lines(session, ws_id: int) -> str:
 
     Production 2026-12-20 (user 51): the block carried only the plan and a count of finished sets, so the coach told
     them they had done 4×8 at 45 when the card held 35×15, 35×10, 45×7 and 45×6."""
+    from workouts import kinds
     lifts: dict[str, dict] = {}
     for s in session.query(SetLog).filter(SetLog.session_id == ws_id).order_by(SetLog.id):
         e = lifts.setdefault(s.exercise, {"label": s.exercise_label or s.exercise.replace("_", " "),
-                                          "done": [], "todo": []})
+                                          "done": [], "todo": [], "todo_text": None})
+        # A row that is not a loaded lift or plain reps reads as its kind does ("+35×5", "10 s"), with its detail.
+        other = kinds.stored(s) in ("added", "hold", "dist")
+        if other and s.detail and "(" not in e["label"]:
+            e["label"] = f"{e['label']} ({kinds.clean_detail(s.detail)})"
         if s.done:
             w = s.actual_weight if s.actual_weight is not None else s.planned_weight
             r = s.actual_reps if s.actual_reps is not None else s.planned_reps
-            e["done"].append(_set_text(w, r))
+            e["done"].append(kinds.set_text(s) if other else _set_text(w, r))
         else:
             e["todo"].append((s.planned_weight, s.planned_reps))
+            if other and e["todo_text"] is None:
+                e["todo_text"] = kinds.set_text(s, planned=True)
     out = []
     for e in lifts.values():
         plan = ""
-        if e["todo"]:
+        if e["todo"] and e["todo_text"]:
+            plan = f"{len(e['todo'])} × {e['todo_text']}"
+        elif e["todo"]:
             w, r = e["todo"][0]
             plan = f"{len(e['todo'])}×{r}" + (f" @ {w:g}" if w else "")
         if not e["done"]:
@@ -336,9 +374,13 @@ def _apply_multi(session, ws, ws_id: int, upd: SetUpdate) -> int:
     exercise at the given weight/reps. Supersedes this exercise's prior TEXT sets in
     the session (an earlier terse mis-parse), keeping card/tapback/coach sets."""
     from card_page import apply_set_update
+    from workouts import kinds as _kinds
     ex = _resolve_exercise(session, ws_id, upd)
     if not ex:
         return 0
+    if any(_kinds.stored(r) not in (None, "load", "reps")
+           for r in session.query(SetLog).filter(SetLog.session_id == ws_id, SetLog.exercise == ex)):
+        return 0                     # a hold or added-weight row: the coach reads the text, not this pattern
     label = next((r.exercise_label for r in session.query(SetLog).filter(SetLog.session_id == ws_id, SetLog.exercise == ex)), None) or ex
     for r in session.query(SetLog).filter(SetLog.session_id == ws_id, SetLog.exercise == ex,
                                           SetLog.source == "text", SetLog.done.is_(True)).all():
@@ -441,6 +483,12 @@ def apply_text_update(user_id: int, text: str) -> str | None:
         row = _target_set(session, ws_id, upd)
         if not row:
             return None
+        from workouts import kinds as _kinds
+        if _kinds.stored(row) not in (None, "load", "reps"):
+            # "190x4" is a weight and reps. The set it would land on is a hold or added weight, where those words
+            # mean something else, so the coach reads the text (it sees the card and has the tools).
+            logger.info("WORKOUT_TEXT_TO_COACH user=%s session=%s set=%s kind=%s", user_id, ws_id, row.id, row.kind)
+            return None
         weight = upd.weight if upd.weight is not None else (row.actual_weight or row.planned_weight)
         reps = upd.reps if upd.reps is not None else (row.actual_reps or row.planned_reps)
         pr = apply_set_update(session, ws, row, done=True, actual_weight=weight, actual_reps=reps, source="text")
@@ -485,23 +533,12 @@ def mirror_to_legacy(session_id: int, *, confirm_today: bool = True) -> int | No
         ws = session.get(WorkoutSession, session_id)
         if not ws:
             return None
-        done = [s for s in session.query(SetLog).filter(SetLog.session_id == ws.id, SetLog.done.is_(True)).order_by(SetLog.id).all()
-                if s.actual_weight and s.actual_reps]
+        done = _mirror_rows(session, ws.id)
         if not done:
             return None
-        exercises, order = {}, []
-        for s in done:
-            if s.exercise not in exercises:
-                exercises[s.exercise] = {"name": s.exercise_label or s.exercise, "sets": 0, "reps": 0, "weight": 0.0, "detail": []}
-                order.append(s.exercise)
-            e = exercises[s.exercise]
-            e["sets"] += 1
-            e["detail"].append([float(s.actual_weight), int(s.actual_reps)])
-            if (float(s.actual_weight), int(s.actual_reps)) > (e["weight"], e["reps"]):
-                e["weight"], e["reps"] = float(s.actual_weight), int(s.actual_reps)
         user = session.get(User, ws.user_id)
         w = Workout(user_id=ws.user_id, workout_type=ws.template_key or "logged", completed=True,
-                    date=ws.finished_at or ws.date, exercises=[exercises[k] for k in order],
+                    date=ws.finished_at or ws.date, exercises=_mirror_exercises(done),
                     user_notes=f"card session #{ws.id}")
         session.add(w)
         session.commit()

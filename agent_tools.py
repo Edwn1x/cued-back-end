@@ -1205,7 +1205,29 @@ def _log_into_open_session(user_id: int, exercises: list, notes: str | None, *, 
             n_sets = int(e.get("sets") or 1)
             w, r = e.get("weight"), e.get("reps")
             mine = [x for x in rows if x.exercise == slug and not x.done]
+            from workouts import kinds as _kinds
+            timed_row = next((x for x in rows if x.exercise == slug and _kinds.timed(_kinds.stored(x))), None)
             for i in range(n_sets):
+                if timed_row is not None:
+                    # A hold or an interval is measured in seconds (workouts/kinds.py): `seconds` when they said how
+                    # long, else as planned. A rep count is never written onto it.
+                    if i < len(mine):
+                        target = mine[i]
+                    else:
+                        target = SetLog(session_id=ws_id, exercise=slug, exercise_label=timed_row.exercise_label,
+                                        set_index=len([x for x in rows if x.exercise == slug]) + i, kind=timed_row.kind,
+                                        detail=timed_row.detail, planned_weight=timed_row.planned_weight,
+                                        planned_seconds=timed_row.planned_seconds,
+                                        planned_distance_m=timed_row.planned_distance_m)
+                        session.add(target); session.flush()
+                        rows.append(target)
+                    try:
+                        secs = int(float(e["seconds"])) if e.get("seconds") not in (None, "") else None
+                    except (TypeError, ValueError):
+                        secs = None
+                    apply_set_update(session, ws, target, done=True, actual_weight=w, actual_seconds=secs, source="text")
+                    applied += 1
+                    continue
                 if i < len(mine):
                     apply_set_update(session, ws, mine[i], done=True,
                                      actual_weight=w if w is not None else mine[i].planned_weight,
@@ -1214,8 +1236,10 @@ def _log_into_open_session(user_id: int, exercises: list, notes: str | None, *, 
                 elif slug and r is not None:
                     # weight optional: a bodyweight move (pull ups, dips) logs at 0 added load
                     load = w if w is not None else 0
+                    like = next((x for x in rows if x.exercise == slug), None)     # an extra set is the row's own kind
                     new = SetLog(session_id=ws_id, exercise=slug, exercise_label=labels.get(slug, name or slug),
-                                 set_index=len([x for x in rows if x.exercise == slug]) + i, planned_weight=load, planned_reps=r)
+                                 set_index=len([x for x in rows if x.exercise == slug]) + i, planned_weight=load, planned_reps=r,
+                                 kind=like.kind if like is not None else None, detail=like.detail if like is not None else None)
                     session.add(new); session.flush()
                     rows.append(new)
                     apply_set_update(session, ws, new, done=True, actual_weight=load, actual_reps=r, source="text")

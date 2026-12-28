@@ -650,6 +650,16 @@ class SetLog(Base):
     done_at = Column(DateTime)
     source = Column(String(10))                        # card | text | tapback | coach
     provider_message_ref = Column(String(120))         # per-exercise message id (tapback path)
+    # What a set of this row is (workouts/kinds.py): load | reps | added | hold | dist. Empty on every row written
+    # before 2026-12-27 and on anyone the build is off for: those read as they always did (weight x reps, or reps
+    # alone when nothing was planned with a weight). weight and reps keep their meaning; a hold's time and an
+    # interval's time are seconds, an interval's distance is metres.
+    kind = Column(String(8))
+    detail = Column(String(40))                        # shown small under the name ("20 mm edge"); display only
+    planned_seconds = Column(Integer)
+    actual_seconds = Column(Integer)
+    planned_distance_m = Column(Float)
+    actual_distance_m = Column(Float)
 
     session = relationship("WorkoutSession", back_populates="sets")
 

@@ -2437,16 +2437,23 @@ def _card_number_guard(user, text: str) -> str:
             return text
         s = get_session()
         try:
-            rows = (s.query(SetLog.planned_weight, SetLog.planned_reps, SetLog.exercise_label, SetLog.exercise)
+            rows = (s.query(SetLog.planned_weight, SetLog.planned_reps, SetLog.exercise_label, SetLog.exercise,
+                            SetLog.kind, SetLog.planned_seconds, SetLog.planned_distance_m, SetLog.detail)
                     .filter(SetLog.session_id == sid).all())
         finally:
             s.close()
         allowed, labels = set(), set()
-        for w, r, label, slug in rows:
+        for w, r, label, slug, kind, secs, dist, detail in rows:
             if w:
                 allowed.add(int(round(float(w))))
             if r:
                 allowed.add(int(r))
+            if kind:
+                # A row with a kind of its own (workouts/kinds.py) shows more than a weight and reps: a hold's
+                # seconds, an interval's distance and time, and the figures in the words under its name ("20 mm
+                # edge"). Those are the card's numbers too, so a line that says them is not a conflict.
+                from workouts import kinds as _kinds
+                allowed |= _figures(_kinds.text(kind, w, r, secs, dist) + " " + (detail or ""))
             for name in (label, slug):
                 if name:
                     labels.add(name.lower().replace("_", " ").strip())

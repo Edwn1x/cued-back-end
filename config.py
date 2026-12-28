@@ -2266,6 +2266,21 @@ CHECKIN_READS_PERSON_ENABLED = os.getenv("CHECKIN_READS_PERSON_ENABLED", "true")
 # On for everyone since the 2026-12-24 batch (founder: "turn on these"). TOOL_RULES_ON_TOOLS_ENABLED=false puts it back.
 TOOL_RULES_ON_TOOLS_ENABLED = os.getenv("TOOL_RULES_ON_TOOLS_ENABLED", "true").lower() == "true"
 
+# ── The flexible workout card (workouts/kinds.py, card_layout.py) ──────────────────────────────────────────────
+# Founder, 2026-12-27: "the normal traditional workout logging cards are for people who weight train, however, he
+# climbs, and then theres people who mostly run ... we want to make this adaptable and flexible to different goals
+# and workouts, and the coach should be able to make changes to the ui to fit their needs". The coach describes the
+# card, code draws it. Three switches, one per step that can go to everyone by itself, each off by default and asked
+# through trial.on (the founder's account first). With all three off nobody's card, summary or totals change.
+#   CARD_ROW_KINDS_ENABLED     a row has a kind (weight x reps, reps, added weight, a timed hold); the card, the
+#                              summary and PRs read it; the goal line on top of the card. Code only.
+#   CARD_COACH_LAYOUT_ENABLED  the coach's card tools take the kind, and set_card_layout picks what the card shows
+#                              (goal line, benchmarks, timer). Tool text: going on for everyone is a batch item.
+#   CARD_INTERVALS_ENABLED     distance-and-time rows (400 m in 1:32) and the hold timer.
+CARD_ROW_KINDS_ENABLED = os.getenv("CARD_ROW_KINDS_ENABLED", "false").lower() == "true"
+CARD_COACH_LAYOUT_ENABLED = os.getenv("CARD_COACH_LAYOUT_ENABLED", "false").lower() == "true"
+CARD_INTERVALS_ENABLED = os.getenv("CARD_INTERVALS_ENABLED", "false").lower() == "true"
+
 # The trial list: the founder's own account (user 51) gets every build that is merged and not yet on for everyone,
 # whatever its switch says. Founder, 2026-12-22, on these three: first "only turn them on for me", then "lets just
 # turn on all the switches for everyone as well? how bad could that be?"; an audit of the 14 current pages that

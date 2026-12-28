@@ -39,6 +39,11 @@ def card_layout(state: dict) -> dict:
     caption = f"{key} · {s['weekday']}"
     done, total, vol = state["done_count"], state["set_count"], state["volume_lb"]
     bodyweight = bool(state.get("bodyweight"))  # no load → no "lb" anywhere on the bubble
+    # The same for a card with no loaded lift on it (hangs, added-weight pull-ups, intervals: workouts/kinds.py):
+    # its sets are the story, and "0 lb" would be wrong.
+    kinds_on_card = [e.get("kind") for e in state.get("exercises") or [] if e.get("kind")]
+    if kinds_on_card and len(kinds_on_card) == len(state["exercises"]) and "load" not in kinds_on_card:
+        bodyweight = True
     if s["status"] == "done":
         sub = f"done · {done} sets — tap for the log" if bodyweight else f"done · {vol:,} lb — tap for the log"
     elif done:

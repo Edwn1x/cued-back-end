@@ -91,8 +91,18 @@ def session_facts(session_id: int) -> dict | None:
         user = session.get(User, ws.user_id)
         s = summarize(session, ws)
         rows = session.query(SetLog).filter(SetLog.session_id == ws.id).order_by(SetLog.id).all()
-        order, by_ex = [], {}
+        from workouts import kinds, benchmarks
+        order, by_ex, other = [], {}, {}
         for r in rows:
+            if kinds.stored(r) in ("added", "hold", "dist"):
+                # Not a weight and a rep count (workouts/kinds.py): its plan and what they did are kept as the row
+                # reads, and it is never given a next-time number by the step rule.
+                o = other.setdefault(r.exercise, {"slug": r.exercise, "label": r.exercise_label or r.exercise,
+                                                  "kind": r.kind, "detail": kinds.clean_detail(r.detail), "rows": []})
+                o["rows"].append(r)
+                if r.exercise not in order:
+                    order.append(r.exercise)
+                continue
             if r.exercise not in by_ex:
                 by_ex[r.exercise] = {"slug": r.exercise, "label": r.exercise_label or r.exercise, "planned": [], "done": [], "sources": set()}
                 order.append(r.exercise)
@@ -103,6 +113,21 @@ def session_facts(session_id: int) -> dict | None:
                 e["sources"].add(r.source or "")
         exercises = []
         for slug in order:
+            if slug in other:
+                o = other[slug]
+                did = [x for x in o["rows"] if kinds.did(x)]
+                before = benchmarks.sessions(session, ws.user_id, slug, exclude_session_id=ws.id)
+                exercises.append({
+                    "slug": slug, "label": o["label"], "kind": o["kind"], "detail": o["detail"],
+                    "plan_text": kinds.set_text(o["rows"][0], planned=True), "sets_planned": len(o["rows"]),
+                    "done_texts": [kinds.set_text(x) for x in did], "skipped": not did,
+                    "before": [f"{b['date']}: best {b['best']}" for b in before], "is_new": not before,
+                    # the keys a loaded lift carries, empty, so nothing that reads them moves this row
+                    "planned_weight": 0.0, "planned_reps": 0, "done": [], "best": None, "hit_all": False,
+                    "missed_reps": False, "jumped": False, "history": [],
+                    "sources": sorted({x.source for x in did if x.source}),
+                })
+                continue
             e = by_ex[slug]
             planned_w = max((w for w, _ in e["planned"]), default=0.0)
             planned_r = max((r for _, r in e["planned"]), default=0)
@@ -162,6 +187,18 @@ def facts_text(f: dict, *, for_plan: bool = False) -> str:
         if f["prs"]:
             lines.append("- PRs: " + "; ".join(f["prs"]))
     for e in f["exercises"]:
+        if e.get("kind"):
+            name = e["label"] + (f" ({e['detail']})" if e.get("detail") else "")
+            plan = f"{e['sets_planned']} × {e['plan_text']}"
+            before = "; ".join(e["before"][:3]) or ("never done it" if for_plan else "first time")
+            tail = (f" · {'history' if for_plan else 'before'}: {before}" + (" · NEW TO THEM" if e["is_new"] else "")
+                    + " · repeats what they did until you change the number")
+            if for_plan:
+                lines.append(f"- {name}: plan {plan}{tail}")
+            else:
+                did = " · ".join(e["done_texts"]) or "skipped"
+                lines.append(f"- {name}: plan {plan} → did {did}" + (" [skipped]" if e["skipped"] else "") + tail)
+            continue
         plan = f"{_fmt(e['planned_weight'])}×{e['planned_reps']}×{e['sets_planned']}" if e["planned_weight"] else f"{e['planned_reps']}×{e['sets_planned']}"
         if for_plan:
             src = ", ".join(e["sources"]) if e["sources"] else ""
@@ -294,7 +331,7 @@ def _bound_decisions(f: dict, nxt: dict) -> dict:
     out = {}
     for slug, v in (nxt or {}).items():
         e = by_slug.get(slug)
-        if not e or not isinstance(v, dict):
+        if not e or not isinstance(v, dict) or e.get("kind"):     # a hold or added weight moves on the coach's word
             continue
         try:
             w = float(v.get("weight")) if v.get("weight") is not None else None

@@ -88,12 +88,46 @@ def _prior_by_exercise(session, user_id: int, session_id: int, exercises: list[s
     q = (session.query(SetLog.exercise, SetLog.actual_weight, SetLog.actual_reps)
          .join(WS, SetLog.session_id == WS.id)
          .filter(WS.user_id == user_id, SetLog.session_id != session_id, SetLog.done.is_(True), WS.status != "deleted",
-                 SetLog.exercise.in_(exercises), SetLog.actual_weight.isnot(None), SetLog.actual_reps.isnot(None)))
+                 SetLog.exercise.in_(exercises), SetLog.actual_weight.isnot(None), SetLog.actual_reps.isnot(None),
+                 # weight added to a bodyweight move is not a lift of that weight (workouts/kinds.py)
+                 SetLog.kind.is_(None) | (SetLog.kind == "load")))
     out: dict = {}
     for ex, w, r in q.all():
         if w and r:
             out.setdefault(ex, []).append((float(w), int(r)))
     return out
+
+
+def _prior_kind_sets(session, user_id: int, session_id: int, exercises: list[str]) -> dict:
+    """{(exercise, kind): [the numbers of every done set of that kind in PREVIOUS sessions]}, for the rows that are
+    not loaded lifts: added weight, holds, intervals (workouts/kinds.py)."""
+    from workouts import kinds
+    if not exercises:
+        return {}
+    q = (session.query(SetLog).join(WorkoutSession, SetLog.session_id == WorkoutSession.id)
+         .filter(WorkoutSession.user_id == user_id, SetLog.session_id != session_id, SetLog.done.is_(True),
+                 WorkoutSession.status != "deleted", SetLog.exercise.in_(exercises),
+                 SetLog.kind.in_(("added", "hold", "dist"))))
+    out: dict = {}
+    for row in q.all():
+        if kinds.did(row):
+            out.setdefault((row.exercise, row.kind), []).append(kinds.values(row))
+    return out
+
+
+def _edited(s: SetLog, kind: str | None) -> bool:
+    """A number on the set differs from the plan, done or not (the card marks it with a dot)."""
+    if kind in ("hold", "dist"):
+        if s.actual_seconds is None and s.actual_weight is None and s.actual_distance_m is None:
+            return False
+        return (int(s.actual_seconds if s.actual_seconds is not None else s.planned_seconds or 0) != int(s.planned_seconds or 0)
+                or float(s.actual_weight if s.actual_weight is not None else s.planned_weight or 0) != float(s.planned_weight or 0)
+                or float(s.actual_distance_m if s.actual_distance_m is not None else s.planned_distance_m or 0)
+                != float(s.planned_distance_m or 0))
+    if kind == "reps":
+        return s.actual_reps is not None and int(s.actual_reps) != int(s.planned_reps or 0)
+    return bool(s.actual_weight is not None and s.actual_reps is not None
+                and (float(s.actual_weight) != float(s.planned_weight or 0) or int(s.actual_reps) != int(s.planned_reps or 0)))
 
 
 def pr_for_set(prior: list[tuple[float, int]], session_best_before: tuple | None, weight: float, reps: int):
@@ -119,48 +153,73 @@ def pr_for_set(prior: list[tuple[float, int]], session_best_before: tuple | None
 
 
 def build_state(session, ws: WorkoutSession) -> dict:
+    from workouts import kinds
     sets = session.query(SetLog).filter(SetLog.session_id == ws.id).order_by(SetLog.id).all()
-    exercises, order = {}, []
+    owner = session.get(User, ws.user_id)
+    # Row kinds are on for them: the page is also sent each row's kind and detail, the seconds and metres of a set,
+    # and the pieces on top of the card. Off: the state is what it always was, key for key.
+    on = bool(owner) and kinds.enabled(owner)
+    exercises, order, rows_of = {}, [], {}
     for s in sets:
         if s.exercise not in exercises:
             exercises[s.exercise] = {"slug": s.exercise, "label": s.exercise_label or s.exercise, "sets": []}
             order.append(s.exercise)
+        rows_of.setdefault(s.exercise, []).append(s)
     prior = _prior_by_exercise(session, ws.user_id, ws.id, order)
+    kind_slugs = [ex for ex in order if kinds.of(rows_of[ex]) in ("added", "hold", "dist")]
+    prior_kind = _prior_kind_sets(session, ws.user_id, ws.id, kind_slugs) if kind_slugs else {}
     best_so_far: dict = {}
+    today_before: dict = {}
     volume, done_count = 0, 0
     for s in sets:
+        kind = kinds.stored(s)
         # Edited whenever the actuals differ from planned — regardless of done state, so
         # a number pre-entered on an UNDONE set shows through (edited dot) instead of the
         # row still reading the planned number and looking like the edit didn't take.
-        edited = bool(s.actual_weight is not None and s.actual_reps is not None
-                      and (float(s.actual_weight) != float(s.planned_weight or 0) or int(s.actual_reps) != int(s.planned_reps or 0)))
+        edited = _edited(s, kind)
         pr = None
-        if s.done and s.actual_reps:
-            done_count += 1  # bodyweight (weight 0) done sets are done
-        if s.done and s.actual_weight and s.actual_reps:
-            w, r = float(s.actual_weight), int(s.actual_reps)
-            volume += int(round(w * r))
-            pr = pr_for_set(prior.get(s.exercise, []), best_so_far.get(s.exercise), w, r)
-            if best_so_far.get(s.exercise) is None or (w, r) > best_so_far[s.exercise]:
-                best_so_far[s.exercise] = (w, r)
-        exercises[s.exercise]["sets"].append({
+        if kind in (None, "load"):
+            if s.done and s.actual_reps:
+                done_count += 1  # bodyweight (weight 0) done sets are done
+            if s.done and s.actual_weight and s.actual_reps:
+                w, r = float(s.actual_weight), int(s.actual_reps)
+                volume += int(round(w * r))
+                pr = pr_for_set(prior.get(s.exercise, []), best_so_far.get(s.exercise), w, r)
+                if best_so_far.get(s.exercise) is None or (w, r) > best_so_far[s.exercise]:
+                    best_so_far[s.exercise] = (w, r)
+        elif kinds.did(s):
+            # A done set of another kind is a done set. It adds nothing to lb moved, and its PR is its own kind's.
+            done_count += 1
+            v = kinds.values(s)
+            earlier = today_before.setdefault(s.exercise, [])
+            prev = kinds.beaten(kind, v, prior_kind.get((s.exercise, kind), []), earlier)
+            pr = kinds.pr_message(kind, v, prev) if prev else None
+            earlier.append(v)
+        row = {
             "id": s.id, "index": s.set_index,
             "planned_weight": s.planned_weight, "planned_reps": s.planned_reps,
             "actual_weight": s.actual_weight, "actual_reps": s.actual_reps,
             "done": bool(s.done), "edited": edited, "source": s.source, "pr": pr,
-        })
+        }
+        if on:
+            row.update(planned_seconds=s.planned_seconds, actual_seconds=s.actual_seconds,
+                       planned_distance_m=s.planned_distance_m, actual_distance_m=s.actual_distance_m,
+                       text=_row_text(s))
+        exercises[s.exercise]["sets"].append(row)
     # Reps-only contract for the site card: an exercise is bodyweight when no set
     # carries a planned load; the session is bodyweight when every exercise is. The
     # card hides the weight column on these (site follow-up reads this flag).
     for ex in exercises.values():
         ex["bodyweight"] = bool(ex["sets"]) and all(not (st["planned_weight"] or 0) for st in ex["sets"])
+        if on:
+            ex["kind"] = kinds.of(rows_of[ex["slug"]])
+            ex["detail"] = kinds.detail_of(rows_of[ex["slug"]])
     when = ws.date or ws.started_at or _utcnow()
     # The weekday is THEIR weekday: ws.date is naive UTC, so a card built Sunday 6:31pm PT
     # read "· mon" (live 2026-10-18, user 40).
     from timefmt import to_local
-    owner = session.get(User, ws.user_id)
     weekday = (to_local(when, owner) if owner else when).strftime("%a").lower()
-    return {
+    state = {
         "session": {"id": ws.id, "template_key": ws.template_key, "status": ws.status,
                     "weekday": weekday, "started_at": ws.started_at.isoformat() if ws.started_at else None,
                     "finished_at": ws.finished_at.isoformat() if ws.finished_at else None},
@@ -169,6 +228,40 @@ def build_state(session, ws: WorkoutSession) -> dict:
         "volume_lb": volume, "done_count": done_count, "set_count": len(sets),
         "updated_at": _utcnow().isoformat(),
     }
+    if on:
+        state.update(_card_pieces(session, owner, ws))
+    return state
+
+
+def _row_text(s: SetLog) -> str:
+    """The row as the card reads, written by code: what a page that does not know the row's kind can still show."""
+    from workouts import kinds
+    if kinds.stored(s) in (None, "load"):
+        w = s.actual_weight if s.actual_weight is not None else s.planned_weight
+        r = s.actual_reps if s.actual_reps is not None else s.planned_reps
+        return f"{_fmt(w)} × {r if r is not None else ''}"
+    return kinds.set_text(s, spaced=True)
+
+
+def _card_pieces(session, owner, ws: WorkoutSession) -> dict:
+    """What sits on the card beside the rows, for someone row kinds are on for: the kinds their own '+ exercise' may
+    add, their goal on top, and what the coach put there for them (card_layout.py). A piece with nothing to show is
+    left out. A failure here never costs them the card."""
+    from workouts import kinds
+    out = {"kinds": list(kinds.offered(owner))}
+    try:
+        import card_layout
+        goal = card_layout.goal_line(owner)
+        if goal:
+            out["goal"] = goal
+        marks = card_layout.benchmarks(session, owner, exclude_session_id=None)
+        if marks:
+            out["benchmarks"] = marks
+        if card_layout.timer(owner):
+            out["timer"] = True
+    except Exception as e:  # noqa: BLE001
+        logger.warning("CARD_PIECES_FAILED user=%s session=%s err=%s", ws.user_id, ws.id, e)
+    return out
 
 
 def _auth() -> tuple[int, int] | None:
@@ -229,14 +322,20 @@ def card_api_session():
 
 
 def apply_set_update(session, ws: WorkoutSession, set_row: SetLog, *, done: bool | None,
-                     actual_weight=None, actual_reps=None, source: str) -> dict | None:
+                     actual_weight=None, actual_reps=None, source: str, actual_seconds=None,
+                     actual_distance_m=None) -> dict | None:
     """The one write path for a set (card tap/edit now; text + tapback in Phase 4).
     Returns the PR (message) if this update made one, else None."""
+    from workouts import kinds
     now = _utcnow()
     if actual_weight is not None:
         set_row.actual_weight = float(actual_weight)
     if actual_reps is not None:
         set_row.actual_reps = int(actual_reps)
+    if actual_seconds is not None:
+        set_row.actual_seconds = int(actual_seconds)
+    if actual_distance_m is not None:
+        set_row.actual_distance_m = float(actual_distance_m)
     # done omitted (edit-only) = pre-enter/adjust numbers WITHOUT completing: preserve
     # the current done state, don't touch done_at/source, don't null the actuals. A set
     # only completes (or un-completes) when done is explicitly true (or false). This is
@@ -248,6 +347,10 @@ def apply_set_update(session, ws: WorkoutSession, set_row: SetLog, *, done: bool
                 set_row.actual_weight = set_row.planned_weight
             if set_row.actual_reps is None:
                 set_row.actual_reps = set_row.planned_reps
+            if set_row.actual_seconds is None:
+                set_row.actual_seconds = set_row.planned_seconds
+            if set_row.actual_distance_m is None:
+                set_row.actual_distance_m = set_row.planned_distance_m
             set_row.done_at, set_row.source = now, source
             if ws.status in ("planned", None):
                 ws.status = "active"
@@ -256,7 +359,28 @@ def apply_set_update(session, ws: WorkoutSession, set_row: SetLog, *, done: bool
         else:
             set_row.done_at, set_row.source = None, None
             set_row.actual_weight, set_row.actual_reps = None, None
+            set_row.actual_seconds, set_row.actual_distance_m = None, None
+    if kinds.stored(set_row) == "reps" and float(set_row.actual_weight or 0) > 0:
+        # Weight on a bodyweight move is weight added. The row says so from this set on ("+45 × 5"), and it is
+        # planned that way next time (workouts/plan.py); the pounds are not a lift and are not summed.
+        for x in session.query(SetLog).filter(SetLog.session_id == ws.id, SetLog.exercise == set_row.exercise,
+                                              SetLog.kind == "reps"):
+            x.kind = "added"
     session.commit()
+    kind = kinds.stored(set_row)
+    if kind in ("added", "hold", "dist"):
+        if not kinds.did(set_row):
+            return None
+        prior = _prior_kind_sets(session, ws.user_id, ws.id, [set_row.exercise]).get((set_row.exercise, kind), [])
+        earlier = [kinds.values(x) for x in
+                   session.query(SetLog).filter(SetLog.session_id == ws.id, SetLog.exercise == set_row.exercise,
+                                                SetLog.done.is_(True), SetLog.id != set_row.id).all()
+                   if kinds.did(x) and x.done_at and set_row.done_at and x.done_at <= set_row.done_at]
+        v = kinds.values(set_row)
+        prev = kinds.beaten(kind, v, prior, earlier)
+        return kinds.pr_message(kind, v, prev) if prev else None
+    if kind == "reps":
+        return None
     if set_row.done and set_row.actual_weight and set_row.actual_reps:
         w, r = float(set_row.actual_weight), int(set_row.actual_reps)
         prior = _prior_by_exercise(session, ws.user_id, ws.id, [set_row.exercise]).get(set_row.exercise, [])
@@ -288,8 +412,12 @@ def card_api_set(set_id):
             ar = int(d["actual_reps"]) if d.get("actual_reps") not in (None, "") else None
         except (TypeError, ValueError):
             return jsonify({"ok": False, "error": "weight/reps must be numbers"}), 400
+        timed = _timed_input(d, row)
+        if isinstance(timed, str):
+            return jsonify({"ok": False, "error": timed}), 400
         was_planned = ws.status in ("planned", None)
-        pr = apply_set_update(session, ws, row, done=d.get("done"), actual_weight=aw, actual_reps=ar, source="card")
+        pr = apply_set_update(session, ws, row, done=d.get("done"), actual_weight=aw, actual_reps=ar, source="card",
+                              **timed)
         logger.info("CARD_SET user=%s session=%s set=%s done=%s w=%s r=%s pr=%s",
                     ws.user_id, ws.id, row.id, row.done, row.actual_weight, row.actual_reps, bool(pr))
         state = build_state(session, ws)
@@ -302,6 +430,31 @@ def card_api_set(set_id):
         from workouts.card import refresh_card_async
         refresh_card_async(session_id)
     return jsonify({"ok": True, "pr": pr, **state})
+
+
+def _timed_input(d: dict, row: SetLog):
+    """The seconds and metres of a set edit, for a row whose kind is timed: {"actual_seconds", "actual_distance_m"}
+    (either may be absent), or a line saying what is allowed. Other rows take neither."""
+    from workouts import kinds
+    kind = kinds.stored(row)
+    if not kinds.timed(kind):
+        return {}
+    out = {}
+    try:
+        if d.get("actual_seconds") not in (None, ""):
+            out["actual_seconds"] = int(float(d["actual_seconds"]))
+        if kind == "dist" and d.get("actual_distance_m") not in (None, ""):
+            out["actual_distance_m"] = float(d["actual_distance_m"])
+        if d.get("actual_weight") not in (None, "") and float(d["actual_weight"]) < 0:
+            return "weight can't be negative"
+    except (TypeError, ValueError):
+        return "seconds must be a number"
+    top = kinds.MAX_HOLD_S if kind == "hold" else kinds.MAX_DIST_S
+    if "actual_seconds" in out and not (0 <= out["actual_seconds"] <= top):
+        return f"seconds is 1 to {top}"
+    if "actual_distance_m" in out and not (kinds.MIN_DIST_M <= out["actual_distance_m"] <= kinds.MAX_DIST_M):
+        return "that distance is out of range"
+    return out
 
 
 def _next_plan_for(session, ws: WorkoutSession, exercise: str, label: str):
@@ -341,7 +494,8 @@ def card_api_add_set():
         last = rows[-1]
         session.add(SetLog(session_id=ws.id, exercise=ex, exercise_label=last.exercise_label,
                            set_index=(last.set_index or 0) + 1, planned_weight=last.planned_weight,
-                           planned_reps=last.planned_reps, done=False))
+                           planned_reps=last.planned_reps, done=False, kind=last.kind, detail=last.detail,
+                           planned_seconds=last.planned_seconds, planned_distance_m=last.planned_distance_m))
         session.commit()
         logger.info("CARD_ADD_SET user=%s session=%s exercise=%s", ws.user_id, ws.id, ex)
         return jsonify({"ok": True, **build_state(session, ws)})
@@ -406,29 +560,131 @@ def _parse_exercise_input(d: dict):
     return name, n_sets, w_in, r_in
 
 
+def parse_kind_input(d: dict):
+    """The kind of row asked for, from the card's own form or a coach tool: {"kind", "seconds", "detail",
+    "distance_m"} with None for what was not given, or a line saying what is allowed. Values are checked against the
+    person's card in kind_plan, which knows which kinds they are offered."""
+    from workouts import kinds
+    kind = str(d.get("kind") or "").strip().lower() or None
+    if kind is not None and kind not in kinds.KINDS:
+        return "kind is one of " + ", ".join(kinds.KINDS)
+    try:
+        seconds = int(float(d["seconds"])) if d.get("seconds") not in (None, "") else None
+        distance_m = float(d["distance_m"]) if d.get("distance_m") not in (None, "") else None
+    except (TypeError, ValueError):
+        return "seconds and distance_m must be numbers"
+    detail = kinds.clean_detail(d.get("detail")) or None
+    if detail and len(detail) > kinds.MAX_DETAIL:
+        return f"detail is at most {kinds.MAX_DETAIL} characters"
+    return {"kind": kind, "seconds": seconds, "detail": detail, "distance_m": distance_m}
+
+
+def kind_plan(session, ws, owner, slug: str, label: str, w_in, r_in, spec: dict | None):
+    """How a lift put on an open card is planned for someone row kinds are on for.
+
+    None: plan it the way a lift always was (a loaded lift, or the build is off for them).
+    A string: why what was asked cannot go on the card, saying what is allowed.
+    Else {"kind", "detail", "weight", "reps", "seconds", "distance_m", "label"}.
+
+    With no kind asked for, the row is what this lift was the last time they did it (a dead hang stays a hold on the
+    same edge), else what the library says it is (a plank is a hold). Numbers that were passed are the plan; the
+    rest repeat their last session of it."""
+    from workouts import kinds
+    from workouts.plan import next_plan, _last_session_sets
+    from workouts.templates import ExerciseTemplate, template_for_slug, for_person, _SEC_SUFFIX
+    if not (owner is not None and kinds.enabled(owner)):
+        return None
+    spec = spec or {}
+    kind, seconds, detail, distance_m = spec.get("kind"), spec.get("seconds"), spec.get("detail"), spec.get("distance_m")
+    lib = template_for_slug(slug)
+    lib = for_person(lib, owner) if lib else None
+    if kind is None:
+        last = [x for x in _last_session_sets(session, ws.user_id, slug) if kinds.stored(x)]
+        kind = kinds.stored(last[0]) if last else (lib.kind if lib else None)
+        if kind is None and (seconds is not None or distance_m is not None):
+            kind = "dist" if distance_m is not None else "hold"
+    if kind in (None, "load"):
+        return None
+    allowed = kinds.offered(owner)
+    timed = kinds.timed(kind)
+    same = lib is not None and lib.kind == kind
+    tmpl = ExerciseTemplate(slug, label, 1, 0 if timed else int(r_in or (lib.reps if same and lib.reps else 10)),
+                            float(w_in or 0), 0.0, (lib.rep_step if same else 2) if kind == "reps" else 0, kind=kind,
+                            seconds=int(seconds or (lib.seconds if same else 0) or 0), detail=detail or "",
+                            distance_m=float(distance_m or 0))
+    p = next_plan(session, ws.user_id, tmpl, user=owner)
+    if w_in is not None:
+        p["weight"] = float(w_in)
+    if r_in is not None and not timed:
+        p["reps"] = int(r_in)
+    if seconds is not None:
+        p["seconds"] = int(seconds)
+    if distance_m is not None:
+        p["distance_m"] = float(distance_m)
+    if kind == "reps":
+        p["weight"] = 0.0
+    err = kinds.check(kind, weight=p["weight"], reps=p["reps"], seconds=p["seconds"], distance_m=p["distance_m"],
+                      detail=p["detail"], allowed=allowed)
+    if err:
+        return err
+    if timed and label.endswith(_SEC_SUFFIX):
+        label = label[:-len(_SEC_SUFFIX)]
+    return {**p, "label": label}
+
+
+def _own_for_kind(name: str, slug: str, label: str, spec: dict | None, owner) -> tuple[str, str]:
+    """The slug and label a named kind keeps: its own, when the library lift the name hinted at is another kind of
+    row (workouts.templates.own_name_for_kind). Unchanged when no kind was named or the build is off for them."""
+    from workouts import kinds
+    from workouts.templates import own_name_for_kind
+    kind = (spec or {}).get("kind")
+    if not kind or owner is None or not kinds.enabled(owner):
+        return slug, label
+    return own_name_for_kind(name, slug, kind, owner) or (slug, label)
+
+
+def _new_rows(session, ws, slug: str, label: str, n_sets: int, plan: dict) -> None:
+    for i in range(n_sets):
+        session.add(SetLog(session_id=ws.id, exercise=slug, exercise_label=label, set_index=i,
+                           planned_weight=plan.get("weight"), planned_reps=plan.get("reps"), done=False,
+                           kind=plan.get("kind"), detail=plan.get("detail"), planned_seconds=plan.get("seconds"),
+                           planned_distance_m=plan.get("distance_m")))
+
+
 def add_exercise(session, ws, name: str, n_sets: int | None = None, w_in: float | None = None,
-                 r_in: int | None = None) -> dict:
+                 r_in: int | None = None, *, spec: dict | None = None) -> dict:
     """Add an exercise to an open session: the card's own add, shared with the coach's add_card_exercise tool.
-    {"ok": True, "slug", "label", "sets", "weight", "reps"} or {"ok": False, "status", "error"}."""
+    {"ok": True, "slug", "label", "sets", "weight", "reps", "kind", "seconds", "distance_m", "detail"} or
+    {"ok": False, "status", "error"}. `spec`: the kind of row asked for (parse_kind_input)."""
     n_sets = n_sets or 3
     if ws.status in ("done", "abandoned", "deleted"):
         return {"ok": False, "status": 409, "error": "session closed"}
     present = {r[0] for r in session.query(SetLog.exercise).filter(SetLog.session_id == ws.id).distinct().all()}
-    equipment = session.query(User.equipment).filter(User.id == ws.user_id).scalar()
+    owner = session.get(User, ws.user_id)
+    equipment = owner.equipment if owner else None
     slug, label = resolve_exercise_name(name, present, equipment=equipment)
+    slug, label = _own_for_kind(name, slug, label, spec, owner)
     if slug in present:
         return {"ok": False, "status": 409, "error": f"{label} is already in this session — add a set to it instead"}
-    pw, pr_ = _next_plan_for(session, ws, slug, label)
-    weight = w_in if w_in is not None else pw
-    reps = r_in if r_in is not None else pr_
-    if weight is None or reps is None:
-        return {"ok": False, "status": 400, "error": "weight and reps needed for a new exercise"}
-    for i in range(n_sets):
-        session.add(SetLog(session_id=ws.id, exercise=slug, exercise_label=label, set_index=i,
-                           planned_weight=weight, planned_reps=reps, done=False))
+    plan = kind_plan(session, ws, owner, slug, label, w_in, r_in, spec)
+    if isinstance(plan, str):
+        return {"ok": False, "status": 400, "error": plan}
+    if plan is None:
+        pw, pr_ = _next_plan_for(session, ws, slug, label)
+        weight = w_in if w_in is not None else pw
+        reps = r_in if r_in is not None else pr_
+        if weight is None or reps is None:
+            return {"ok": False, "status": 400, "error": "weight and reps needed for a new exercise"}
+        plan = {"weight": weight, "reps": reps, "kind": "load" if (spec or {}).get("kind") == "load" else None}
+    else:
+        label = plan["label"]
+    _new_rows(session, ws, slug, label, n_sets, plan)
     session.commit()
-    logger.info("CARD_ADD_EXERCISE user=%s session=%s exercise=%s sets=%s", ws.user_id, ws.id, slug, n_sets)
-    return {"ok": True, "slug": slug, "label": label, "sets": n_sets, "weight": weight, "reps": reps}
+    logger.info("CARD_ADD_EXERCISE user=%s session=%s exercise=%s sets=%s kind=%s", ws.user_id, ws.id, slug, n_sets,
+                plan.get("kind"))
+    return {"ok": True, "slug": slug, "label": label, "sets": n_sets, "weight": plan.get("weight"),
+            "reps": plan.get("reps"), "kind": plan.get("kind"), "seconds": plan.get("seconds"),
+            "distance_m": plan.get("distance_m"), "detail": plan.get("detail")}
 
 
 @card_bp.route("/card/api/exercise", methods=["POST"])
@@ -443,12 +699,15 @@ def card_api_add_exercise():
     if isinstance(parsed, str):
         return jsonify({"ok": False, "error": parsed}), 400
     name, n_sets, w_in, r_in = parsed
+    spec = parse_kind_input(request.get_json(silent=True) or {})
+    if isinstance(spec, str):
+        return jsonify({"ok": False, "error": spec}), 400
     session = get_session()
     try:
         ws = _load(session, ids)
         if not ws:
             return jsonify({"ok": False, "error": "not found"}), 404
-        r = add_exercise(session, ws, name, n_sets, w_in, r_in)
+        r = add_exercise(session, ws, name, n_sets, w_in, r_in, spec=spec)
         if not r["ok"]:
             return jsonify({"ok": False, "error": r["error"]}), r["status"]
         return jsonify({"ok": True, **build_state(session, ws)})
@@ -468,12 +727,15 @@ def card_api_swap_exercise(slug):
     if isinstance(parsed, str):
         return jsonify({"ok": False, "error": parsed}), 400
     name, n_in, w_in, r_in = parsed
+    spec = parse_kind_input(request.get_json(silent=True) or {})
+    if isinstance(spec, str):
+        return jsonify({"ok": False, "error": spec}), 400
     session = get_session()
     try:
         ws = _load(session, ids)
         if not ws:
             return jsonify({"ok": False, "error": "not found"}), 404
-        r = swap_exercise(session, ws, slug, name, n_in, w_in, r_in)
+        r = swap_exercise(session, ws, slug, name, n_in, w_in, r_in, spec=spec)
         if not r["ok"]:
             return jsonify({"ok": False, "error": r["error"]}), r["status"]
         return jsonify({"ok": True, "removed": r["removed"], "added": r["added"], **build_state(session, ws)})
@@ -481,7 +743,7 @@ def card_api_swap_exercise(slug):
         session.close()
 
 
-def swap_exercise(session, ws, slug: str, name: str, n_in=None, w_in=None, r_in=None) -> dict:
+def swap_exercise(session, ws, slug: str, name: str, n_in=None, w_in=None, r_in=None, *, spec: dict | None = None) -> dict:
     """Swap the REMAINING (undone) sets of `slug` in `ws` for `name` — the card's swap button and
     the coach's swap_card_exercise tool both land here. Done sets stay. → {"ok": True, "removed",
     "added", "slug", "label", "weight", "reps"} or {"ok": False, "error", "status"}. Commits."""
@@ -492,25 +754,32 @@ def swap_exercise(session, ws, slug: str, name: str, n_in=None, w_in=None, r_in=
         return {"ok": False, "error": "not found", "status": 404}
     present = {r[0] for r in session.query(SetLog.exercise).filter(SetLog.session_id == ws.id).distinct().all()} - {slug}
     new_slug, label = resolve_exercise_name(name, present)
+    new_slug, label = _own_for_kind(name, new_slug, label, spec, session.get(User, ws.user_id))
     if new_slug in present:
         return {"ok": False, "error": f"{label} is already in this session", "status": 409}
     undone = [r for r in rows if not r.done]
     n_sets = max(1, min(n_in or len(undone) or 3, 10))
-    pw, pr_ = _next_plan_for(session, ws, new_slug, label)
-    weight = w_in if w_in is not None else pw
-    reps = r_in if r_in is not None else pr_
-    if weight is None or reps is None:
-        return {"ok": False, "error": "weight and reps needed for a new exercise", "status": 400}
+    plan = kind_plan(session, ws, session.get(User, ws.user_id), new_slug, label, w_in, r_in, spec)
+    if isinstance(plan, str):
+        return {"ok": False, "error": plan, "status": 400}
+    if plan is None:
+        pw, pr_ = _next_plan_for(session, ws, new_slug, label)
+        weight = w_in if w_in is not None else pw
+        reps = r_in if r_in is not None else pr_
+        if weight is None or reps is None:
+            return {"ok": False, "error": "weight and reps needed for a new exercise", "status": 400}
+        plan = {"weight": weight, "reps": reps, "kind": "load" if (spec or {}).get("kind") == "load" else None}
+    else:
+        label = plan["label"]
     for r in undone:
         session.delete(r)
-    for i in range(n_sets):
-        session.add(SetLog(session_id=ws.id, exercise=new_slug, exercise_label=label, set_index=i,
-                           planned_weight=weight, planned_reps=reps, done=False))
+    _new_rows(session, ws, new_slug, label, n_sets, plan)
     session.commit()
-    logger.info("CARD_SWAP_EXERCISE user=%s session=%s %s→%s sets=%s kept_done=%s",
-                ws.user_id, ws.id, slug, new_slug, n_sets, len(rows) - len(undone))
+    logger.info("CARD_SWAP_EXERCISE user=%s session=%s %s→%s sets=%s kept_done=%s kind=%s",
+                ws.user_id, ws.id, slug, new_slug, n_sets, len(rows) - len(undone), plan.get("kind"))
     return {"ok": True, "removed": len(undone), "added": n_sets, "slug": new_slug, "label": label,
-            "weight": weight, "reps": reps}
+            "weight": plan.get("weight"), "reps": plan.get("reps"), "kind": plan.get("kind"),
+            "seconds": plan.get("seconds"), "distance_m": plan.get("distance_m"), "detail": plan.get("detail")}
 
 
 @card_bp.route("/card/api/exercise/<slug>", methods=["DELETE"])

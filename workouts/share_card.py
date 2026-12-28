@@ -114,18 +114,30 @@ def comparison(total_lb: float, *, avoid=(), seed=None) -> tuple[str, str] | Non
     return key, f"that's more than {one if k == 1 else f'{_WORDS[k]} {many}'}."
 
 
+# Rows that are not a weight × reps (workouts/kinds.py): added weight on a bodyweight move, a timed hold, an interval.
+# The summary writes each of their sets out ("+45×5", "10 s") and says its PR in its own units, and this card shows
+# those words. An exercise without `kind` is read exactly as it always was.
+_OWN_UNITS = ("added", "hold", "dist")
+
+
 def _best_pr(s: dict) -> dict | None:
-    """The PR that leads: the heaviest one, then the most reps. `pr_details` (slug -> previous best) is optional."""
+    """The PR that leads: the heaviest lift, then the most reps. With no lift PR, the first PR of another kind (a
+    longer hang, more added weight), in its own words. `pr_details` (slug -> previous best) is optional."""
     before = {d.get("slug"): d for d in (s.get("pr_details") or [])}
-    best = None
+    best, other = None, None
     for ex in s.get("exercises") or []:
+        if ex.get("kind") in _OWN_UNITS:
+            d = before.get(ex.get("slug")) or {}
+            if ex.get("pr") and d.get("text") and other is None:
+                other = {"label": ex["label"], "text": d["text"], "prev_text": d.get("prev_text") or ""}
+            continue
         loaded = [(w, r) for w, r in ex.get("sets") or [] if w]
         if not ex.get("pr") or not loaded:
             continue
         w, r = max(loaded)
         if best is None or (w, r) > (best["weight"], best["reps"]):
             best = {"label": ex["label"], "weight": w, "reps": r, "before": before.get(ex.get("slug"))}
-    return best
+    return best or other
 
 
 def headline(s: dict, session: str = "workout") -> dict:
@@ -134,6 +146,11 @@ def headline(s: dict, session: str = "workout") -> dict:
     A new PR leads. With no PR the total weight moved leads. A session with no load at all (bodyweight) leads with
     its sets. {"kind", "value", "label", "sub"}."""
     pr = _best_pr(s)
+    if pr and pr.get("text"):            # a PR in its own units: "12 s", "+45 × 5"
+        lift = pr["label"].strip().lower()
+        return {"kind": "pr", "value": pr["text"], "lift": lift,
+                "label": f"new {lift} pr." if len(lift) <= 16 else "new pr.",
+                "sub": f"last time was {pr['prev_text']}." if pr.get("prev_text") else ""}
     if pr:
         lift = pr["label"].strip().lower()
         b = pr.get("before") or {}
@@ -148,6 +165,11 @@ def headline(s: dict, session: str = "workout") -> dict:
 
 def _segments(ex: dict) -> list[tuple[str, bool]]:
     """One lift's sets as (text, is the PR set) pieces: '185×5', '190×4' marked, or '35×12 ×3' when all are the same."""
+    if ex.get("kind") in _OWN_UNITS and ex.get("texts"):
+        texts = list(ex["texts"])
+        if len(texts) > 1 and len(set(texts)) == 1:
+            return [(f"{texts[0]} ×{len(texts)}", False)]
+        return [(t, i == ex.get("pr_at")) for i, t in enumerate(texts)]
     sets = ex.get("sets") or []
     one = lambda w, r: f"{_w(w)}×{r}" if w else f"{r} reps"
     if len(sets) > 1 and len(set(sets)) == 1:
@@ -175,8 +197,10 @@ def fields(s: dict, *, label: str | None = None, when: str = "", avoid=(), sessi
         sets = ex["sets"]
         loaded = [x for x in sets if x[0]]
         rows.append({"label": ex["label"].strip().lower(), "segments": _segments(ex)})
-        balls.append({"label": ex["label"].strip().lower(), "count": len(sets),
-                      "gold": sets.index(max(loaded)) if ex.get("pr") and loaded else None})
+        gold = sets.index(max(loaded)) if ex.get("pr") and loaded else None
+        if ex.get("kind") in _OWN_UNITS:
+            gold = ex.get("pr_at") if ex.get("pr") else None
+        balls.append({"label": ex["label"].strip().lower(), "count": len(sets), "gold": gold})
     volume = int(s.get("volume_lb") or 0)
     cmp_ = comparison(volume, avoid=avoid) if volume else None
     return {"session": session, "when": when or (s.get("weekday") or ""), "minutes": int(s.get("minutes") or 0),
