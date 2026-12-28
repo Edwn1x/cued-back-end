@@ -161,6 +161,17 @@ def _load(*, session_id: int | None = None, user_id: int | None = None, now: dat
     return job
 
 
+def _owner(session_id: int) -> int | None:
+    """Whose session this is."""
+    from models import get_session, WorkoutSession
+    session = get_session()
+    try:
+        row = session.query(WorkoutSession.user_id).filter(WorkoutSession.id == session_id).first()
+        return row[0] if row else None
+    finally:
+        session.close()
+
+
 def _update(user_id: int, change) -> dict:
     """Read users.share_card under a row lock, let `change(state)` edit it, write it back. Returns what was written.
     Nothing else happens inside the lock."""
@@ -273,8 +284,11 @@ def after_session(session_id: int, *, now: datetime | None = None) -> str | None
     """Called once a finished session's summary has gone (workouts.session_ops.close_session). Sends what the rules
     at the top of this file say and returns it: "lineup", a style, or None. Never raises."""
     try:
+        owner = _owner(session_id)
+        if owner is None or not on(owner):
+            return None                          # one small read and nothing more, for everyone it is off for
         job = _load(session_id=session_id, now=now)
-        if job is None or not on(job.user_id):
+        if job is None:
             return None
         import config
         if job.user_id in (getattr(config, "REPLY_HOLD_USER_IDS", None) or ()):
