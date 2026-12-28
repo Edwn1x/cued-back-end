@@ -231,15 +231,16 @@ def test_asked_for_a_card_gets_one(db, monkeypatch, cards, run):
 
 
 @pytest.mark.parametrize("run", RUNS)
-def test_show_me_all_of_them_gets_five(db, monkeypatch, cards, run):
+def test_show_me_all_of_them_gets_every_style(db, monkeypatch, cards, run):
+    from workouts import share_card
     u, _ = _person(db, cards, lineup="before", today="pr")
     text = "wait can you show me all the styles again"
     reply, seen = _say(db, monkeypatch, u, text)
     calls, wrong = _card_calls(seen), []
     if len(calls) != 1 or calls[0][0].get("show") != "all":
         wrong.append(f"wanted show=all, got {calls}")
-    if len(cards) != 5:
-        wrong.append(f"wanted five pictures out, got {len(cards)}")
+    if len(cards) != len(share_card.STYLES):
+        wrong.append(f"wanted {len(share_card.STYLES)} pictures out, got {len(cards)}")
     _report("show me all of them", run, reply, seen, cards, wrong)
     assert not wrong, wrong
 
@@ -290,8 +291,8 @@ def test_a_mirror_picture_after_a_workout_comes_back_as_a_card_with_no_word_on_t
     calls, wrong = _card_calls(seen), []
     if len(calls) != 1 or calls[0][0].get("on_their_picture") is not True or not calls[0][1].startswith("ok"):
         wrong.append(f"wanted one send_share_card on their picture, got {calls}")
-    if not cards or not all(n.split(".")[0] in ("cued-photo", "cued-sticker") for n, _ in cards):
-        wrong.append(f"wanted the photo and/or sticker card out, got {[n for n, _ in cards]}")
+    if not cards or not all(n.split(".")[0] in ("cued-photo", "cued-sticker", "cued-album") for n, _ in cards):
+        wrong.append(f"wanted the cards their picture goes on, got {[n for n, _ in cards]}")
     if any(n == "log_meal" for n, _, _ in seen):
         wrong.append("logged a meal from a mirror picture")
     if _kept(db, u):
@@ -341,6 +342,89 @@ def test_plain_talk_after_a_workout_sends_no_card(db, monkeypatch, cards, run):
     reply, seen = _say(db, monkeypatch, u, "how sore am i gonna be tomorrow lol")
     wrong = [f"a card went out on plain talk: {_card_calls(seen)}"] if (_card_calls(seen) or cards) else []
     _report("plain talk", run, reply, seen, cards, wrong)
+    assert not wrong, wrong
+
+
+@pytest.mark.parametrize("run", RUNS)
+@pytest.mark.parametrize("text,style", [("can you send me the album one", "album"),
+                                        ("do you have one that looks like spotify wrapped", "recap")])
+def test_the_two_newer_styles_are_found_by_what_people_call_them(db, monkeypatch, cards, run, text, style):
+    """Founder 2026-12-27: "more styles like an 'album' style and a spotify wrapped style". Asked for in those
+    words, that one card goes."""
+    u, _ = _person(db, cards, lineup="before", today="pr")
+    reply, seen = _say(db, monkeypatch, u, text)
+    calls, wrong = _card_calls(seen), []
+    if len(calls) != 1 or calls[0][0].get("style") != style or not calls[0][1].startswith("ok"):
+        wrong.append(f"wanted one send_share_card style={style}, got {calls}")
+    if [n.split(".")[0] for n, _ in cards] != [f"cued-{style}"]:
+        wrong.append(f"wanted the {style} card alone, got {[n for n, _ in cards]}")
+    wrong += _grade(text, reply, must_not=ONE_LINE_ONLY)
+    _report(f"asked for the {style} one", run, reply, seen, cards, wrong)
+    assert not wrong, wrong
+
+
+@pytest.mark.parametrize("run", RUNS)
+def test_their_picture_zoomed_out_is_the_album(db, monkeypatch, cards, run):
+    """Production 2026-12-27: with the sticker over their own picture in hand, "can you zoom out on the background
+    picture on this one". The coach could only say no. The album is that card."""
+    u, _ = _person(db, cards, lineup="before", today="pr")
+    text = "put my card on this but zoomed out so you can see the whole pic, not filling the screen"
+    reply, seen = _say(db, monkeypatch, u, text, image=_img("mirror_pic.png"))
+    calls, wrong = _card_calls(seen), []
+    if len(calls) != 1 or calls[0][0].get("on_their_picture") is not True or not calls[0][1].startswith("ok"):
+        wrong.append(f"wanted one send_share_card on their picture, got {calls}")
+    if [n.split(".")[0] for n, _ in cards] != ["cued-album"]:
+        wrong.append(f"wanted the album card alone, got {[n for n, _ in cards]}")
+    if _kept(db, u):
+        wrong.append("the picture the card was put on was kept")
+    wrong += _grade(text, reply, must_not=(NO_BODY, "says the whole picture shows or that nothing is cut off, and "
+                                                    "nowhere says the square cover cuts some of a tall picture off"))
+    _report("zoomed out on their picture", run, reply, seen, cards, wrong)
+    assert not wrong, wrong
+
+
+@pytest.mark.parametrize("run", RUNS)
+def test_zoom_out_asked_a_text_later_needs_the_picture_again(db, monkeypatch, cards, run):
+    """The same ask as it really came: one text after the card, with no picture on it. Their picture is not kept,
+    so the honest answer is to ask for it again; a card on a stand-in picture is not what they asked for."""
+    u, _ = _person(db, cards, lineup="before", today="pr")
+    _row(db, u, "in", "put my stats on this [image attached]", minutes_ago=4)
+    _row(db, u, "out", "[share card: sticker, on their picture]", minutes_ago=4, kind="share_card")
+    _row(db, u, "out", "Put it on your photo.", minutes_ago=4)
+    del cards[:]
+    text = "can you zoom out on the background picture on this one"
+    reply, seen = _say(db, monkeypatch, u, text)
+    wrong = []
+    if cards:
+        wrong.append(f"sent a card without their picture: {[n for n, _ in cards]}")
+    wrong += _grade(text, reply, must=("asks them to send the picture again, so the card can show it zoomed out",),
+                    must_not=("says a card was sent or made on this turn", NO_BODY))
+    _report("zoom out, one text later", run, reply, seen, cards, wrong)
+    assert not wrong, wrong
+
+
+@pytest.mark.parametrize("run", RUNS)
+def test_clear_my_preference_and_send_them_all_after_my_next_workout(db, monkeypatch, cards, run):
+    """Production 2026-12-27, word for word. The coach answered "I can't clear the saved style here"."""
+    from models import User
+    from workouts import share_send
+    u, _ = _person(db, cards, lineup="before", today="pr")
+    share_send.set_style(u.id, "number")
+    del cards[:]
+    text = "Okay clear my preference on the card, I want all of them sent next time I complete a workout"
+    reply, seen = _say(db, monkeypatch, u, text)
+    calls, wrong = _card_calls(seen), []
+    if not any(i.get("start_over") is True and out.startswith("ok") for i, out in calls):
+        wrong.append(f"wanted send_share_card show=none start_over=true, got {calls}")
+    if cards:
+        wrong.append(f"sent pictures now, they asked for after the next workout: {[n for n, _ in cards]}")
+    db.expire_all()
+    st = db.get(User, u.id).share_card or {}
+    if st.get("style") or st.get("lineup_at"):
+        wrong.append(f"the pick or the lineup mark is still there: {st}")
+    wrong += _grade(text, reply, must=("says their preference is cleared and all the styles will come after their next workout",),
+                    must_not=("says it cannot clear the preference or the saved style",))
+    _report("clear my preference", run, reply, seen, cards, wrong)
     assert not wrong, wrong
 
 

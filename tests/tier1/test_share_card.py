@@ -9,7 +9,7 @@ from __future__ import annotations
 import io
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from workouts import share_card as sc
 
@@ -161,11 +161,68 @@ def test_their_own_picture_goes_behind_the_photo_styles_whatever_its_shape():
     wide = Image.new("RGB", (1140, 380), (250, 250, 250))          # a bright, very wide picture
     buf = io.BytesIO()
     wide.save(buf, "JPEG")
-    for style in sc.ON_A_PHOTO:
+    for style in ("photo", "sticker"):
         im = _open(sc.render(style, PR_DAY, photo=buf.getvalue())[0]).convert("RGB")
         assert im.size == (1080, 1920)
         assert im.getpixel((540, 60))[0] > 180                     # the top of their picture still shows
         assert im.getpixel((540, 1900))[0] < 40                    # the bottom is dark enough for white type
+
+
+def test_the_album_frames_their_picture_as_a_cover_on_a_blurred_copy_of_itself():
+    """Founder 2026-12-27, on the sticker over a picture: "can you zoom out on the background picture on this
+    one". The album shows the picture smaller, as a square cover, with a dimmed and blurred copy behind."""
+    tall = Image.new("RGB", (600, 1600), (250, 250, 250))
+    ImageDraw.Draw(tall).rectangle((0, 0, 600, 60), fill=(250, 30, 30))      # a red band along the very top edge
+    buf = io.BytesIO()
+    tall.save(buf, "JPEG", quality=95)
+    data, mime = sc.render("album", PLAIN_DAY, photo=buf.getvalue(), label="push day")
+    im = _open(data).convert("RGB")
+    top = int(round(sc._album_top(sc.fields(PLAIN_DAY, label="push day"))))
+    assert mime == "image/jpeg" and im.size == (1080, 1920)
+    assert min(im.getpixel((540, top + 120))) > 220                # the cover is their picture, not dimmed
+    assert max(im.getpixel((60, top + 120))) < 160                 # beside the cover: the dimmed copy
+    assert im.getpixel((sc.ALBUM_L + 6, top + 300))[0] > 220 and im.getpixel((sc.ALBUM_L - 12, top + 300))[0] < 160
+    assert im.getpixel((540, 1900))[0] < 60                        # the bottom is dark enough for white type
+    assert sc.SAFE_TOP <= top and top + sc.ALBUM_W < sc.FLOOR      # the cover is clear of Instagram's bars
+    # a wide picture and a square one are cropped to the square too, from the middle
+    for size in ((1600, 500), (900, 900)):
+        b = io.BytesIO()
+        Image.new("RGB", size, (250, 250, 250)).save(b, "JPEG")
+        assert min(_open(sc.render("album", PLAIN_DAY, photo=b.getvalue())[0]).convert("RGB").getpixel((540, top + 120))) > 220
+
+
+def test_the_album_without_a_picture_has_cueds_own_cover_and_no_clear_version():
+    im = _open(sc.render("album", PR_DAY, label="push day")[0]).convert("RGB")
+    top = int(round(sc._album_top(sc.fields(PR_DAY, label="push day"))))
+    r, g, b = im.getpixel((sc.ALBUM_L + 60, top + 60))
+    assert b > 200 and r < 60                                      # the blue of the mark, not a photo
+    assert sc.CLEAR == ("photo", "sticker") and set(sc.CLEAR) < set(sc.ON_A_PHOTO)
+    data, mime = sc.render("album", PR_DAY, transparent=True)      # asked for anyway: the album as it is
+    assert mime == "image/jpeg" and _open(data).mode == "RGB"
+    assert _open(sc.render("album", PR_DAY, photo=b"not a picture")[0]).size == (1080, 1920)
+
+
+def test_the_lifts_are_ranked_by_their_best_set_for_the_recap():
+    day = {**PR_DAY, "exercises": [*PR_DAY["exercises"],
+                                   {"label": "Pull ups", "slug": "pull_ups", "pr": False, "sets": [(0.0, 10), (0.0, 12)]},
+                                   {"label": "Squat", "slug": "squat", "pr": False, "sets": [(225.0, 3), (205.0, 5)]}]}
+    f = sc.fields(day)
+    assert [(r["label"], r["top"], r["pr"]) for r in f["ranked"]] == [
+        ("squat", "225×3", False), ("bench press", "190×4", True), ("incline db press", "65×10", False),
+        ("tricep pushdown", "50×12", False), ("cable fly", "30×12", False)], "heaviest first; the sixth is left off"
+    assert [r["top"] for r in f["rows"]][:2] == ["190×4", "65×10"] and f["rows"][0]["pr"] is True
+    body = {"minutes": 20, "sets_done": 2, "exercises": [{"label": "Pull ups", "slug": "pull_ups", "pr": True,
+                                                           "sets": [(0.0, 10), (0.0, 12)]}]}
+    assert sc.fields(body)["ranked"] == [{"label": "pull ups", "top": "12 reps", "pr": False}]
+
+
+def test_the_recap_is_black_with_the_mark_drawn_huge():
+    im = _open(sc.render("recap", PR_DAY, label="push day", when="wed · dec 23")[0]).convert("RGB")
+    assert im.size == (1080, 1920)
+    assert im.getpixel((30, 1000)) == sc.INK and im.getpixel((872, 300)) == sc.BLUE
+    for day in (PR_DAY, PLAIN_DAY, {"minutes": 0, "sets_done": 3, "exercises": [
+            {"label": "Pull ups", "slug": "pull_ups", "pr": False, "sets": [(0.0, 10)] * 3}]}):
+        assert sc.render("recap", day)[1] == "image/png"
 
 
 def test_a_picture_that_cannot_be_read_still_gives_a_card():
