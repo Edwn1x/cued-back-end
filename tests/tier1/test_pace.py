@@ -186,11 +186,14 @@ def test_each_pace_for_an_adult():
 
 def test_each_pace_for_someone_under_18():
     import pace
-    # 150 lb on a 3,000 burn. steady: 10% under. firm: 0.5% (375 a day) is stricter than 15% under (450).
+    # 150 lb on a 3,000 burn. steady: 10% under. firm: 0.6% (450 a day) is exactly 15% under (450).
     # hard: 0.75% (562 a day) is stricter than 20% under (600), and well short of the adult 1% (750).
-    assert [pace.lowest(x, True, 150, 3000) for x in pace.LEVELS] == [2700, 2630, 2440]
+    assert config.PACE_UNDER_18 == {"firm": 0.6, "hard": 0.75}
+    assert [pace.lowest(x, True, 150, 3000) for x in pace.LEVELS] == [2700, 2550, 2440]
+    # on a higher burn the percent of bodyweight is the stricter one: firm is a real step from steady
+    assert [pace.lowest(x, True, 150, 3340) for x in pace.LEVELS] == [3010, 2890, 2780]
     assert pace.lowest("hard", True, 150, 3000) > pace.lowest("hard", False, 150, 3000) == 2250
-    # a heavier teen on a lower burn: the share of burn is the stricter one (15% of 2,400 = 360 < 0.5% of 220 = 550)
+    # a heavier teen on a lower burn: the share of burn is the stricter one (15% of 2,400 = 360 < 0.6% of 220 = 660)
     assert pace.lowest("firm", True, 220, 2400) == 2040 and pace.lowest("hard", True, 220, 2400) == 1920
     assert pace.lb_per_week("hard", True, 150, 3000) == pytest.approx(1.125)
 
@@ -526,8 +529,8 @@ def test_under_18_the_talk_needs_their_answer_about_who_knows(db, on):
     import pace
     u, _ = _teen_ready(db, weighins=True)
     out = pace.handle_pace_talk(u.id, dict(TALK))
-    assert "until you have asked who else knows they are doing this" in out
-    assert "not asking permission, nothing they tell you goes to anyone" in out
+    assert "until you have asked whether their team coach or anyone at home is in on the goal" in out
+    assert "lightly and in passing" in out and "Whatever they answer is planning detail: build on it" in out
     out = pace.handle_pace_talk(u.id, {**TALK, "who_knows": "both parents are aware"})       # not their words
     assert out.startswith("error: who_knows has to be their own answer")
     assert "talk" not in _row(db, u.id).features_introduced["pace"]
@@ -556,7 +559,7 @@ def test_under_18_talk_weighins_and_a_yes_after_open_it_for_six_weeks(db, on, at
     assert pace.handle_pace_talk(u.id, {**TALK, "who_knows": "my dad knows"}).startswith("ok")
     block = pace.context_block(_row(db, u.id), db, NOW)             # the talk is on file: the block says what is left
     assert "LOCKED, with one step left. The sit-down is on record (Wed Jan 20)" in block
-    assert 'that it ends Wed Mar 3, and they told you who knows ("my dad knows"). Their weigh-ins are enough.' in block
+    assert 'that it ends Wed Mar 3, and they told you who is in on it ("my dad knows"). Their weigh-ins are enough.' in block
     assert "Nothing from them has arrived since: ask for it plainly" in block and "set it in THIS reply" not in block
     _said(db, u, "ok yes. lets do it")
     block = pace.context_block(_row(db, u.id), db, NOW)
@@ -812,22 +815,33 @@ def test_a_day_a_few_calories_under_the_floor_is_not_called_too_little(db, on):
     assert f"- Mon Jan 18 {floor - 60:,} (under {floor:,}: either not everything was logged" in block
 
 
-def test_the_who_else_knows_question_is_asked_in_their_corner(db, on):
-    """The wording the coach is given (founder 2026-12-28): never as a check on them, never a hint of telling anyone."""
+def test_who_is_in_on_the_goal_is_a_light_planning_question(db, on):
+    """The wording the coach is given (founder 2026-12-28, twice). It is asked the way a coach asks anything while
+    planning; nothing in the instruction hands the coach a disclaimer to repeat, and the answer is built on."""
     import pace
     u, t = _teen(db)
     _goal(u, 141)
     block = pace.context_block(_row(db, u.id), db, NOW)
-    for must in ("who else knows they are leaning out for this", "Ask it once, in passing, as someone in their corner",
-                 "plan around the support they have", "it is not asking permission",
-                 "nothing they tell you goes to anyone", "Never suggest that you will tell anyone, or that they should",
-                 "Take whatever they answer without pushing", "it decides nothing"):
+    for must in ("whether their team coach or anyone at home is in on the goal",
+                 "It is a planning question like any other you ask",
+                 "fit around practice, weigh-ins and the meals they eat at home",
+                 "Ask it lightly and in passing, curious",
+                 "no lead-in, no reassurance, no reason given for asking beyond the plan",
+                 "Only if they hesitate or ask why you want to know do you add one plain line that it stays between "
+                 "the two of you",
+                 "Whatever they answer is useful and you build the plan on it",
+                 "nobody is, fine, you plan it for them alone",
+                 "never followed by advice to go and talk to a parent, a coach or a doctor",
+                 "Record what they said; it decides nothing"):
         assert must in block, must
-    text = block + str(pace.PACE_TALK_TOOL) + pace.handle_pace_talk(u.id, dict(TALK))
-    assert "whether a parent or their team coach knows" not in text and "Ask it plainly" not in text
+    text = (block + str(pace.PACE_TALK_TOOL) + pace.handle_pace_talk(u.id, dict(TALK))).lower()
+    # the first two wordings told the coach what to disclaim, and the coach said it to the person
+    for gone in ("permission", "in their corner", "goes to anyone", "tell anyone", "comfortable", "who else knows",
+                 "whether a parent or their team coach knows", "ask it plainly"):
+        assert gone not in text, gone
     adult, _ = _adult(db)
     _goal(adult, 186)
-    assert "who else knows" not in pace.context_block(_row(db, adult.id), db, NOW)
+    assert "in on the goal" not in pace.context_block(_row(db, adult.id), db, NOW)
 
 
 def test_under_18_the_block_keeps_the_words_rule_and_shows_the_lock(db, on):
@@ -838,7 +852,7 @@ def test_under_18_the_block_keeps_the_words_rule_and_shows_the_lock(db, on):
     block = pace.context_block(_row(db, u.id), db, NOW)
     assert block.endswith("Never call any of this a diet, a deficit or a cut, with them or about them. Talk about "
                           "their number, their pace, their season and their date.")
-    assert "Don't refuse the goal, and don't send them to get someone's permission before you will coach it" in block
+    assert "Don't refuse the goal, and don't make them clear it with anyone before you will coach it" in block
     assert "that is your safety rules, not a pace" in block
     assert "LOCKED. It is the hardest pace someone under 18 gets, and never the adult one." in block
     assert "at least 6 morning weigh-ins across two weeks are on file" in block

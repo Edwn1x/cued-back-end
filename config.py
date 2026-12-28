@@ -2390,8 +2390,8 @@ PACE_WITH_PERSON_ENABLED = os.getenv("PACE_WITH_PERSON_ENABLED", "false").lower(
 PACE_ADULT = {"steady": 0.5, "firm": 0.75, "hard": 1.0}
 # Under 18, each pace is also held to a share of what they burn, and the stricter of the two wins. Steady has no
 # percent of its own: it is the rule the formula already uses for someone under 18 (10% under their burn). Firm is
-# the toned-down push; hard is the most an under-18 ever gets (never the adult 1%) and is locked behind the sit-down.
-PACE_UNDER_18 = {"firm": 0.5, "hard": 0.75}
+# the toned-down push (0.6 since 2026-12-28: at 0.5 it sat within 50 calories of steady for an active teen); hard is the most an under-18 ever gets (never the adult 1%) and is locked behind the sit-down.
+PACE_UNDER_18 = {"firm": 0.6, "hard": 0.75}
 PACE_UNDER_18_MAX_UNDER_BURN = {"steady": 0.10, "firm": 0.15, "hard": 0.20}
 # The floor under a pace is the person's own (founder 2026-12-28: someone who burns 1,300 at rest is not set to 900):
 # a share of their resting burn by the plain resting equation (pace.resting). 18 and over: steady and firm never go
