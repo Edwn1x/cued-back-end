@@ -2315,6 +2315,39 @@ ASK_BREAKDOWN_ENABLED = os.getenv("ASK_BREAKDOWN_ENABLED", "false").lower() == "
 # also"). Off: nothing is said about it, and a file link the computer's text forgot is added on a new line as before.
 COPYABLE_OWN_TEXT_ENABLED = os.getenv("COPYABLE_OWN_TEXT_ENABLED", "false").lower() == "true"
 
+# Better meal estimates (2026-12-26, founder: "go ahead and do 1-4"). Four builds, each off by default and asked
+# through trial.on (the founder's account first). Off: log_meal, the prompts and the tool results are what they were.
+# Measured by scripts/meal_truth.py (meals with known true numbers, run through the coach's real path).
+#
+# The coach gives each food's amount eaten and the numbers it has with the amount they are for, and code multiplies
+# (meal_parts.py). Of the calorie numbers changed after logging in the 30 days to 2026-12-26, a quarter were a clean
+# half, double or triple. A correction to the amount is one field, and the row keeps what its numbers are per.
+# Measured the same day: with the numbers stated in a text the coach already multiplies correctly (49 of 50 with
+# this off), so this is about corrections and a record of where a number came from, not a more accurate first log.
+#
+# What the four cost, measured the same day against the same turns with them off. Text meals and corrections: the
+# same price and the same time. A photo on gpt-6.2-sol: no slower (13.4 s against 15.6 s), 0.3 cent more, a little
+# closer. A photo on Opus 5.5: the same price and the same tokens call for call, and 1 to 2 seconds slower
+# (10 s to 12 s over 60 plates, 9.5 s to 10.2 s over 9), all of it inside the model calls and not explained.
+# Settle that before any of these is on for everyone. When one is, it rides the shared tool list
+# (agent_loop.reply_tools), so nobody's tools are sent as their own block.
+MEAL_AMOUNTS_ENABLED = os.getenv("MEAL_AMOUNTS_ENABLED", "false").lower() == "true"
+# A reference number held here (food_reference.py): USDA's tables in the repository, and the numbers the coach has
+# already read off a label or a maker's page, shared. One tool in place of usda_food_lookup, and after a log an
+# item on the coach's own estimate is compared with them. Items carry where their numbers came from only with
+# MEAL_AMOUNTS_ENABLED, so the comparison and the saving of look-ups need both.
+FOOD_REFERENCE_ENABLED = os.getenv("FOOD_REFERENCE_ENABLED", "false").lower() == "true"
+# Portions (meal_portions.py): after a log the amounts sized by eye are listed with the calories resting on each,
+# largest first, and one short block asks for the size of what they eat from every day to be kept once it is
+# known. Nothing is added to a photo turn (two added paragraphs cost thinking time and bought no accuracy).
+MEAL_PORTIONS_ENABLED = os.getenv("MEAL_PORTIONS_ENABLED", "false").lower() == "true"
+# A texted photo is kept MEAL_PHOTO_KEEP_HOURS so the coach can look at it again when they correct what it read
+# (photo_keep.py, tool look_at_photo). Off: the picture is gone when its turn ends, as before.
+MEAL_PHOTO_KEPT_ENABLED = os.getenv("MEAL_PHOTO_KEPT_ENABLED", "false").lower() == "true"
+MEAL_PHOTO_KEEP_HOURS = float(os.getenv("MEAL_PHOTO_KEEP_HOURS", "6"))
+MEAL_PHOTO_KEEP_MAX = int(os.getenv("MEAL_PHOTO_KEEP_MAX", "6"))                 # per person, newest kept
+MEAL_PHOTO_KEEP_MAX_EDGE = int(os.getenv("MEAL_PHOTO_KEEP_MAX_EDGE", "1568"))    # px, long edge, as stored
+
 # What the coach saw on each reply turn, kept TURN_CONTEXT_KEEP_DAYS (turn_context.py), so a real moment can be frozen
 # exactly for the release check. Read by nothing that talks to people.
 TURN_CONTEXT_SAVE_ENABLED = os.getenv("TURN_CONTEXT_SAVE_ENABLED", "false").lower() == "true"

@@ -470,8 +470,48 @@ class Meal(Base):
     edits = Column(JSON, default=None)  # append-only manage_log edit audit: [{at,field,old,new}]
     meal_group_id = Column(String(36))  # items logged in one log_meal batch share this →
                                         # manage_log scope='meal' moves/deletes them as one unit
+    # meal_parts.py: the amount eaten and the numbers it was multiplied from, when the meal was logged that way:
+    # {"label", "eaten": {amount, unit, share?}, "ref": {amount, unit, calories, protein_g, carbs_g, fat_g, basis}}.
+    # NULL for a row logged as finished numbers.
+    parts = Column(JSON, default=None)
 
     user = relationship("User", back_populates="meals")
+
+
+class KnownFood(Base):
+    """A food's numbers as read off its label or its maker's own page when someone logged it (food_reference.py).
+    Shared by everyone: a food and its printed numbers, nothing about who ate it. One row per food and unit."""
+    __tablename__ = "known_foods"
+
+    id = Column(Integer, primary_key=True)
+    key = Column(String(300), nullable=False, index=True)      # the name's words, sorted: how two wordings meet
+    unit_key = Column(String(40), nullable=False)               # the unit the numbers are per, in its compared form
+    name = Column(String(200), nullable=False)
+    amount = Column(Float, nullable=False)                      # the numbers below are for this much of `unit`
+    unit = Column(String(40), nullable=False)
+    calories = Column(Float)
+    protein_g = Column(Float)
+    carbs_g = Column(Float)
+    fat_g = Column(Float)
+    basis = Column(String(12))                                  # label | official
+    source = Column(String(200))
+    times = Column(Integer, default=1)                          # loggings with these same numbers
+    first_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    last_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+
+
+class KeptPhoto(Base):
+    """A photo they texted, kept a few hours so the coach can look at it again when they correct what it read
+    (photo_keep.py). Deleted after MEAL_PHOTO_KEEP_HOURS."""
+    __tablename__ = "kept_photos"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None), index=True)
+    media_type = Column(String(40), nullable=False)
+    size = Column(Integer, nullable=False)
+    caption = Column(Text)
+    data = Column(LargeBinary, nullable=False)
 
 
 class TargetAdjustment(Base):

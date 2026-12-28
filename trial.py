@@ -35,8 +35,19 @@ SWITCHES = (
     # 2026-12-27, the same way.
     "REMINDER_FOLLOWS_ENABLED",                 #      a reminder can follow a logged meal or workout, not only a clock
     "REMINDERS_ONE_TEXT_ENABLED",               #      reminders due close together go out as one text
+    # 2026-12-26, better meal estimates, the same way: merged off, on for the list.
+    "MEAL_AMOUNTS_ENABLED",                     #      amount eaten and the numbers it is multiplied from; code multiplies
+    "FOOD_REFERENCE_ENABLED",                   #      USDA's tables and saved look-ups, held here; compared after a log
+    "MEAL_PORTIONS_ENABLED",                    #      guessed amounts by what rests on them; cooking fat; their own dishes
+    "MEAL_PHOTO_KEPT_ENABLED",                  #      a texted photo is kept a few hours and can be looked at again
 )
 
+
+# The suite was written before these builds and pins what the coach is sent without them, so tests/conftest.py
+# leaves them off; their own tests (tests/tier1/test_meal_builds.py) and the live runs switch them on.
+SUITE_PREDATES = (
+    "MEAL_AMOUNTS_ENABLED", "FOOD_REFERENCE_ENABLED", "MEAL_PORTIONS_ENABLED", "MEAL_PHOTO_KEPT_ENABLED",
+)
 
 # Builds from that merge that have since gone on for everyone (their default in config.py is on). They stay in
 # SWITCHES so the questions code asks keep working; the list no longer makes a difference for them.
