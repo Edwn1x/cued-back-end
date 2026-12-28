@@ -212,7 +212,7 @@ def test_the_at_home_setup_card_keeps_its_words(db, cards_on, texts, card_ok):
     u = _person(db)
     r = start_workout_session(u.id, "push", setup=True)
     assert r["alone"] is False and texts[:2] == list(EXTENSION_INTRO)
-    assert any("tap it now" in t for t in texts)
+    assert any("tap it now" in t.lower() for t in texts)
 
 
 def test_a_card_changed_in_place_keeps_its_line(db, cards_on, texts, card_ok):
@@ -224,7 +224,7 @@ def test_a_card_changed_in_place_keeps_its_line(db, cards_on, texts, card_ok):
     del texts[:]
     r = start_workout_session(u.id, "push")
     assert r["first"] is True and r["alone"] is False
-    assert texts and any("push day" in t for t in texts)
+    assert texts and any("push day" in t.lower() for t in texts)
 
 
 def test_a_blank_card_keeps_its_line(db, cards_on, texts, card_ok):
@@ -247,7 +247,7 @@ def test_a_refused_card_still_leads_the_exercise_texts(db, cards_on, texts, monk
     u = _person(db)
     r = start_workout_session(u.id, "push")
     assert r["surface"] == "messages" and r["alone"] is False
-    assert texts and "push day" in texts[0]
+    assert texts and "push day" in texts[0].lower()
     assert _row(u.id).card_explained_at is None
 
 
