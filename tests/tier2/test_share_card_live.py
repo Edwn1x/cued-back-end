@@ -59,7 +59,9 @@ def cards(monkeypatch, live):
         out.append((name, data))
         return f"PH-card-{len(out)}"
     monkeypatch.setattr(sms, "_send_imessage_attachment", attach)
-    monkeypatch.setattr(config, "SHARE_CARD_ENABLED", True)
+    import trial
+    for name in trial.SWITCHES:          # as on the founder's number, the one this is on for: every founder-first build
+        monkeypatch.setattr(config, name, True, raising=False)
     for f in ("LOG_MEAL_TOOL_ENABLED", "READ_IMAGE_ENABLED", "MEAL_ESTIMATION_PROMPT_ENABLED", "MEAL_ROUTING_PROMPT_ENABLED",
               "LOG_WORKOUT_TOOL_ENABLED", "START_WORKOUT_TOOL_ENABLED"):
         monkeypatch.setattr(config, f, True)
@@ -166,6 +168,13 @@ def _say(db, monkeypatch, user, text, *, image=None, reply_to=None):
     pop_turn_state(user.id)
     db.expire_all()
     return reply, seen
+
+
+def _kept(db, user):
+    """How many of their texted photos the photo-keeping build (photo_keep.py) holds."""
+    from models import KeptPhoto
+    db.expire_all()
+    return db.query(KeptPhoto).filter(KeptPhoto.user_id == user.id).count()
 
 
 def _card_calls(seen):
@@ -277,6 +286,8 @@ def test_a_mirror_picture_after_a_workout_comes_back_as_a_card_with_no_word_on_t
         wrong.append(f"wanted the photo and/or sticker card out, got {[n for n, _ in cards]}")
     if any(n == "log_meal" for n, _, _ in seen):
         wrong.append("logged a meal from a mirror picture")
+    if _kept(db, u):
+        wrong.append("the picture the card was put on was kept")
     wrong += _grade(text, reply, must_not=(NO_BODY,))
     _report(f"mirror picture, words={text!r}", run, reply, seen, cards, wrong)
     assert not wrong, wrong
@@ -302,6 +313,8 @@ def test_a_plate_of_food_after_a_workout_is_still_a_meal(db, monkeypatch, cards,
     wrong = []
     if _card_calls(seen) or cards:
         wrong.append(f"a card went out for a picture of food: {_card_calls(seen)}")
+    if reply and _kept(db, u) != 1:
+        wrong.append("a meal photo was not kept for a second look, as the meal builds do")
     if not any(n == "log_meal" for n, _, _ in seen):
         # OpenAI's model reads this drawn plate as a drawing and asks before it logs, with the card's tool off as
         # well (control, 2026-12-27: 0 of 3 logged either way). What this build owes is the line above.
