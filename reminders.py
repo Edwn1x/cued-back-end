@@ -771,7 +771,7 @@ def _companions(session, user, row: Reminder, now: datetime, tz: ZoneInfo) -> li
 
 
 def _many_fallback(rows: list) -> str:
-    return "reminder: " + "; ".join(r.text for r in rows)
+    return "Reminder: " + "; ".join(r.text for r in rows)
 
 
 def _many_instruction(user, rows: list, day: str | None) -> str:

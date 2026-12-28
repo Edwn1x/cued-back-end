@@ -395,7 +395,7 @@ def test_a_group_the_coach_calls_moot_is_skipped_only_when_all_of_it_repeats(db,
     _rem(db, v, "call the clinic about Thursday", "19:00", days=None)
     anthropic_stub.push("SKIP: nothing to say")
     assert reminders.fire_due(T(19, 0) + timedelta(seconds=20)) == 1
-    assert _texts(db, v) == [f"reminder: {DINNER}; call the clinic about Thursday"]
+    assert _texts(db, v) == [f"Reminder: {DINNER}; call the clinic about Thursday"]
 
 
 def test_off_two_due_together_are_two_texts_as_before(db, monkeypatch, sms_capture, anthropic_stub):
