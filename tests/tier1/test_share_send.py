@@ -29,8 +29,19 @@ def _now():
 
 @pytest.fixture
 def card_on(monkeypatch, imessage_on, sidecar):
-    """The switch on for everyone, iMessage on, and the sidecar's doors recorded: (route, json) per call."""
+    """The switch on for everyone, iMessage on, and the sidecar's doors recorded: (route, json) per call. Its
+    several-pictures door answers as the real one does: the message's id, and one id per picture."""
+    import requests
     monkeypatch.setattr(config, "SHARE_CARD_ENABLED", True)
+    recorded = requests.post
+
+    def post(url, json=None, headers=None, timeout=None):
+        r = recorded(url, json=json, headers=headers, timeout=timeout)
+        if url.endswith("/send-attachments"):
+            pid = r.json()["provider_message_id"]
+            r._p = {"ok": True, "provider_message_id": pid, "item_ids": [f"p:{i}/{pid}" for i in range(len(json["items"]))]}
+        return r
+    monkeypatch.setattr(requests, "post", post)
     return sidecar
 
 
@@ -72,7 +83,19 @@ def _state(db, user):
 
 
 def _pictures(calls):
-    return [j for route, j in calls if route == "send-attachment"]
+    """Every picture that left, in order, by whichever door: {phone, name, mime_type, data_base64}."""
+    out = []
+    for route, j in calls:
+        if route == "send-attachment":
+            out.append(j)
+        elif route == "send-attachments":
+            out.extend({"phone": j["phone"], **item} for item in j["items"])
+    return out
+
+
+def _messages(calls):
+    """The picture messages that left: five styles sent together are one."""
+    return [route for route, _ in calls if route in ("send-attachment", "send-attachments")]
 
 
 def _days_back(db, user, days):
@@ -105,6 +128,15 @@ def test_the_marker_names_the_style_and_is_read_back():
     assert share_send.style_of("[share card: poster]") is None and share_send.style_of("made you one") is None
 
 
+def test_the_lines_the_code_sends_are_written_in_standard_english():
+    """What the code writes is standard English where it is written, and nothing respells it at the door (the
+    2026-12-27 evening ship). The handoff's lines were in the retired lowercase voice."""
+    from plain_voice import plainify
+    for line in (share_send.ONE_LINE, share_send.LINEUP_LINE, share_send.SWAP_LINE):
+        assert plainify(line) == line and line[0].isupper(), line
+    assert '("Made you one for your story.")' in share_send.SEND_SHARE_CARD_TOOL["description"]
+
+
 # ── after a finished workout ──────────────────────────────────────────────────────────────────────────────────────
 
 def test_the_first_finished_session_gets_all_five_then_one_line_and_the_swap_line(db, card_on):
@@ -116,10 +148,14 @@ def test_the_first_finished_session_gets_all_five_then_one_line_and_the_swap_lin
     for p in sent:
         im = Image.open(io.BytesIO(base64.b64decode(p["data_base64"])))
         assert im.size == (1080, 1920) and p["phone"] == u.phone
+    assert _messages(card_on) == ["send-attachments"], "the five go as one message: one stack to swipe through"
     rows = _out(db, u)
     assert [r.body for r in rows] == [*(f"[share card: {s}]" for s in share_card.STYLES), share_send.LINEUP_LINE,
                                       share_send.SWAP_LINE]
     assert all(r.message_type == "share_card" and r.provider_sid and r.channel == "imessage" for r in rows)
+    ids = [r.provider_sid for r in rows[:5]]
+    assert [i.split("/")[0] for i in ids] == [f"p:{n}" for n in range(5)] and len({i.split("/")[1] for i in ids}) == 1, \
+        "each picture's row is under that picture's own id inside the one message, so a heart on it is a pick"
     assert not any("?" in r.body for r in rows), "no question goes with a card"
     st = _state(db, u)
     assert st["lineup_at"] and st["unasked_on"] and len(st["recent"]) == 1 and "style" not in st
@@ -184,9 +220,72 @@ def test_a_picture_that_does_not_go_leaves_no_line_and_the_day_is_not_spent(db, 
 
     def down(*a, **k):
         raise RuntimeError("sidecar /send-attachment 502")
+    monkeypatch.setattr(sms, "_send_imessage_attachments", down)
     monkeypatch.setattr(sms, "_send_imessage_attachment", down)
     assert share_send.after_session(_first_day(db, u, days_ago=0)) is None
     assert not _out(db, u) and "unasked_on" not in _state(db, u) and "lineup_at" not in _state(db, u)
+
+
+def test_when_the_one_message_is_refused_the_five_go_one_by_one(db, card_on, monkeypatch):
+    import sms
+    u = _person(db)
+
+    def refused(*a, **k):
+        raise RuntimeError("sidecar /send-attachments 502: groups are not supported here")
+    monkeypatch.setattr(sms, "_send_imessage_attachments", refused)
+    assert share_send.after_session(_first_day(db, u, days_ago=0)) == "lineup"
+    assert _messages(card_on) == ["send-attachment"] * 5
+    rows = _out(db, u)
+    assert [r.body for r in rows[:5]] == [f"[share card: {s}]" for s in share_card.STYLES]
+    assert all(r.provider_sid for r in rows[:5]) and rows[-1].body == share_send.SWAP_LINE
+
+
+def test_a_send_that_may_have_landed_is_not_sent_twice(db, card_on, monkeypatch):
+    """Photon's "dispatch may have completed": the pictures usually arrived. They are not sent again one by one;
+    the rows are kept without ids, and the lines follow."""
+    import sms
+    u = _person(db)
+
+    def unsure(*a, **k):
+        raise RuntimeError("sidecar /send-attachments 502: Dispatch may have completed")
+    monkeypatch.setattr(sms, "_send_imessage_attachments", unsure)
+    assert share_send.after_session(_first_day(db, u, days_ago=0)) == "lineup"
+    assert _messages(card_on) == []
+    rows = _out(db, u)
+    assert [r.body for r in rows] == [*(f"[share card: {s}]" for s in share_card.STYLES), share_send.LINEUP_LINE,
+                                      share_send.SWAP_LINE]
+    assert not any(r.provider_sid for r in rows[:5])
+
+
+def test_the_several_pictures_door_returns_one_id_per_picture_and_none_where_the_sidecar_gave_none(monkeypatch, imessage_on):
+    import requests
+    import sms
+
+    class R:
+        status_code, text = 200, "ok"
+
+        def __init__(self, payload):
+            self._p = payload
+
+        def json(self):
+            return self._p
+    seen = {}
+
+    def post(url, json=None, headers=None, timeout=None):
+        seen.update(url=url, json=json, timeout=timeout)
+        return R(seen["answer"])
+    monkeypatch.setattr(requests, "post", post)
+    files = [(b"one", "a.png", "image/png"), (b"two", "b.jpg", "image/jpeg"), (b"three", "c.png", "image/png")]
+    seen["answer"] = {"ok": True, "provider_message_id": "G", "item_ids": ["p:0/G", None, "p:2/G"]}
+    assert sms._send_imessage_attachments("+15550001111", files) == ("G", ["p:0/G", None, "p:2/G"])
+    assert seen["url"].endswith("/send-attachments") and seen["timeout"] >= 60
+    assert [(i["name"], i["mime_type"], base64.b64decode(i["data_base64"])) for i in seen["json"]["items"]] == [
+        ("a.png", "image/png", b"one"), ("b.jpg", "image/jpeg", b"two"), ("c.png", "image/png", b"three")]
+    seen["answer"] = {"ok": True, "provider_message_id": "G"}           # an older sidecar reply: no ids, never a guess
+    assert sms._send_imessage_attachments("+15550001111", files) == ("G", [None, None, None])
+    seen["answer"] = {"ok": False, "error": "nope"}
+    with pytest.raises(RuntimeError):
+        sms._send_imessage_attachments("+15550001111", files)
 
 
 def test_the_same_session_says_the_same_thing_in_every_style_and_the_next_session_says_another(db, card_on):
@@ -305,6 +404,7 @@ def test_their_picture_comes_back_under_the_photo_styles_and_is_kept_nowhere(db,
     assert "Nothing about how they look." in out
     sent = _pictures(card_on)
     assert [p["name"] for p in sent] == ["cued-photo.jpg", "cued-sticker.jpg"]
+    assert _messages(card_on) == ["send-attachments"], "the two go as one message"
     for p in sent:
         im = Image.open(io.BytesIO(base64.b64decode(p["data_base64"]))).convert("RGB")
         assert im.getpixel((540, 60))[0] > 150, "their picture is behind it, not the dark stand-in"

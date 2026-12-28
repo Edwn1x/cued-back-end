@@ -59,6 +59,14 @@ def cards(monkeypatch, live):
         out.append((name, data))
         return f"PH-card-{len(out)}"
     monkeypatch.setattr(sms, "_send_imessage_attachment", attach)
+
+    def attach_together(phone, files):                    # several pictures as one message
+        ids = []
+        for data, name, _mime in files:
+            out.append((name, data))
+            ids.append(f"p:{len(ids)}/PH-cards-{len(out)}")
+        return f"PH-cards-{len(out)}", ids
+    monkeypatch.setattr(sms, "_send_imessage_attachments", attach_together)
     import trial
     for name in trial.SWITCHES:          # as on the founder's number, the one this is on for: every founder-first build
         monkeypatch.setattr(config, name, True, raising=False)
