@@ -80,6 +80,8 @@ def summarize(session, ws: WorkoutSession) -> dict:
     return {"template_key": ws.template_key, "weekday": weekday, "exercises": exercises,
             "minutes": minutes, "lines": lines, "volume_lb": volume, "pr_count": len(prs),
             "prs": [p.message for p in prs], "sets_done": len(done), "sets_planned": len(sets),
+            # The numbers behind `prs`, for the share card's "last time was 185 × 3." (workouts/share_card.py).
+            "pr_details": [{"slug": p.exercise, "prev_weight": p.prev_weight, "prev_reps": p.prev_reps} for p in prs],
             "taps": taps, "texts": texts, "tapbacks": tapbacks}
 
 

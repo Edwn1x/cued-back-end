@@ -9,6 +9,7 @@ move it?" could be answered with one tap, and the tap went nowhere.
   answers  some tapbacks are an answer: one on the question still standing, or a ❓ / 👎 on anything (they did not
            follow, or it is wrong). Those become a turn, the way a poll pick does. The rest wait: a ❤️ on a fact
            needs no reply.
+  picks    a ❤️ or 👍 on one of the story-card pictures makes that style theirs (workouts/share_send.py).
 
 A tap on an older question than the last one asked is only recorded. Otherwise it could pass for a yes to the newer one,
 and a yes is what some actions wait for (agent_tools.reads_as)."""
@@ -53,6 +54,10 @@ def record(session, user_id: int, target_id: str, emoji: str) -> str | None:
             return None
         row.tapback, row.tapback_at = emoji[:16], datetime.now(timezone.utc).replace(tzinfo=None)
         session.commit()
+        if row.message_type == "share_card":
+            # A heart on one of the story-card pictures is their pick of style (workouts/share_send.py).
+            from workouts.share_send import pick_from_tapback
+            pick_from_tapback(user_id, row.body, row.message_type, emoji)
         later = session.query(Message.direction, Message.body).filter(
             Message.user_id == user_id, Message.id > row.id, Message.message_type != "reaction").all()
         body = row.body or ""

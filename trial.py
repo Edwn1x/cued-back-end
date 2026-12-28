@@ -31,6 +31,8 @@ SWITCHES = (
     "INBOUND_PDF_ENABLED",                      #      a PDF texted in is read as a document (inbound_files.py)
     # 2026-12-26, the same way.
     "ASK_BREAKDOWN_ENABLED",                    #      an ask is broken down before any look-up; computer jobs are sized
+    # 2026-12-27, the same way.
+    "SHARE_CARD_ENABLED",                       #      a finished workout as a picture for an Instagram story
 )
 
 

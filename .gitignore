@@ -7,3 +7,6 @@ venv/
 __pycache__/
 *.pyc
 .DS_Store
+
+# What scripts/share_card_samples.py draws: every share card style, to look at.
+samples/

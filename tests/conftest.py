@@ -204,6 +204,12 @@ def driver(client, sms_capture):
     return Driver(client, sms_capture)
 
 
+# A build the suite was not written against, because it sends something new after an ordinary step: the story card
+# puts five pictures and two texts after a finished workout, and dozens of tests finish one and count what went out.
+# Off here; its own tests switch it on (tests/tier1/test_share_send.py).
+_ON_IN_ITS_OWN_TESTS = ("SHARE_CARD_ENABLED",)
+
+
 @pytest.fixture(autouse=True)
 def _merged_builds_on(monkeypatch):
     """The builds of the 2026-12-23 merge are off by default and on for the founder's account (trial.py). The suite
@@ -211,7 +217,7 @@ def _merged_builds_on(monkeypatch):
     import config
     import trial
     for name in trial.SWITCHES:
-        monkeypatch.setattr(config, name, True, raising=False)
+        monkeypatch.setattr(config, name, name not in _ON_IN_ITS_OWN_TESTS, raising=False)
 
 
 @pytest.fixture(autouse=True)
