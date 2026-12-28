@@ -164,10 +164,25 @@ def pending_ask_line(user) -> str | None:
     at_home = (" It was asked as the setup step, so the card that goes out is for their next session: planned, not "
                "started. When they say they are heading in, start_workout_session makes that same card live."
                if peek_pending_setup(uid) else "")
+    # A list the coach wrote is what is waiting (calibrate.pending_rows; someone row kinds are on for): the question
+    # was the coach's own, about the lifts on that list, and the card that goes out is that list.
+    question, what = f": \"{ask_text(user)}\"", ""
+    try:
+        from workouts.calibrate import pending_rows
+        from workouts.start import _list_lifts
+        rows = pending_rows(uid, key)
+        if rows:
+            lifts = ", ".join(_list_lifts(rows, user)[:4])
+            names = ", ".join(str(r.get("name") or "").strip() for r in rows[:10])
+            question = f" what weight they use for {lifts} (your own question, about the list you wrote for this card)."
+            what = (f" It is the list you wrote ({names}), not their saved day: leave `exercises` out unless the list "
+                    "itself changes.")
+    except Exception:  # noqa: BLE001 — the line as it always was
+        question, what = f": \"{ask_text(user)}\"", ""
     return ("## THEIR FIRST CARD IS WAITING ON AN ANSWER\n"
-            f"they were asked{asked}: \"{ask_text(user)}\" Nothing else has been sent: no card, nothing about how it "
+            f"they were asked{asked}{question} Nothing else has been sent: no card, nothing about how it "
             "works. "
-            f"The {day_label(key)} card is held until that is answered. set_lift_anchors with the numbers they give "
+            f"The {day_label(key)} card is held until that is answered.{what} set_lift_anchors with the numbers they give "
             "sends it the moment they are saved (only lifts they named: something they say they do not do is not a "
             "number). start_workout_session with no_anchors=true sends it starting light when they have no number. "
             "Either way the card goes out by itself and your reply is the only words they get with it." + at_home +

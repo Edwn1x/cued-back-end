@@ -848,6 +848,34 @@ def test_a_list_that_waits_on_the_lift_question_is_the_card_that_goes_out(db, ki
     assert {s.exercise for s in rows} == {"dead_hang"}
 
 
+def test_when_the_answer_is_the_coachs_to_read_it_is_told_the_waiting_card_is_its_list(db, kinds_on, no_sends, monkeypatch):
+    """A first card that will go out by itself (iMessage, never had a card): code steps aside and the coach reads the
+    answer. What it is told about the waiting card is the list it wrote and the question it asked."""
+    import sms
+    from models import User
+    from workouts.calibrate import handle_pending_card_reply, pending_rows
+    from workouts.card_setup import ask_text, first_card_goes_alone, pending_ask_line
+    monkeypatch.setattr(config, "FIRST_CARD_ALONE_ENABLED", True, raising=False)
+    monkeypatch.setattr(sms, "_resolve_channel", lambda uid: "imessage")
+    u = _never_had_a_card(db)
+    _asked(u.id)
+    assert first_card_goes_alone(u.id) is True
+    assert handle_pending_card_reply(u.id, "no clue honestly") is False and pending_rows(u.id) == MIXED_DAY
+    db.expire_all()
+    line = pending_ask_line(db.get(User, u.id))
+    assert "what weight they use for barbell row (your own question" in line.lower() and ask_text(u) not in line
+    assert "It is the list you wrote (weighted pull-up, dead hang, barbell row), not their saved day" in line
+    assert "set_lift_anchors" in line and "no_anchors=true" in line
+    # a day that waits with no list reads as it did
+    from workouts.calibrate import set_pending_card
+    v = _never_had_a_card(db)
+    set_pending_card(v.id, "pull")
+    db.expire_all()
+    plain = pending_ask_line(db.get(User, v.id))
+    assert f': "{ask_text(v)}" Nothing else has been sent' in plain and "the list you wrote" not in plain
+    assert "The pull card is held until that is answered. set_lift_anchors" in plain
+
+
 def test_a_waiting_list_lapses_with_its_question(db, kinds_on, no_sends, monkeypatch):
     """Three hours on, the question is no longer waiting (as before), and neither is the list."""
     from workouts import calibrate
