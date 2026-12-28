@@ -115,6 +115,36 @@ def _prior_kind_sets(session, user_id: int, session_id: int, exercises: list[str
     return out
 
 
+def _last_by_exercise(session, user_id: int, session_id: int, rows_of: dict) -> dict:
+    """{exercise: what they did the last time it was on a card of theirs, in one line ('185 × 5, 5, 4')}. One query.
+    Written by code from their own done sets (workouts/kinds.last_text). An exercise is left out when they have
+    never done it, and when its last time cannot be held against today's rows: another kind of row, a hold with
+    another detail (40 s on a bar says nothing about a 20 mm edge), an interval of another distance."""
+    from workouts import kinds
+    if not rows_of:
+        return {}
+    q = (session.query(SetLog, WorkoutSession.date, WorkoutSession.finished_at)
+         .join(WorkoutSession, SetLog.session_id == WorkoutSession.id)
+         .filter(WorkoutSession.user_id == user_id, SetLog.session_id != session_id, SetLog.done.is_(True),
+                 WorkoutSession.status != "deleted", SetLog.exercise.in_(list(rows_of)))
+         .order_by(SetLog.id))
+    by: dict = {}
+    for row, date, fin in q.all():
+        if kinds.did(row):
+            by.setdefault(row.exercise, {}).setdefault(row.session_id, {"when": fin or date, "rows": []})["rows"].append(row)
+    out = {}
+    for ex, earlier in by.items():
+        newest = max(earlier, key=lambda sid: (earlier[sid]["when"], sid))
+        then, today = earlier[newest]["rows"], rows_of[ex]
+        kind = kinds.of(today)
+        if kinds.of(then) != kind or not kinds.comparable(kind, kinds.values(today[0], planned=True), kinds.values(then[0])):
+            continue
+        line = kinds.last_text(then)
+        if line:
+            out[ex] = line
+    return out
+
+
 def _edited(s: SetLog, kind: str | None) -> bool:
     """A number on the set differs from the plan, done or not (the card marks it with a dot)."""
     if kind in ("hold", "dist"):
@@ -217,6 +247,13 @@ def build_state(session, ws: WorkoutSession) -> dict:
             rest = kinds.rest_of(rows_of[ex["slug"]])
             if rest:
                 ex["rest_seconds"] = rest            # the rest the coach planned between its sets; no key when none
+    if on:
+        # What they did the last time each exercise was on a card of theirs; no key when there is nothing to say.
+        try:
+            for slug, line in _last_by_exercise(session, ws.user_id, ws.id, rows_of).items():
+                exercises[slug]["last"] = line
+        except Exception as e:  # noqa: BLE001  (a line of history never costs them the card)
+            logger.warning("CARD_LAST_FAILED user=%s session=%s err=%s", ws.user_id, ws.id, e)
     when = ws.date or ws.started_at or _utcnow()
     # The weekday is THEIR weekday: ws.date is naive UTC, so a card built Sunday 6:31pm PT
     # read "· mon" (live 2026-10-18, user 40).

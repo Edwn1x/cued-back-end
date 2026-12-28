@@ -190,6 +190,24 @@ def folded(texts: list[str]) -> str:
     return " · ".join(texts)
 
 
+def last_text(rows) -> str:
+    """A whole earlier session of one exercise in one line, for the card's "last" under its name. Only the sets they
+    did. A lift done at one weight names the weight once ('185 × 5, 5, 4'); other sets that are all the same fold
+    ('10 s ×6'); anything else is listed set by set ('185 × 5, 195 × 3')."""
+    rows = [r for r in rows or [] if did(r)]
+    if not rows:
+        return ""
+    kind = stored(rows[0])
+    vals = [values(r) for r in rows]
+    texts = [text(kind, v["weight"], v["reps"], v["seconds"], v["distance_m"], spaced=True) for v in vals]
+    weights = {float(v["weight"] or 0) for v in vals}
+    if kind in (None, "load", "added") and len(texts) > 1 and len(weights) == 1 and weights != {0.0}:
+        return ", ".join([texts[0]] + [str(int(v["reps"] or 0)) for v in vals[1:]])
+    if len(set(texts)) == 1:
+        return folded(texts)
+    return ", ".join(texts)
+
+
 def plan_text(kind: str | None, n_sets: int, weight=None, reps=None, seconds=None, distance_m=None) -> str:
     """A whole exercise's plan in a few characters, for a tool result: '4 sets of +35×5', '6 sets of 10 s'."""
     one = text(kind, weight, reps, seconds, distance_m)
