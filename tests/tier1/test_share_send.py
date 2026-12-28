@@ -483,6 +483,31 @@ def test_the_tool_says_plainly_when_nothing_can_go(db, card_on, monkeypatch):
     assert not card_on and not _out(db, u) and not _out(db, green)
 
 
+def test_forget_clears_their_style_and_the_next_finished_session_brings_every_style_again(db, card_on):
+    u = _person(db)
+    assert share_send.after_session(_first_day(db, u, days_ago=0)) == "lineup"
+    share_send.set_style(u.id, "sticker")
+    assert share_send.after_session(_session(db, u, [(FLY, 30, 12)])) is None, "as it was: seen the lineup, no PR"
+    del card_on[:]
+    out = _tool(u, show="forget")
+    assert out.startswith("ok: sticker is no longer their style. Nothing was sent.")
+    assert "brings every style again" in out and "show all" in out
+    assert not card_on, "forgetting sends nothing"
+    st = _state(db, u)
+    assert not {"style", "lineup_at", "unasked_on"} & set(st), "the pick, the lineup and today's unasked card"
+    assert st.get("last"), "what the last card said is kept"
+    assert share_send.after_session(_session(db, u, [(FLY, 30, 12)])) == "lineup", "the same day, with no PR"
+    assert len(_pictures(card_on)) == len(share_card.STYLES) and _state(db, u)["lineup_at"]
+    share_send.set_style(u.id, "pass")
+    seen = _state(db, u)
+    out = _tool(u, show="forget", style="pass")
+    assert out.startswith("error: show forget clears their style") and _state(db, u) == seen
+    assert _tool(u, show="forget").startswith("ok: pass is no longer their style")
+    assert _tool(u, show="forget").startswith("ok: they had no style saved. Nothing was sent.")
+    tool = share_send.SEND_SHARE_CARD_TOOL
+    assert "forget" in tool["input_schema"]["properties"]["show"]["enum"] and 'show \"forget\"' in tool["description"]
+
+
 def test_the_tool_is_offered_and_the_turns_picture_kept_only_where_it_is_on(db, monkeypatch):
     import agent_loop
     u = _person(db)

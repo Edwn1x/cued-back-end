@@ -59,7 +59,7 @@ SWAP_LINE = "Send me a mirror pic or a pump pic and I'll put it on that instead.
 
 RECENT_KEEP = 5                                  # comparisons remembered, so the same one is not said twice running
 LIKES = ("❤", "👍", "‼", "love", "like", "emphasize")   # a tapback that means "this one" (compared without U+FE0F)
-SHOW = ("one", "all", "next", "none")
+SHOW = ("one", "all", "next", "none", "forget")
 # The day in words, where "<key> day" would read wrong.
 _ONE_OF = {"legs": "leg", "arms": "arm", "glutes": "glute", "shoulders": "shoulder"}
 
@@ -202,6 +202,22 @@ def set_style(user_id: int, style: str) -> bool:
     _update(user_id, lambda st: st.__setitem__("style", style))
     logger.info("SHARE_CARD_STYLE_PICKED user=%s style=%s", user_id, style)
     return True
+
+
+def forget_style(user_id: int) -> str | None:
+    """They asked to start over: forget the style they picked and that the lineup has been seen, so after_session
+    sends every style again after their next finished session. Today's card nobody asked for does not use that
+    lineup up: they asked for it. Returns the style that was saved, or None."""
+    was = []
+
+    def change(st: dict) -> None:
+        was.append(st.pop("style", None))
+        st.pop("lineup_at", None)
+        st.pop("unasked_on", None)
+    _update(user_id, change)
+    had = was[0] if was and was[0] in share_card.STYLES else None
+    logger.info("SHARE_CARD_STYLE_FORGOTTEN user=%s was=%s", user_id, had)
+    return had
 
 
 def _note_sent(job: _Job, *, lineup: bool = False) -> None:
@@ -408,6 +424,9 @@ SEND_SHARE_CARD_TOOL = {
         "  clear_background: true only when they ask for one with no background, to place on their own photo or "
         "video inside Instagram. Only the sticker and photo styles have one; it comes as the sticker unless photo "
         "is the one they picked or you name.\n"
+        "  show \"forget\": when they want their saved style cleared, or want to be shown every style again after "
+        "their next workout. It sends nothing now. The style they picked is forgotten, and the next workout card "
+        "they finish brings every style again as one stack, for them to pick from. Give no `style` with it.\n"
         "A picture of them is not a question about how they look: say nothing about their body, their physique or "
         "how it has changed unless they ask you. Your reply is one short line (\"Made you one for your story.\"), "
         "never the card's numbers again and no question after it. iMessage only. An error means nothing went out: "
@@ -491,6 +510,16 @@ def handle_send_share_card(user_id: int, tool_input: dict, *, message_id=None) -
     if style is not None and style not in share_card.STYLES:
         return f"error: style must be one of {', '.join(share_card.STYLES)}; nothing sent"
     theirs, clear = ti.get("on_their_picture") is True, ti.get("clear_background") is True
+    if show == "forget":
+        if style is not None:
+            return ("error: show forget clears their style, so it takes no `style`; nothing was changed or sent. "
+                    "To change their style to one they named, use show none with that style.")
+        had = forget_style(user_id)
+        return ("ok: " + (f"{had} is no longer their style" if had else "they had no style saved")
+                + ". Nothing was sent. The next workout card they finish brings every style again, as one stack of "
+                  "pictures, and a heart on one makes it theirs. Sending every style before then (show all) counts "
+                  "as that, so it would not come again after the workout. One short line saying what happens "
+                  "next, no question.")
     if show == "none":
         if style is None:
             return "error: nothing to do: show none takes the `style` they picked; nothing sent or saved"
