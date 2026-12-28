@@ -386,13 +386,13 @@ def test_put_my_hang_times_on_the_card_changes_the_layout_and_says_what_shows(db
                           "lock-offs: nothing logged under that name yet"), out
     assert out.endswith("Tell them what changed in one line.")
     st = _state(client, tok)
-    assert st["benchmarks"] == [{"label": "dead hang", "best": "12 s"}]
+    assert st["benchmarks"] == [{"slug": "dead_hang", "label": "dead hang", "best": "12 s"}]
     assert st["goal"] == "Move my body weight around easier for rock climbing"
     # "i don't need the goal up there"
     out = dispatch_tool("set_card_layout", {"their_words": "i don't need the goal up there", "goal_line": False}, climber.id)
     assert out.startswith("ok: their goal is off the top of the card."), out
     st = _state(client, tok)
-    assert "goal" not in st and st["benchmarks"] == [{"label": "dead hang", "best": "12 s"}]     # what was not named stays
+    assert "goal" not in st and st["benchmarks"] == [{"slug": "dead_hang", "label": "dead hang", "best": "12 s"}]     # what was not named stays
     out = dispatch_tool("set_card_layout", {"their_words": "ok put it back", "goal_line": True}, climber.id)
     assert 'their goal is on top of the card: "Move my body weight around easier for rock climbing"' in out
     out = dispatch_tool("set_card_layout", {"their_words": "take the bests off", "benchmarks": []}, climber.id)
@@ -402,7 +402,7 @@ def test_put_my_hang_times_on_the_card_changes_the_layout_and_says_what_shows(db
     out = dispatch_tool("set_card_layout", {"their_words": "put my hang times on the card",
                                             "benchmarks": ["Dead Hang (20 mm edge)"]}, climber.id)
     assert out.startswith("ok: the card shows their best at dead hang 12 s"), out
-    assert _state(client, tok)["benchmarks"] == [{"label": "dead hang", "best": "12 s"}]
+    assert _state(client, tok)["benchmarks"] == [{"slug": "dead_hang", "label": "dead hang", "best": "12 s"}]
 
 
 def test_the_layout_tool_never_takes_a_number_and_says_what_it_cannot_do(db, coach_on, quiet, climber):  # noqa: F811

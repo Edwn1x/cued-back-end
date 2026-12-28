@@ -131,7 +131,7 @@ def test_a_text_code_answered_waits_for_the_next_coach_turn(db, on, driver, anth
     """A goodnight is answered by code and no coach turn runs: the mention is still there in the morning."""
     u = make_user(db)
     anthropic_stub.reply_with(lambda kw: "morning")
-    driver.send(u, "night, my knee is killing me")
+    driver.send(u, "goodnight, my knee is killing me")   # "goodnight" counts at any hour; a bare "night" only from 8pm to 5am
     assert not _shown(anthropic_stub), "the goodnight ran a coach turn"
     row = _row(u.id)
     assert len(row["waiting"]) == 1 and row["constraints"] == []
