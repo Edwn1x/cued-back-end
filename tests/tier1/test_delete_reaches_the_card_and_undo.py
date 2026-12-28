@@ -175,4 +175,5 @@ def test_a_deleted_session_is_closed_to_the_card_and_not_an_unfinished_card(db):
     db.expire_all()
     assert db.get(WorkoutSession, ws_id).status == "deleted"
     src = inspect.getsource(card_page)
-    assert 'in ("done", "abandoned")' not in src and src.count('in ("done", "abandoned", "deleted")') == 6
+    # seven write paths since 2026-12-28 (the warm-ups route, workouts/warmups.py), every one closed to a deleted session
+    assert 'in ("done", "abandoned")' not in src and src.count('in ("done", "abandoned", "deleted")') == 7

@@ -16,7 +16,7 @@ import threading
 import config
 from models import get_session, User, WorkoutSession, Message
 from card_page import card_url, build_state
-from workouts.templates import day_label
+from workouts.templates import session_name, title_of
 
 logger = logging.getLogger("cued.workouts")
 
@@ -35,10 +35,15 @@ def card_layout(state: dict) -> dict:
     caption rendered glued to the title ('push · mon7,085 lb'), so progress lives
     in the subcaption. Always at least a caption (the SDK refuses an empty layout)."""
     s = state["session"]
-    key = day_label(s["template_key"])
+    key = session_name(s)                       # the title the coach gave this card, else its day
     caption = f"{key} · {s['weekday']}"
     done, total, vol = state["done_count"], state["set_count"], state["volume_lb"]
     bodyweight = bool(state.get("bodyweight"))  # no load → no "lb" anywhere on the bubble
+    # The same for a card with no loaded lift on it (hangs, added-weight pull-ups, intervals: workouts/kinds.py):
+    # its sets are the story, and "0 lb" would be wrong.
+    kinds_on_card = [e.get("kind") for e in state.get("exercises") or [] if e.get("kind")]
+    if kinds_on_card and len(kinds_on_card) == len(state["exercises"]) and "load" not in kinds_on_card:
+        bodyweight = True
     if s["status"] == "done":
         sub = f"done · {done} sets — tap for the log" if bodyweight else f"done · {vol:,} lb — tap for the log"
     elif done:
@@ -48,7 +53,7 @@ def card_layout(state: dict) -> dict:
         # the options show); nothing else — "then the usual" and counts are gone.
         lead = next((e for e in state["exercises"]), None)
         sub = f"{lead['label']} — tap to start" if lead else "tap to start"
-    return {"caption": caption, "subcaption": sub, "summary": f"{key} day"}
+    return {"caption": caption, "subcaption": sub, "summary": key if title_of(s) else f"{key} day"}
 
 
 def _version(ws: WorkoutSession) -> int:

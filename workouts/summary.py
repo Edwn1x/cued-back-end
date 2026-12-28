@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 from models import get_session, SetLog, WorkoutSession
 from workouts.prs import check_pr
-from workouts.templates import day_label
+from workouts.templates import session_name, title_of
 from plain_voice import cap_first
 
 
@@ -25,8 +25,14 @@ def session_prs(session, ws: WorkoutSession, sets: list[SetLog]) -> list:
     reps) — the set a lifter calls the PR — judged against PREVIOUS sessions only.
     (Weight-first, not e1RM-first: on the site's card 185×5 edges 190×4 on Epley,
     but the story is "190 × 4 is a PR".)"""
+    from workouts import kinds
+    from workouts.prs import check_kind_pr
     best: dict = {}
+    other: dict = {}                     # rows that are not loaded lifts: their PR is their own kind's
     for s in sets:
+        if kinds.stored(s) not in (None, "load"):
+            other.setdefault(s.exercise, []).append(s)
+            continue
         if s.done and s.actual_weight and s.actual_reps:
             cur = best.get(s.exercise)
             if cur is None or (float(s.actual_weight), int(s.actual_reps)) > (float(cur.actual_weight), int(cur.actual_reps)):
@@ -34,6 +40,10 @@ def session_prs(session, ws: WorkoutSession, sets: list[SetLog]) -> list:
     prs = []
     for ex, s in best.items():
         pr = check_pr(session, ws.user_id, ex, float(s.actual_weight), int(s.actual_reps), exclude_session_id=ws.id)
+        if pr:
+            prs.append(pr)
+    for ex, rows in other.items():
+        pr = check_kind_pr(session, ws.user_id, ex, rows, exclude_session_id=ws.id)
         if pr:
             prs.append(pr)
     return prs
@@ -45,8 +55,14 @@ def summarize(session, ws: WorkoutSession) -> dict:
     # A done set is a done set: bodyweight rows carry weight 0 and must still count
     # (live 2026-09: the `and s.actual_weight` gate made a bodyweight session read as
     # 0 sets done). Volume only sums loaded sets.
-    done = [s for s in sets if s.done and s.actual_reps]
-    volume = int(round(sum(float(s.actual_weight or 0) * int(s.actual_reps) for s in done)))
+    # Each row is read by its kind (workouts/kinds.py): a done hold is a done set, and only a loaded lift adds to
+    # the pounds. Nothing multiplies seconds by weight, and weight added to a pull-up is not a lift of that weight.
+    from workouts import kinds
+    from workouts.warmups import work
+    started = [s for s in sets if kinds.did(s)]   # warm-ups included: the workout began with the first of them
+    sets = work(sets)        # and nothing else here counts one: not the total, not a set, not a line, not a PR
+    done = [s for s in sets if kinds.did(s)]
+    volume = int(round(sum(kinds.lb(s) for s in done)))
     lines, seen, exercises = [], [], []
     for s in sets:
         if s.exercise not in seen:
@@ -58,16 +74,32 @@ def summarize(session, ws: WorkoutSession) -> dict:
         if not ex_done:
             continue
         label = next(s.exercise_label for s in sets if s.exercise == ex)
-        lines.append(f"{label} — " + " · ".join(
-            f"{_fmt(s.actual_weight)}×{s.actual_reps}" if (s.actual_weight or 0) else f"{s.actual_reps}"
-            for s in ex_done))
-        # The same sets as data, for the picture card and the SMS layout (workouts/summary_card.py).
-        exercises.append({"label": label, "slug": ex, "pr": ex in pr_slugs,
-                          "sets": [(float(s.actual_weight or 0), int(s.actual_reps)) for s in ex_done]})
+        kind = kinds.stored(ex_done[0])
+        if kind in (None, "load", "reps"):
+            lines.append(f"{label} — " + " · ".join(
+                f"{_fmt(s.actual_weight)}×{s.actual_reps}" if (s.actual_weight or 0) else f"{s.actual_reps}"
+                for s in ex_done))
+            # The same sets as data, for the picture card and the SMS layout (workouts/summary_card.py).
+            exercises.append({"label": label, "slug": ex, "pr": ex in pr_slugs,
+                              "sets": [(float(s.actual_weight or 0), int(s.actual_reps)) for s in ex_done]})
+            if kind:
+                exercises[-1]["kind"] = kind
+            continue
+        # Added weight, a hold, an interval: each set as its kind reads ("+45×5", "10 s"), with the detail the row
+        # carries ("20 mm edge") beside the name.
+        texts = [kinds.set_text(s) for s in ex_done]
+        detail = kinds.detail_of(ex_done)
+        lines.append(f"{label}{f' ({detail})' if detail else ''} — " + " · ".join(texts))
+        exercises.append({"label": label, "slug": ex, "pr": ex in pr_slugs, "kind": kind, "detail": detail,
+                          "sets": [(float(s.actual_weight or 0), int(s.actual_reps or 0)) for s in ex_done],
+                          "seconds": [s.actual_seconds for s in ex_done], "texts": texts})
+        at = next((p.at for p in prs if p.exercise == ex and getattr(p, "at", None) is not None), None)
+        if at is not None and at < len(ex_done):
+            exercises[-1]["pr_at"] = at          # the set that was the PR, for the story card's gold ball
     # Duration runs from the FIRST SET, not from when the card was built — a card sent
     # at 22:55 and first tapped at 23:58 is not a 118-minute workout (live 2026-10-18,
     # user 40). Falls back to started_at / date when no set carries a timestamp.
-    first_tap = min((s.done_at for s in done if s.done_at), default=None)
+    first_tap = min((s.done_at for s in started if s.done_at), default=None)
     start, end = first_tap or ws.started_at or ws.date, ws.finished_at or _utcnow()
     minutes = max(int(round((end - start).total_seconds() / 60)), 0) if start else 0
     taps = sum(1 for s in done if s.source == "card")
@@ -78,11 +110,18 @@ def summarize(session, ws: WorkoutSession) -> dict:
     owner = session.get(User, ws.user_id)
     when = ws.date or start
     weekday = (to_local(when, owner) if (when and owner) else when).strftime("%a").lower() if when else ""
+    named = title_of(ws)
     return {"template_key": ws.template_key, "weekday": weekday, "exercises": exercises,
+            # The name the coach gave the card, when it gave one: every reader of this summary calls the session by
+            # it (workouts.templates.session_name). No key when the session is called by its day.
+            **({"title": named} if named else {}),
             "minutes": minutes, "lines": lines, "volume_lb": volume, "pr_count": len(prs),
             "prs": [p.message for p in prs], "sets_done": len(done), "sets_planned": len(sets),
             # The numbers behind `prs`, for the share card's "last time was 185 × 3." (workouts/share_card.py).
-            "pr_details": [{"slug": p.exercise, "prev_weight": p.prev_weight, "prev_reps": p.prev_reps} for p in prs],
+            # A PR on a row of another kind says itself in its own units instead ("12 s", last time "10 s").
+            "pr_details": [{"slug": p.exercise, "prev_weight": p.prev_weight, "prev_reps": p.prev_reps,
+                            **({"text": p.text, "prev_text": p.prev_text} if hasattr(p, "prev_text") else {})}
+                           for p in prs],
             "taps": taps, "texts": texts, "tapbacks": tapbacks}
 
 
@@ -93,7 +132,7 @@ def format_summary(s: dict) -> str:
         …
         9,240 lb total · 1 PR
     """
-    head = f"{day_label(s['template_key'])} · {s['weekday']}" + (f" · {s['minutes']} min" if s["minutes"] else "")
+    head = f"{session_name(s)} · {s['weekday']}" + (f" · {s['minutes']} min" if s["minutes"] else "")
     prs = f"{s['pr_count']} PR" + ("s" if s["pr_count"] != 1 else "")
     if s["volume_lb"]:
         tail = f"{s['volume_lb']:,} lb total · {prs}"

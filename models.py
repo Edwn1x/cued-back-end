@@ -629,6 +629,10 @@ class WorkoutSession(Base):
     # a new card, sets kept) | replaced (new card, nothing logged) | stale (6h sweep).
     # Read by session_ops.recent_close_brief so the coach can say WHY a session ended.
     closed_via = Column(String(12))
+    # The name the coach gave this card when the day's name does not say what the session is ("hangboard" on a pull
+    # day). Empty: the session is called by its day, as every session was before 2026-12-28
+    # (workouts.templates.session_name is the one place that decides).
+    title = Column(String(30))
 
     sets = relationship("SetLog", back_populates="session", order_by="SetLog.id",
                         cascade="all, delete-orphan")
@@ -650,6 +654,23 @@ class SetLog(Base):
     done_at = Column(DateTime)
     source = Column(String(10))                        # card | text | tapback | coach
     provider_message_ref = Column(String(120))         # per-exercise message id (tapback path)
+    # What a set of this row is (workouts/kinds.py): load | reps | added | hold | dist. Empty on every row written
+    # before 2026-12-27 and on anyone the build is off for: those read as they always did (weight x reps, or reps
+    # alone when nothing was planned with a weight). weight and reps keep their meaning; a hold's time and an
+    # interval's time are seconds, an interval's distance is metres.
+    kind = Column(String(8))
+    detail = Column(String(40))                        # shown small under the name ("20 mm edge"); display only
+    planned_seconds = Column(Integer)
+    actual_seconds = Column(Integer)
+    planned_distance_m = Column(Float)
+    actual_distance_m = Column(Float)
+    # The rest the coach planned between sets of this exercise, in seconds: the same value on each of its sets, empty
+    # when none was planned. The card counts it down (workouts.kinds.rest_of reads it for an exercise).
+    rest_seconds = Column(Integer)
+    # A warm-up set (workouts/warmups.py): on the card before the working sets, ticked like any set, and left out of
+    # everything that measures the work (PRs, totals, set counts, last time, what the next card plans). Empty on
+    # every row written before 2026-12-28 and on anyone the build is off for: a working set, as every set was.
+    warmup = Column(Boolean)
 
     session = relationship("WorkoutSession", back_populates="sets")
 

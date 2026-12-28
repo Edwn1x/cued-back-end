@@ -185,8 +185,9 @@ CAPABILITIES: list[Capability] = [
                "adjust_program", "swap_card_exercise", "add_card_exercise", "edit_card_exercise",
                "set_what_they_train",       # what they train and where (what_they_train.py); no row of its own, so
                                             # the index reads the same for everyone
-               "send_share_card"),          # a finished workout as a picture for their story (workouts/share_send.py);
+               "send_share_card",           # a finished workout as a picture for their story (workouts/share_send.py);
                                             # the same: on for the trial list first, so no row of its own
+               "set_card_layout"),          # what sits on their card beside the rows (card_layout.py); the same
         enabled=lambda u: config.LOG_WORKOUT_TOOL_ENABLED,
         relevance=lambda u: 9 if _has(u, "current_split") else 7,
         used=_workouts_logged,

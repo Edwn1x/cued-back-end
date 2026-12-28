@@ -17,7 +17,7 @@ from __future__ import annotations
 import io
 
 from stat_card_image import (BG, CELL, CHIP, FG, MUTED, OUT_W, SS, TONE, TRACK, W_PT, _fit, _font, _p, _text, _width)
-from workouts.templates import day_label
+from workouts.templates import session_name
 
 PAD = 16
 ROW_H = 22
@@ -37,6 +37,7 @@ def sets_text(sets: list[tuple[float, int]]) -> str:
     """'35×12 ×3' when every set is the same, else '25×15 · 25×12 · 25×12'. Bodyweight sets are reps only."""
     if not sets:
         return ""
+    sets = [tuple(x) for x in sets]            # a summary that came through JSON carries lists
     one = lambda w, r: f"{_w(w)}×{r}" if w else f"{r} reps"
     if len(sets) > 1 and len(set(sets)) == 1:
         w, r = sets[0]
@@ -44,8 +45,17 @@ def sets_text(sets: list[tuple[float, int]]) -> str:
     return " · ".join(one(w, r) for w, r in sets)
 
 
+def row_text(ex: dict) -> str:
+    """One exercise's sets as the summary writes them. A row that is not a loaded lift or plain reps (added weight,
+    a hold, an interval: workouts/kinds.py) comes with each set already written by its kind: '10 s ×6', '+45×5 ×4'."""
+    if ex.get("texts"):
+        from workouts import kinds
+        return kinds.folded(ex["texts"])
+    return sets_text(ex["sets"])
+
+
 def _title(s: dict) -> str:
-    return f"{day_label(s['template_key']) or 'Workout'} · {s['weekday']}".strip(" ·")
+    return f"{session_name(s) or 'Workout'} · {s['weekday']}".strip(" ·")
 
 
 def _foot(s: dict) -> list[tuple[str, str]]:
@@ -80,7 +90,12 @@ def _draw(s: dict):
             bg, fg = CHIP["done"]
             d.rounded_rectangle((_p(x), _p(y - 10), _p(x + 22), _p(y + 2)), radius=_p(4), fill=bg)
             _text(d, (x + 11, y - 4), "PR", "Bold", 8, fg, anchor="mm")
-        sets = sets_text(ex["sets"])
+        if ex.get("detail"):               # "20 mm edge", small and muted after the name, when there is room
+            dx = PAD + _width(label, "SemiBold", 11.5) + (32 if ex.get("pr") else 6)
+            room_d = PAD + label_w - dx
+            if room_d > 24:
+                _text(d, (dx, y), _fit(ex["detail"], "Regular", 9.5, room_d), "Regular", 9.5, MUTED)
+        sets = row_text(ex)
         _text(d, (W_PT - PAD, y), _fit(sets, "Regular", 11, (W_PT - 2 * PAD) * 0.54), "Regular", 11, MUTED, anchor="rs")
         y += row_h
     y = h_pt - FOOT_H + 8                      # the totals sit at the bottom, however few the lifts
@@ -124,7 +139,8 @@ def sms_text(s: dict) -> str:
     9,840 lb lifted · 15 sets · 2 PRs
     """
     head = _title(s).upper() + (f" · {s['minutes']} MIN" if s.get("minutes") else "")
-    lifts = [f"{bold(ex['label'].lower())}   {sets_text(ex['sets'])}" + ("  ★ PR" if ex.get("pr") else "")
+    lifts = [f"{bold(ex['label'].lower())}" + (f" ({ex['detail']})" if ex.get("detail") else "")
+             + f"   {row_text(ex)}" + ("  ★ PR" if ex.get("pr") else "")
              for ex in s.get("exercises") or []]
     foot = " · ".join(f"{n} {w}" for n, w in _foot(s))
     return "\n\n".join([bold(head), "\n".join(lifts), foot])

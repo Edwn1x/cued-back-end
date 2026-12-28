@@ -309,6 +309,20 @@ MIGRATIONS = [
     )""",
     "CREATE INDEX IF NOT EXISTS idx_set_logs_session ON set_logs (session_id)",
     "CREATE INDEX IF NOT EXISTS idx_set_logs_exercise ON set_logs (exercise)",
+    # 2026-12-27, the flexible card: what a set of the row is, and the numbers the new kinds carry. All empty on
+    # existing rows, which read as before (workouts/kinds.py).
+    "ALTER TABLE set_logs ADD COLUMN kind VARCHAR(8)",
+    "ALTER TABLE set_logs ADD COLUMN detail VARCHAR(40)",
+    "ALTER TABLE set_logs ADD COLUMN planned_seconds INTEGER",
+    "ALTER TABLE set_logs ADD COLUMN actual_seconds INTEGER",
+    "ALTER TABLE set_logs ADD COLUMN planned_distance_m DOUBLE PRECISION",
+    "ALTER TABLE set_logs ADD COLUMN actual_distance_m DOUBLE PRECISION",
+    # 2026-12-28: a name the coach gives a card, and the rest it plans between sets of an exercise. Both empty on
+    # every existing row: a session is called by its day and no rest is counted, as before.
+    "ALTER TABLE workout_sessions ADD COLUMN title VARCHAR(30)",
+    "ALTER TABLE set_logs ADD COLUMN rest_seconds INTEGER",
+    # 2026-12-28: a warm-up set. Empty on every existing row: a working set, as before.
+    "ALTER TABLE set_logs ADD COLUMN warmup BOOLEAN",
     # RSF line / location / receipts series (2026-09-14), §1.1: shared tables.
     """CREATE TABLE IF NOT EXISTS signals (
         id SERIAL PRIMARY KEY,
