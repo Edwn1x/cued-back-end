@@ -96,6 +96,9 @@ def evaluate(user, session, now: datetime | None = None) -> dict:
             "trend_delta_lbs": None, "est_expenditure": None, "trend_now": None}
     if not old:
         return dict(base, reason="no target set yet")
+    import hand_texts
+    if (hand_texts.held(user) or {}).get("calories"):
+        return dict(base, reason=f"set by hand on purpose, leaving {old}")
 
     # ── intake completeness gate ──
     days = intake_by_local_day(session, user, start, now)

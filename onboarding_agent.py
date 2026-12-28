@@ -1156,6 +1156,9 @@ def _reconcile_user_targets(user_id: int) -> str | None:
         u = session.get(UserModel, user_id)
         if not u or getattr(u, "targets_source", None) != "user":
             return None
+        import hand_texts
+        if hand_texts.held(u):         # set by hand, not stated by them: it is not bounded here
+            return None
         asked_cal, asked_pro = u.calorie_target, u.protein_target
     finally:
         session.close()

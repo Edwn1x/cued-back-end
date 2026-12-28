@@ -547,6 +547,11 @@ def maybe_update_coaching_summary(user_id: int):
 
         existing_summary = user.coaching_summary or "(no prior summary)"
         user_name = user.name
+        try:
+            import hand_texts as _hand_texts
+            _stands = _hand_texts.note_for_summary(session, user_id)
+        except Exception:  # noqa: BLE001 — the summary is written without the note
+            _stands = ""
     finally:
         session.close()
 
@@ -562,7 +567,7 @@ NEVER record what goes out on a schedule (check-ins, briefings, pings, polls, re
 
 NEVER record which accounts or integrations are connected (google calendar, bcourses, fitbit / google health, strava, menus). Code tracks connections and shows the coach the live state every turn; a summary line like "Connected feeds: …" goes stale the moment something disconnects and has misled the coach into claiming it could see a calendar it couldn't. If the existing summary has such a line, drop it.
 
-{_eaten_before}Existing summary:
+{_eaten_before}{_stands + chr(10) + chr(10) if _stands else ''}Existing summary:
 {existing_summary}
 
 NEW conversation to fold in (everything since the last summary update):
@@ -3563,6 +3568,24 @@ def admin_send():
         session.close()
 
 
+@app.route("/admin/targets/set", methods=["POST"])
+def admin_targets_set():
+    """Set someone's daily calories and/or protein by hand (hand_texts.set_by_hand). No range here: the coach's own
+    tool has one, and this is the way past it. The coach is shown the number as set on purpose, and the nightly
+    adjust and the plan step leave it alone. Form: user_id, calories, protein (either may be empty)."""
+    import hand_texts
+    try:
+        user_id = int(request.form.get("user_id") or 0)
+    except ValueError:
+        return jsonify({"status": "error", "message": "User not found."}), 404
+    if not hand_texts.enabled():
+        return jsonify({"status": "error", "message": "HAND_TEXTS_STAND_ENABLED is off."}), 400
+    out = hand_texts.set_by_hand(user_id, request.form.get("calories"), request.form.get("protein"))
+    if out.get("error"):
+        return jsonify({"status": "error", "message": out["error"]}), 400
+    return jsonify({"status": "ok", **out})
+
+
 @app.route("/admin/poll/send", methods=["POST"])
 def admin_poll_send():
     """Send a poll to a user right now (inbound kinds step 8; the founder's live check that
@@ -4318,6 +4341,15 @@ tr:hover td{background:var(--surface)}
         <textarea id="msg-body" placeholder="Send a manual message as coach..." rows="2"></textarea>
         <button onclick="sendMsg()">Send</button>
       </div>
+      <div class="send-wrap" style="align-items:center;gap:8px;font-size:12px;color:var(--text3)">
+        <span>Set their number by hand (the coach goes by it and nothing moves it):</span>
+        <input id="hand-cal" type="number" inputmode="numeric" placeholder="{{ user.calorie_target or 'cal' }}" style="width:84px">
+        <span>cal</span>
+        <input id="hand-pro" type="number" inputmode="numeric" placeholder="{{ user.protein_target or 'g' }}" style="width:64px">
+        <span>g protein</span>
+        <button onclick="setHandTargets()">Set</button>
+        <span id="hand-msg"></span>
+      </div>
     </div>
   </div>
 
@@ -4454,6 +4486,21 @@ async function sendMsg() {
   } finally {
     window._sendInFlight = false;
   }
+}
+
+async function setHandTargets() {
+  const cal = document.getElementById('hand-cal').value.trim();
+  const pro = document.getElementById('hand-pro').value.trim();
+  const msg = document.getElementById('hand-msg');
+  if (!cal && !pro) return;
+  if (!confirm('Set ' + [cal && cal + ' cal', pro && pro + 'g protein'].filter(Boolean).join(' and ') + ' a day for this person?')) return;
+  const res = await fetch('/admin/targets/set', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+    body: 'user_id=' + userId + '&calories=' + encodeURIComponent(cal) + '&protein=' + encodeURIComponent(pro)
+  });
+  const out = await res.json();
+  if (out.status === 'ok') { location.reload(); } else { msg.textContent = out.message || 'Not set.'; }
 }
 
 // Build heatmap

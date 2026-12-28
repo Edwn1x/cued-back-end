@@ -223,6 +223,9 @@ def plan_facts(user, session, now: datetime | None = None) -> dict | None:
     st = _state(user)
     if not st or st.get("told_at") or st.get("mode") != "provisional":
         return None
+    import hand_texts
+    if hand_texts.held(user):          # their number was set by hand: there is no plan left to propose over it
+        return None
     since = datetime.fromisoformat(str(st["at"]))
     _items, done = _seen(user, session, since)
     full = [(c, p) for c, p in done if c >= FULL_DAY_CAL]

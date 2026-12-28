@@ -842,6 +842,11 @@ def apply_target_override(user_id: int, *, calories=None, protein=None, note: st
             by_person = field == "protein" and fit_person()
             if by_person:
                 lo, hi = protein_pick_bounds(user, computed)
+            # A number set by hand, or one a hand-typed text named, is inside the range whatever the formula says.
+            import hand_texts
+            lo, hi, from_text = hand_texts.widen(user, session, field, asked, lo, hi)
+            if from_text:
+                hand_texts.record(user, **{field: asked}, source="text")
             if lo <= asked <= hi:
                 accepted[field] = asked
             else:
