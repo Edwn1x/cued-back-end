@@ -960,9 +960,12 @@ def handle_set_lift_anchors(user_id: int, tool_input: dict, *, message_id=None) 
     # The answer to a first-card ask: code sends the parked day's card right here.
     # Live 2026-09-23 (3/3): told "call start_workout_session now", the model replied
     # "got it" and never did.
-    from workouts.calibrate import pop_pending_card, peek_pending_setup
+    from workouts.calibrate import pop_pending_card, peek_pending_card, peek_pending_setup
     setup = peek_pending_setup(user_id)      # read BEFORE pop clears the marker
-    pending = pop_pending_card(user_id)
+    # peek, not pop's return: the setup step's question never lapses (calibrate.peek_pending_card), so numbers given
+    # the next afternoon still send the card. pop alone returns nothing once the question is a few hours old.
+    pending = peek_pending_card(user_id)
+    pop_pending_card(user_id)
     if pending:
         from workouts.start import start_workout_session
         try:

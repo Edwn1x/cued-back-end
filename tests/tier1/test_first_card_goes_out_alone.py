@@ -387,3 +387,17 @@ def test_a_refused_card_still_leads_the_exercise_texts(db, cards_on, texts, monk
 def test_the_switch_is_on_by_default():
     import config
     assert config.FIRST_CARD_ALONE_ENABLED is True
+
+
+def test_numbers_given_the_next_day_still_send_the_held_setup_card(db, cards_on, texts, card_ok, monkeypatch):
+    """The setup step's question never lapses (production 2026-10-28, user 88). The coach's tool keeps that."""
+    import agent_tools
+    import workouts.calibrate as cal
+    from workouts.card_setup import pending_ask_line
+    u = _person(db, lift_anchors={})
+    cal.set_pending_card(u.id, "push", setup=True)
+    assert "minutes ago" in pending_ask_line(_row(u.id))
+    monkeypatch.setattr(cal, "PENDING_CARD_TTL_S", -1)
+    assert pending_ask_line(_row(u.id)) is not None                 # still waiting, still shown
+    out = agent_tools.handle_set_lift_anchors(u.id, {"lifts": [{"exercise": "bench", "weight": 135, "reps": 5}]})
+    assert "went out by itself" in out and len(card_ok) == 1 and texts == [], out

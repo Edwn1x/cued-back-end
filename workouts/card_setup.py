@@ -152,11 +152,21 @@ def pending_ask_line(user) -> str | None:
     if not key:
         return None
     from workouts.templates import day_label
+    asked = ""
+    try:
+        from workouts.calibrate import _PENDING_KEY
+        at = datetime.fromisoformat(((user.lift_anchors or {}).get(_PENDING_KEY) or {}).get("at"))
+        mins = max(0, int((_naive_utcnow() - at).total_seconds() // 60))
+        asked = (f" {mins} minutes ago" if mins < 120 else f" about {mins // 60} hours ago" if mins < 2880
+                 else f" {mins // 1440} days ago")
+    except Exception:  # noqa: BLE001 — the age is a help, not a need
+        asked = ""
     at_home = (" It was asked as the setup step, so the card that goes out is for their next session: planned, not "
                "started. When they say they are heading in, start_workout_session makes that same card live."
                if peek_pending_setup(uid) else "")
     return ("## THEIR FIRST CARD IS WAITING ON AN ANSWER\n"
-            f"they were asked: \"{ask_text(user)}\" Nothing else has been sent: no card, nothing about how it works. "
+            f"they were asked{asked}: \"{ask_text(user)}\" Nothing else has been sent: no card, nothing about how it "
+            "works. "
             f"The {day_label(key)} card is held until that is answered. set_lift_anchors with the numbers they give "
             "sends it the moment they are saved (only lifts they named: something they say they do not do is not a "
             "number). start_workout_session with no_anchors=true sends it starting light when they have no number. "
