@@ -343,6 +343,20 @@ def _stats(L: _Layer, y: float, cells, value_f, label_f, value_fill, label_fill,
             L.text(x, y, label, label_f, label_fill)
 
 
+def _facts(f: dict, *, unit_in_label: bool = False) -> list[tuple[str, str]]:
+    """Up to three facts the big number does not already say, as (value, label). `unit_in_label` keeps the
+    weight's number bare ("8,040" over "lb moved"), for a narrow column."""
+    h = f["headline"]
+    cells = [(str(f["minutes"]), "minutes")] if f["minutes"] else []
+    if f["volume"] and h["kind"] != "volume":
+        cells.append((f"{f['volume']:,}", "lb moved") if unit_in_label else (f"{f['volume']:,} lb", "moved"))
+    if h["kind"] != "sets":
+        cells.append((str(f["sets"]), "sets"))
+    if h["kind"] != "pr" and f["lifts"]:
+        cells.append((str(f["lifts"]), "lift" if f["lifts"] == 1 else "lifts"))
+    return cells[:3]
+
+
 def _receipt(f: dict) -> _Layer:
     """A: cream. The number, the comparison, then every lift with its sets."""
     L = _Layer()
@@ -541,23 +555,33 @@ def _pass(f: dict) -> tuple[_Layer, Image.Image | None]:
 ALBUM_W = 780
 ALBUM_L, ALBUM_R = (W - ALBUM_W) // 2, (W + ALBUM_W) // 2
 ALBUM_ROW = 58
+ALBUM_FACTS_GAP = 40                                       # from the track list down to the facts' labels
+
+
+def _album_fonts():
+    return sans(56, 600), sans(30)                         # a fact's number, and the word over it
+
+
+def _album_facts_h() -> float:
+    value_f, label_f = _album_fonts()
+    return _cap(label_f, "l") + 26 + _cap(value_f)
 
 
 def _album_top(f: dict) -> float:
-    """Where the cover starts, so the cover, the track list and the bubble sit centred above the brand row."""
+    """Where the cover starts, so the cover, the track list and the facts sit centred above the brand row."""
     n = len(f["rows"]) + (1 if f["more"] else 0)
-    block = ALBUM_W + (30 + ALBUM_ROW * n if n else 0) + (26 + 96 if f["comparison"] else 0)
+    block = ALBUM_W + (30 + ALBUM_ROW * n if n else 0) + (ALBUM_FACTS_GAP + _album_facts_h() if _facts(f) else 0)
     room_top, room_bottom = SAFE_TOP + 12, FLOOR - 90 - 40
     return room_top + max(0, (room_bottom - room_top - block) / 2)
 
 
 def _album(f: dict) -> _Layer:
     """F: their picture as an album cover, zoomed out, on a blurred copy of itself. The number is printed on the
-    cover, the lifts are the track list (each with its best set), then the comparison."""
+    cover, the lifts are the track list (each with its best set), then three facts. No comparison line: the
+    founder took it off this one (2026-12-28, "not all of the cards need to have a little comment like that")."""
     L = _Layer()
     h = f["headline"]
-    extra = " · ".join(p for p in (f["session"], f"{f['minutes']} min" if f["minutes"] else "") if p)
-    _brand_row(L, f, extra=extra)
+    _brand_row(L, f, extra=f["session"])                   # the minutes are one of the facts, so not said here too
     top = _album_top(f)
     bottom = top + ALBUM_W
     big = _fit(h["value"], serif, 210, ALBUM_W - 88)
@@ -581,9 +605,11 @@ def _album(f: dict) -> _Layer:
             L.text(ALBUM_R, cy, row["top"], top_f, SOFT, anchor="rm")
         if row["pr"]:                                      # the PR's set: its gold cue ball, beside the set itself
             L.ball(ALBUM_R - _len(row["top"], top_f) - 26, cy, 13, GOLD)
-    y += ALBUM_ROW * len(rows) + (26 if rows else 30)
-    if f["comparison"]:
-        L.bubble(ALBUM_L, y, f["comparison"], WHITE, INK, max_w=ALBUM_W)
+    y += ALBUM_ROW * len(rows) + (ALBUM_FACTS_GAP if rows else 30)
+    cells = _facts(f, unit_in_label=True)
+    if cells:
+        value_f, label_f = _album_fonts()
+        _stats(L, y + _album_facts_h(), cells, value_f, label_f, WHITE, SOFT, label_first=True, x0=ALBUM_L, width=ALBUM_W)
     return L
 
 
@@ -601,15 +627,8 @@ def _recap(f: dict) -> _Layer:
     if f["comparison"]:
         L.bubble(LEFT, y - 96, f["comparison"], WHITE, INK)
         y -= 96 + 46
-    cells = [(str(f["minutes"]), "minutes")] if f["minutes"] else []
-    if f["volume"] and h["kind"] != "volume":
-        cells.append((f"{f['volume']:,} lb", "moved"))
-    if h["kind"] != "sets":
-        cells.append((str(f["sets"]), "sets"))
-    if h["kind"] != "pr" and f["lifts"]:
-        cells.append((str(f["lifts"]), "lift" if f["lifts"] == 1 else "lifts"))
     value_f = sans(60, 600)
-    _stats(L, y, cells[:3], value_f, sans(30), WHITE, SOFT, label_first=True)
+    _stats(L, y, _facts(f), value_f, sans(30), WHITE, SOFT, label_first=True)
     y -= _cap(value_f) + 26 + 30 + 44                      # the lowest the ranked lifts may reach
     # From the top down: the line, the number, and the lifts ranked right under it. With five lifts and a line
     # under the number, the number moves up to make the room.
