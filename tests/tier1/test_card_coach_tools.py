@@ -172,6 +172,39 @@ def test_a_first_card_of_hangs_asks_for_no_lift_numbers_and_calls_nothing_a_gues
     assert out.startswith("error: first card"), out
 
 
+def test_a_list_held_on_the_lift_question_goes_out_as_the_list_through_either_tool(db, coach_on, quiet, monkeypatch):
+    """Production's order since the 2026-12-27 night ship: the coach asks, reads the answer itself, and sends the held
+    card with set_lift_anchors (a number) or start_workout_session no_anchors=true (no number). Either way the card is
+    the list it wrote, hangs and all, and the result says what the card shows."""
+    from agent_tools import dispatch_tool
+    monkeypatch.setattr(config, "FIRST_CARD_ALONE_ENABLED", True, raising=False)
+    mixed = HANG_DAY[:2] + [{"name": "barbell row", "sets": 3, "reps": 8}]
+    the_list = [("weighted_pull_up", "added")] * 4 + [("dead_hang", "hold")] * 6 + [("barbell_row", None)] * 3
+
+    def person():
+        return make_user(db, onboarding_step=3, experience="intermediate", equipment="full_gym", current_split="none",
+                         preferred_channel="imessage")
+
+    # "no clue": the start tool again, with no list
+    u = person()
+    ask = dispatch_tool("start_workout_session", {"template_key": "pull", "exercises": mixed}, u.id)
+    assert ask.startswith("error: first card") and "what weight they use for barbell row" in ask.lower(), ask
+    assert "bench and squat" not in ask and "Your list is kept" in ask
+    out = dispatch_tool("start_workout_session", {"no_anchors": True}, u.id)
+    assert out.startswith("ok: pull session") and "from your one-off list" in out, out
+    assert "The card shows: weighted pull up 4 × +35×5, dead hang (20 mm edge) 6 × 10 s, barbell row 3×8 @" in out, out
+    ws, rows = _rows(db, u.id)
+    assert [(r.exercise, r.kind) for r in rows] == the_list
+
+    # a number: the lift-numbers tool sends the same list, the row at what they said
+    v = person()
+    dispatch_tool("start_workout_session", {"template_key": "pull", "exercises": mixed}, v.id)
+    out = dispatch_tool("set_lift_anchors", {"lifts": [{"exercise": "row", "weight": 135, "reps": 8}]}, v.id)
+    assert out.startswith("ok: saved") and "the list you wrote before asking, not their saved day" in out, out
+    ws, rows = _rows(db, v.id)
+    assert [(r.exercise, r.kind) for r in rows] == the_list and rows[-1].planned_weight == 135.0
+
+
 def test_a_bad_row_is_refused_in_words_that_say_what_is_allowed_and_nothing_is_sent(db, coach_on, quiet, climber):  # noqa: F811
     from agent_tools import dispatch_tool
     from models import WorkoutSession

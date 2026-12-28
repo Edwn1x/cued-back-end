@@ -641,15 +641,17 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
                 f"that template_key. Otherwise reply with exactly [silent].")
     if r.get("one_off"):
         rows = ""
-        if any(isinstance(x, dict) and x.get("kind") for x in (one_off or [])):
-            # Rows that are not a weight and reps: what the card shows for each, so a line about it matches.
-            from workouts.session_ops import card_lines
-            from models import get_session as _open
-            _s = _open()
-            try:
+        from models import SetLog, get_session as _open
+        _s = _open()
+        try:
+            # Rows that are not a weight and reps: what the card shows for each, so a line about it matches. Read
+            # from the card that went out, not from this call's list: with no_anchors=true and no list, the card is
+            # the list that was waiting on the lift question.
+            if _s.query(SetLog.id).filter(SetLog.session_id == r["session_id"], SetLog.kind.isnot(None)).first():
+                from workouts.session_ops import card_lines
                 rows = f" The card shows: {card_lines(_s, r['session_id'])}."
-            finally:
-                _s.close()
+        finally:
+            _s.close()
         return (f"ok: {r['template_key']} session #{r['session_id']} sent as a {how} ({r['sets']} sets) from your "
                 f"one-off list — NOT saved as their routine (their usual {r['template_key']} day is untouched).{rows}"
                 f"{first}{silent}")
