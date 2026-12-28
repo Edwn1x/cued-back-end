@@ -139,3 +139,26 @@ def test_ur_before_a_state_is_youre(slang, plain):
     """Simulated 2026-12-05: the card-setup text read "If your familiar with iMessage games"."""
     import plain_voice
     assert plain_voice.plainify(slang) == plain
+
+
+def test_a_capital_w_alone_is_left_as_it_is():
+    """Production 2026-12-26 (user 51): a gym "on W Benjamin Holt" was sent as "on With Benjamin Holt"."""
+    from plain_voice import plainify
+    assert plainify("Valley Fitness on W Benjamin Holt has weights") == "Valley Fitness on W Benjamin Holt has weights"
+    assert plainify("That's a W for the week") == "That's a W for the week"
+    # the slang itself, written small, is still spelled out
+    assert plainify("Eggs w toast") == "Eggs with toast"
+    assert plainify("Eggs w/ toast and w/o butter") == "Eggs with toast and without butter"
+
+
+def test_the_full_stop_of_am_and_pm_does_not_start_a_sentence():
+    """Production 2026-12-26 (user 51): "from 10 a.m. to 4:30 p.m." was sent as "from 10 a.m. To 4:30 p.m."."""
+    from plain_voice import plainify
+    hours = "It's open Tuesday from 10 a.m. to 4:30 p.m., with last entry at 4 p.m."
+    assert plainify(hours) == hours
+    assert plainify("Hours are 10 a.m.\u20134 p.m. on scheduled days.") == "Hours are 10 a.m.\u20134 p.m. on scheduled days."
+    assert plainify("Pick one, e.g. eggs, vs. skipping it.") == "Pick one, e.g. eggs, vs. skipping it."
+    # a real sentence start is still capitalised, after a time or anywhere else
+    assert plainify("it closes at 4 p.m. Then we eat. after that, sleep.") == "It closes at 4 p.m. Then we eat. After that, sleep."
+    assert plainify("ham. then eggs") == "Ham. Then eggs"
+
