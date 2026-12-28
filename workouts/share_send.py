@@ -1,5 +1,5 @@
 """
-The share card, sent: when it goes, the lineup of five and the pick, their own picture, and the coach's tool
+The share card, sent: when it goes, the lineup of every style and the pick, their own picture, and the coach's tool
 (SHARE_CARD_ENABLED). The picture itself is workouts/share_card.py.
 
 Founder 2026-12-27: "make some sort of card for workouts that can be shared/posted on IG stories when workouts are
@@ -7,18 +7,19 @@ completed", and on how they choose a look: send "a rendition of all 5 different 
 just download straight from imessage". It has to cost the person nothing and it must not bury the thread, so:
 
   after a finished session   after_session(), called once the summary and the coach's note have gone. Their first
-                             finished session with this on gets the lineup: all five styles as five picture bubbles
-                             and one line. After that a session with a PR gets one card, in the style they picked
+                             finished session with this on gets the lineup: every style (share_card.STYLES) as
+                             one stack of pictures, and one line. After that a session with a PR gets one card, in
+                             the style they picked
                              (share_card.default_style until they have). Any other session gets nothing, and there
                              is never more than one of these a day.
   the pick                   a heart (or a thumbs-up) on one of the pictures makes it their style: tapbacks.record
                              keeps the tapback on the row, and the row's marker says which style it was.
-  when they ask              send_share_card, the coach's tool: a card, all five again, the next style, a style
+  when they ask              send_share_card, the coach's tool: a card, every style again, the next style, a style
                              they name, and the card over a picture they sent on that turn. Whether a picture is a
                              mirror pic or a meal is the coach's call: it is the one looking at it.
 
-iMessage only. One card is its own picture bubble (sms._send_imessage_attachment). Several at once, the five
-styles or the two over their picture, go as ONE message (sms._send_imessage_attachments), which iMessage shows as
+iMessage only. One card is its own picture bubble (sms._send_imessage_attachment). Several at once, every
+style or the ones their picture goes on, go as ONE message (sms._send_imessage_attachments), which iMessage shows as
 a stack to swipe through with one button to save them all (founder, 2026-12-27: "all the images together as one
 image carousel"). Either way every picture has its own Message row whose body is a marker, "[share card: sticker]",
 under its own id, so the coach's view of the thread shows a card went out and a heart on one picture has a row to
@@ -32,7 +33,7 @@ What is kept, on users.share_card:
      "recent": ["giraffe", "car"],           the comparisons on their last five cards, so the next one differs
      "last": {"session_id": 9, "key": "car"} which session the newest of those is for: the same session drawn
                                              again (another style) says the same thing
-     "lineup_at": iso,                       when all five went
+     "lineup_at": iso,                       when the lineup of every style went
      "unasked_on": "2026-12-27"}             their local day of the last card nobody asked for
 """
 from __future__ import annotations
@@ -211,6 +212,18 @@ def set_style(user_id: int, style: str) -> bool:
     return True
 
 
+def start_over(user_id: int) -> None:
+    """Forget the style they picked and that the lineup went: every style goes again after their next finished
+    workout, as it did after their first. They asked for that one, so today's unasked card does not stand in its
+    way."""
+    def change(st: dict) -> None:
+        st.pop("style", None)
+        st.pop("lineup_at", None)
+        st.pop("unasked_on", None)
+    _update(user_id, change)
+    logger.info("SHARE_CARD_START_OVER user=%s", user_id)
+
+
 def _note_sent(job: _Job, *, lineup: bool = False) -> None:
     """After cards for `job` went: remember its comparison (once per session), and that the lineup has been seen."""
     def change(st: dict) -> None:
@@ -279,9 +292,10 @@ def _send_cards(job: _Job, styles, *, photo: bytes | None = None, clear: bool = 
     drawn = []
     for style in styles:
         on_photo = style in share_card.ON_A_PHOTO
-        data, mime = share_card.render(style, job.s, photo=photo if on_photo else None,
-                                       transparent=clear and on_photo, **job.about)
-        drawn.append((style, data, mime, bool(photo) and on_photo and not clear, clear and on_photo))
+        cleared = clear and style in share_card.CLEAR
+        data, mime = share_card.render(style, job.s, photo=photo if on_photo else None, transparent=cleared,
+                                       **job.about)
+        drawn.append((style, data, mime, bool(photo) and on_photo and not cleared, cleared))
     if len(drawn) > 1:
         together = _send_together(job, drawn)
         if together is not None:
@@ -392,26 +406,36 @@ SEND_SHARE_CARD_TOOL = {
     "name": "send_share_card",
     "description": (
         "Their last finished workout as a picture made for an Instagram story: one big number (a new PR, else the "
-        "total weight moved), a line like \"that's about three giraffes.\", and the name cued. It goes out as its "
-        "own picture bubble ABOVE your reply, and they save it straight from the thread. Five styles: receipt "
-        "(cream, every lift with its sets), number (blue, the number and three facts), photo (over a picture, three "
-        "facts), pass (a ticket, the week on its stub), sticker (over a picture, one cue ball per set, the PR set in "
-        "gold).\n"
+        "total weight moved), on most styles a line like \"that's about three giraffes.\", and the name cued. It "
+        "goes out as its own picture bubble ABOVE your reply, and they save it straight from the thread. Seven "
+        "styles: receipt (cream, every lift with its sets), number (blue, the number and three facts), photo (over "
+        "a picture, three facts), pass (a ticket, the week on its stub), sticker (over a picture, one cue ball per "
+        "set, the PR set in gold), album (their picture framed as an album cover, zoomed out, on a blurred copy of "
+        "itself, the lifts as its track list and three facts under them, without the giraffes line), recap (black, "
+        "the lifts ranked by their best set and three facts, in the look of a year-end wrapped card).\n"
         "Call it when they ask for one in any words (a card, a story, something to post), when they want to see "
         "every style or a different one, when they tell you which one they like, and when they send a picture to "
         "put it on.\n"
         "  show: \"one\" sends one card: in `style` when you give it, else the style they picked, else a default. "
-        "\"all\" sends all five as one stack of pictures they swipe through, so they can pick. \"next\" sends the style after the last card they were sent, same "
+        "\"all\" sends every style as one stack of pictures they swipe through, so they can pick. \"next\" sends "
+        "the style after the last card they were sent, same "
         "workout, and makes it theirs. \"none\" sends nothing: give it with `style` when all they did was say which "
-        "one they like.\n"
+        "one they like, or with `start_over`.\n"
         "  style: give it only when they name or point at one. A reply on one of the card pictures points at it: "
         "the text they replied to says which, \"[share card: sticker]\". It is saved as their style and later cards "
         "come in it. A heart on a picture already does this without you.\n"
         "  on_their_picture: true when this turn's picture is theirs to post: a mirror pic, a pump pic, them at the "
-        "gym, sent after a workout or with words like \"put my stats on this\". The photo and sticker styles go back "
-        "over it (cropped tall and darkened toward the bottom so the type reads; nothing about them is retouched). "
+        "gym, sent after a workout or with words like \"put my stats on this\". The photo, sticker and album styles "
+        "come back on it: photo and sticker fill the card with it (cropped tall and darkened toward the bottom so "
+        "the type reads), album shows it smaller, zoomed out, as a square cover with the lifts under it instead of "
+        "over it (a tall picture loses some of its top and bottom to the square), which is the one to send when "
+        "they want their picture zoomed out or framed. Nothing about them is retouched. "
         "A picture of food is still a meal to log. When you can't tell which it is, ask one question and send "
-        "nothing yet. Their picture is used for this card only and is not kept.\n"
+        "nothing yet. Their picture is used for this card only and is not kept, so a picture from an earlier text "
+        "is gone: to put another card on it, ask them to send it again.\n"
+        "  start_over: true, with show \"none\", when they want their picked style forgotten or want every style "
+        "sent again after their next finished workout. It clears the pick, and the whole stack goes by itself after "
+        "the next workout they finish, as it did after their first.\n"
         "  clear_background: true only when they ask for one with no background, to place on their own photo or "
         "video inside Instagram. Only the sticker and photo styles have one; it comes as the sticker unless photo "
         "is the one they picked or you name.\n"
@@ -424,13 +448,15 @@ SEND_SHARE_CARD_TOOL = {
         "type": "object",
         "properties": {
             "show": {"type": "string", "enum": list(SHOW),
-                     "description": "one: one card. all: all five. next: the next style. none: save `style`, send nothing."},
+                     "description": "one: one card. all: every style. next: the next style. none: save `style`, send nothing."},
             "style": {"type": "string", "enum": list(share_card.STYLES),
                       "description": "Only when they named or pointed at a style. Saved as theirs."},
             "on_their_picture": {"type": "boolean",
                                  "description": "true: over the picture they sent on this turn (them or the gym, not food)."},
             "clear_background": {"type": "boolean",
                                  "description": "true: no background, for placing inside Instagram. Only when asked."},
+            "start_over": {"type": "boolean",
+                           "description": "true with show none: forget their pick; every style goes after their next finished workout."},
         },
         "required": ["show"],
     },
@@ -479,6 +505,23 @@ def _last_sent_style(user_id: int) -> str | None:
     return style_of(row[0]) if row else None
 
 
+def _had_one_on_their_picture(user_id: int) -> bool:
+    """Whether a card of theirs ever went out over a picture they sent (the row's marker says so)."""
+    from models import get_session, Message
+    session = get_session()
+    try:
+        return session.query(Message.id).filter(
+            Message.user_id == user_id, Message.direction == "out", Message.message_type == MESSAGE_TYPE,
+            Message.body.like(f"{MARKER_PREFIX}%, on their picture]")).first() is not None
+    finally:
+        session.close()
+
+
+def _listed(words: list[str]) -> str:
+    """"photo", "photo and sticker", "photo, sticker and album"."""
+    return words[0] if len(words) == 1 else f"{', '.join(words[:-1])} and {words[-1]}"
+
+
 def _what_it_shows(job: _Job) -> str:
     h = job.headline
     lead = f"{h.get('value')} ({h.get('label', '').rstrip('.')})" if h.get("kind") == "pr" else str(h.get("value"))
@@ -498,9 +541,15 @@ def handle_send_share_card(user_id: int, tool_input: dict, *, message_id=None) -
     if style is not None and style not in share_card.STYLES:
         return f"error: style must be one of {', '.join(share_card.STYLES)}; nothing sent"
     theirs, clear = ti.get("on_their_picture") is True, ti.get("clear_background") is True
+    if show == "none" and ti.get("start_over") is True:
+        start_over(user_id)
+        return ("ok: their picked style is cleared, and every style goes again as one stack after the next workout "
+                "they finish (a workout card they complete; it sends by itself, once that day). Nothing was sent "
+                "now. One short line saying that, no question.")
     if show == "none":
         if style is None:
-            return "error: nothing to do: show none takes the `style` they picked; nothing sent or saved"
+            return ("error: nothing to do: show none takes the `style` they picked, or start_over; nothing sent or "
+                    "saved")
         set_style(user_id, style)
         return (f"ok: {style} is their style from now on; cards after a PR come in it. Nothing was sent. One short "
                 "line, no question.")
@@ -532,7 +581,7 @@ def handle_send_share_card(user_id: int, tool_input: dict, *, message_id=None) -
         style = order[(order.index(after) + 1) % len(order)] if after in order else order[0]
         styles = [style]
     elif clear:
-        styles = [style if style in share_card.ON_A_PHOTO else picked if picked in share_card.ON_A_PHOTO else "sticker"]
+        styles = [style if style in share_card.CLEAR else picked if picked in share_card.CLEAR else "sticker"]
     elif theirs:
         styles = ([style] if style in share_card.ON_A_PHOTO else [picked] if picked in share_card.ON_A_PHOTO
                   else list(share_card.ON_A_PHOTO))
@@ -550,13 +599,31 @@ def handle_send_share_card(user_id: int, tool_input: dict, *, message_id=None) -
     shows = _what_it_shows(job)
     body_rule = " Nothing about how they look." if theirs else ""
     if lineup:
-        stand_in = ("" if photo else " The photo and sticker ones are on a stand-in picture: a mirror pic or a pump "
-                                    "pic from them replaces it.")
-        return (f"ok: sent {len(sent)} of the five styles ({', '.join(sent)}) as one stack of pictures to swipe "
+        stand_in = ("" if photo else " The photo, sticker and album ones are on a stand-in picture: a mirror pic "
+                                    "or a pump pic from them replaces it.")
+        return (f"ok: sent {len(sent)} of the {len(styles)} styles ({', '.join(sent)}) as one stack of pictures to swipe "
                 f"through, above your reply: {shows}. A heart on one, or telling you which, makes it their "
                 f"style.{stand_in} One or two short lines saying that, none of the card's numbers.{body_rule}")
     kind = "with a clear background" if clear else ("over their picture" if theirs else "")
     saved = f" {style} is now their style." if style is not None and style in sent else ""
-    return (f"ok: sent the {' and '.join(sent)} card{'s' if len(sent) > 1 else ''} {kind}".rstrip()
-            + f", above your reply: {shows}.{saved} One short line from you, none of the card's numbers, no "
+    # What the album did to their picture, so the line about it is true: the cover is a square.
+    square = (" The album's cover is a square cut from the middle of their picture, shown smaller: a tall picture "
+              "has lost some of its top and bottom." if theirs and "album" in sent else "")
+    # A picture style that went with no picture of theirs: what is on it instead, and that theirs can be. Without
+    # this the coach knows only that the card was sent. Given the fact alone it still said only "Sent the album
+    # one." (gpt-6.2-sol, 2 of 2, 2026-12-28), so the line is asked for, once they need it: someone who has had a
+    # card on their own picture knows already and is not told again.
+    bare = "" if theirs or clear else next((s for s in sent if s in share_card.ON_A_PHOTO), "")
+    no_picture, lines = "", "One short line from you"
+    if bare:
+        no_picture = (" No picture of theirs came with this text, so the album's cover is Cued's own (blue, with the "
+                      "mark): a mirror pic or a pump pic from them becomes the cover." if bare == "album" else
+                      f" No picture of theirs came with this text, so the {bare} card is on a stand-in picture: a "
+                      "mirror pic or a pump pic from them replaces it.")
+        if _had_one_on_their_picture(user_id):
+            no_picture += " They have had a card on their own picture before, so they know."
+        else:
+            lines = "One or two short lines from you, one of them telling them that"
+    return (f"ok: sent the {_listed(sent)} card{'s' if len(sent) > 1 else ''} {kind}".rstrip()
+            + f", above your reply: {shows}.{saved}{square}{no_picture} {lines}, none of the card's numbers, no "
               f"question.{body_rule}")
