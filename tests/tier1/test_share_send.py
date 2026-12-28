@@ -139,22 +139,25 @@ def test_the_lines_the_code_sends_are_written_in_standard_english():
 
 # ── after a finished workout ──────────────────────────────────────────────────────────────────────────────────────
 
-def test_the_first_finished_session_gets_all_five_then_one_line_and_the_swap_line(db, card_on):
+N = len(share_card.STYLES)
+
+
+def test_the_first_finished_session_gets_every_style_then_one_line_and_the_swap_line(db, card_on):
     u = _person(db)
     assert share_send.after_session(_first_day(db, u, days_ago=0)) == "lineup"
     sent = _pictures(card_on)
     assert [p["name"] for p in sent] == ["cued-receipt.png", "cued-number.png", "cued-photo.jpg", "cued-pass.png",
-                                         "cued-sticker.jpg"]
+                                         "cued-sticker.jpg", "cued-album.jpg", "cued-recap.png"]
     for p in sent:
         im = Image.open(io.BytesIO(base64.b64decode(p["data_base64"])))
         assert im.size == (1080, 1920) and p["phone"] == u.phone
-    assert _messages(card_on) == ["send-attachments"], "the five go as one message: one stack to swipe through"
+    assert _messages(card_on) == ["send-attachments"], "they go as one message: one stack to swipe through"
     rows = _out(db, u)
     assert [r.body for r in rows] == [*(f"[share card: {s}]" for s in share_card.STYLES), share_send.LINEUP_LINE,
                                       share_send.SWAP_LINE]
     assert all(r.message_type == "share_card" and r.provider_sid and r.channel == "imessage" for r in rows)
-    ids = [r.provider_sid for r in rows[:5]]
-    assert [i.split("/")[0] for i in ids] == [f"p:{n}" for n in range(5)] and len({i.split("/")[1] for i in ids}) == 1, \
+    ids = [r.provider_sid for r in rows[:N]]
+    assert [i.split("/")[0] for i in ids] == [f"p:{n}" for n in range(N)] and len({i.split("/")[1] for i in ids}) == 1, \
         "each picture's row is under that picture's own id inside the one message, so a heart on it is a pick"
     assert not any("?" in r.body for r in rows), "no question goes with a card"
     st = _state(db, u)
@@ -226,7 +229,7 @@ def test_a_picture_that_does_not_go_leaves_no_line_and_the_day_is_not_spent(db, 
     assert not _out(db, u) and "unasked_on" not in _state(db, u) and "lineup_at" not in _state(db, u)
 
 
-def test_when_the_one_message_is_refused_the_five_go_one_by_one(db, card_on, monkeypatch):
+def test_when_the_one_message_is_refused_they_go_one_by_one(db, card_on, monkeypatch):
     import sms
     u = _person(db)
 
@@ -234,10 +237,10 @@ def test_when_the_one_message_is_refused_the_five_go_one_by_one(db, card_on, mon
         raise RuntimeError("sidecar /send-attachments 502: groups are not supported here")
     monkeypatch.setattr(sms, "_send_imessage_attachments", refused)
     assert share_send.after_session(_first_day(db, u, days_ago=0)) == "lineup"
-    assert _messages(card_on) == ["send-attachment"] * 5
+    assert _messages(card_on) == ["send-attachment"] * N
     rows = _out(db, u)
-    assert [r.body for r in rows[:5]] == [f"[share card: {s}]" for s in share_card.STYLES]
-    assert all(r.provider_sid for r in rows[:5]) and rows[-1].body == share_send.SWAP_LINE
+    assert [r.body for r in rows[:N]] == [f"[share card: {s}]" for s in share_card.STYLES]
+    assert all(r.provider_sid for r in rows[:N]) and rows[-1].body == share_send.SWAP_LINE
 
 
 def test_a_send_that_may_have_landed_is_not_sent_twice(db, card_on, monkeypatch):
@@ -254,7 +257,7 @@ def test_a_send_that_may_have_landed_is_not_sent_twice(db, card_on, monkeypatch)
     rows = _out(db, u)
     assert [r.body for r in rows] == [*(f"[share card: {s}]" for s in share_card.STYLES), share_send.LINEUP_LINE,
                                       share_send.SWAP_LINE]
-    assert not any(r.provider_sid for r in rows[:5])
+    assert not any(r.provider_sid for r in rows[:N])
 
 
 def test_the_several_pictures_door_returns_one_id_per_picture_and_none_where_the_sidecar_gave_none(monkeypatch, imessage_on):
@@ -382,9 +385,9 @@ def test_all_of_them_again_the_next_style_and_just_saying_which(db, card_on):
     u = _person(db)
     _pr_day(db, u)
     out = _tool(u, show="all")
-    assert out.startswith("ok: sent 5 of the five styles") and "stand-in picture" in out
-    assert len(_pictures(card_on)) == 5 and _state(db, u)["lineup_at"]
-    assert _tool(u, show="next").startswith("ok: sent the receipt card"), "after the sticker comes the first again"
+    assert out.startswith(f"ok: sent {N} of the {N} styles") and "stand-in picture" in out
+    assert len(_pictures(card_on)) == N and _state(db, u)["lineup_at"]
+    assert _tool(u, show="next").startswith("ok: sent the receipt card"), "after the last style comes the first again"
     assert _state(db, u)["style"] == "receipt"
     assert _tool(u, show="next").startswith("ok: sent the number card") and _state(db, u)["style"] == "number"
     del card_on[:]
@@ -393,23 +396,25 @@ def test_all_of_them_again_the_next_style_and_just_saying_which(db, card_on):
     assert _tool(u, show="none").startswith("error:") and _tool(u, show="poster").startswith("error:")
 
 
-def test_their_picture_comes_back_under_the_photo_styles_and_is_kept_nowhere(db, card_on):
+def test_their_picture_comes_back_on_the_picture_styles_and_is_kept_nowhere(db, card_on):
     from agent_tools import begin_turn, dispatch_tool, pop_turn_state
     u = _person(db)
     _pr_day(db, u)
     begin_turn(u.id)
     _their_picture(u)
     out = dispatch_tool("send_share_card", {"show": "one", "on_their_picture": True}, u.id)
-    assert out.startswith("ok: sent the photo and sticker cards over their picture")
+    assert out.startswith("ok: sent the photo, sticker and album cards over their picture")
     assert "Nothing about how they look." in out
     sent = _pictures(card_on)
-    assert [p["name"] for p in sent] == ["cued-photo.jpg", "cued-sticker.jpg"]
-    assert _messages(card_on) == ["send-attachments"], "the two go as one message"
+    assert [p["name"] for p in sent] == ["cued-photo.jpg", "cued-sticker.jpg", "cued-album.jpg"]
+    assert _messages(card_on) == ["send-attachments"], "they go as one message"
     for p in sent:
         im = Image.open(io.BytesIO(base64.b64decode(p["data_base64"]))).convert("RGB")
-        assert im.getpixel((540, 60))[0] > 150, "their picture is behind it, not the dark stand-in"
+        at = (540, 60) if p["name"] != "cued-album.jpg" else (540, 420)       # the album's cover sits lower
+        assert im.getpixel(at)[0] > 150, "their picture is on it, not the dark stand-in"
     assert [r.body for r in _out(db, u)] == ["[share card: photo, on their picture]",
-                                             "[share card: sticker, on their picture]"]
+                                             "[share card: sticker, on their picture]",
+                                             "[share card: album, on their picture]"]
     again = dispatch_tool("send_share_card", {"show": "one", "on_their_picture": True}, u.id)
     assert again.startswith("error: a card already went out on this turn")
     pop_turn_state(u.id)                                             # the turn ends, and the picture with it
@@ -437,7 +442,7 @@ def test_the_picture_a_card_was_put_on_is_not_handed_to_the_build_that_keeps_pho
     plate = {"type": "image", "source": {**mine["source"], "data": base64.b64encode(buf.getvalue() + b" ").decode()}}
     anthropic_stub.push(ToolUse("send_share_card", {"show": "one", "on_their_picture": True}), "put it on your pic.")
     assert run_agent_loop(db.get(User, u.id), "", "freeform", image_data=mine, image_data_list=[mine, plate])
-    assert [p["name"] for p in _pictures(card_on)] == ["cued-photo.jpg", "cued-sticker.jpg"]
+    assert [p["name"] for p in _pictures(card_on)] == ["cued-photo.jpg", "cued-sticker.jpg", "cued-album.jpg"]
     db.expire_all()
     kept = db.query(KeptPhoto).filter(KeptPhoto.user_id == u.id).all()
     assert len(kept) == 1, "the other picture of the turn is kept as before; the one on the card is not"
@@ -459,6 +464,39 @@ def test_with_a_photo_style_picked_their_picture_comes_back_in_that_one(db, card
     assert dispatch_tool("send_share_card", {"show": "one", "on_their_picture": True}, u.id).startswith(
         "ok: sent the sticker card over their picture")
     assert [p["name"] for p in _pictures(card_on)] == ["cued-sticker.jpg"]
+
+
+def test_the_album_is_asked_for_by_name_goes_on_their_picture_alone_and_has_no_clear_version(db, card_on):
+    """The two styles added on 2026-12-27. Named, each goes alone and is theirs from then on. With the album picked,
+    a picture of theirs comes back as the album only, and a clear background (the album has none: its picture is
+    the card) comes as the sticker."""
+    from agent_tools import begin_turn, dispatch_tool, pop_turn_state
+    u = _person(db)
+    _pr_day(db, u)
+    assert _tool(u, show="one", style="recap").startswith("ok: sent the recap card")
+    assert _state(db, u)["style"] == "recap" and [p["name"] for p in _pictures(card_on)] == ["cued-recap.png"]
+    del card_on[:]
+    begin_turn(u.id)
+    _their_picture(u)
+    out = dispatch_tool("send_share_card", {"show": "one", "style": "album", "on_their_picture": True}, u.id)
+    assert out.startswith("ok: sent the album card over their picture") and _state(db, u)["style"] == "album"
+    assert "a square cut from the middle of their picture" in out, "so the coach does not say the whole picture shows"
+    assert [r.body for r in _out(db, u)][-1] == "[share card: album, on their picture]"
+    pop_turn_state(u.id)
+    del card_on[:]
+    begin_turn(u.id)
+    _their_picture(u)
+    assert dispatch_tool("send_share_card", {"show": "one", "on_their_picture": True}, u.id).startswith(
+        "ok: sent the album card over their picture"), "their style is one their picture goes on: that one alone"
+    pop_turn_state(u.id)
+    del card_on[:]
+    assert _tool(u, show="one", clear_background=True).startswith("ok: sent the sticker card with a clear background")
+    assert _tool(u, show="one", style="album", clear_background=True).startswith(
+        "ok: sent the sticker card with a clear background")
+    assert [p["name"] for p in _pictures(card_on)] == ["cued-sticker.png", "cued-sticker.png"]
+    assert _state(db, u)["style"] == "album", "asking for a clear one does not change the style they picked"
+    tool = share_send.SEND_SHARE_CARD_TOOL
+    assert "Seven styles" in tool["description"] and "album (" in tool["description"] and "recap (" in tool["description"]
 
 
 def test_a_clear_background_is_a_png_with_nothing_behind_it(db, card_on):
