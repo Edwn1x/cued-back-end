@@ -15,7 +15,7 @@
  * `delivery_status='failed'` row (the keystone) happen there, never hidden here.
  */
 
-import { Emoji, Spectrum, app as appCard, attachment, edit, poll, reaction, reply, text, type Message, type Space } from "spectrum-ts";
+import { Emoji, Spectrum, app as appCard, attachment, edit, group, poll, reaction, reply, text, type Message, type Space } from "spectrum-ts";
 import { effect as withEffect, imessage } from "spectrum-ts/providers/imessage";
 
 // ─── small helpers ───────────────────────────────────────────────────────────
@@ -181,6 +181,11 @@ export type Deps = {
    *  GIF: `attachment(bytes, {name, mimeType})`). No caption — a GIF bubble stands
    *  alone. Throws on failure. */
   sendAttachment: (phone: string, bytes: Uint8Array, name: string, mimeType: string) => Promise<{ provider_message_id: string | null }>;
+  /** Several pictures into the DM with `phone` as ONE message (`group(attachment, attachment, …)`): iMessage shows
+   *  two or three side by side and four or more as a stack to swipe through, with one button to save them all.
+   *  Each picture is still its own part: `item_ids[i]` is the id a tapback or a reply on picture i comes back
+   *  with ("p:i/<message id>"), in the order given. Throws on failure. */
+  sendAttachments: (phone: string, files: PictureFile[]) => Promise<{ provider_message_id: string | null; item_ids: (string | null)[] }>;
   /** Inbound kinds step 8: an iMessage poll (iOS 26) into the DM with `phone` —
    *  `poll(title, ...options)`. Returns the poll's Photon message id, which is also the
    *  prefix of every vote's id (step 7) — Flask stores it on the outbound row and routes
@@ -262,6 +267,16 @@ export function rebuildCardTarget(cs: CardSession): Message {
   } as unknown as Message;
 }
 
+/** The ids of a group send: the message's own id, and one per picture in the order sent ("p:0/<id>", "p:1/<id>", …).
+ *  A tapback or a reply on picture i comes back with item_ids[i], so Flask stores one row per picture under it.
+ *  null where the SDK gave none. */
+export function groupIds(sent: unknown, n: number): { provider_message_id: string | null; item_ids: (string | null)[] } {
+  const m = (sent ?? {}) as { id?: unknown; content?: { type?: unknown; items?: unknown } };
+  const items = m.content?.type === "group" && Array.isArray(m.content.items) ? (m.content.items as { id?: unknown }[]) : [];
+  const idOf = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
+  return { provider_message_id: idOf(m.id), item_ids: Array.from({ length: n }, (_, i) => idOf(items[i]?.id)) };
+}
+
 export type TypingState = "start" | "stop";
 const isTypingState = (v: unknown): v is TypingState => v === "start" || v === "stop";
 
@@ -295,6 +310,11 @@ export const ownTextTarget = (id: string): Message => rebuildCardTarget({ id });
 
 /** What /send-attachment accepts: pictures, and a calendar file (opens in their own calendar app). */
 export const ATTACHMENT_MIME = /^(image\/(gif|png|jpeg|webp)|text\/calendar)$/;
+/** What may go several-to-a-message: pictures only. */
+export const PICTURE_MIME = /^image\/(gif|png|jpeg|webp)$/;
+/** Pictures in one message: at least two (one is /send-attachment), and no more than a stack someone would swipe. */
+export const MAX_PICTURES = 10;
+export type PictureFile = { bytes: Uint8Array; name: string; mimeType: string };
 
 async function readJson(req: Request): Promise<Record<string, unknown> | null> {
   try {
@@ -505,6 +525,45 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
         return json(200, { ok: true, provider_message_id });
       } catch (err) {
         log("error", "attachment failed", { to: last4(body.phone), name: body.name, error: String(err) });
+        return json(502, { ok: false, error: String(err) });
+      }
+    }
+
+    if (req.method === "POST" && pathname === "/send-attachments") {
+      // Several pictures as one message, which iMessage shows as one stack to swipe through (the five story-card
+      // styles). Same rules per picture as /send-attachment; pictures only.
+      const body = await readJson(req);
+      const items: unknown[] | null = body && Array.isArray(body.items) ? body.items : null;
+      if (!body || !isNonEmptyString(body.phone) || !items) {
+        return json(400, { ok: false, error: "expected JSON {phone, items: [{name, mime_type, data_base64}, …]}" });
+      }
+      if (items.length < 2 || items.length > MAX_PICTURES) {
+        return json(400, { ok: false, error: `items must hold 2 to ${MAX_PICTURES} pictures` });
+      }
+      const files: PictureFile[] = [];
+      for (const [i, raw] of items.entries()) {
+        const it = (raw ?? {}) as Record<string, unknown>;
+        if (!isNonEmptyString(it.name) || !isNonEmptyString(it.mime_type) || !isNonEmptyString(it.data_base64)) {
+          return json(400, { ok: false, error: `items[${i}]: expected {name, mime_type, data_base64}` });
+        }
+        if (!PICTURE_MIME.test(it.mime_type)) {
+          return json(400, { ok: false, error: `items[${i}]: mime_type must be image/gif|png|jpeg|webp` });
+        }
+        if (it.data_base64.length > MAX_ATTACHMENT_B64) {
+          return json(400, { ok: false, error: `items[${i}]: data_base64 over ${MAX_ATTACHMENT_B64} chars` });
+        }
+        const bytes = Uint8Array.from(Buffer.from(it.data_base64, "base64"));
+        if (!bytes.length) return json(400, { ok: false, error: `items[${i}]: data_base64 decoded to nothing` });
+        files.push({ bytes, name: it.name, mimeType: it.mime_type });
+      }
+      if (!deps.connected()) return json(503, { ok: false, error: "spectrum stream not connected" });
+      try {
+        const { provider_message_id, item_ids } = await deps.sendAttachments(body.phone, files);
+        log("info", "attachments sent", { to: last4(body.phone), provider_message_id, pictures: files.length,
+          names: files.map((f) => f.name), bytes: files.reduce((n, f) => n + f.bytes.length, 0) });
+        return json(200, { ok: true, provider_message_id, item_ids });
+      } catch (err) {
+        log("error", "attachments failed", { to: last4(body.phone), pictures: files.length, error: String(err) });
         return json(502, { ok: false, error: String(err) });
       }
     }
@@ -1121,6 +1180,17 @@ async function main() {
       const sent = await dm.send(attachment(Buffer.from(bytes), { name, mimeType }));
       clearTypingInBackground(dm);
       return { provider_message_id: (Array.isArray(sent) ? sent[0]?.id : sent?.id) ?? null };
+    },
+    sendAttachments: async (phone, files) => {
+      const app = current;
+      if (!app) throw new Error("spectrum stream not connected");
+      const dm = await dmFor(app, phone);
+      const parts = files.map((f) => attachment(Buffer.from(f.bytes), { name: f.name, mimeType: f.mimeType }));
+      const [first, second, ...rest] = parts;
+      if (!first || !second) throw new Error("a group needs at least two pictures");
+      const sent = await dm.send(group(first, second, ...rest));
+      clearTypingInBackground(dm);
+      return groupIds(Array.isArray(sent) ? sent[0] : sent, files.length);
     },
     sendPoll: async (phone, title, options) => {
       const app = current;

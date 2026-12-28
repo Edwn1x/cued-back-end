@@ -148,6 +148,32 @@ def _send_imessage_attachment(phone: str, data: bytes, name: str, mime_type: str
     return data_.get("provider_message_id")
 
 
+def _send_imessage_attachments(phone: str, files: list[tuple[bytes, str, str]]) -> tuple[str | None, list[str | None]]:
+    """POST several pictures, (bytes, name, mime_type) each, to the sidecar's /send-attachments as ONE message:
+    iMessage shows two or three side by side and four or more as one stack to swipe through, with one button to
+    save them all. Returns (the message's id, one id per picture in the order given): a tapback or a reply on
+    picture i comes back with ids[i], None where the sidecar gave none. Raises on non-2xx, ok=false, or any
+    transport error — the caller decides what the fallback is."""
+    payload = {"phone": phone, "items": [{"name": name, "mime_type": mime_type,
+                                          "data_base64": base64.b64encode(data).decode("ascii")}
+                                         for data, name, mime_type in files]}
+    resp = requests.post(
+        config.SIDECAR_URL.rstrip("/") + "/send-attachments",
+        json=payload,
+        headers={"X-Internal-Secret": config.INTERNAL_SHARED_SECRET},
+        # Each picture is uploaded before the message goes; give every one of them room.
+        timeout=max(config.SIDECAR_TIMEOUT_S, 30) + 10 * len(files),
+    )
+    if resp.status_code >= 300:
+        raise RuntimeError(f"sidecar /send-attachments {resp.status_code}: {resp.text[:200]}")
+    data_ = resp.json()
+    if not isinstance(data_, dict) or not data_.get("ok"):
+        raise RuntimeError(f"sidecar /send-attachments not ok: {resp.text[:200]}")
+    given = data_.get("item_ids") if isinstance(data_.get("item_ids"), list) else []
+    ids = [given[i] if i < len(given) and isinstance(given[i], str) and given[i] else None for i in range(len(files))]
+    return data_.get("provider_message_id"), ids
+
+
 def _send_imessage_poll(phone: str, title: str, options: list[str]) -> str | None:
     """POST a poll to the sidecar's /poll (iMessage polls, iOS 26). Returns the poll's
     Photon message id — the prefix of every vote's id — so the caller can store it on
