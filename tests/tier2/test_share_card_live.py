@@ -350,7 +350,8 @@ def test_plain_talk_after_a_workout_sends_no_card(db, monkeypatch, cards, run):
                                         ("do you have one that looks like spotify wrapped", "recap")])
 def test_the_two_newer_styles_are_found_by_what_people_call_them(db, monkeypatch, cards, run, text, style):
     """Founder 2026-12-27: "more styles like an 'album' style and a spotify wrapped style". Asked for in those
-    words, that one card goes."""
+    words, that one card goes. The album went with no picture of theirs, so its cover is Cued's own: founder
+    2026-12-28 wants the coach to know that, so it can say a picture of theirs would go on the cover."""
     u, _ = _person(db, cards, lineup="before", today="pr")
     reply, seen = _say(db, monkeypatch, u, text)
     calls, wrong = _card_calls(seen), []
@@ -358,7 +359,12 @@ def test_the_two_newer_styles_are_found_by_what_people_call_them(db, monkeypatch
         wrong.append(f"wanted one send_share_card style={style}, got {calls}")
     if [n.split(".")[0] for n, _ in cards] != [f"cued-{style}"]:
         wrong.append(f"wanted the {style} card alone, got {[n for n, _ in cards]}")
-    wrong += _grade(text, reply, must_not=ONE_LINE_ONLY)
+    if style == "album":
+        wrong += _grade(text, reply, must=("tells them a picture of their own (a mirror pic, a gym pic) can be the "
+                                           "cover if they send one",),
+                        must_not=(*ONE_LINE_ONLY, "says or implies a picture of theirs is already on this card"))
+    else:
+        wrong += _grade(text, reply, must_not=ONE_LINE_ONLY)
     _report(f"asked for the {style} one", run, reply, seen, cards, wrong)
     assert not wrong, wrong
 

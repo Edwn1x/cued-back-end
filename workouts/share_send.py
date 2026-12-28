@@ -498,6 +498,18 @@ def _last_sent_style(user_id: int) -> str | None:
     return style_of(row[0]) if row else None
 
 
+def _had_one_on_their_picture(user_id: int) -> bool:
+    """Whether a card of theirs ever went out over a picture they sent (the row's marker says so)."""
+    from models import get_session, Message
+    session = get_session()
+    try:
+        return session.query(Message.id).filter(
+            Message.user_id == user_id, Message.direction == "out", Message.message_type == MESSAGE_TYPE,
+            Message.body.like(f"{MARKER_PREFIX}%, on their picture]")).first() is not None
+    finally:
+        session.close()
+
+
 def _listed(words: list[str]) -> str:
     """"photo", "photo and sticker", "photo, sticker and album"."""
     return words[0] if len(words) == 1 else f"{', '.join(words[:-1])} and {words[-1]}"
@@ -590,6 +602,21 @@ def handle_send_share_card(user_id: int, tool_input: dict, *, message_id=None) -
     # What the album did to their picture, so the line about it is true: the cover is a square.
     square = (" The album's cover is a square cut from the middle of their picture, shown smaller: a tall picture "
               "has lost some of its top and bottom." if theirs and "album" in sent else "")
+    # A picture style that went with no picture of theirs: what is on it instead, and that theirs can be. Without
+    # this the coach knows only that the card was sent. Given the fact alone it still said only "Sent the album
+    # one." (gpt-6.2-sol, 2 of 2, 2026-12-28), so the line is asked for, once they need it: someone who has had a
+    # card on their own picture knows already and is not told again.
+    bare = "" if theirs or clear else next((s for s in sent if s in share_card.ON_A_PHOTO), "")
+    no_picture, lines = "", "One short line from you"
+    if bare:
+        no_picture = (" No picture of theirs came with this text, so the album's cover is Cued's own (blue, with the "
+                      "mark): a mirror pic or a pump pic from them becomes the cover." if bare == "album" else
+                      f" No picture of theirs came with this text, so the {bare} card is on a stand-in picture: a "
+                      "mirror pic or a pump pic from them replaces it.")
+        if _had_one_on_their_picture(user_id):
+            no_picture += " They have had a card on their own picture before, so they know."
+        else:
+            lines = "One or two short lines from you, one of them telling them that"
     return (f"ok: sent the {_listed(sent)} card{'s' if len(sent) > 1 else ''} {kind}".rstrip()
-            + f", above your reply: {shows}.{saved}{square} One short line from you, none of the card's numbers, no "
+            + f", above your reply: {shows}.{saved}{square}{no_picture} {lines}, none of the card's numbers, no "
               f"question.{body_rule}")

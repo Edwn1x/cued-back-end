@@ -517,6 +517,40 @@ def test_the_album_is_asked_for_by_name_goes_on_their_picture_alone_and_has_no_c
     assert "Seven styles" in tool["description"] and "album (" in tool["description"] and "recap (" in tool["description"]
 
 
+def test_a_picture_style_with_no_picture_of_theirs_says_what_is_on_it_instead(db, card_on):
+    """Founder 2026-12-28, on "the coach is told only that the card was sent. It is not told the cover is Cued's
+    own, so it won't necessarily say send me a pic and I'll put it on the cover": "add this also". The result
+    names what is on the card in place of their picture, that a picture of theirs can go there, and asks for a line
+    telling them (with the fact alone the coach said only "Sent the album one."). Once a card of theirs has gone
+    on their own picture they know, and the line is not asked for again."""
+    from agent_tools import begin_turn, dispatch_tool, pop_turn_state
+    u = _person(db)
+    _pr_day(db, u)
+    out = _tool(u, show="one", style="album")
+    assert out.startswith("ok: sent the album card, above your reply")
+    assert "No picture of theirs came with this text, so the album's cover is Cued's own" in out
+    assert "a mirror pic or a pump pic from them becomes the cover" in out
+    assert "One or two short lines from you, one of them telling them that, none of the card's numbers" in out
+    assert [r.body for r in _out(db, u)][-1] == "[share card: album]"
+    for style in ("photo", "sticker"):
+        out = _tool(u, show="one", style=style)
+        assert f"so the {style} card is on a stand-in picture: a mirror pic or a pump pic from them replaces it" in out
+    # Not said when there is nothing to say it about: a style with no picture in it, their own picture, a clear one.
+    for kw in ({"style": "receipt"}, {"style": "recap"}, {"style": "sticker", "clear_background": True}):
+        out = _tool(u, show="one", **kw)
+        assert out.startswith("ok: sent") and "No picture of theirs" not in out and "One short line from you" in out, kw
+    begin_turn(u.id)
+    _their_picture(u)
+    out = dispatch_tool("send_share_card", {"show": "one", "style": "album", "on_their_picture": True}, u.id)
+    pop_turn_state(u.id)
+    assert out.startswith("ok: sent the album card over their picture") and "No picture of theirs" not in out
+    assert "Cued's own" not in out and "One short line from you" in out
+    # They have now had a card on their own picture: the fact is still there, the line about it is not asked for.
+    out = _tool(u, show="one", style="album")
+    assert "the album's cover is Cued's own" in out and "They have had a card on their own picture before" in out
+    assert "One short line from you, none of the card's numbers" in out and "telling them that" not in out
+
+
 def test_a_clear_background_is_a_png_with_nothing_behind_it(db, card_on):
     u = _person(db)
     _pr_day(db, u)
