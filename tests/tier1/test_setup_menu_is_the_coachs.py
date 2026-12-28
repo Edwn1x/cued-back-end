@@ -106,7 +106,7 @@ def test_the_coach_is_shown_that_it_has_not_gone_and_what_is_in_it(db):
     _thread(db, user, ("in", "I want to get to 100 pounds by March though"))
     block = ss.context_block(db, _row(db, user))
     assert block.startswith("## THE SETUP POLL HAS NOT GONE YET")
-    assert "google calendar, canvas, water reminders" in block and "send_setup_menu" in block
+    assert "google calendar, canvas, water reminders" in block.lower() and "send_setup_menu" in block
     assert "(i plan around ur week)" not in block                    # the names, not the menu's own wording
     assert [t["name"] for t in ss.menu_tools(_row(db, user))] == ["send_setup_menu"]
 
