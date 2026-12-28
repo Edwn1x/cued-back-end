@@ -20,6 +20,8 @@ import {
   EFFECTS,
   ownTextTarget,
   sendWithEffect,
+  groupIds,
+  MAX_PICTURES,
   type Deps,
 } from "./index.ts";
 import { edit, text } from "spectrum-ts";
@@ -61,6 +63,10 @@ function deps(overrides: Partial<Deps> = {}): Deps & { calls: unknown[][] } {
       calls.push(["sendAttachment", phone, bytes.length, name, mimeType]);
       return { provider_message_id: "photon-att-1" };
     },
+    sendAttachments: async (phone, files) => {
+      calls.push(["sendAttachments", phone, files.map((f) => [f.bytes.length, f.name, f.mimeType])]);
+      return { provider_message_id: "photon-grp-1", item_ids: files.map((_, i) => `p:${i}/photon-grp-1`) };
+    },
     editText: async (phone, messageId, body) => {
       calls.push(["editText", phone, messageId, body]);
     },
@@ -86,7 +92,7 @@ function req(path: string, init: RequestInit & { secret?: string | null } = {}) 
 describe("auth", () => {
   test("every route 401s without the shared secret", async () => {
     const h = createHandler(deps());
-    for (const [m, p] of [["GET", "/health"], ["POST", "/send"], ["POST", "/contact-card"], ["POST", "/typing"], ["POST", "/react"], ["POST", "/read"], ["POST", "/send-attachment"], ["POST", "/poll"], ["POST", "/edit"]] as const) {
+    for (const [m, p] of [["GET", "/health"], ["POST", "/send"], ["POST", "/contact-card"], ["POST", "/typing"], ["POST", "/react"], ["POST", "/read"], ["POST", "/send-attachment"], ["POST", "/send-attachments"], ["POST", "/poll"], ["POST", "/edit"]] as const) {
       const res = await h(req(p, { method: m, secret: null, body: m === "POST" ? "{}" : undefined }));
       expect(res.status).toBe(401);
       expect(await res.json()).toEqual({ ok: false, error: "unauthorized" });
@@ -659,6 +665,62 @@ describe("POST /send-attachment", () => {
     expect(((await boom.json()) as { error: string }).error).toContain("Target not allowed");
     const down = await createHandler(deps({ connected: () => false }))(req("/send-attachment", { method: "POST", body: payload }));
     expect(down.status).toBe(503);
+  });
+});
+
+describe("POST /send-attachments", () => {
+  // Several pictures as one message: iMessage shows them as one stack to swipe through (the story-card styles).
+  const png = (n: number) => Buffer.from("\u0089PNG" + "\u0000".repeat(n), "latin1").toString("base64");
+  const item = (name: string, n = 20, mime = "image/png") => ({ name, mime_type: mime, data_base64: png(n) });
+
+  test("hands the SDK every picture in order and returns the message id with one id per picture", async () => {
+    const d = deps();
+    const res = await createHandler(d)(req("/send-attachments", {
+      method: "POST", body: JSON.stringify({ phone: "+12094205037", items: [item("cued-receipt.png", 20), item("cued-number.png", 21),
+                                                                             item("cued-photo.jpg", 22, "image/jpeg")] }),
+    }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, provider_message_id: "photon-grp-1",
+                                       item_ids: ["p:0/photon-grp-1", "p:1/photon-grp-1", "p:2/photon-grp-1"] });
+    expect(d.calls).toEqual([["sendAttachments", "+12094205037", [[24, "cued-receipt.png", "image/png"], [25, "cued-number.png", "image/png"],
+                                                                  [26, "cued-photo.jpg", "image/jpeg"]]]]);
+  });
+
+  test("400 on one picture, too many, a file that is not a picture, a missing field, empty bytes, or bad json", async () => {
+    const d = deps();
+    const h = createHandler(d);
+    for (const body of ["{}", "nope",
+                        JSON.stringify({ phone: "+1", items: [item("a.png")] }),
+                        JSON.stringify({ phone: "+1", items: Array.from({ length: MAX_PICTURES + 1 }, (_, i) => item(`a${i}.png`)) }),
+                        JSON.stringify({ phone: "+1", items: [item("a.png"), item("b.ics", 20, "text/calendar")] }),
+                        JSON.stringify({ phone: "+1", items: [item("a.png"), { name: "b.png", mime_type: "image/png" }] }),
+                        JSON.stringify({ phone: "+1", items: [item("a.png"), { name: "b.png", mime_type: "image/png", data_base64: "!!!!" }] }),
+                        JSON.stringify({ phone: "+1", items: "a.png" }),
+                        JSON.stringify({ items: [item("a.png"), item("b.png")] })]) {
+      const res = await h(req("/send-attachments", { method: "POST", body }));
+      expect(res.status).toBe(400);
+    }
+    expect(d.calls).toEqual([]);
+  });
+
+  test("provider throw → 502 with the error text; stream down → 503", async () => {
+    const payload = JSON.stringify({ phone: "+1555", items: [item("a.png"), item("b.png")] });
+    const boom = await createHandler(deps({ sendAttachments: async () => { throw new Error("groups are not supported here"); } }))(
+      req("/send-attachments", { method: "POST", body: payload }));
+    expect(boom.status).toBe(502);
+    expect(((await boom.json()) as { error: string }).error).toContain("groups are not supported");
+    const down = await createHandler(deps({ connected: () => false }))(req("/send-attachments", { method: "POST", body: payload }));
+    expect(down.status).toBe(503);
+  });
+
+  test("groupIds reads the message id and each picture's own id from what the SDK returns", () => {
+    const sent = { id: "GUID-1", content: { type: "group", items: [{ id: "p:0/GUID-1" }, { id: "p:1/GUID-1" }, { id: "p:2/GUID-1" }] } };
+    expect(groupIds(sent, 3)).toEqual({ provider_message_id: "GUID-1", item_ids: ["p:0/GUID-1", "p:1/GUID-1", "p:2/GUID-1"] });
+    // fewer items back than sent, or not a group at all: the missing ids are null, never another picture's
+    expect(groupIds({ id: "GUID-2", content: { type: "group", items: [{ id: "p:0/GUID-2" }] } }, 2)).toEqual(
+      { provider_message_id: "GUID-2", item_ids: ["p:0/GUID-2", null] });
+    expect(groupIds({ id: "GUID-3", content: { type: "attachment" } }, 2)).toEqual({ provider_message_id: "GUID-3", item_ids: [null, null] });
+    expect(groupIds(undefined, 2)).toEqual({ provider_message_id: null, item_ids: [null, null] });
   });
 });
 

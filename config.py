@@ -100,8 +100,8 @@ SUNDAY_REVIEW_FOLDS_PROMISES_ENABLED = os.getenv("SUNDAY_REVIEW_FOLDS_PROMISES_E
 SUNDAY_REVIEW_LANDS_ENABLED = os.getenv("SUNDAY_REVIEW_LANDS_ENABLED", "true").lower() == "true"
 # While a sit-down is open the coach is shown each standing reminder with what happened after it over the last two
 # weeks (reminder_review.py), and asks about the one or two that look spent: keep, move or drop. It asks; it never
-# pauses or cancels one itself. Off, and not on the trial list (trial.py): the sit-down is as before.
-SUNDAY_REVIEW_REMINDERS_ENABLED = os.getenv("SUNDAY_REVIEW_REMINDERS_ENABLED", "false").lower() == "true"
+# pauses or cancels one itself. Off: the sit-down is as before.
+SUNDAY_REVIEW_REMINDERS_ENABLED = os.getenv("SUNDAY_REVIEW_REMINDERS_ENABLED", "true").lower() == "true"   # on for everyone since 2026-12-28 (trial.ON_FOR_EVERYONE)
 NIGHTLY_RECAP_SWEEP_MINUTES = int(os.getenv("NIGHTLY_RECAP_SWEEP_MINUTES", "10"))
 # Meals mid-setup (onboarding_meals.py, founder 2026-10-27): a meal text / any photo from a
 # user still in onboarding runs the normal agent loop (log_meal etc.), then code asks the
@@ -990,9 +990,8 @@ REMINDER_QUIET_CHECKIN_EVERY_DAYS = float(os.getenv("REMINDER_QUIET_CHECKIN_EVER
 # time, so the coach guessed 1:30pm and 7:45pm every day, next to her 12:00 lunch and 7:00pm dinner reminders: five a
 # day. With this, set_reminder takes `after` (a meal or a workout, a delay, the time of day from which one counts) and
 # `time` becomes the time it goes on a day nothing is logged. The 60s sweep moves that day's one to the delay after
-# the meal or workout is logged. Off, and not on the trial list (trial.py): the tool has no `after`, and a row that
-# has one goes at its clock time.
-REMINDER_FOLLOWS_ENABLED = os.getenv("REMINDER_FOLLOWS_ENABLED", "false").lower() == "true"
+# the meal or workout is logged. Off: the tool has no `after`, and a row that has one goes at its clock time.
+REMINDER_FOLLOWS_ENABLED = os.getenv("REMINDER_FOLLOWS_ENABLED", "true").lower() == "true"   # on for everyone since 2026-12-28 (trial.ON_FOR_EVERYONE)
 REMINDER_FOLLOW_DEFAULT_DELAY_MIN = int(os.getenv("REMINDER_FOLLOW_DEFAULT_DELAY_MIN", "30"))
 # With no `from` given: a meal or workout logged within this long before the fallback time is the one it follows.
 REMINDER_FOLLOW_WINDOW_MIN = int(os.getenv("REMINDER_FOLLOW_WINDOW_MIN", "180"))
@@ -1003,8 +1002,8 @@ REMINDER_IN_REPLY_MIN = int(os.getenv("REMINDER_IN_REPLY_MIN", "20"))
 # each other go out as one text, written once from all of them, at the time of the first. And when the coach sets a
 # reminder within REMINDER_NEAR_MIN of one they already have, the tool result says which, when, and how many a day
 # that makes, so it can put the line on that one instead. Water rhythms and the program's gym ping are never folded
-# into another text. Off, and not on the trial list: every reminder goes alone, as before.
-REMINDERS_ONE_TEXT_ENABLED = os.getenv("REMINDERS_ONE_TEXT_ENABLED", "false").lower() == "true"
+# into another text. Off: every reminder goes alone, as before.
+REMINDERS_ONE_TEXT_ENABLED = os.getenv("REMINDERS_ONE_TEXT_ENABLED", "true").lower() == "true"   # on for everyone since 2026-12-28 (trial.ON_FOR_EVERYONE)
 REMINDERS_ONE_TEXT_WINDOW_MIN = int(os.getenv("REMINDERS_ONE_TEXT_WINDOW_MIN", "45"))
 REMINDER_NEAR_MIN = int(os.getenv("REMINDER_NEAR_MIN", "120"))
 # First text back after a long gap is a door, not an ack (founder 2026-11-04; live u33: 26 days
@@ -1833,6 +1832,13 @@ SETUP_SEQUENCE_YIELDS_TO_BRIEFING = os.getenv("SETUP_SEQUENCE_YIELDS_TO_BRIEFING
 # A setup step (the connect menu, the water offer) is not sent right after a reply that ends on a question
 # (setup_sequence.on_inbound). Off = it can follow any reply.
 SETUP_STEP_WAITS_FOR_ANSWER = os.getenv("SETUP_STEP_WAITS_FOR_ANSWER", "true").lower() == "true"
+# The connect menu ("Want to connect any of these?") is the coach's to send (setup_sequence.send_setup_menu): the coach
+# is shown that it has not gone yet and sends it right after a reply of its choosing; code no longer puts it behind
+# a reply on its own, and the sweep sends it once the thread has been quiet for SETUP_MENU_QUIET_MINUTES.
+# Production 2026-12-26 (user 134): the poll landed a second after "Where does 100 come from for you?".
+# Off = code sends it after the first reply that does not ask anything, as before.
+SETUP_MENU_COACH_TIMED_ENABLED = os.getenv("SETUP_MENU_COACH_TIMED_ENABLED", "true").lower() == "true"
+SETUP_MENU_QUIET_MINUTES = int(os.getenv("SETUP_MENU_QUIET_MINUTES", "30"))
 # A tapback on the coach's message advances the setup sequence like a text would (live
 # 2026-10-13: 👍 on "connected…" → nothing until quiet hours ended).
 SETUP_ADVANCES_ON_REACTION = os.getenv("SETUP_ADVANCES_ON_REACTION", "true").lower() == "true"

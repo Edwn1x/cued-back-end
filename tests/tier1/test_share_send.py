@@ -29,8 +29,19 @@ def _now():
 
 @pytest.fixture
 def card_on(monkeypatch, imessage_on, sidecar):
-    """The switch on for everyone, iMessage on, and the sidecar's doors recorded: (route, json) per call."""
+    """The switch on for everyone, iMessage on, and the sidecar's doors recorded: (route, json) per call. Its
+    several-pictures door answers as the real one does: the message's id, and one id per picture."""
+    import requests
     monkeypatch.setattr(config, "SHARE_CARD_ENABLED", True)
+    recorded = requests.post
+
+    def post(url, json=None, headers=None, timeout=None):
+        r = recorded(url, json=json, headers=headers, timeout=timeout)
+        if url.endswith("/send-attachments"):
+            pid = r.json()["provider_message_id"]
+            r._p = {"ok": True, "provider_message_id": pid, "item_ids": [f"p:{i}/{pid}" for i in range(len(json["items"]))]}
+        return r
+    monkeypatch.setattr(requests, "post", post)
     return sidecar
 
 
@@ -72,7 +83,19 @@ def _state(db, user):
 
 
 def _pictures(calls):
-    return [j for route, j in calls if route == "send-attachment"]
+    """Every picture that left, in order, by whichever door: {phone, name, mime_type, data_base64}."""
+    out = []
+    for route, j in calls:
+        if route == "send-attachment":
+            out.append(j)
+        elif route == "send-attachments":
+            out.extend({"phone": j["phone"], **item} for item in j["items"])
+    return out
+
+
+def _messages(calls):
+    """The picture messages that left: five styles sent together are one."""
+    return [route for route, _ in calls if route in ("send-attachment", "send-attachments")]
 
 
 def _days_back(db, user, days):
@@ -105,21 +128,37 @@ def test_the_marker_names_the_style_and_is_read_back():
     assert share_send.style_of("[share card: poster]") is None and share_send.style_of("made you one") is None
 
 
+def test_the_lines_the_code_sends_are_written_in_standard_english():
+    """What the code writes is standard English where it is written, and nothing respells it at the door (the
+    2026-12-27 evening ship). The handoff's lines were in the retired lowercase voice."""
+    from plain_voice import plainify
+    for line in (share_send.ONE_LINE, share_send.LINEUP_LINE, share_send.SWAP_LINE):
+        assert plainify(line) == line and line[0].isupper(), line
+    assert '("Made you one for your story.")' in share_send.SEND_SHARE_CARD_TOOL["description"]
+
+
 # ── after a finished workout ──────────────────────────────────────────────────────────────────────────────────────
 
-def test_the_first_finished_session_gets_all_five_then_one_line_and_the_swap_line(db, card_on):
+N = len(share_card.STYLES)
+
+
+def test_the_first_finished_session_gets_every_style_then_one_line_and_the_swap_line(db, card_on):
     u = _person(db)
     assert share_send.after_session(_first_day(db, u, days_ago=0)) == "lineup"
     sent = _pictures(card_on)
     assert [p["name"] for p in sent] == ["cued-receipt.png", "cued-number.png", "cued-photo.jpg", "cued-pass.png",
-                                         "cued-sticker.jpg"]
+                                         "cued-sticker.jpg", "cued-album.jpg", "cued-recap.png"]
     for p in sent:
         im = Image.open(io.BytesIO(base64.b64decode(p["data_base64"])))
         assert im.size == (1080, 1920) and p["phone"] == u.phone
+    assert _messages(card_on) == ["send-attachments"], "they go as one message: one stack to swipe through"
     rows = _out(db, u)
     assert [r.body for r in rows] == [*(f"[share card: {s}]" for s in share_card.STYLES), share_send.LINEUP_LINE,
                                       share_send.SWAP_LINE]
     assert all(r.message_type == "share_card" and r.provider_sid and r.channel == "imessage" for r in rows)
+    ids = [r.provider_sid for r in rows[:N]]
+    assert [i.split("/")[0] for i in ids] == [f"p:{n}" for n in range(N)] and len({i.split("/")[1] for i in ids}) == 1, \
+        "each picture's row is under that picture's own id inside the one message, so a heart on it is a pick"
     assert not any("?" in r.body for r in rows), "no question goes with a card"
     st = _state(db, u)
     assert st["lineup_at"] and st["unasked_on"] and len(st["recent"]) == 1 and "style" not in st
@@ -184,9 +223,72 @@ def test_a_picture_that_does_not_go_leaves_no_line_and_the_day_is_not_spent(db, 
 
     def down(*a, **k):
         raise RuntimeError("sidecar /send-attachment 502")
+    monkeypatch.setattr(sms, "_send_imessage_attachments", down)
     monkeypatch.setattr(sms, "_send_imessage_attachment", down)
     assert share_send.after_session(_first_day(db, u, days_ago=0)) is None
     assert not _out(db, u) and "unasked_on" not in _state(db, u) and "lineup_at" not in _state(db, u)
+
+
+def test_when_the_one_message_is_refused_they_go_one_by_one(db, card_on, monkeypatch):
+    import sms
+    u = _person(db)
+
+    def refused(*a, **k):
+        raise RuntimeError("sidecar /send-attachments 502: groups are not supported here")
+    monkeypatch.setattr(sms, "_send_imessage_attachments", refused)
+    assert share_send.after_session(_first_day(db, u, days_ago=0)) == "lineup"
+    assert _messages(card_on) == ["send-attachment"] * N
+    rows = _out(db, u)
+    assert [r.body for r in rows[:N]] == [f"[share card: {s}]" for s in share_card.STYLES]
+    assert all(r.provider_sid for r in rows[:N]) and rows[-1].body == share_send.SWAP_LINE
+
+
+def test_a_send_that_may_have_landed_is_not_sent_twice(db, card_on, monkeypatch):
+    """Photon's "dispatch may have completed": the pictures usually arrived. They are not sent again one by one;
+    the rows are kept without ids, and the lines follow."""
+    import sms
+    u = _person(db)
+
+    def unsure(*a, **k):
+        raise RuntimeError("sidecar /send-attachments 502: Dispatch may have completed")
+    monkeypatch.setattr(sms, "_send_imessage_attachments", unsure)
+    assert share_send.after_session(_first_day(db, u, days_ago=0)) == "lineup"
+    assert _messages(card_on) == []
+    rows = _out(db, u)
+    assert [r.body for r in rows] == [*(f"[share card: {s}]" for s in share_card.STYLES), share_send.LINEUP_LINE,
+                                      share_send.SWAP_LINE]
+    assert not any(r.provider_sid for r in rows[:N])
+
+
+def test_the_several_pictures_door_returns_one_id_per_picture_and_none_where_the_sidecar_gave_none(monkeypatch, imessage_on):
+    import requests
+    import sms
+
+    class R:
+        status_code, text = 200, "ok"
+
+        def __init__(self, payload):
+            self._p = payload
+
+        def json(self):
+            return self._p
+    seen = {}
+
+    def post(url, json=None, headers=None, timeout=None):
+        seen.update(url=url, json=json, timeout=timeout)
+        return R(seen["answer"])
+    monkeypatch.setattr(requests, "post", post)
+    files = [(b"one", "a.png", "image/png"), (b"two", "b.jpg", "image/jpeg"), (b"three", "c.png", "image/png")]
+    seen["answer"] = {"ok": True, "provider_message_id": "G", "item_ids": ["p:0/G", None, "p:2/G"]}
+    assert sms._send_imessage_attachments("+15550001111", files) == ("G", ["p:0/G", None, "p:2/G"])
+    assert seen["url"].endswith("/send-attachments") and seen["timeout"] >= 60
+    assert [(i["name"], i["mime_type"], base64.b64decode(i["data_base64"])) for i in seen["json"]["items"]] == [
+        ("a.png", "image/png", b"one"), ("b.jpg", "image/jpeg", b"two"), ("c.png", "image/png", b"three")]
+    seen["answer"] = {"ok": True, "provider_message_id": "G"}           # an older sidecar reply: no ids, never a guess
+    assert sms._send_imessage_attachments("+15550001111", files) == ("G", [None, None, None])
+    seen["answer"] = {"ok": False, "error": "nope"}
+    with pytest.raises(RuntimeError):
+        sms._send_imessage_attachments("+15550001111", files)
 
 
 def test_the_same_session_says_the_same_thing_in_every_style_and_the_next_session_says_another(db, card_on):
@@ -283,9 +385,9 @@ def test_all_of_them_again_the_next_style_and_just_saying_which(db, card_on):
     u = _person(db)
     _pr_day(db, u)
     out = _tool(u, show="all")
-    assert out.startswith("ok: sent 5 of the five styles") and "stand-in picture" in out
-    assert len(_pictures(card_on)) == 5 and _state(db, u)["lineup_at"]
-    assert _tool(u, show="next").startswith("ok: sent the receipt card"), "after the sticker comes the first again"
+    assert out.startswith(f"ok: sent {N} of the {N} styles") and "stand-in picture" in out
+    assert len(_pictures(card_on)) == N and _state(db, u)["lineup_at"]
+    assert _tool(u, show="next").startswith("ok: sent the receipt card"), "after the last style comes the first again"
     assert _state(db, u)["style"] == "receipt"
     assert _tool(u, show="next").startswith("ok: sent the number card") and _state(db, u)["style"] == "number"
     del card_on[:]
@@ -294,22 +396,25 @@ def test_all_of_them_again_the_next_style_and_just_saying_which(db, card_on):
     assert _tool(u, show="none").startswith("error:") and _tool(u, show="poster").startswith("error:")
 
 
-def test_their_picture_comes_back_under_the_photo_styles_and_is_kept_nowhere(db, card_on):
+def test_their_picture_comes_back_on_the_picture_styles_and_is_kept_nowhere(db, card_on):
     from agent_tools import begin_turn, dispatch_tool, pop_turn_state
     u = _person(db)
     _pr_day(db, u)
     begin_turn(u.id)
     _their_picture(u)
     out = dispatch_tool("send_share_card", {"show": "one", "on_their_picture": True}, u.id)
-    assert out.startswith("ok: sent the photo and sticker cards over their picture")
+    assert out.startswith("ok: sent the photo, sticker and album cards over their picture")
     assert "Nothing about how they look." in out
     sent = _pictures(card_on)
-    assert [p["name"] for p in sent] == ["cued-photo.jpg", "cued-sticker.jpg"]
+    assert [p["name"] for p in sent] == ["cued-photo.jpg", "cued-sticker.jpg", "cued-album.jpg"]
+    assert _messages(card_on) == ["send-attachments"], "they go as one message"
     for p in sent:
         im = Image.open(io.BytesIO(base64.b64decode(p["data_base64"]))).convert("RGB")
-        assert im.getpixel((540, 60))[0] > 150, "their picture is behind it, not the dark stand-in"
+        at = (540, 60) if p["name"] != "cued-album.jpg" else (540, 420)       # the album's cover sits lower
+        assert im.getpixel(at)[0] > 150, "their picture is on it, not the dark stand-in"
     assert [r.body for r in _out(db, u)] == ["[share card: photo, on their picture]",
-                                             "[share card: sticker, on their picture]"]
+                                             "[share card: sticker, on their picture]",
+                                             "[share card: album, on their picture]"]
     again = dispatch_tool("send_share_card", {"show": "one", "on_their_picture": True}, u.id)
     assert again.startswith("error: a card already went out on this turn")
     pop_turn_state(u.id)                                             # the turn ends, and the picture with it
@@ -337,7 +442,7 @@ def test_the_picture_a_card_was_put_on_is_not_handed_to_the_build_that_keeps_pho
     plate = {"type": "image", "source": {**mine["source"], "data": base64.b64encode(buf.getvalue() + b" ").decode()}}
     anthropic_stub.push(ToolUse("send_share_card", {"show": "one", "on_their_picture": True}), "put it on your pic.")
     assert run_agent_loop(db.get(User, u.id), "", "freeform", image_data=mine, image_data_list=[mine, plate])
-    assert [p["name"] for p in _pictures(card_on)] == ["cued-photo.jpg", "cued-sticker.jpg"]
+    assert [p["name"] for p in _pictures(card_on)] == ["cued-photo.jpg", "cued-sticker.jpg", "cued-album.jpg"]
     db.expire_all()
     kept = db.query(KeptPhoto).filter(KeptPhoto.user_id == u.id).all()
     assert len(kept) == 1, "the other picture of the turn is kept as before; the one on the card is not"
@@ -359,6 +464,57 @@ def test_with_a_photo_style_picked_their_picture_comes_back_in_that_one(db, card
     assert dispatch_tool("send_share_card", {"show": "one", "on_their_picture": True}, u.id).startswith(
         "ok: sent the sticker card over their picture")
     assert [p["name"] for p in _pictures(card_on)] == ["cued-sticker.jpg"]
+
+
+def test_start_over_clears_the_pick_and_the_next_finished_workout_gets_every_style_again(db, card_on):
+    """Production 2026-12-27: "clear my preference on the card, I want all of them sent next time I complete a
+    workout". The coach had no way to: "I can't clear the saved style here". Now it has."""
+    u = _person(db)
+    assert share_send.after_session(_first_day(db, u, days_ago=3)) == "lineup"
+    share_send.set_style(u.id, "number")
+    assert share_send.after_session(_session(db, u, [(BENCH, 185, 5)], days_ago=1)) is None, "no PR, lineup seen: nothing"
+    del card_on[:]
+    out = _tool(u, show="none", start_over=True)
+    assert out.startswith("ok: their picked style is cleared") and not card_on
+    st = _state(db, u)
+    assert "style" not in st and "lineup_at" not in st and st["recent"], "only the pick and the lineup mark go"
+    assert share_send.after_session(_session(db, u, [(BENCH, 185, 5)], days_ago=0)) == "lineup"
+    assert len(_pictures(card_on)) == N and _state(db, u)["lineup_at"]
+    assert _tool(u, show="none").startswith("error: nothing to do")
+    assert "start_over" in share_send.SEND_SHARE_CARD_TOOL["input_schema"]["properties"]
+
+
+def test_the_album_is_asked_for_by_name_goes_on_their_picture_alone_and_has_no_clear_version(db, card_on):
+    """The two styles added on 2026-12-27. Named, each goes alone and is theirs from then on. With the album picked,
+    a picture of theirs comes back as the album only, and a clear background (the album has none: its picture is
+    the card) comes as the sticker."""
+    from agent_tools import begin_turn, dispatch_tool, pop_turn_state
+    u = _person(db)
+    _pr_day(db, u)
+    assert _tool(u, show="one", style="recap").startswith("ok: sent the recap card")
+    assert _state(db, u)["style"] == "recap" and [p["name"] for p in _pictures(card_on)] == ["cued-recap.png"]
+    del card_on[:]
+    begin_turn(u.id)
+    _their_picture(u)
+    out = dispatch_tool("send_share_card", {"show": "one", "style": "album", "on_their_picture": True}, u.id)
+    assert out.startswith("ok: sent the album card over their picture") and _state(db, u)["style"] == "album"
+    assert "a square cut from the middle of their picture" in out, "so the coach does not say the whole picture shows"
+    assert [r.body for r in _out(db, u)][-1] == "[share card: album, on their picture]"
+    pop_turn_state(u.id)
+    del card_on[:]
+    begin_turn(u.id)
+    _their_picture(u)
+    assert dispatch_tool("send_share_card", {"show": "one", "on_their_picture": True}, u.id).startswith(
+        "ok: sent the album card over their picture"), "their style is one their picture goes on: that one alone"
+    pop_turn_state(u.id)
+    del card_on[:]
+    assert _tool(u, show="one", clear_background=True).startswith("ok: sent the sticker card with a clear background")
+    assert _tool(u, show="one", style="album", clear_background=True).startswith(
+        "ok: sent the sticker card with a clear background")
+    assert [p["name"] for p in _pictures(card_on)] == ["cued-sticker.png", "cued-sticker.png"]
+    assert _state(db, u)["style"] == "album", "asking for a clear one does not change the style they picked"
+    tool = share_send.SEND_SHARE_CARD_TOOL
+    assert "Seven styles" in tool["description"] and "album (" in tool["description"] and "recap (" in tool["description"]
 
 
 def test_a_clear_background_is_a_png_with_nothing_behind_it(db, card_on):

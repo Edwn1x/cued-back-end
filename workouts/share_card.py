@@ -13,8 +13,11 @@ workout: no body weight, food, sleep, calendar or name.
   fields(s)            what every style shows, from workouts.summary.summarize(): the headline number, the
                        comparison line, the lift rows and the cue-ball rows. Pure; no database, no clock.
   comparison(lb)       "that's about three giraffes." from the total, or None when the total is too small.
-  render(style, s)     one style as (bytes, mime). The five styles are in STYLES. `photo` and `sticker` sit on a
-                       picture: theirs (a mirror pic, a pump pic), or the placeholder until they send one.
+  render(style, s)     one style as (bytes, mime). The styles are in STYLES. `photo` and `sticker` sit on a
+                       picture: theirs (a mirror pic, a pump pic), or the placeholder until they send one. `album`
+                       frames it as a cover (founder, 2026-12-27, on the sticker: "can you zoom out on the
+                       background picture", then "more styles like an 'album' style and a spotify wrapped style");
+                       `recap` is the second of those, in Cued's own colours and shapes.
   default_style(...)   which one a person gets before they have picked.
 
 Drawn with Pillow like the other cards, at 2x and downsampled because Pillow's shapes aren't antialiased. Fonts are
@@ -48,8 +51,9 @@ RULE = (217, 206, 192)           # hairlines on cream
 BUBBLE_GRAY = (233, 233, 235)    # a received iMessage bubble
 DARK = (21, 23, 27)              # behind a photo card when there is no photo at all
 
-STYLES = ("receipt", "number", "photo", "pass", "sticker")
-ON_A_PHOTO = ("photo", "sticker")
+STYLES = ("receipt", "number", "photo", "pass", "sticker", "album", "recap")
+ON_A_PHOTO = ("photo", "sticker", "album")     # the ones their picture goes on
+CLEAR = ("photo", "sticker")                   # of those, the ones that can be drawn with nothing behind them
 SLOGAN = ("your ", "cue", " to lock in.")
 SITE = "cued.fit"
 
@@ -156,6 +160,17 @@ def _segments(ex: dict) -> list[tuple[str, bool]]:
     return [(one(w, r), i == pr_at) for i, (w, r) in enumerate(sets)]
 
 
+def _top(ex: dict) -> tuple[float, int]:
+    """A lift's best set as (weight, reps): the heaviest, then the most reps. (0, reps) when nothing was loaded."""
+    sets = [(float(w or 0), int(r or 0)) for w, r in ex.get("sets") or []]
+    return max(sets) if sets else (0.0, 0)
+
+
+def _top_words(ex: dict) -> str:
+    w, r = _top(ex)
+    return f"{_w(w)}×{r}" if w else f"{r} reps"
+
+
 def fields(s: dict, *, label: str | None = None, when: str = "", avoid=(), session_no: int | None = None,
            week: tuple[int, int] | None = None) -> dict:
     """Everything a style draws, from workouts.summary.summarize()'s dict.
@@ -174,16 +189,20 @@ def fields(s: dict, *, label: str | None = None, when: str = "", avoid=(), sessi
     for ex in shown:
         sets = ex["sets"]
         loaded = [x for x in sets if x[0]]
-        rows.append({"label": ex["label"].strip().lower(), "segments": _segments(ex)})
+        rows.append({"label": ex["label"].strip().lower(), "segments": _segments(ex), "top": _top_words(ex),
+                     "pr": bool(ex.get("pr")) and bool(loaded)})
         balls.append({"label": ex["label"].strip().lower(), "count": len(sets),
                       "gold": sets.index(max(loaded)) if ex.get("pr") and loaded else None})
+    # Every lift of the session by its best set, heaviest first (lifts that tie stay in the order they were done).
+    ranked = [{"label": ex["label"].strip().lower(), "top": _top_words(ex), "pr": bool(ex.get("pr")) and _top(ex)[0] > 0}
+              for ex in sorted(exercises, key=_top, reverse=True)[:MAX_ROWS]]
     volume = int(s.get("volume_lb") or 0)
     cmp_ = comparison(volume, avoid=avoid) if volume else None
     return {"session": session, "when": when or (s.get("weekday") or ""), "minutes": int(s.get("minutes") or 0),
             "sets": int(s.get("sets_done") or 0), "lifts": len(exercises), "volume": volume,
             "pr_count": int(s.get("pr_count") or 0), "headline": headline(s, session),
             "comparison": cmp_[1] if cmp_ else "", "comparison_key": cmp_[0] if cmp_ else None,
-            "rows": rows, "balls": balls, "more": more, "session_no": session_no, "week": week}
+            "rows": rows, "balls": balls, "more": more, "ranked": ranked, "session_no": session_no, "week": week}
 
 
 def default_style(*, has_photo: bool, has_pr: bool) -> str:
@@ -322,6 +341,20 @@ def _stats(L: _Layer, y: float, cells, value_f, label_f, value_fill, label_fill,
         else:
             L.text(x, y - 44, _clip(value, value_f, col - 24), value_f, value_fill)
             L.text(x, y, label, label_f, label_fill)
+
+
+def _facts(f: dict, *, unit_in_label: bool = False) -> list[tuple[str, str]]:
+    """Up to three facts the big number does not already say, as (value, label). `unit_in_label` keeps the
+    weight's number bare ("8,040" over "lb moved"), for a narrow column."""
+    h = f["headline"]
+    cells = [(str(f["minutes"]), "minutes")] if f["minutes"] else []
+    if f["volume"] and h["kind"] != "volume":
+        cells.append((f"{f['volume']:,}", "lb moved") if unit_in_label else (f"{f['volume']:,} lb", "moved"))
+    if h["kind"] != "sets":
+        cells.append((str(f["sets"]), "sets"))
+    if h["kind"] != "pr" and f["lifts"]:
+        cells.append((str(f["lifts"]), "lift" if f["lifts"] == 1 else "lifts"))
+    return cells[:3]
 
 
 def _receipt(f: dict) -> _Layer:
@@ -518,6 +551,113 @@ def _pass(f: dict) -> tuple[_Layer, Image.Image | None]:
     return L, shadow
 
 
+# The album: one centred column, their picture as the cover at its top.
+ALBUM_W = 780
+ALBUM_L, ALBUM_R = (W - ALBUM_W) // 2, (W + ALBUM_W) // 2
+ALBUM_ROW = 58
+ALBUM_FACTS_GAP = 40                                       # from the track list down to the facts' labels
+
+
+def _album_fonts():
+    return sans(56, 600), sans(30)                         # a fact's number, and the word over it
+
+
+def _album_facts_h() -> float:
+    value_f, label_f = _album_fonts()
+    return _cap(label_f, "l") + 26 + _cap(value_f)
+
+
+def _album_top(f: dict) -> float:
+    """Where the cover starts, so the cover, the track list and the facts sit centred above the brand row."""
+    n = len(f["rows"]) + (1 if f["more"] else 0)
+    block = ALBUM_W + (30 + ALBUM_ROW * n if n else 0) + (ALBUM_FACTS_GAP + _album_facts_h() if _facts(f) else 0)
+    room_top, room_bottom = SAFE_TOP + 12, FLOOR - 90 - 40
+    return room_top + max(0, (room_bottom - room_top - block) / 2)
+
+
+def _album(f: dict) -> _Layer:
+    """F: their picture as an album cover, zoomed out, on a blurred copy of itself. The number is printed on the
+    cover, the lifts are the track list (each with its best set), then three facts. No comparison line: the
+    founder took it off this one (2026-12-28, "not all of the cards need to have a little comment like that")."""
+    L = _Layer()
+    h = f["headline"]
+    _brand_row(L, f, extra=f["session"])                   # the minutes are one of the facts, so not said here too
+    top = _album_top(f)
+    bottom = top + ALBUM_W
+    big = _fit(h["value"], serif, 210, ALBUM_W - 88)
+    L.text(ALBUM_L + 40, bottom - 46, h["value"], big, WHITE)
+    L.text(ALBUM_L + 44, bottom - 46 - _cap(big) - 30, h["label"], sans(42, 500), WHITE)
+    rows = ([{**r, "n": str(i + 1)} for i, r in enumerate(f["rows"])]
+            + ([{"label": f"+ {f['more']} more", "top": "", "pr": False, "n": ""}] if f["more"] else []))
+    y = bottom + 30
+    n_f, name_f, top_f = sans(30), sans(38, 500), sans(32)
+    for i, row in enumerate(rows):
+        cy = y + ALBUM_ROW * i + ALBUM_ROW / 2
+        if i:
+            L.rule(ALBUM_L, ALBUM_R, y + ALBUM_ROW * i - 1, (255, 255, 255, 46), width=2)
+        right = _len(row["top"], top_f) + (38 if row["pr"] else 0)
+        if row["n"]:
+            L.text(ALBUM_L, cy, row["n"], n_f, SOFT, anchor="lm")
+            L.text(ALBUM_L + 52, cy, _clip(row["label"], name_f, ALBUM_W - 52 - right - 28), name_f, WHITE, anchor="lm")
+        else:
+            L.text(ALBUM_L + 52, cy, row["label"], sans(34), SOFT, anchor="lm")
+        if row["top"]:
+            L.text(ALBUM_R, cy, row["top"], top_f, SOFT, anchor="rm")
+        if row["pr"]:                                      # the PR's set: its gold cue ball, beside the set itself
+            L.ball(ALBUM_R - _len(row["top"], top_f) - 26, cy, 13, GOLD)
+    y += ALBUM_ROW * len(rows) + (ALBUM_FACTS_GAP if rows else 30)
+    cells = _facts(f, unit_in_label=True)
+    if cells:
+        value_f, label_f = _album_fonts()
+        _stats(L, y + _album_facts_h(), cells, value_f, label_f, WHITE, SOFT, label_first=True, x0=ALBUM_L, width=ALBUM_W)
+    return L
+
+
+def _recap(f: dict) -> _Layer:
+    """G: black, with the mark drawn huge. The number, the lifts ranked by their best set, three facts and the
+    comparison: the look of a year-end recap card, for one session."""
+    L = _Layer()
+    L.ball(872, 468, 336)                                  # the mark, far larger than the card: most of it shows
+    L.d.ellipse(((W - 250) * SS, (H - 250) * SS, (W + 290) * SS, (H + 290) * SS), fill=CREAM)   # under Instagram's bar
+    _top_row(L, f, WHITE, WHITE)
+    h = f["headline"]
+    # From the bottom up: the slogan, the comparison, then up to three facts.
+    _slogan(L, FLOOR - 20, WHITE, BLUE, SOFT)
+    y = FLOOR - 20 - 74
+    if f["comparison"]:
+        L.bubble(LEFT, y - 96, f["comparison"], WHITE, INK)
+        y -= 96 + 46
+    value_f = sans(60, 600)
+    _stats(L, y, _facts(f), value_f, sans(30), WHITE, SOFT, label_first=True)
+    y -= _cap(value_f) + 26 + 30 + 44                      # the lowest the ranked lifts may reach
+    # From the top down: the line, the number, and the lifts ranked right under it. With five lifts and a line
+    # under the number, the number moves up to make the room.
+    ranked = f["ranked"]
+    big = _fit(h["value"], serif, 250, INNER)
+    gap, tight = 84 + 26, 60
+    ends = lambda top: top + 46 + _cap(big) + (80 if h["sub"] else 0)
+    label_y = 566 - min(110, max(0, ends(566) + gap + tight * len(ranked) - y)) if ranked else 566
+    base = label_y + 46 + _cap(big)
+    L.text(LEFT, label_y, h["label"], sans(50, 500), WHITE)
+    L.text(LEFT - 6, base, h["value"], big, WHITE)
+    if h["sub"]:
+        L.text(LEFT, base + 80, h["sub"], sans(42), WHITE)
+    if ranked:
+        first = ends(label_y) + gap
+        row_h = max(56, min(84, (y - first) / len(ranked)))
+        L.spaced(LEFT, first - 26, "top lifts", sans(30, 600), SOFT, 6)
+        num_f, name_f, top_f = serif(52), sans(44, 500), sans(36)
+        for i, row in enumerate(ranked):
+            cy = first + row_h * i + row_h / 2
+            L.text(LEFT, cy, str(i + 1), num_f, BLUE, anchor="lm")
+            right = _len(row["top"], top_f) + (40 if row["pr"] else 0)
+            L.text(LEFT + 70, cy, _clip(row["label"], name_f, INNER - 70 - right - 28), name_f, WHITE, anchor="lm")
+            L.text(RIGHT, cy, row["top"], top_f, SOFT, anchor="rm")
+            if row["pr"]:                                  # the PR's set: its gold cue ball, beside the set itself
+                L.ball(RIGHT - _len(row["top"], top_f) - 28, cy, 14, GOLD)
+    return L
+
+
 # ── the picture underneath ────────────────────────────────────────────────────────────────────────────────────────
 
 @lru_cache(maxsize=1)
@@ -538,32 +678,97 @@ def _fade() -> Image.Image:
     return out
 
 
-def _backdrop(photo) -> Image.Image:
-    """Their picture cropped to the story from its centre, under the fade. `photo` is bytes, a path or an image;
-    None is the placeholder, and a card is still a card when even that is missing."""
-    src = None
+def _picture(photo, *, placeholder: bool = True) -> Image.Image | None:
+    """`photo` (bytes, a path or an image) the right way up, or None when there is none or it cannot be read.
+    With no photo the placeholder stands in, unless `placeholder` is off."""
     try:
         if isinstance(photo, Image.Image):
             src = photo
         elif photo is not None:
             src = Image.open(io.BytesIO(photo) if isinstance(photo, (bytes, bytearray)) else photo)
-        elif os.path.exists(PLACEHOLDER):
+        elif placeholder and os.path.exists(PLACEHOLDER):
             src = Image.open(PLACEHOLDER)
-    except Exception:                                     # noqa: BLE001 - an unreadable picture: the plain dark card
-        src = None
+        else:
+            return None
+        return ImageOps.exif_transpose(src).convert("RGB")
+    except Exception:                                     # noqa: BLE001 - an unreadable picture: the card without it
+        return None
+
+
+def _backdrop(photo) -> Image.Image:
+    """Their picture cropped to the story from its centre, under the fade. `photo` is bytes, a path or an image;
+    None is the placeholder, and a card is still a card when even that is missing."""
+    src = _picture(photo)
     if src is None:
         base = Image.new("RGBA", (W, H), DARK + (255,))
     else:
-        base = ImageOps.fit(ImageOps.exif_transpose(src).convert("RGB"), (W, H), Image.LANCZOS).convert("RGBA")
+        base = ImageOps.fit(src, (W, H), Image.LANCZOS).convert("RGBA")
     return Image.alpha_composite(base, _fade())
+
+
+@lru_cache(maxsize=1)
+def _own_cover() -> Image.Image:
+    """The album's cover when they have sent no picture: the mark, drawn as cover art."""
+    k = 2
+    im = Image.new("RGB", (ALBUM_W * k, ALBUM_W * k), BLUE)
+    d = ImageDraw.Draw(im)
+    cx, cy, r = ALBUM_W * 0.66 * k, ALBUM_W * 0.30 * k, ALBUM_W * 0.27 * k     # the lower half stays blue, for the number
+    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=WHITE)
+    dr, ox, oy = r * 0.18, r * 0.27, r * 0.23
+    d.ellipse((cx + ox - dr, cy + oy - dr, cx + ox + dr, cy + oy + dr), fill=BLUE)
+    return im.resize((ALBUM_W, ALBUM_W), Image.LANCZOS)
+
+
+def _rounded(size: tuple[int, int], radius: int) -> Image.Image:
+    k = 4
+    m = Image.new("L", (size[0] * k, size[1] * k), 0)
+    ImageDraw.Draw(m).rounded_rectangle((0, 0, size[0] * k - 1, size[1] * k - 1), radius=radius * k, fill=255)
+    return m.resize(size, Image.LANCZOS)
+
+
+def _album_base(photo, top: float) -> Image.Image:
+    """Behind the album: a blurred, darkened copy of the picture filling the story, and on it the picture itself,
+    whole enough to see, as a square cover with its lower part darkened for the number. No picture: Cued's own
+    cover. Nothing about the picture is changed but the crop."""
+    src = _picture(photo, placeholder=False)
+    own = src is None
+    if own:
+        src, base = _own_cover(), Image.new("RGBA", (W, H), BLUE + (255,))
+    else:
+        small = ImageOps.fit(src, (W // 8, H // 8), Image.BILINEAR).filter(ImageFilter.GaussianBlur(9))
+        base = small.resize((W, H), Image.BICUBIC).convert("RGBA")
+    base = Image.alpha_composite(base, Image.new("RGBA", (W, H), INK + (165,)))      # dim enough under a white wall
+    lower = Image.new("L", (1, 256))
+    lower.putdata([int(round(150 * max(0.0, (yy / 255 - 0.55) / 0.45))) for yy in range(256)])
+    shade = Image.new("RGBA", (W, H), INK + (255,))
+    shade.putalpha(lower.resize((W, H), Image.BILINEAR))
+    base = Image.alpha_composite(base, shade)
+    top = int(round(top))
+    box = (ALBUM_L, top, ALBUM_R, top + ALBUM_W)
+    shadow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(shadow).rounded_rectangle((box[0], box[1] + 26, box[2], box[3] + 26), radius=40, fill=(0, 0, 0, 120))
+    base = Image.alpha_composite(base, shadow.filter(ImageFilter.GaussianBlur(34)))
+    # A tall picture loses its top and bottom to the square; keep a little more of the top, where a face is.
+    if own:
+        cover = src.convert("RGBA")                       # white type on the blue needs nothing under it
+    else:
+        cover = ImageOps.fit(src, (ALBUM_W, ALBUM_W), Image.LANCZOS, centering=(0.5, 0.42)).convert("RGBA")
+        fade = Image.new("L", (1, 256))
+        fade.putdata([int(round(222 * max(0.0, (yy / 255 - 0.4) / 0.6) ** 1.1)) for yy in range(256)])
+        dark = Image.new("RGBA", (ALBUM_W, ALBUM_W), INK + (255,))
+        dark.putalpha(fade.resize((ALBUM_W, ALBUM_W), Image.BILINEAR))
+        cover = Image.alpha_composite(cover, dark)
+    base.paste(cover, (ALBUM_L, top), _rounded((ALBUM_W, ALBUM_W), 36))
+    return base
 
 
 def render(style: str, s: dict, *, photo=None, transparent: bool = False, **about) -> tuple[bytes, str]:
     """One style of the card as (bytes, mime type).
 
-    photo        for the styles in ON_A_PHOTO: their picture (bytes, path or image). None draws on the placeholder.
-    transparent  for the styles in ON_A_PHOTO: no picture and no fade, a PNG with a clear background that sits on
-                 any photo or video inside Instagram.
+    photo        for the styles in ON_A_PHOTO: their picture (bytes, path or image). None draws on the placeholder
+                 (the album, on Cued's own cover).
+    transparent  for the styles in CLEAR: no picture and no fade, a PNG with a clear background that sits on any
+                 photo or video inside Instagram.
     **about      passed to fields(): label, when, avoid, session_no, week.
     """
     if style not in STYLES:
@@ -576,6 +781,10 @@ def render(style: str, s: dict, *, photo=None, transparent: bool = False, **abou
         layer, base = _number(f), Image.new("RGBA", (W, H), BLUE + (255,))
     elif style == "pass":
         (layer, shadow), base = _pass(f), Image.new("RGBA", (W, H), CREAM + (255,))
+    elif style == "recap":
+        layer, base = _recap(f), Image.new("RGBA", (W, H), INK + (255,))
+    elif style == "album":
+        layer, base = _album(f), _album_base(photo, _album_top(f))
     else:
         layer = _photo(f) if style == "photo" else _sticker(f)
         base = None if transparent else _backdrop(photo)
