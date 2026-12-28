@@ -5,9 +5,13 @@
     python scripts/meal_truth.py --set tests/meal_truth/stated.jsonl --build on --only eggs --limit 3
     python scripts/meal_truth.py --set tests/meal_truth/stated.jsonl ~/.cache/cued/meal_truth/nutrition5k/photos.jsonl
     python scripts/meal_truth.py --compare baseline-1226 build-1226
-    python scripts/meal_truth.py --set <photos> --model claude-sonnet-5-6 --cue nutrition5k     # another model, and
-                                                                    # the person saying how large the frame is
-    OPENAI_API_KEY=... python scripts/meal_truth.py --set <photos> --provider openai            # answered by OpenAI
+    python scripts/meal_truth.py --set <photos> --model claude-sonnet-5-6 --cue nutrition5k     # a Claude model by
+                                                     # name, and the person saying how large the frame is
+    python scripts/meal_truth.py --set <photos> --provider claude                               # Claude, on purpose
+
+Who answers. OpenAI, as the founder's own number is, paid from the credits key (founder, 2026-12-28: all testing on
+the OpenAI credits; tests/live_provider.py). --provider claude, or naming a Claude model with --model, puts the run
+on Claude: that is a question about a Claude model, and it is paid from Claude's credits.
 
 What it is for. Until 2026-12-26 nothing said how close a logged meal is to what was eaten, so no change to the
 estimate could be shown to help. A truth set is a list of meals with their real numbers (tests/meal_truth/ holds the
@@ -26,7 +30,8 @@ were a clean half, double or triple of the truth (the arithmetic failure). Each 
 in the test module) for the run. Run a set both ways and --compare them.
 
 It costs real money (a few cents a meal: the standing instructions are read from the stored copy after the first
-case). Keys: ANTHROPIC_API_KEY or ~/.cache/cued/.anthropic_key; USDA_API_KEY or ~/.cache/cued/.usda_key (without one
+case). Keys: the OpenAI key (OPENAI_API_KEY, .env or ~/.cache/cued/.openai_key); ANTHROPIC_API_KEY or
+~/.cache/cued/.anthropic_key (the calls beside the reply are Claude's); USDA_API_KEY or ~/.cache/cued/.usda_key (without one
 the USDA look-up is not offered, as it would not be in production without its key). Reply effort is production's
 (medium, a Railway variable) unless AGENT_LOOP_EFFORT or --effort says otherwise. Switches are production's when the
 saved list is on this machine (CUED_PROD_FLAGS_JSON or --flags, default ~/.cache/cued/prod_flags.json).
@@ -66,10 +71,9 @@ def _env(args) -> dict:
     env["AGENT_LOOP_EFFORT"] = args.effort or env.get("AGENT_LOOP_EFFORT") or "medium"
     if args.model:
         env["AGENT_LOOP_MODEL"] = args.model
-    if args.provider == "openai":
-        env["CUED_LIVE_PROVIDER"] = "openai"         # every reply through openai_bridge, as a listed number is
-    else:
-        env.pop("CUED_LIVE_PROVIDER", None)
+    env["CUED_LIVE_PROVIDER"] = provider(args)       # openai: every reply through openai_bridge, as a listed number is
+    from tests import live_provider
+    env["_MISSING"] = live_provider.prepare(env) or ""
     cue = CUES.get(args.cue or "", args.cue or "")
     if cue:
         env["MEAL_TRUTH_CUE"] = cue
@@ -78,6 +82,17 @@ def _env(args) -> dict:
     if args.flags:
         env["CUED_PROD_FLAGS_JSON"] = str(Path(args.flags).expanduser())
     return env
+
+
+def provider(args, env=None) -> str:
+    """Who answers the run: what --provider says; else Claude when a Claude model is named; else what a live run
+    is answered by (OpenAI, unless CUED_LIVE_PROVIDER says Claude)."""
+    from tests import live_provider
+    if args.provider:
+        return "claude" if args.provider in ("claude", "anthropic") else "openai"
+    if (args.model or "").lower().startswith("claude"):
+        return "claude"
+    return live_provider.name(env)
 
 
 def _git_sha() -> str:
@@ -105,8 +120,9 @@ def run(args) -> int:
     if not env.get("ANTHROPIC_API_KEY"):
         print("no ANTHROPIC_API_KEY (and no ~/.cache/cued/.anthropic_key): nothing run")
         return 2
-    if args.provider == "openai" and not env.get("OPENAI_API_KEY"):
-        print("--provider openai needs OPENAI_API_KEY in the environment: nothing run")
+    missing = env.pop("_MISSING", "")
+    if missing:
+        print(missing + " Nothing run.")
         return 2
     env.update({"MEAL_TRUTH_SET": os.pathsep.join(str(p) for p in sets), "MEAL_TRUTH_OUT": str(raw), "MEAL_TRUTH_BUILD": args.build})
     for name, value in (("MEAL_TRUTH_ONLY", args.only), ("MEAL_TRUTH_LIMIT", args.limit)):
@@ -118,7 +134,8 @@ def run(args) -> int:
     if args.verbose:
         cmd.append("-s")
     log = OUT / f"{label}.log"
-    print(f"running {set_name} with the build {args.build} (effort {env['AGENT_LOOP_EFFORT']}); log: {log}")
+    print(f"running {set_name} with the build {args.build} (effort {env['AGENT_LOOP_EFFORT']}), answered by "
+          f"{'OpenAI, paid from the credits key' if env['CUED_LIVE_PROVIDER'] == 'openai' else 'Claude'}; log: {log}")
     with open(log, "w") as f:
         code = subprocess.run(cmd, cwd=ROOT, env=env, stdout=f, stderr=subprocess.STDOUT).returncode
     results = [json.loads(line) for line in raw.read_text(encoding="utf-8").splitlines() if line.strip()] if raw.exists() else []
@@ -128,7 +145,7 @@ def run(args) -> int:
     scores = mts.score(results)
     cost = round(sum(r.get("cost_usd") or 0 for r in results), 2)
     saved = {"label": label, "set": set_name, "build": args.build, "effort": env["AGENT_LOOP_EFFORT"],
-             "provider": args.provider or "anthropic", "cue": env.get("MEAL_TRUTH_CUE") or None,
+             "provider": "openai" if env["CUED_LIVE_PROVIDER"] == "openai" else "anthropic", "cue": env.get("MEAL_TRUTH_CUE") or None,
              "when": datetime.now().isoformat(timespec="seconds"), "git": _git_sha(), "pytest_exit": code,
              "cost_usd": cost, "models": sorted({str(r.get("model")) for r in results}),
              "scores": scores, "results": results}
@@ -171,8 +188,9 @@ def main() -> int:
     ap.add_argument("--label", help="the name the run is saved under (default: the time)")
     ap.add_argument("--effort", help="reply effort for the run (default: AGENT_LOOP_EFFORT, else medium)")
     ap.add_argument("--flags", help="the saved list of production's switches to run with")
-    ap.add_argument("--model", help="the reply model for the run (default: config's AGENT_LOOP_MODEL)")
-    ap.add_argument("--provider", choices=("anthropic", "openai"), help="who answers (default anthropic)")
+    ap.add_argument("--model", help="a Claude reply model for the run, by name: puts the run on Claude")
+    ap.add_argument("--provider", choices=("openai", "claude", "anthropic"),
+                    help="who answers (default openai, paid from the credits key; claude is for a question about a Claude model)")
     ap.add_argument("--cue", help="a sentence about scale added to every photo's text, or a name from CUES")
     ap.add_argument("--verbose", action="store_true", help="each case's line in the log as it finishes")
     ap.add_argument("--compare", nargs=2, metavar=("A", "B"), help="two saved runs, side by side")

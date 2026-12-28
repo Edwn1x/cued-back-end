@@ -13,9 +13,20 @@ The result is saved under ~/.cache/cued/release/ (never in the repo) and compare
   STILL FAILS failed last time too          → exit 1 unless --allow-known
   FIXED / NEW / ok
 
-It needs ANTHROPIC_API_KEY (or ~/.cache/cued/.anthropic_key) and costs real money: the core set is roughly 130 live
-tests. Nothing here reaches production or sends a message (tier-2 tests run on the local test database with sends
-stubbed).
+Who answers. OpenAI, through openai_bridge as the founder's own number is, paid from the credits key (founder,
+2026-12-28: all testing on the OpenAI credits, Claude's for the people texting; tests/live_provider.py). The run ends
+with who answered how many calls and what each side cost. To put the set to Claude on purpose, which is the check
+for a change that reaches the people Claude answers:
+
+    CUED_LIVE_PROVIDER=claude AGENT_LOOP_MODEL=... COACH_MODEL=... AGENT_LOOP_EFFORT=... python scripts/release_check.py
+
+Each provider keeps its own last run (last-core-openai.json, last-core.json), so a run is compared with the last one
+the same model answered.
+
+It needs the OpenAI key (OPENAI_API_KEY, .env or ~/.cache/cued/.openai_key) and ANTHROPIC_API_KEY (or
+~/.cache/cued/.anthropic_key: memory, summaries and the graders are Claude's whoever answers), and costs real money:
+the core set is roughly 130 live tests. Nothing here reaches production or sends a message (tier-2 tests run on the
+local test database with sends stubbed).
 """
 from __future__ import annotations
 
@@ -49,13 +60,25 @@ def moment_of(node: str) -> str:
     return head + ("]" if node[m.start()] == "-" else "")
 
 
+SPEND = None                            # a file each pytest run adds its count of calls and dollars to
+
+
 def _env() -> dict:
+    from tests import live_provider
     env = dict(os.environ)
     if not env.get("ANTHROPIC_API_KEY"):
         key = Path("~/.cache/cued/.anthropic_key").expanduser()
         if key.exists():
             env["ANTHROPIC_API_KEY"] = key.read_text().strip()
+    live_provider.prepare(env)          # who answers, the credits key, production's effort (main() has checked the key)
+    if SPEND:
+        env["CUED_LIVE_SPEND"] = SPEND
     return env
+
+
+def saved_as(which: str, who: str) -> str:
+    """The name a set's runs are kept under: Claude's keep the name they always had."""
+    return which if who == "claude" else f"{which}-{who}"
 
 
 def run_pytest(targets: list[str]) -> dict[str, str]:
@@ -133,7 +156,8 @@ def compare(now: dict[str, dict], last: dict | None) -> list[tuple[str, str]]:
 
 
 def main(argv=None) -> int:
-    from tests import release_set
+    global SPEND
+    from tests import live_provider, release_set
     ap = argparse.ArgumentParser(description="Rerun the release set against the live model.")
     ap.add_argument("--set", choices=("core", "full"), default="core")
     ap.add_argument("--only", help="only files whose name contains this")
@@ -145,10 +169,26 @@ def main(argv=None) -> int:
     if not files:
         print("nothing to run")
         return 2
+    who = live_provider.name()
+    missing = live_provider.prepare(dict(os.environ))
+    if missing:
+        print(missing)
+        return 2
     started = time.time()
-    print(f"release check: {len(files)} file(s), set={args.set}")
+    print(f"release check: {len(files)} file(s), set={args.set}, answered by "
+          + ("OpenAI, paid from the credits key" if who == "openai" else "Claude (CUED_LIVE_PROVIDER=claude)"))
+    with tempfile.NamedTemporaryFile(suffix=".jsonl", delete=False) as f:
+        SPEND = f.name
     moments = check(files)
-    last_path = OUT / f"last-{args.set}.json"
+    spend = live_provider.Spend()
+    for row in live_provider.read_spend(SPEND):
+        spend.add(row)
+    try:
+        os.unlink(SPEND)
+    except OSError:
+        pass
+    name = saved_as(args.set, who)
+    last_path = OUT / f"last-{name}.json"
     last = json.loads(last_path.read_text()) if last_path.exists() and not args.only else None
     rows = compare(moments, last)
 
@@ -171,12 +211,14 @@ def main(argv=None) -> int:
     counts = {k: sum(1 for l, _ in rows if l == k) for k in ("ok", "NEW", "FIXED", "FAILS", "STILL FAILS", "REGRESSED")}
     mins = (time.time() - started) / 60
     print(f"\n{len(rows)} moments in {mins:.0f} min: " + ", ".join(f"{v} {k}" for k, v in counts.items() if v))
+    print("\n".join(spend.lines(who)))
     if not args.no_save and not args.only:
         OUT.mkdir(parents=True, exist_ok=True)
         record = {"at": datetime.now().isoformat(timespec="seconds"), "set": args.set, "minutes": round(mins, 1),
+                  "answered_by": who, "spend": spend.as_dict(),
                   "moments": {n: {"ok": verdict(m), "pass": m["pass"], "fail": m["fail"],
                                   **({"why": WHY[n][:3]} if n in WHY else {})} for n, m in moments.items()}}
-        (OUT / f"{datetime.now():%Y%m%d-%H%M}-{args.set}.json").write_text(json.dumps(record, indent=1))
+        (OUT / f"{datetime.now():%Y%m%d-%H%M}-{name}.json").write_text(json.dumps(record, indent=1))
         last_path.write_text(json.dumps(record, indent=1))
     failing = counts["FAILS"] + counts["REGRESSED"] + (0 if args.allow_known else counts["STILL FAILS"])
     print("RELEASE CHECK: " + ("PASS" if not failing else "DO NOT RELEASE"))

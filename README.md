@@ -78,7 +78,8 @@ Two tiers (`tests/`):
 - **tier-1** — deterministic, runs a disposable **Postgres 18** cluster (matches prod, so
   `FOR UPDATE` / `flag_modified` / timestamp semantics are real, not SQLite no-ops).
   `pytest tests/tier1`.
-- **tier-2** — live, model-judged; metered, gated on a funded key.
+- **tier-2** — live, model-judged; metered. Answered by OpenAI and paid from the credits key
+  unless `CUED_LIVE_PROVIDER=claude` asks for Claude by name (CLAUDE.md, "Live runs are answered by OpenAI").
   `pytest --run-tier2`.
 
 The Anthropic SDK is faked centrally in tier-1 (`tests/_fake_anthropic.py`); the model

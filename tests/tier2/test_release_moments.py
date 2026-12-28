@@ -75,21 +75,28 @@ MARK = "<<FROZEN CONTEXT>>"
 
 def use_saved_context(monkeypatch, saved: str) -> None:
     """Hand the model the context production saved for that turn, word for word, in place of one rebuilt from the
-    seeded rows. Tools still run against the seeded rows."""
+    seeded rows. Tools still run against the seeded rows. The swap is made on the way to whoever answers: Claude's
+    client, and openai_bridge for a run OpenAI answers (until 2026-12-28 only Claude's, so on OpenAI the model was
+    handed the mark itself where the person's page belongs)."""
     import agent_loop
     import anthropic
+    import openai_bridge
     monkeypatch.setattr(agent_loop, "build_loop_context", lambda user, session, *a, **k: MARK)
-    orig = anthropic.resources.messages.Messages.create
+    orig, orig_openai = anthropic.resources.messages.Messages.create, openai_bridge.create
 
-    def create(self, *a, **kw):
+    def swapped(kw):
         system = kw.get("system")
         if isinstance(system, list):
             kw["system"] = [({**b, "text": saved} if isinstance(b, dict) and MARK in str(b.get("text", "")) else b)
                             for b in system]
         elif isinstance(system, str) and MARK in system:
             kw["system"] = system[:system.index(MARK)] + saved
-        return orig(self, *a, **kw)
+        return kw
+
+    def create(self, *a, **kw):
+        return orig(self, *a, **swapped(kw))
     monkeypatch.setattr(anthropic.resources.messages.Messages, "create", create)
+    monkeypatch.setattr(openai_bridge, "create", lambda **kw: orig_openai(**swapped(kw)))
 
 
 def grade(reply: str, m: dict) -> list[str]:
