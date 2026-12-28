@@ -160,6 +160,112 @@ def _menu_sent(session, user) -> bool:
             .first()) is not None
 
 
+# ── the menu is the coach's to send (SETUP_MENU_COACH_TIMED_ENABLED) ─────────────────────────────────────────
+# Production 2026-12-26 (user 134): she had just said she wants to weigh 100 lb, the coach asked where that number
+# comes from, and the menu poll landed one second later. A check on the reply's text held it the times the reply
+# ended on a question mark and missed it this once. Founder, the same day: "the coach should have been able to set
+# it off for a better time if it saw that it was about to show up".
+#
+# So the coach is shown that the menu has not gone yet and what is in it, and has one tool that sends it right
+# after its reply (the same shape as setup_close.send_card_setup). Code no longer puts it behind a reply on its
+# own. If the coach never sends it, the sweep does once the thread has been quiet for SETUP_MENU_QUIET_MINUTES.
+SEND_SETUP_MENU_TOOL = {
+    "name": "send_setup_menu",
+    "description": (
+        "Send the one-time setup poll: \"Want to connect any of these?\" with what this person can still set up "
+        "(their calendar, their course site, water reminders) and a way to skip. It goes out right after your "
+        "reply, once ever; on SMS it is one line of text. You choose when: THE SETUP POLL HAS NOT GONE YET in your "
+        "context says what is in it. When you send it, your reply does not ask them anything else and does not "
+        "list the options itself."
+    ),
+    "input_schema": {"type": "object", "properties": {}},
+}
+
+
+def coach_times_menu(user) -> bool:
+    return bool(getattr(config, "SETUP_MENU_COACH_TIMED_ENABLED", False)) and coach_led(user)
+
+
+def menu_owed(session, user, now: datetime | None = None) -> bool:
+    """The menu is the next setup step for someone whose menu the coach times. Pure read."""
+    try:
+        return bool(user is not None and coach_times_menu(user) and next_step(session, user, now) == "menu")
+    except Exception as e:  # noqa: BLE001 — never cost a turn
+        logger.warning("SETUP_MENU_OWED_FAILED user=%s err=%s", getattr(user, "id", None), e)
+        return False
+
+
+def menu_tools(user) -> list[dict]:
+    """send_setup_menu while the menu is owed. [] for the list everyone is sent (user=None, shared_tools.py)."""
+    if user is None or not coach_times_menu(user):
+        return []
+    from models import get_session, User
+    session = get_session()
+    try:
+        return [SEND_SETUP_MENU_TOOL] if menu_owed(session, session.get(User, user.id)) else []
+    except Exception as e:  # noqa: BLE001 — never cost a turn
+        logger.warning("SETUP_MENU_TOOLS_FAILED user=%s err=%s", getattr(user, "id", None), e)
+        return []
+    finally:
+        session.close()
+
+
+def context_block(session, user, now: datetime | None = None) -> str | None:
+    if not menu_owed(session, user, now):
+        return None
+    names = ", ".join(i.split(" (")[0].strip() for i in menu_items(session, user))
+    return ("## THE SETUP POLL HAS NOT GONE YET\n"
+            f"Once, they get one short poll: \"Want to connect any of these?\" with {names}, and a way to skip. "
+            "It is yours to send: call send_setup_menu and it goes out right after your reply.\n"
+            "You choose the moment. A poll that lands behind a question you just asked, or in the middle of "
+            "something that matters to them, buries it. If this is not the moment, leave it: you will see this "
+            "again on their next text, and it goes on its own once the conversation has been quiet for a while.")
+
+
+def handle_send_setup_menu(user_id: int, tool_input: dict, *, message_id=None) -> str:
+    from models import get_session, User
+    session = get_session()
+    try:
+        user = session.get(User, user_id)
+        owed = menu_owed(session, user)
+    finally:
+        session.close()
+    if not owed:
+        return "error: the setup poll is not owed (it has gone already, or there is nothing left to set up)"
+    from agent_tools import _TURN_STATE
+    st = _TURN_STATE.setdefault(user_id, {"reacted": False, "reply_to": None})
+    st["setup_menu_after_reply"] = True
+    logger.info("SETUP_MENU_QUEUED_BY_COACH user=%s", user_id)
+    return ("ok: the setup poll goes out right after your reply. Do not list its options yourself, and do not "
+            "ask them anything else in this reply.")
+
+
+def flush_menu(user_id: int, turn: dict) -> str | None:
+    """Called by app.py after the reply text. Never raises."""
+    if not (turn or {}).pop("setup_menu_after_reply", None):
+        return None
+    try:
+        from models import get_session, User
+        session = get_session()
+        try:
+            owed = menu_owed(session, session.get(User, user_id))
+        finally:
+            session.close()
+        return run_step(user_id, "menu", trigger="coach") if owed else None
+    except Exception as e:  # noqa: BLE001
+        logger.warning("SETUP_MENU_BY_COACH_FAILED user=%s err=%s", user_id, e)
+        return None
+
+
+def _thread_quiet(session, user_id: int, now: datetime) -> bool:
+    """Nothing either way for SETUP_MENU_QUIET_MINUTES: the conversation has died down."""
+    from models import Message
+    last = (session.query(Message.created_at).filter(Message.user_id == user_id)
+            .order_by(Message.id.desc()).first())
+    quiet = timedelta(minutes=getattr(config, "SETUP_MENU_QUIET_MINUTES", 30))
+    return not (last and last[0]) or now - last[0] >= quiet
+
+
 def _briefing_owed(session, user, now: datetime) -> bool:
     """True while the heartbeat still owes this user today's morning open. A setup step
     sent now trips the anti-stack gate for 180 min and pushes the briefing out of its
@@ -361,6 +467,8 @@ def kickoff(user_id: int) -> str | None:
         try:
             u = session.get(User, user_id)
             step = next_step(session, u, require_settled=False) if u else None
+            if step == "menu" and coach_times_menu(u):
+                step = None                                  # the coach's to send (send_setup_menu)
         finally:
             session.close()
         if not step:
@@ -390,10 +498,15 @@ _REPLY_TYPES = (None, "freeform", "onboarding", "food_photo", "workout_log", "im
 
 
 def _reply_just_asked_something(session, user_id: int) -> bool:
-    """The coach's reply to their last text ends on a question. A setup step sent a second later buries it.
+    """The coach's reply to their last text asks them something. A setup step sent a second later buries it.
     Production 2026-12-06, twice in one day: "Is your weight actually going up week to week at 2150?" and "What split
     do you usually run?" were each followed within two seconds by "Want to connect any of these: …"; the first was
-    never answered. The step waits for a reply that does not ask, or for the sweep once they have gone quiet."""
+    never answered. The step waits for a reply that does not ask, or for the sweep once they have gone quiet.
+
+    The question can sit anywhere in the reply, in any of its bubbles. Production 2026-12-26 (user 134): she had just
+    said she wants to weigh 100 lb, and the reply closed with "Where does 100 come from for you? You don't have to
+    answer if it's personal, but knowing helps me build a plan … you can actually stick with." The bubble ends on a
+    full stop, so a check of the last character let the menu poll go one second later."""
     if not getattr(config, "SETUP_STEP_WAITS_FOR_ANSWER", True):
         return False
     from models import Message
@@ -402,11 +515,11 @@ def _reply_just_asked_something(session, user_id: int) -> bool:
                .order_by(Message.id.desc()).first())
     if not last_in:
         return False
-    row = (session.query(Message.body)
-           .filter(Message.user_id == user_id, Message.direction == "out", Message.id > last_in[0],
-                   or_(Message.message_type.is_(None), Message.message_type.in_([t for t in _REPLY_TYPES if t])))
-           .order_by(Message.id.desc()).first())
-    return bool(row and row[0] and row[0].rstrip().endswith("?"))
+    rows = (session.query(Message.body)
+            .filter(Message.user_id == user_id, Message.direction == "out", Message.id > last_in[0],
+                    or_(Message.message_type.is_(None), Message.message_type.in_([t for t in _REPLY_TYPES if t])))
+            .all())
+    return any("?" in (body or "") for (body,) in rows)
 
 
 def on_reaction(user_id: int) -> str | None:
@@ -422,6 +535,8 @@ def on_reaction(user_id: int) -> str | None:
         try:
             u = session.get(User, user_id)
             step = next_step(session, u, require_settled=False) if u else None
+            if step == "menu" and coach_times_menu(u):
+                step = None                                  # the coach's to send (send_setup_menu)
         finally:
             session.close()
         if not step:
@@ -447,6 +562,9 @@ def on_inbound(user_id: int) -> str | None:
                 logger.info("SETUP_STEP_DEFERRED user=%s reason=reply_asked_a_question", user_id)
                 return None
             step = next_step(session, u) if u else None
+            if step == "menu" and coach_times_menu(u):
+                logger.info("SETUP_STEP_DEFERRED user=%s reason=menu_is_the_coachs", user_id)
+                return None
         finally:
             session.close()
         if not step:
@@ -483,6 +601,8 @@ def sweep(now: datetime | None = None) -> int:
                 logger.info("SETUP_STEP_DEFERRED user=%s reason=briefing_owed", u.id)
                 continue
             step = next_step(session, u, now)
+            if step == "menu" and coach_times_menu(u) and not _thread_quiet(session, u.id, now):
+                continue                 # the coach's to send while they are talking; this is the died-down path
             if step in ("connect", "water", "card", "menu", "intake"):
                 todo.append((u.id, step))
     finally:

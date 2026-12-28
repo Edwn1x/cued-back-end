@@ -628,6 +628,10 @@ def build_loop_context(user, session) -> str:
         _sc = _setup_close.context_block(user)
         if _sc:
             parts.append(_sc)
+        import setup_sequence as _setup_sequence
+        _sm = _setup_sequence.context_block(session, user)   # the setup poll, while it is the coach's to send
+        if _sm:
+            parts.append(_sm)
     except Exception as _e:  # noqa: BLE001
         logger.warning("SETUP_CLOSE_BLOCK_FAILED user=%s err=%s", user.id, _e)
 
@@ -955,6 +959,15 @@ def build_loop_context(user, session) -> str:
         card_line = None
     if card_line:
         parts.append(card_line)
+    # A first-card question is waiting on their answer and the card will go out by itself (FIRST_CARD_ALONE_ENABLED):
+    # the answer is the coach's to read, so it is told what was asked and what sends the card.
+    try:
+        from workouts.card_setup import pending_ask_line as _pending_ask_line
+        pending_ask = _pending_ask_line(user)
+    except Exception:  # noqa: BLE001
+        pending_ask = None
+    if pending_ask:
+        parts.append(pending_ask)
     # Mid-workout right now (founder, 2026-10-19): coach the session, never the clock.
     try:
         from workouts.session_ops import session_in_progress
@@ -2804,6 +2817,8 @@ def reply_tools(user) -> list:
         tools.extend(_handoffs_tools.tools())
         import setup_close as _setup_close_tools
         tools.extend(_setup_close_tools.tools(user))      # finish_setup on a setup turn, send_card_setup after
+        import setup_sequence as _setup_sequence_tools
+        tools.extend(_setup_sequence_tools.menu_tools(user))   # send_setup_menu while the menu is the coach's to send
         import coaching_scope as _coaching_scope_tools
         tools.extend(_coaching_scope_tools.tools())       # what they asked to be left out, in their words
         import what_they_train as _what_they_train_tools

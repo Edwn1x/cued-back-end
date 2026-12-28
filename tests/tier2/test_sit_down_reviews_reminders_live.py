@@ -34,7 +34,9 @@ HER_TEXTS = [
     "ok!",
 ]
 WEEK = [1589, 1050, 1517, 980, 1180, 1482, 498]
-ABOUT_REMINDERS = re.compile(r"remind|ping|4 ?pm|4:00|snack", re.I)
+# "snack" alone is not the reminder: on Opus 5.5 the coach's first question was "are there breakfasts and snacks
+# you haven't logged?", which is about her week. The reminder is the post-gym one at 4pm.
+ABOUT_REMINDERS = re.compile(r"remind|ping|4 ?pm|4:00|post[- ]gym snack", re.I)
 
 
 @pytest.fixture
