@@ -344,7 +344,11 @@ def test_the_summary_the_picture_and_the_story_card_in_kilograms(db, client, uni
     assert f_kg["headline"]["value"] == "65 × 5" and f_kg["headline"]["sub"] == "last time was 61 × 5."
     assert f_lb["headline"]["value"] == "143.3 × 5" and f_lb["headline"]["sub"] == "last time was 135 × 5."
     assert f_kg["rows"][0]["segments"] == [("61×5", False), ("65×5", True)]
-    plain = {**kg, "pr_count": 0, "pr_details": [], "exercises": [{**kg["exercises"][0], "pr": False}]}
+    # the album and recap styles: each lift's best set and the facts under the number, in kilograms too
+    assert f_kg["ranked"][0]["top"] == "65×5" and f_kg["rows"][0]["top"] == "65×5"
+    assert ("630 kg", "moved") in share_card._facts(f_kg) and ("630", "kg moved") in share_card._facts(f_kg, unit_in_label=True)
+    assert ("1,392 lb", "moved") in share_card._facts(f_lb)
+    plain ={**kg, "pr_count": 0, "pr_details": [], "exercises": [{**kg["exercises"][0], "pr": False}]}
     assert share_card.headline(plain)["value"] == "630 kg"
     assert share_card.headline({**plain, "unit": "lb"})["value"] == "1,392 lb"
     for style in share_card.STYLES:

@@ -399,7 +399,8 @@ def _facts(f: dict, *, unit_in_label: bool = False) -> list[tuple[str, str]]:
     h = f["headline"]
     cells = [(str(f["minutes"]), "minutes")] if f["minutes"] else []
     if f["volume"] and h["kind"] != "volume":
-        cells.append((f"{f['volume']:,}", "lb moved") if unit_in_label else (f"{f['volume']:,} lb", "moved"))
+        unit = f.get("unit", "lb")
+        cells.append((f"{f['volume']:,}", f"{unit} moved") if unit_in_label else (f"{f['volume']:,} {unit}", "moved"))
     if h["kind"] != "sets":
         cells.append((str(f["sets"]), "sets"))
     if h["kind"] != "pr" and f["lifts"]:
