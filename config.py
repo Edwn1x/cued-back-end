@@ -98,6 +98,10 @@ SUNDAY_REVIEW_FOLDS_PROMISES_ENABLED = os.getenv("SUNDAY_REVIEW_FOLDS_PROMISES_E
 # everything agreed), a poll to confirm, and the review closed when they do. Off = "one question at a time…
 # propose it, and when they agree", which ran to nine questions and no ending on 2026-12-27.
 SUNDAY_REVIEW_LANDS_ENABLED = os.getenv("SUNDAY_REVIEW_LANDS_ENABLED", "true").lower() == "true"
+# While a sit-down is open the coach is shown each standing reminder with what happened after it over the last two
+# weeks (reminder_review.py), and asks about the one or two that look spent: keep, move or drop. It asks; it never
+# pauses or cancels one itself. Off, and not on the trial list (trial.py): the sit-down is as before.
+SUNDAY_REVIEW_REMINDERS_ENABLED = os.getenv("SUNDAY_REVIEW_REMINDERS_ENABLED", "false").lower() == "true"
 NIGHTLY_RECAP_SWEEP_MINUTES = int(os.getenv("NIGHTLY_RECAP_SWEEP_MINUTES", "10"))
 # Meals mid-setup (onboarding_meals.py, founder 2026-10-27): a meal text / any photo from a
 # user still in onboarding runs the normal agent loop (log_meal etc.), then code asks the

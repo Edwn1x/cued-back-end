@@ -319,8 +319,16 @@ def for_reply_turn(user, session=None) -> str | None:
                 standing = week_progress.line(week_progress.progress(user, session))
             except Exception:  # noqa: BLE001
                 standing = None
-        return context_block(user, standing=standing, promises=own_promises(user, session),
-                             folded=folded_promises(user, session))
+        block = context_block(user, standing=standing, promises=own_promises(user, session),
+                              folded=folded_promises(user, session))
+        if block:
+            # Their standing reminders and what happened after each (reminder_review.py): the sit-down is where the
+            # coach asks about one that looks spent. A second section, so the sit-down's own text is untouched.
+            import reminder_review
+            extra = reminder_review.block(user, session)
+            if extra:
+                block += "\n\n" + extra
+        return block
     except Exception as e:  # noqa: BLE001 — never cost a turn
         logger.warning("SUNDAY_REVIEW_BLOCK_FAILED user=%s err=%s", getattr(user, "id", None), e)
         return None
