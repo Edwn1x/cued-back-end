@@ -428,7 +428,7 @@ def handle_turn(user, combined_body: str, message_type: str, *, image_url=None, 
                  if (missing_after and not privacy and not oa.said_later(combined_body)
                      and not oa.deferred_recently(user_row.id)) else None)
         if field is not None:
-            line = f"quick one: {oa._plain(field, user_row)}?"
+            line = f"Quick one: {oa._plain(field, user_row)}?"
             logger.info("ONBOARDING_QUESTION_APPENDED user=%s field=%s reply='' path=loop", user_row.id, field[0])
             send_sms(user_row.phone, line, user_id=user_row.id, message_type=out_type)
         else:

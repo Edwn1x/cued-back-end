@@ -5,9 +5,14 @@ be useful [to] abbreviate some stuff like 'idk' 'wbu' 'hyb' or stuff, but this w
 'hit u later' is really embarrassing and not really working".
 
 The plain-English mode built for older users (plain_voice.py, 2026-11-09) becomes the voice for
-everyone behind STANDARD_VOICE_ENABLED: the model is told, and every text that reaches a phone is
-re-spelled in code, so the hundreds of code-written lines change without a second copy of each.
-A few everyday abbreviations stay.
+everyone behind STANDARD_VOICE_ENABLED: the model is told. A few everyday abbreviations stay.
+
+Until 2026-12-27 every text that reached a phone was also re-spelled in code on its way out, so the
+hundreds of code-written lines changed without being rewritten. That step is gone: it also rewrote
+texts that were already right (a middle initial "W" became "With", "a.m." became "A.m."), and each such
+miss was being answered with another patch on top of it. The code's lines are written in standard
+English where they are written, and a text, a poll and an edit go out exactly as written. The
+re-spelling itself (plain_voice.plainify) is still used on the examples inside the prompts.
 """
 from __future__ import annotations
 
@@ -58,7 +63,6 @@ def test_what_the_model_is_told():
 def test_older_adults_keep_the_fully_spelled_out_version():
     import plain_voice as pv
     assert "They are 67" in pv.prompt_block(_U(67))
-    assert pv.for_user(_U(67), "idk, u tell me") == "I don't know, you tell me"
 
 
 @pytest.mark.parametrize("slang,standard", [
@@ -75,43 +79,41 @@ def test_older_adults_keep_the_fully_spelled_out_version():
     ("mb, i heard u lol", "My bad, I heard you lol"),
     ("this is ur nightly recap btw: ur week at a glance", "This is your nightly recap btw: your week at a glance"),
 ])
-def test_code_written_lines_are_respelled(slang, standard):
+def test_the_respelling_of_prompt_examples(slang, standard):
     import plain_voice as pv
-    assert pv.for_user(_U(20), slang) == standard
+    assert pv.plainify(slang, keep=pv.KEPT_ABBREVIATIONS) == standard
 
 
 def test_links_numbers_and_emphasis_are_left_alone():
     import plain_voice as pv
     t = "ur link: https://app.cued.fit/c/gcal/uR9x_rn — 2400 cal, RSF opens at 7. u in?"
-    out = pv.for_user(_U(20), t)
+    out = pv.plainify(t, keep=pv.KEPT_ABBREVIATIONS)
     assert "https://app.cued.fit/c/gcal/uR9x_rn" in out and "RSF" in out and out.startswith("Your link:") and out.endswith("You in?")
 
 
-def test_it_is_applied_to_every_text_that_reaches_a_phone(db, sms_capture):
+# Texts that were right as written and were changed on the way out (production, 2026-12-23 to 12-27).
+AS_WRITTEN = "Dinner with W Benjamin Holt at 7. I'll check in around 6 a.m. tomorrow, ok?"
+
+
+@pytest.mark.parametrize("age", [20, 67])
+def test_a_text_reaches_the_phone_as_it_was_written(db, sms_capture, age):
     from sms import send_sms
-    u = make_user(db, onboarding_step=3, age=20)
-    send_sms(u.phone, "alr, ur set. text me what u eat tmrw", user_id=u.id, message_type="freeform")
-    assert sms_capture[-1][1] == "Alright, you're set. Text me what you eat tomorrow"
+    u = make_user(db, onboarding_step=3, age=age)
+    send_sms(u.phone, AS_WRITTEN, user_id=u.id, message_type="freeform")
+    assert sms_capture[-1][1] == AS_WRITTEN
 
 
-def test_switched_off_a_twenty_year_old_gets_the_text_as_written(db, sms_capture, monkeypatch):
-    from sms import send_sms
-    monkeypatch.setattr(config, "STANDARD_VOICE_ENABLED", False)
-    u = make_user(db, onboarding_step=3, age=20)
-    send_sms(u.phone, "alr, ur set", user_id=u.id, message_type="freeform")
-    assert sms_capture[-1][1] == "alr, ur set"
-
-
-def test_poll_options_get_the_voice_too(db, sms_capture, monkeypatch):
-    """A poll's options do not go through send_sms; the question bubble above them does."""
+def test_a_poll_reaches_the_phone_as_it_was_written(db, sms_capture, monkeypatch):
+    """A poll's title and options are the coach's own words too: "W Holt" stays a name, "a.m." stays lowercase."""
     import polls
-    import sms
     monkeypatch.setattr(config, "SEND_POLL_TOOL_ENABLED", True)
     u = make_user(db, onboarding_step=3, age=20, preferred_channel="sms")
-    out = polls.send_poll_to_user(u.id, "u eat anything yet today", ["yea, didnt log it", "not yet", "tmrw"], topic="ate today")
+    out = polls.send_poll_to_user(u.id, "Dinner with W Holt, which night?", ["tonight", "tomorrow, 6 a.m. run first", "neither"],
+                                  topic="dinner night")
     assert out.startswith("ok"), out
     sent = sms_capture[-1][1]
-    assert "You eat anything yet today" in sent and "Yeah, didn't log it" in sent and "Tomorrow" in sent
+    assert "Dinner with W Holt, which night?" in sent
+    assert "1. tonight" in sent and "2. tomorrow, 6 a.m. run first" in sent and "3. neither" in sent
 
 
 @pytest.mark.parametrize("bubble", [

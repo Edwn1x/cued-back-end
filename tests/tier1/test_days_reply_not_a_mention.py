@@ -71,7 +71,7 @@ def test_a_real_pick_still_rebuilds_the_week(db, sms_capture):
     send_program_brief(u.id)
     _coach(u, "yeah physics does that lol")
     line = handle_days_reply(u.id, "can we do mon wed fri instead")
-    assert line and line.startswith("locked: ") and _days(db, u.id) == ["mon", "wed", "fri"]
+    assert line and line.startswith("Locked: ") and _days(db, u.id) == ["mon", "wed", "fri"]
 
 
 def test_switched_off_any_two_days_are_a_pick_again(db, sms_capture, monkeypatch):
@@ -79,4 +79,4 @@ def test_switched_off_any_two_days_are_a_pick_again(db, sms_capture, monkeypatch
     monkeypatch.setattr(config, "PROGRAM_DAYS_MENTION_GUARD_ENABLED", False)
     u = _brief_user(db)
     send_program_brief(u.id)
-    assert (handle_days_reply(u.id, SIM) or "").startswith("locked: ")
+    assert (handle_days_reply(u.id, SIM) or "").startswith("Locked: ")

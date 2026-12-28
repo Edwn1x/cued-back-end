@@ -125,7 +125,7 @@ def test_reset_of_a_real_session_still_sends_the_summary(db, imessage_on, sideca
     assert _done_count(sid) == RESET_SUMMARY_MIN_SETS
     r = reset_active_session(user.id)
     assert r["status"] == "finalized" and r["summary_sent"] is True
-    assert any("pull" in (b or "") and "lb total" in (b or "") for b in sidecar_ok)
+    assert any("Pull" in (b or "") and "lb total" in (b or "") for b in sidecar_ok)
 
 
 def test_reset_with_no_active_session_is_a_clean_noop(db):

@@ -75,7 +75,7 @@ def test_the_number_is_given_with_what_the_choice_does(db):
     u = make_user(db, onboarding_step=2, **{**U108, "reported_intake": 0})
     said = oa.numbers_sentence(u, mc.calculate_targets(u))
     assert "ur sex changes that number by about" in said and "halfway between the two" in said
-    assert "tell me if u want it exact" in said
+    assert "Tell me if you want it exact" in said
     known = make_user(db, phone="+15550007771", onboarding_step=2, **{**U108, "gender": "female", "reported_intake": 0})
     assert "halfway" not in oa.numbers_sentence(known, mc.calculate_targets(known))
 
@@ -207,7 +207,7 @@ def test_the_summary_says_where_the_cut_starts(db):
     import onboarding_agent as oa
     u = make_user(db, onboarding_step=2, **{**U110, "reported_intake": 1500})
     said = oa.numbers_sentence(u, mc.calculate_targets(u))
-    assert "u said u eat about 1500 cal now, so we start right there: 1500 cal" in said
+    assert "You said you eat about 1500 cal now, so we start right there: 1500 cal" in said
     assert "the scale tells us where to go from there" in said and "we adjust in a few weeks" not in said
 
 

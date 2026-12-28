@@ -320,10 +320,9 @@ def _hold_reason(inviter, session, now: datetime) -> tuple[str, str] | None:
 
 
 def _names(names: list[str]) -> str:
-    low = [n.lower() for n in names]
-    if len(low) <= 2:
-        return " and ".join(low)
-    return ", ".join(low[:-1]) + " and " + low[-1]
+    if len(names) <= 2:
+        return " and ".join(names)
+    return ", ".join(names[:-1]) + " and " + names[-1]
 
 
 def joined_text(friends: list[dict], now: datetime) -> str:

@@ -267,17 +267,17 @@ def test_summary_says_where_the_number_came_from_and_where_it_is_heading(db):
                      current_split="none", cooking_situation="dining_hall", diet="omnivore", injuries="thumb",
                      existing_tools="none", name="Alexey", **ALEXEY)
     text = oa._build_confirmation_summary(user)
-    assert "ur at about 2000 cal now, so 2400 cal and 132g protein a day to start" in text, text
+    assert "You're at about 2000 cal now, so 2400 cal and 132g protein a day to start" in text, text
     assert "more like 2750 and 165g eventually, we step up to it as the scale moves" in text
     assert "we adjust in a few weeks" not in text
-    assert "ur 6'2 165" in text and "training 6 days a week in the mornings" in text
+    assert "you're 6'2 165" in text and "training 6 days a week in the mornings" in text
 
 
 def test_summary_without_an_intake_is_unchanged(db):
     import onboarding_agent as oa
     user = make_user(db, onboarding_step=2, reported_intake=0, workout_time="08:00", name="Alexey", **ALEXEY)
     text = oa._build_confirmation_summary(user)
-    assert "so 2750 cal and 165g protein a day to start, we adjust in a few weeks" in text, text
+    assert "So 2750 cal and 165g protein a day to start, we adjust in a few weeks" in text, text
 
 
 def test_onboarding_profile_line_shows_what_they_eat(db):

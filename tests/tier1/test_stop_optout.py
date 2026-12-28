@@ -53,7 +53,7 @@ def test_trigger_is_the_whole_message_any_case(db, sms_capture, body, triggers):
     u = _reget(db, user.id)
     if triggers:
         assert terminal is True and u.pending_optout_confirm is True
-        assert any("reply STOP again" in m for _p, m in sms_capture)   # confirmation sent
+        assert any("Reply STOP again" in m for _p, m in sms_capture)   # confirmation sent
         assert u.opted_out is False                                # NOT opted out yet
     else:
         assert terminal is False and u.pending_optout_confirm is False and u.opted_out is False
@@ -167,7 +167,7 @@ def test_asking_to_leave_in_a_sentence_gets_the_same_confirmation_as_stop(db, sm
     assert _run(db, user, body) is True
     u = _reget(db, user.id)
     assert u.pending_optout_confirm is True and u.opted_out is False
-    assert any("reply STOP again" in m for _p, m in sms_capture)
+    assert any("Reply STOP again" in m for _p, m in sms_capture)
     assert _run(db, user, "STOP") is True and _reget(db, user.id).opted_out is True
 
 
@@ -208,9 +208,9 @@ def test_the_coach_can_start_the_opt_out_itself(db, sms_capture):
     assert out.startswith("ok:") and "write nothing else" in out
     u = _reget(db, user.id)
     assert u.pending_optout_confirm is True and u.opted_out is False
-    assert sum("reply STOP again" in m for _p, m in sms_capture) == 1
+    assert sum("Reply STOP again" in m for _p, m in sms_capture) == 1
     again = dispatch_tool("stop_all_texts", {}, user.id)                 # asked once, not on every call
-    assert again.startswith("ok:") and sum("reply STOP again" in m for _p, m in sms_capture) == 1
+    assert again.startswith("ok:") and sum("Reply STOP again" in m for _p, m in sms_capture) == 1
     assert _run(db, user, "STOP") is True and _reget(db, user.id).opted_out is True
     d = STOP_ALL_TEXTS_TOOL["description"]
     assert "NEVER tell anyone you can't stop your texts" in d and "set_checkin_level" in d

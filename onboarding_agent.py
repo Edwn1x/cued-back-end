@@ -40,6 +40,7 @@ from config import ANTHROPIC_API_KEY, COACH_MODEL
 from sms import send_sms
 from profile_page import profile_url
 from macro_calculator import calculate_targets
+from plain_voice import cap_first
 from workouts.templates import day_label as _day_label
 from cost_tracking import track as track_usage
 from llm_client import make_client
@@ -98,17 +99,17 @@ CARD_CRITICAL = {"height_weight", "workout_days", "injuries", "split_days"}
 # the card is no longer promised here (it comes last, see setup_sequence.py).
 HOOK_TEMPLATES = [
     {"id": "hook_setup",
-     "text": "hey {name}, it's cued. ur in. quick setup before i can actually help: gonna get to know u "
-             "a bit over the next few texts, then run u through everything i can do. how's ur day going"},
+     "text": "Hey {name}, it's cued. You're in. Quick setup before I can actually help: going to get to know you "
+             "a bit over the next few texts, then run you through everything I can do. How's your day going"},
 ]
-HOOK_ACTIVATED_TEXT = ("hey {name}, it's cued. ur spot's open. quick setup before i can actually help: gonna get "
-                       "to know u a bit over the next few texts, then run u through everything i can do. "
-                       "how's ur day going")
+HOOK_ACTIVATED_TEXT = ("Hey {name}, it's cued. Your spot's open. Quick setup before I can actually help: going to get "
+                       "to know you a bit over the next few texts, then run you through everything I can do. "
+                       "How's your day going")
 # Someone who came in off a friend's invite (invites.py): the first text names the friend once,
 # first name only, then goes on as usual.
-HOOK_INVITED_TEXT = ("hey {name}, it's cued. {inviter} said u'd be down. quick setup before i can actually help: "
-                     "gonna get to know u a bit over the next few texts, then run u through everything i can do. "
-                     "how's ur day going")
+HOOK_INVITED_TEXT = ("Hey {name}, it's cued. {inviter} said you'd be down. Quick setup before I can actually help: "
+                     "going to get to know you a bit over the next few texts, then run you through everything I can do. "
+                     "How's your day going")
 
 GOAL_LABELS = {
     "fat_loss": "losing fat",
@@ -1178,8 +1179,8 @@ def _reconcile_user_targets(user_id: int) -> str | None:
             else:
                 u.protein_target = nearest
             unit = " cal" if field == "calories" else "g protein"
-            notes.append(f"u said {asked}{unit}; {nearest}{unit} is as {'low' if asked < lo else 'high'} as i'll go "
-                         f"for ur stats (i'd have said {rj['computed']}{unit})")
+            notes.append(f"you said {asked}{unit}; {nearest}{unit} is as {'low' if asked < lo else 'high'} as I'll go "
+                         f"for your stats (I'd have said {rj['computed']}{unit})")
         u.calorie_target_computed = r["computed"]["calories"]
         u.protein_target_computed = r["computed"]["protein"]
         u.targets_source = "user"
@@ -1188,7 +1189,7 @@ def _reconcile_user_targets(user_id: int) -> str | None:
         session.close()
     if notes:
         logger.info("TARGETS_USER_CLAMPED user=%s %s", user_id, "; ".join(notes))
-    return "; ".join(notes) or None
+    return cap_first("; ".join(notes)) or None      # it opens the numbers sentence
 
 
 GOAL_PHRASES = {
@@ -1239,17 +1240,17 @@ def _goal_clause(goal: str | None) -> str:
     parts = [g.strip() for g in (goal or "").replace(" ", "_").split(",") if g.strip()]
     verbs = [GOAL_VERBS.get(g, g.replace("_", " ")) for g in parts] or ["get healthier"]
     if len(verbs) == 1:
-        return f"tryna {verbs[0]}"
+        return f"trying to {verbs[0]}"
     ing = {"lose fat": "losing fat", "build muscle": "building muscle", "get stronger": "getting stronger",
            "get healthier": "getting healthier", "build endurance": "building endurance"}
     rest = [ing.get(v, v) for v in verbs[1:]]
     tail = rest[0] if len(rest) == 1 else ", ".join(rest[:-1]) + " and " + rest[-1]
-    return f"tryna {verbs[0]} while {tail}"
+    return f"trying to {verbs[0]} while {tail}"
 
 
-SUMMARY_CLOSER = "lmk if anything seems off or confusing, or if u wanna know how i got the numbers"
-SUMMARY_CLOSER_SHORT = "anything off or confusing, say so"   # the one-bubble summary (founder, 2026-10-10)
-SUMMARY_FOOD_CLAUSE = "text me what u eat or send a pic and i log it from there"   # directive steps (2026-10-12)
+SUMMARY_CLOSER = "Let me know if anything seems off or confusing, or if you want to know how I got the numbers"
+SUMMARY_CLOSER_SHORT = "Anything off or confusing, say so"   # the one-bubble summary (founder, 2026-10-10)
+SUMMARY_FOOD_CLAUSE = "Text me what you eat or send a pic and I log it from there"   # directive steps (2026-10-12)
 
 
 def numbers_sentence(user, targets: dict, clamp_note: str | None = None) -> str:
@@ -1257,21 +1258,21 @@ def numbers_sentence(user, targets: dict, clamp_note: str | None = None) -> str:
     pick, a ramp from what they eat now, a bounded self-stated target, or the plain start.
     Shared by the one-bubble summary and the week-one close (week_one.py)."""
     if clamp_note:
-        numbers = f"{clamp_note}. so {user.calorie_target} cal and {user.protein_target}g protein a day to start"
+        numbers = f"{clamp_note}. So {user.calorie_target} cal and {user.protein_target}g protein a day to start"
     elif getattr(user, "targets_source", None) == "user" and user.calorie_target and user.protein_target:
-        numbers = (f"{user.calorie_target} cal and {user.protein_target}g protein a day to start, ur pick "
-                   f"(i'd have said {targets['calories']}/{targets['protein']}g)")
+        numbers = (f"{user.calorie_target} cal and {user.protein_target}g protein a day to start, your pick "
+                   f"(I'd have said {targets['calories']}/{targets['protein']}g)")
     elif targets.get("ramp"):
         r = targets["ramp"]
-        numbers = (f"ur at about {r['from_intake']} cal now, so {targets['calories']} cal and "
-                   f"{targets['protein']}g protein a day to start — ur stats say more like {r['full_calories']} "
+        numbers = (f"You're at about {r['from_intake']} cal now, so {targets['calories']} cal and "
+                   f"{targets['protein']}g protein a day to start — your stats say more like {r['full_calories']} "
                    f"and {r['full_protein']}g eventually, we step up to it as the scale moves")
     elif targets.get("cut_from_intake"):
         c = targets["cut_from_intake"]
-        numbers = (f"u said u eat about {c['from_intake']} cal now, so we start right there: {targets['calories']} cal "
+        numbers = (f"You said you eat about {c['from_intake']} cal now, so we start right there: {targets['calories']} cal "
                    f"and {targets['protein']}g protein a day, and the scale tells us where to go from there")
     else:
-        numbers = f"so {targets['calories']} cal and {targets['protein']}g protein a day to start"
+        numbers = f"So {targets['calories']} cal and {targets['protein']}g protein a day to start"
     stepped = (targets.get("ramp") or targets.get("cut_from_intake")) and not clamp_note
     tail = "" if stepped else ", we adjust in a few weeks"
     # Sex not given: say what that does to the number and which choice was made, once, where the number is given.
@@ -1282,8 +1283,8 @@ def numbers_sentence(user, targets: dict, clamp_note: str | None = None) -> str:
         except Exception:  # noqa: BLE001
             gap = 0
         if gap >= 50:
-            tail += (f". one thing: ur sex changes that number by about {gap} cal a day and u didn't give it, so i set it "
-                     f"halfway between the two. tell me if u want it exact, totally fine if not")
+            tail += (f". One thing: your sex changes that number by about {gap} cal a day and you didn't give it, so I set it "
+                     f"halfway between the two. Tell me if you want it exact, totally fine if not")
     return numbers + tail
 
 
@@ -1316,7 +1317,7 @@ def _build_confirmation_summary(user, clamp_note: str | None = None) -> str:
         who.append(f"{user.height_ft}'{user.height_in or 0}")
     if user.weight_lbs:
         who.append(f"{int(user.weight_lbs)}")
-    parts = [("ur " + " ".join(who))] if who else []
+    parts = [("you're " + " ".join(who))] if who else []
     if not nutrition_only and user.workout_days:
         days = str(user.workout_days).strip()
         when = ""
@@ -1346,12 +1347,12 @@ def _build_confirmation_summary(user, clamp_note: str | None = None) -> str:
         try:
             from workouts.routine import describe_routine
             if describe_routine(getattr(user, "custom_templates", None)):
-                parts.append("ur own routine's on ur cards")
+                parts.append("your own routine's on your cards")
             elif getattr(user, "split_days", None):
                 parts.append("split is " + " / ".join(_day_label(d) for d in user.split_days))
         except Exception:  # noqa: BLE001
             pass
-    first = "ok so far this is what i have: " + ", ".join(p for p in parts if p)
+    first = "Ok so far this is what I have: " + ", ".join(p for p in parts if p)
 
     try:
         link = profile_url(user)
@@ -1365,19 +1366,19 @@ def _build_confirmation_summary(user, clamp_note: str | None = None) -> str:
         return one + (f"\n{link}" if link else "")
 
     if clamp_note:
-        numbers = f"{clamp_note}. so {user.calorie_target} cal and {user.protein_target}g protein a day"
+        numbers = f"{clamp_note}. So {user.calorie_target} cal and {user.protein_target}g protein a day"
     elif getattr(user, "targets_source", None) == "user" and user.calorie_target and user.protein_target:
-        numbers = (f"{user.calorie_target} cal and {user.protein_target}g protein a day, ur pick "
-                   f"(i'd have said {targets['calories']}/{targets['protein']}g)")
+        numbers = (f"{user.calorie_target} cal and {user.protein_target}g protein a day, your pick "
+                   f"(I'd have said {targets['calories']}/{targets['protein']}g)")
     elif targets.get("ramp"):
         r = targets["ramp"]
-        numbers = (f"ur at about {r['from_intake']} cal now, so im thinking {targets['calories']} cal and "
-                   f"{targets['protein']}g protein a day to start — ur stats say more like {r['full_calories']} "
+        numbers = (f"You're at about {r['from_intake']} cal now, so I'm thinking {targets['calories']} cal and "
+                   f"{targets['protein']}g protein a day to start — your stats say more like {r['full_calories']} "
                    f"eventually, we step up to it")
     else:
-        numbers = f"im thinking {targets['calories']} cal and {targets['protein']}g protein a day"
-    second = (f"{numbers}. we run this for the first few weeks and adjust off how ur feeling and whether "
-              f"ur making progress. {SUMMARY_CLOSER}")
+        numbers = f"I'm thinking {targets['calories']} cal and {targets['protein']}g protein a day"
+    second = (f"{numbers}. We run this for the first few weeks and adjust off how you're feeling and whether "
+              f"you're making progress. {SUMMARY_CLOSER}")
     if link:
         second += f"\n{link}"
     return f"{first}\n---\n{second}"
@@ -1560,21 +1561,21 @@ def _intake_mode(incoming_message: str, missing_fields: list, turns: int,
 # group together and in what order" is the split question asked confusingly). The big
 # ask and the bundle name these; the friend reply gets the longer hint.
 PLAIN_ASKS = {
-    "height_weight": "ur height and weight",
-    "occupation": "what u do (im assuming berkeley student — what major, any part time job)",
-    "activity_level": "how much ur on ur feet outside the gym",
-    "avg_steps": "roughly how many steps u get in a day",
-    "workout_days": "how many days a week u can train",
-    "workout_time": "what time of day u usually train",
-    "current_split": "what split u run and which days u hit what",
-    "split_days": "what u hit each day",
-    "cooking_situation": "if u cook most nights or it's dining hall",
-    "current_intake": "roughly how many cals u eat in a normal day now (a guess is fine, so is 'no idea')",
-    "diet": "anything u don't eat",
-    "injuries": "anything that hurts or u gotta work around",
-    "wake_sleep": "roughly when ur up and when u sleep",
-    "existing_tools": "any fitness apps or a watch u already use",
-    "goal_talk": "what u actually want out of this, a few months from now",
+    "height_weight": "your height and weight",
+    "occupation": "what you do (I'm assuming Berkeley student — what major, any part time job)",
+    "activity_level": "how much you're on your feet outside the gym",
+    "avg_steps": "roughly how many steps you get in a day",
+    "workout_days": "how many days a week you can train",
+    "workout_time": "what time of day you usually train",
+    "current_split": "what split you run and which days you hit what",
+    "split_days": "what you hit each day",
+    "cooking_situation": "if you cook most nights or it's dining hall",
+    "current_intake": "roughly how many cals you eat in a normal day now (a guess is fine, so is 'no idea')",
+    "diet": "anything you don't eat",
+    "injuries": "anything that hurts or you have to work around",
+    "wake_sleep": "roughly when you're up and when you sleep",
+    "existing_tools": "any fitness apps or a watch you already use",
+    "goal_talk": "what you actually want out of this, a few months from now",
 }
 # The gym bits go together in the big ask; the rest are "day" bits; sleep is never in it
 # (asked once, on its own, as a rough range — a list answer is where "cooked" comes from).
@@ -1584,8 +1585,8 @@ _BIG_ASK_NEVER = ("wake_sleep", "goal_talk")      # their goal is a conversation
 
 # The same asks for someone who is not a student (no major, no dining hall).
 PLAIN_ASKS_NOT_STUDENT = {
-    "occupation": "what u do for work",
-    "cooking_situation": "if u cook most nights or mostly eat out",
+    "occupation": "what you do for work",
+    "cooking_situation": "if you cook most nights or mostly eat out",
 }
 
 
@@ -1970,7 +1971,7 @@ def enforce_sleep_clause(text: str, wake: str, sleep: str) -> str:
     second guess in the thread, and the summary would contradict the bubble. A sentence
     that states a guess with hours not matching the pinned pair is replaced by the canonical
     clause; a reply with no such sentence gets the clause appended."""
-    canon = f"ima guess up around {_clock_ampm(wake)} and down by {_clock_ampm(sleep)}, fix it anytime"
+    canon = f"I'm going to guess up around {_clock_ampm(wake)} and down by {_clock_ampm(sleep)}, fix it anytime"
     want = {_clock(wake).lower(), _clock(sleep).lower()}
 
     def _hours(sentence: str) -> set:                       # bare hours: "11am" and "11" are the same guess
@@ -2192,18 +2193,10 @@ def asked_times(field, asks: list[tuple[str, str]], user=None) -> int:
     plain = _plain(field, user).split(" (")[0].strip().lower()
     if plain == field_name:
         plain = ""                      # no wording of its own on file: the topic decides
-    # Every sent text is re-spelled by the standard voice ("what u actually want" goes out as "what you actually
-    # want"), so the wording is looked for both ways. Until 2026-12-05 only the slang form was, nothing was ever
-    # counted, and the two-ask limit never applied.
-    try:
-        from plain_voice import plainify
-        plain_std = plainify(plain).lower() if plain else ""
-    except Exception:  # noqa: BLE001
-        plain_std = ""
     n = 0
     for mtype, body in asks:
         low = body.lower()
-        if plain and (plain in low or (plain_std and plain_std in low)):
+        if plain and plain in low:
             n += 1
         elif rx is not None and (rx.search(body) if mtype == BIG_ASK_MESSAGE_TYPE else rx.search(_question_part(body))):
             n += 1
@@ -2598,7 +2591,7 @@ def send_onboarding_hook(user_id: int, *, reason: str = "signup") -> bool:
     hook = HOOK_TEMPLATES[0]
     template = (HOOK_ACTIVATED_TEXT if reason == "waitlist_activate"
                 else HOOK_INVITED_TEXT if inviter else hook["text"])
-    text = template.format(name=name, goal_label=_goal_label(goal), inviter=(inviter or "").lower())
+    text = template.format(name=name, goal_label=_goal_label(goal), inviter=inviter or "")
     hook_id = hook["id"]
     hello = None
     try:
@@ -2644,12 +2637,12 @@ def start_onboarding(user, reason: str = "start_onboarding"):
 # Waitlist (2026-09-19): the one line a pending user gets when they text the line —
 # the "hey cued" opt-in tap from the site, or a curious SMS. Code-owned, sent once
 # from _process_inbound; the model never sees a waitlist user.
-WAITLIST_HOLD_TEXT = "hey {name} — you're on the list. i'll text you right here the second your spot opens."
+WAITLIST_HOLD_TEXT = "Hey {name} — you're on the list. I'll text you right here the second your spot opens."
 
 
 def waitlist_hold_text(name: str | None) -> str:
     first = (name or "").strip().split(" ")[0]
-    return WAITLIST_HOLD_TEXT.format(name=first) if first else WAITLIST_HOLD_TEXT.replace("hey {name} — ", "hey — ")
+    return WAITLIST_HOLD_TEXT.format(name=first) if first else WAITLIST_HOLD_TEXT.replace("Hey {name} — ", "Hey — ")
 
 
 def awaiting_channel_choice(user) -> bool:
@@ -3123,7 +3116,9 @@ def shape_reply(absorbed: "Absorbed", text: str, *, mode: str, privacy: bool = F
             and not deferred_recently(user_row.id)):
         field = next_ask_field(user_row, missing_after)
         if field is not None:
-            appended = f"also, {_plain(field, user_row)}?"
+            # The ask opens a sentence of its own unless the reply runs straight into it ("nice 💪 also, …").
+            opens = "\n" in text.strip() or text.rstrip()[-1:] in ".!?…"
+            appended = f"{'Also' if opens else 'also'}, {_plain(field, user_row)}?"
             logger.info("ONBOARDING_QUESTION_APPENDED user=%s field=%s reply=%r", user_row.id, field[0], text[:80])
             # Under a reply of several lines the ask is its own line, not the tail of the last one.
             text = f"{text.rstrip()}\n\n{appended}" if "\n" in text.strip() else f"{text.rstrip()} {appended}"

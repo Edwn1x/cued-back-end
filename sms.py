@@ -539,7 +539,7 @@ def _typing_stop(user_id):
         pass
 
 
-IMESSAGE_INVITE = "ps — i can text you on iMessage instead. tap this once and say hey: {link}"
+IMESSAGE_INVITE = "P.S. — I can text you on iMessage instead. Tap this once and say hey: {link}"
 
 
 def _with_imessage_invite(user_id: int, body: str) -> str:
@@ -551,10 +551,7 @@ def _with_imessage_invite(user_id: int, body: str) -> str:
         link = None
     if not link:
         return body
-    invite = IMESSAGE_INVITE.format(link=link)
-    from plain_voice import for_user_id as _voice_for
-    invite = _voice_for(user_id, invite)
-    return f"{body}\n\n{invite}"
+    return f"{body}\n\n{IMESSAGE_INVITE.format(link=link)}"
 
 
 _LAYOUT_TYPES = ("workout_summary_layout",)
@@ -585,22 +582,14 @@ def send_sms(phone: str, body: str, user_id: int = None, message_type: str = "fr
             logger.info("SEND_SUPPRESSED_OPTED_OUT user=%s type=%s", user_id, message_type)
             return None
 
-    # Plain English for the people who don't text in slang (plain_voice.py): the one funnel
-    # every outbound text takes — code templates and model replies alike — so "ur in" reaches
-    # a 67-year-old as "You're in". Idempotent; URLs and the --- separators are untouched.
-    # A designed layout (the workout summary's SMS text: a bold title, lowercase lines, two-space columns) is
-    # sent exactly as built; plain voice would capitalize each line and collapse the spacing.
+    # A text goes out as it was written. Nothing here re-spells or re-capitalises it: the texts the code writes are
+    # in standard English where they are written, and the model writes its own (2026-12-27; a re-spelling step
+    # stood here from 2026-11-09 and sent "on W Benjamin Holt" as "on With Benjamin Holt").
     # A text that reports data is drawn here, the same whoever wrote it (data_layout.py): a reply, a setup turn,
-    # a reminder, a follow-up. Before plain voice, which capitalises line starts.
+    # a reminder, a follow-up. A designed layout (the workout summary's SMS text) is sent exactly as built.
     if message_type not in _LAYOUT_TYPES:
         import data_layout as _data_layout
         body = _data_layout.at_the_door(body, user_id, message_type)
-    if user_id and message_type not in _LAYOUT_TYPES:
-        from plain_voice import for_user_id as _voice_for
-        plained = _voice_for(user_id, body)
-        if plained != body:
-            logger.info("SEND_PLAIN_VOICE user=%s type=%s before=%r", user_id, message_type, body[:60])
-            body = plained
 
     # Buffer-race backstop: if this is byte-for-byte the reply we just sent this
     # user, the second (duplicate) turn from a raced flush is producing it — drop

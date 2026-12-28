@@ -23,7 +23,7 @@ from models import get_session, InboundPending, Message, User
 
 logger = logging.getLogger("cued.inbound_recovery")
 
-PHOTO_RECOVERY_LINE = "ur pic came in while i was updating and didn't make it thru. send it again?"
+PHOTO_RECOVERY_LINE = "Your pic came in while I was updating and didn't make it thru. Send it again?"
 RECOVERY_MESSAGE_TYPE = "inbound_recovery"
 
 

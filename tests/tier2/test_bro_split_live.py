@@ -92,7 +92,7 @@ def test_loop_starts_his_first_day_not_full_body(db, monkeypatch, imessage_on, s
         s.close()
     assert key == "chest_biceps", f"session template {key!r} — reply: {reply!r}"
     assert card_ok and card_ok[0]["caption"].startswith("chest + biceps · "), card_ok
-    assert sidecar_ok and sidecar_ok[0].startswith("chest + biceps day."), sidecar_ok
+    assert sidecar_ok and sidecar_ok[0].startswith("Chest + biceps day."), sidecar_ok
     assert "full body" not in (reply or "").lower(), reply
 
 

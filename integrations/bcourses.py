@@ -46,9 +46,9 @@ LOOKBACK_DAYS = 1            # keep yesterday's due dates so "PASSED" reads stil
 MAX_EVENT_HOURS = 24         # skip semester-long blocks — noise
 FAILS_BEFORE_ERROR = 3       # transient fetch blips don't flip the row to error
 INLINE_TIMEOUT_S = 8         # the paste reply waits this long for the first pull, then goes async
-GOT_IT = "got it. i'll pull ur due dates in and plan around them"
-GOT_IT_EMPTY = "got it. nothing on ur bcourses calendar yet tho, i'll keep checking"
-GOT_IT_EMPTY_CANVAS = "got it. nothing on ur canvas calendar yet tho, i'll keep checking"
+GOT_IT = "Got it. I'll pull your due dates in and plan around them"
+GOT_IT_EMPTY = "Got it. Nothing on your bCourses calendar yet though, I'll keep checking"
+GOT_IT_EMPTY_CANVAS = "Got it. Nothing on your Canvas calendar yet though, I'll keep checking"
 
 
 def empty_feed_line(feed_url: str) -> str:

@@ -151,4 +151,4 @@ def continue_line(user) -> str | None:
     if not missing:
         return None
     field = next((f for f in missing if f[0] not in _BIG_ASK_NEVER), missing[0])
-    return f"logged. back to setup real quick: {_plain(field)}?"
+    return f"Logged. Back to setup real quick: {_plain(field)}?"

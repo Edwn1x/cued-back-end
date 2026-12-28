@@ -28,6 +28,7 @@ from datetime import datetime, timedelta, timezone
 
 import config
 from models import get_session, User, Message
+from plain_voice import cap_first
 
 logger = logging.getLogger("cued.onboarding_reengage")
 
@@ -84,7 +85,7 @@ def _next_ask(user) -> str:
     from onboarding_agent import _plain, _BIG_ASK_NEVER
     missing = _remaining(user)
     field = next((f for f in missing if f[0] not in _BIG_ASK_NEVER), missing[0] if missing else None)
-    return _plain(field, user) if field else "how's ur day going"
+    return _plain(field, user) if field else "How's your day going"
 
 
 def _first_name(user) -> str:
@@ -113,10 +114,10 @@ def food_ask(user, now: datetime | None = None) -> str:
     """The one ask, for the hour: the easiest win is today's food."""
     h = _local_hour(user, now or _naive_utcnow())
     if h < 10:
-        return "send me what u eat today as u go, pic or just text it, and i keep count. what's breakfast?"
+        return "send me what you eat today as you go, pic or just text it, and I keep count. What's breakfast?"
     if h < 16:
-        return "what have u eaten so far today? pic or text, i'll count it up"
-    return "what did u eat today so far? a pic of dinner works too"
+        return "what have you eaten so far today? Pic or text, I'll count it up"
+    return "what did you eat today so far? A pic of dinner works too"
 
 
 def own_words(session, user_id: int, limit: int = 6) -> list[str]:
@@ -140,23 +141,23 @@ def nudge_text(user, n: int, *, replied: bool, now: datetime | None = None) -> s
     """The template (fallback for #1, the copy for #2). The founder's structure: why they
     signed up → starting is the hard part, i'm here → the ONE ask: today's food."""
     name = _first_name(user)
-    hey = f"hey {name}" if name else "hey"
+    hey = f"Hey {name}" if name else "Hey"
     ask = food_ask(user, now)
     if n >= 2:
-        small = {"what's breakfast?": "what's breakfast? text or pic",
-                 }.get(ask.split(". ")[-1], "what's the next thing u eat? just send a pic")
-        return f"{hey}, last one from me — easiest start there is: {small}. no stress if not"
+        small = {"What's breakfast?": "what's breakfast? Text or pic",
+                 }.get(ask.split(". ")[-1], "what's the next thing you eat? Just send a pic")
+        return f"{hey}, last one from me — easiest start there is: {small}. No stress if not"
     if _light():
         # One bubble, nothing owed, the one small ask. No reminder of why they signed up.
         if not replied:
-            return f"{hey}, it's cued. no rush, whenever ur ready. easiest way to start: {ask}"
-        return f"{hey}, no rush on the setup stuff, we can do that whenever. easiest way to start: {ask}"
+            return f"{hey}, it's cued. No rush, whenever you're ready. Easiest way to start: {ask}"
+        return f"{hey}, no rush on the setup stuff, we can do that whenever. Easiest way to start: {ask}"
     goal = goal_phrase(user)
     if not replied:
-        return (f"{hey}, it's cued — u signed up to {goal}, so u want this. starting is always the hard part, "
-                f"and that's the part i'm here for. {ask}")
-    return (f"{hey}, u signed up to {goal}, so i know u want this. getting started is always the hard part — "
-            f"i'm here, u just gotta lock in. let's start with the easiest thing: {ask}")
+        return (f"{hey}, it's cued — you signed up to {goal}, so you want this. Starting is always the hard part, "
+                f"and that's the part I'm here for. {cap_first(ask)}")
+    return (f"{hey}, you signed up to {goal}, so I know you want this. Getting started is always the hard part — "
+            f"I'm here, you just have to lock in. Let's start with the easiest thing: {ask}")
 
 
 def _light() -> bool:
@@ -344,8 +345,8 @@ def context_block(user, session=None) -> str | None:
 
 def intake_hook_line(user) -> str:
     """Code's line after the first logged meal: the reason to finish setup, then the next ask."""
-    return (f"that's it, u just text me or send a pic and i keep count. to tell u how much u actually need in a "
-            f"day i need a few quick things — first: {_next_ask(user)}?")
+    return (f"That's it, you just text me or send a pic and I keep count. To tell you how much you actually need in a "
+            f"day I need a few quick things — first: {_next_ask(user)}?")
 
 
 def eligible(session, user, now: datetime) -> tuple[bool, str, int, bool]:

@@ -193,7 +193,7 @@ def ask_text(cals: list[dict]) -> str:
     count = {1: "one", 2: "two", 3: "three", 4: "four"}.get(n, str(n))
     return (f"Hey btw, one thing about your calendar. Your Google account also has {count} other calendar{'s' if many else ''} "
             f"on it: {_names(cals)}. You keep {'them' if many else 'it'} switched off in Google Calendar, so I'm assuming I "
-            f"should leave {'them' if many else 'it'} out of your schedule for now. Just confirm for me rq:")
+            f"should leave {'them' if many else 'it'} out of your schedule for now. Just confirm for me real quick:")
 
 
 def poll(cals: list[dict]) -> tuple[str, list[str]]:

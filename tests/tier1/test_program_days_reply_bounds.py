@@ -83,7 +83,7 @@ def test_a_yes_while_the_brief_has_the_floor_still_locks(db, sms_capture, driver
     u = _brief_user(db)
     send_program_brief(u.id)
     replies = driver.send(u, "yes that works")
-    assert replies and replies[0].startswith("locked in.")
+    assert replies and replies[0].startswith("Locked in.")
     assert anthropic_stub.calls == [] and _confirmed(db, u.id)
     assert len(_reminders(db, u.id, source="program")) == 1
 
@@ -116,7 +116,7 @@ def test_a_day_list_or_swap_keeps_the_window_after_the_floor_moved(db, sms_captu
     send_program_brief(u.id)
     _coach(u, "yeah physics does that lol")
     line = handle_days_reply(u.id, "can we do mon wed fri instead")
-    assert line and line.startswith("locked: ")
+    assert line and line.startswith("Locked: ")
     db.expire_all(); assert list(db.get(User, u.id).program["days"]) == ["mon", "wed", "fri"]
 
 

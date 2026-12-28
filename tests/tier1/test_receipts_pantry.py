@@ -63,8 +63,8 @@ def test_receipt_photo_is_itemized_and_answered_in_code(db, receipts_on, monkeyp
     # protein on hand: yogurt 907*.102=92.5, eggs 600*.126=75.6, chicken 950*.197=187.2, bananas 7.7 → 363 g
     # 363 // 139 = 2 days → today + 2 (local)
     tz = ZoneInfo("America/Los_Angeles")
-    through = (datetime.now(tz).date() + timedelta(days=2)).strftime("%A").lower()
-    assert reply == f"got your trader joe's receipt. stocked chicken thighs boneless, greek yogurt plain 32oz, and eggs large dozen — you're set through {through}."
+    through = (datetime.now(tz).date() + timedelta(days=2)).strftime("%A")
+    assert reply == f"Got your trader joe's receipt. Stocked chicken thighs boneless, greek yogurt plain 32oz, and eggs large dozen — you're set through {through}."
     s = get_session()
     try:
         rows = s.query(PantryItem).filter_by(user_id=user.id).order_by(PantryItem.id).all()
@@ -83,10 +83,10 @@ def test_stocked_through_is_capped_and_dropped_without_a_target(db, receipts_on,
     big = dict(TJ_RECEIPT, items=[{"name": "chicken thighs boneless", "qty": 20, "unit": "lb", "is_food": True, "est_grams": 9000}])
     monkeypatch.setattr(receipts, "extract_receipt", lambda img, user_id=None: big)
     tz = ZoneInfo("America/Los_Angeles")
-    cap = (datetime.now(tz).date() + timedelta(days=7)).strftime("%A").lower()
+    cap = (datetime.now(tz).date() + timedelta(days=7)).strftime("%A")
     assert receipts.handle_receipt_image(_user(db).id, IMG).endswith(f"set through {cap}.")   # 1773 g / 139 → capped at 7
     reply = receipts.handle_receipt_image(_user(db, protein_target=None).id, IMG)
-    assert reply == "got your trader joe's receipt. stocked chicken thighs boneless."         # no guess without a target
+    assert reply == "Got your trader joe's receipt. Stocked chicken thighs boneless."         # no guess without a target
 
 
 def test_meal_photo_never_hits_extraction(db, receipts_on, monkeypatch):
@@ -113,7 +113,7 @@ def test_loop_returns_the_receipt_reply_without_a_model_turn(db, receipts_on, mo
     anthropic_stub.reply_with(lambda kw: (_ for _ in ()).throw(AssertionError("the coach model must not run on a receipt")))
     user = _user(db)
     reply = run_agent_loop(user, "", "food_photo", image_data=IMG)
-    assert reply.startswith("got your trader joe's receipt. stocked chicken thighs boneless")
+    assert reply.startswith("Got your trader joe's receipt. Stocked chicken thighs boneless")
 
 
 def test_classifier_and_extractor_parse_model_output(db, receipts_on, anthropic_stub):
@@ -154,7 +154,7 @@ def test_each_depletion_phrase(db, receipts_on, phrase, label):
     import receipts
     from models import get_session, PantryItem
     user = _user(db); _stock(db, user)
-    assert receipts.handle_pantry_text(user.id, phrase) == f"noted — {label} is off the list."
+    assert receipts.handle_pantry_text(user.id, phrase) == f"Noted — {label} is off the list."
     s = get_session()
     try:
         row = s.query(PantryItem).filter_by(user_id=user.id, label=label).one()
@@ -174,19 +174,19 @@ def test_depletion_of_something_not_in_the_pantry_is_a_normal_turn(db, receipts_
 def test_inventory_line_formatting(db, receipts_on):
     import receipts
     user = _user(db)
-    assert receipts.handle_pantry_text(user.id, "what do i have") == "nothing in the pantry yet — send me a receipt or tell me what you've got."
+    assert receipts.handle_pantry_text(user.id, "What do I have") == "Nothing in the pantry yet — send me a receipt or tell me what you've got."
     _stock(db, user)
     line = receipts.handle_pantry_text(user.id, "what's in the fridge?")
-    assert line == "chicken thighs boneless (~2.1 lb), greek yogurt plain 32oz (1), eggs large dozen (1), bananas (6). low on everything else."
+    assert line == "Chicken thighs boneless (~2.1 lb), greek yogurt plain 32oz (1), eggs large dozen (1), bananas (6). Low on everything else."
     receipts.handle_pantry_text(user.id, "out of bananas")
-    assert receipts.handle_pantry_text(user.id, "whats in my fridge").endswith("eggs large dozen (1). low on everything else.")
+    assert receipts.handle_pantry_text(user.id, "what's in my fridge").endswith("eggs large dozen (1). Low on everything else.")
 
 
 def test_pantry_text_runs_before_the_model_in_the_pipeline(db, receipts_on, driver, anthropic_stub, sms_capture):
     user = _user(db); _stock(db, user)
     anthropic_stub.reply_with(lambda kw: (_ for _ in ()).throw(AssertionError("model must not run for a pantry text")))
     driver.send(user, "out of chicken")
-    assert sms_capture[-1][1] == "noted - chicken thighs boneless is off the list."   # GSM-7 dash
+    assert sms_capture[-1][1] == "Noted - chicken thighs boneless is off the list."   # GSM-7 dash
 
 
 # ─── 1.5 context ────────────────────────────────────────────────────────────

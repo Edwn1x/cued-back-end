@@ -123,7 +123,7 @@ def test_start_session_on_imessage_sends_intro_then_card_and_infers_the_day(db, 
     assert infer_template(user) == "legs"
     r = start_workout_session(user.id)
     assert r["template_key"] == "legs" and r["surface"] == "card" and r["sets"] == 16
-    assert sidecar_ok == ["legs day. starting u at 155 on squat — first card, weights are off what u told me. tap a set and change the number if it's off, i'll remember."]
+    assert sidecar_ok == ["Legs day. Starting you at 155 on squat — first card, weights are off what you told me. Tap a set and change the number if it's off, I'll remember."]
     assert card_ok and card_ok[0]["caption"].startswith("legs · ")
     s = get_session()
     try:
@@ -156,12 +156,12 @@ def test_start_session_on_sms_sends_one_message_per_exercise_with_refs(db, sms_c
     assert r["surface"] == "messages"
     bodies = [b for _, b in sms_capture]
     # SMS encoding turns the em-dash into "-"; assert around it
-    assert bodies[0].startswith("push day. starting u at 135 on bench press") and "first one, weights are off what u told me." in bodies[0] \
+    assert bodies[0].startswith("Push day. Starting you at 135 on bench press") and "first one, weights are off what you told me." in bodies[0] \
         and "👍 an exercise" in bodies[0]
     # no card on SMS: nothing to tap (simulated 2026-12-05: "first card … Tap a set and change the number")
     assert "tap a set" not in bodies[0] and "card" not in bodies[0] and "text me the right one" in bodies[0]
     # "·" → "-" on SMS (sms_encoding, 2026-12-03); the iMessage card text keeps the dot (asserted below)
-    assert bodies[1:] == ["bench press - 135 × 5 × 4", "incline db press - 40 × 10 × 3", "cable fly - 20 × 12 × 3", "tricep pushdown - 40 × 12 × 3"]
+    assert bodies[1:] == ["Bench press - 135 × 5 × 4", "Incline db press - 40 × 10 × 3", "Cable fly - 20 × 12 × 3", "Tricep pushdown - 40 × 12 × 3"]
     refs = {ex: ref for ex, _i, _d, _w, _r, _s, ref in _sets(db, r["session_id"])}
     assert refs["bench_press"] == "SMfake0000000000000000000000000002" and len(set(refs.values())) == 4
 
@@ -176,7 +176,7 @@ def test_start_session_card_refused_falls_to_exercise_messages(db, imessage_on, 
     user = make_user(db, preferred_channel="imessage", **FOUNDER)
     r = start_workout_session(user.id, "push")
     assert r["surface"] == "messages"
-    assert sidecar_ok[0].startswith("push day.") and sidecar_ok[1] == "bench press · 135 × 5 × 4"
+    assert sidecar_ok[0].startswith("Push day.") and sidecar_ok[1] == "Bench press · 135 × 5 × 4"
     refs = [ref for *_, ref in _sets(db, r["session_id"])]
     assert all(refs) and refs[0] == "photon-2"
 
@@ -205,15 +205,15 @@ def test_text_deviation_targets_the_next_undone_set_and_replies_one_line(db, ime
     from workouts.session_ops import apply_text_update
     user = make_user(db, preferred_channel="imessage", **FOUNDER)
     sid = _open_push(db, user)
-    assert apply_text_update(user.id, "190 x4") == "swapped it in."
+    assert apply_text_update(user.id, "190 x4") == "Swapped it in."
     rows = _sets(db, sid)
     assert rows[0][2] and rows[0][3] == 190 and rows[0][4] == 4 and rows[0][5] == "text"
-    assert apply_text_update(user.id, "only got 3") == "swapped it in."     # next undone bench set, planned weight kept
+    assert apply_text_update(user.id, "Only got 3") == "Swapped it in."     # next undone bench set, planned weight kept
     assert rows[1][0] == "bench_press" and _sets(db, sid)[1][3] == 135 and _sets(db, sid)[1][4] == 3
-    assert apply_text_update(user.id, "incline 45 x 8") == "swapped it in."
+    assert apply_text_update(user.id, "Incline 45 x 8") == "Swapped it in."
     inc = [r for r in _sets(db, sid) if r[0] == "incline_db_press"]
     assert inc[0][2] and inc[0][3] == 45
-    assert apply_text_update(user.id, "skipped cable fly") == "skipped it."
+    assert apply_text_update(user.id, "Skipped cable fly") == "Skipped it."
     assert not any(r[0] == "cable_fly" for r in _sets(db, sid))
     assert apply_text_update(user.id, "what should i eat after") is None    # normal turn
 
@@ -281,7 +281,7 @@ def test_text_close_finishes_sends_summary_and_mirrors_to_legacy(db, imessage_on
     finally:
         s.close()
     summary = next(b for b in reversed(sidecar_ok) if "lb total" in b)   # the first-workout line follows it (2026-10-18)
-    assert summary.splitlines()[0].startswith("push · ") and "bench press — 135×5 · 135×5" in summary
+    assert summary.splitlines()[0].startswith("Push · ") and "Bench press — 135×5 · 135×5" in summary
     assert "1,350 lb total · 0 PRs" in summary and "no app opened" not in summary
     p = get_split_pointer(user.id)
     assert p["day"] == "push" and p["source"] == "confirmed"      # the pointer moved with the session
@@ -389,7 +389,7 @@ def test_silent_sentinel_after_the_start_tool_sends_nothing(db, imessage_on, sid
     anthropic_stub.reply_with(handler)
     user = make_user(db, preferred_channel="imessage", **FOUNDER)
     driver.send(user, "starting push")
-    assert sidecar_ok == ["legs day. starting u at 155 on squat — first card, weights are off what u told me. tap a set and change the number if it's off, i'll remember."]
+    assert sidecar_ok == ["Legs day. Starting you at 155 on squat — first card, weights are off what you told me. Tap a set and change the number if it's off, I'll remember."]
     assert "[silent]" not in "".join(sidecar_ok)
 
 

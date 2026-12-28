@@ -65,7 +65,7 @@ class Provider:
 
     def connected_message(self, integ: Integration) -> str:
         """The one iMessage sent after a successful connect. ≤2 bubbles, plain."""
-        return "connected. i'll take it from here"
+        return "Connected. I'll take it from here"
 
     def enabled(self) -> bool:
         """Whether this provider's flag is on. Overridden per provider."""

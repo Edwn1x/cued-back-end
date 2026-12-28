@@ -566,10 +566,10 @@ def _honest_line(row: AgentTask, outcome: str) -> str:
     """Code's own close for a lookup the run couldn't finish: empty-handed or broken on our end."""
     topic = _goal_topic(row.goal)
     if outcome == "nothing":
-        return (f"looked into {topic} and came up empty. want me to try again later?" if topic
-                else "looked but came up empty on that one. want me to try again later?")
-    return (f"couldn't get to {topic}, something broke on my end. want me to try again later?" if topic
-            else "couldn't get that lookup done, something broke on my end. want me to try again later?")
+        return (f"Looked into {topic} and came up empty. Want me to try again later?" if topic
+                else "Looked but came up empty on that one. Want me to try again later?")
+    return (f"Couldn't get to {topic}, something broke on my end. Want me to try again later?" if topic
+            else "Couldn't get that lookup done, something broke on my end. Want me to try again later?")
 
 
 def _fallback_line(row: AgentTask) -> str:
@@ -577,8 +577,8 @@ def _fallback_line(row: AgentTask) -> str:
     goal = re.sub(r"\b(and )?(text|ping|message|tell|let me know)\b.*$", "", goal, flags=re.IGNORECASE).strip(" ,-—")
     if row.kind == "watch":
         g = re.sub(r"^(watch|keep (an eye on|watching|checking)|check)\s+", "", goal, flags=re.IGNORECASE)
-        return f"kept watching — {g} — but it didn't change before the window ended. want me to keep going?"
-    return f"couldn't get that done — {goal}. want me to try again later?"
+        return f"Kept watching — {g} — but it didn't change before the window ended. Want me to keep going?"
+    return f"Couldn't get that done — {goal}. Want me to try again later?"
 
 
 def _send(user, text: str) -> None:
@@ -695,7 +695,7 @@ def run_task(task_id: int, now: datetime | None = None) -> bool:
             if config.TASK_HONEST_FALLBACK_ENABLED:
                 text = model_line or _honest_line(row, "nothing")
             else:
-                text = _fallback_line(row).replace("couldn't get that done", "couldn't find it")
+                text = _fallback_line(row).replace("Couldn't get that done", "Couldn't find it")
             _send(user, text)
             row.status = "done"
             row.result = f"nothing: {payload}"
@@ -730,7 +730,7 @@ COMPUTER_AWAKE_MINUTES = 30            # they texted this recently: they are up 
 def _computer_gave_up_line(row: AgentTask) -> str:
     """Code's own close when the computer job broke on our end. Any file it did make still goes."""
     import computer
-    line = "my computer broke partway through that one, so i don't have it yet. want me to send it again?"
+    line = "My computer broke partway through that one, so I don't have it yet. Want me to send it again?"
     return computer.with_missing_file_links(row, line, row.user_id)
 
 

@@ -124,11 +124,11 @@ def test_cfa_receipt_is_one_grouped_meal_and_zero_pantry_rows(db, receipts_on, m
     assert all(m.source == "photo" and "chick-fil-a receipt" in (m.notes or "") for m in meals)
     assert _pantry(user.id) == []                                                  # NOTHING stocked
     # reply is built from the written rows: says logged + the items + where
-    assert reply.startswith("got the chick-fil-a receipt — logged it as ")
+    assert reply.startswith("Got the chick-fil-a receipt — logged it as ")
     for label in ("strips 3ct", "fries md", "mac&chz sm", "nug 12ct", "cfa sauce x4"):
         assert label in reply
     total = sum(m.calories for m in meals)
-    assert f"(~{total} cal)" in reply and "fix any if off" in reply
+    assert f"(~{total} cal)" in reply and "Fix any if off" in reply
     assert "stocked" not in reply
     s = get_session()
     try:
@@ -154,7 +154,7 @@ def test_loop_returns_the_restaurant_reply_without_a_model_turn(db, receipts_on,
     anthropic_stub.reply_with(lambda kw: (_ for _ in ()).throw(AssertionError("the coach model must not run on a receipt")))
     user = _user(db)
     reply = run_agent_loop(user, "", "food_photo", image_data=IMG)
-    assert reply.startswith("got the chick-fil-a receipt — logged it as") and len(_meals(user.id)) == 5
+    assert reply.startswith("Got the chick-fil-a receipt — logged it as") and len(_meals(user.id)) == 5
 
 
 # ─── how the kind is decided ────────────────────────────────────────────────
@@ -187,7 +187,7 @@ def test_grocery_receipt_still_stocks_and_accepts_real_usda_matches(db, receipts
     assert [r.item for r in rows] == ["egg, whole, raw, fresh", "chicken, thigh, boneless, skinless, raw",
                                       "yogurt, greek, plain, nonfat"]
     assert [r.protein_per_100g for r in rows] == [12.6, 19.7, 10.2]
-    assert reply.startswith("got your trader joe's receipt. stocked ") and "set through" in reply
+    assert reply.startswith("Got your trader joe's receipt. Stocked ") and "set through" in reply
     assert _meals(user.id) == []                                                  # a grocery run is not a meal
 
 
@@ -243,7 +243,7 @@ def test_floor_rejected_item_never_outranks_a_matched_one(db, receipts_on, monke
     block = ctx[ctx.index("## PANTRY"):]
     assert block.index("greek yogurt") < block.index("fries md")
     assert f"[id {rows['greek yogurt'].id}]" in block                            # ids for manage_log(entity='pantry')
-    assert receipts.inventory_line(user.id).startswith("greek yogurt (1), fries md (1)")
+    assert receipts.inventory_line(user.id).startswith("Greek yogurt (1), fries md (1)")
 
 
 # ─── unsure → one question, no writes; the answer resolves in code ──────────
@@ -255,7 +255,7 @@ def test_ambiguous_receipt_asks_one_question_and_writes_nothing(db, receipts_on,
     unsure = dict(CFA_RECEIPT, kind="unsure", merchant="joe's place")
     monkeypatch.setattr(receipts, "extract_receipt", lambda img, user_id=None: unsure)
     reply = receipts.handle_receipt_image(user.id, IMG)
-    assert reply == "got the joe's place receipt — that a meal u just ate, or groceries?"
+    assert reply == "Got the joe's place receipt — that a meal you just ate, or groceries?"
     assert _meals(user.id) == [] and _pantry(user.id) == []
     s = get_session()
     try:
@@ -265,7 +265,7 @@ def test_ambiguous_receipt_asks_one_question_and_writes_nothing(db, receipts_on,
     # an unrelated text leaves it pending (normal turn); "meal" resolves it as a meal
     assert receipts.handle_pending_receipt_reply(user.id, "how's the weather") is None
     out = receipts.handle_pending_receipt_reply(user.id, "that was a meal i just ate")
-    assert out.startswith("got the joe's place receipt — logged it as") and len(_meals(user.id)) == 5
+    assert out.startswith("Got the joe's place receipt — logged it as") and len(_meals(user.id)) == 5
     assert _pantry(user.id) == []
     assert receipts.handle_pending_receipt_reply(user.id, "meal") is None        # consumed
 
@@ -275,9 +275,9 @@ def test_pending_answer_groceries_stocks_instead(db, receipts_on, monkeypatch):
     user = _user(db)
     monkeypatch.setattr(receipts, "extract_receipt",
                         lambda img, user_id=None: dict(TJ_RECEIPT, kind="unsure", merchant="corner shop"))
-    assert receipts.handle_receipt_image(user.id, IMG).endswith("that a meal u just ate, or groceries?")
+    assert receipts.handle_receipt_image(user.id, IMG).endswith("that a meal you just ate, or groceries?")
     out = receipts.handle_pending_receipt_reply(user.id, "groceries")
-    assert out.startswith("got your corner shop receipt. stocked ") and len(_pantry(user.id)) == 3
+    assert out.startswith("Got your corner shop receipt. Stocked ") and len(_pantry(user.id)) == 3
     assert _meals(user.id) == []
 
 
@@ -290,7 +290,7 @@ def test_pending_answer_is_handled_in_the_pipeline_before_the_model(db, receipts
     receipts.handle_receipt_image(user.id, IMG)
     anthropic_stub.reply_with(lambda kw: (_ for _ in ()).throw(AssertionError("model must not run for the pending answer")))
     driver.send(user, "meal")
-    assert sms_capture[-1][1].startswith("got the joe's place receipt - logged it as")   # GSM-7 dash
+    assert sms_capture[-1][1].startswith("Got the joe's place receipt - logged it as")   # GSM-7 dash
     assert len(_meals(user.id)) == 5
 
 
@@ -390,6 +390,6 @@ def test_flag_off_restores_stock_everything(db, receipts_on, monkeypatch):
     user = _user(db)
     monkeypatch.setattr(receipts, "extract_receipt", lambda img, user_id=None: CFA_RECEIPT)
     reply = receipts.handle_receipt_image(user.id, IMG)
-    assert reply.startswith("got your chick-fil-a receipt. stocked ") and _meals(user.id) == []
+    assert reply.startswith("Got your chick-fil-a receipt. Stocked ") and _meals(user.id) == []
     # even then, the floor keeps the garbage out: every line stays as printed, protein None
     assert all(r.protein_per_100g is None and r.item == receipts._norm(r.label) for r in _pantry(user.id))

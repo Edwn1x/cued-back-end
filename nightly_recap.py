@@ -34,9 +34,9 @@ import config
 logger = logging.getLogger("cued.recap")
 
 MESSAGE_TYPE = "nightly_recap"
-FIRST_NOTE = "this is ur nightly recap btw: ur week at a glance. say 'stop the recaps' if u don't want it"
-OFF_REPLY = "ok, no more nightly recaps. say 'recaps back on' anytime"
-ON_REPLY = "ok, nightly recaps are back on"
+FIRST_NOTE = "This is your nightly recap btw: your week at a glance. Say 'stop the recaps' if you don't want it"
+OFF_REPLY = "Ok, no more nightly recaps. Say 'recaps back on' anytime"
+ON_REPLY = "Ok, nightly recaps are back on"
 WINDOW_BEFORE_SLEEP_MIN = (120, 30)          # from two hours before their sleep time to half an hour before
 # It is an evening text whatever their bedtime: never starts after 10pm, never goes after 11:30pm
 # (sim 2026-12-04: someone who sleeps at 1:30am got theirs at 12:35am).

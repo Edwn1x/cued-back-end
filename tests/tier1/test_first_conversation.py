@@ -179,7 +179,7 @@ def test_everyone_else_gets_todays_first_text(db, sms_capture, monkeypatch):
     monkeypatch.setattr(config, "GOAL_FIRST_ENABLED", False)
     user = _new(db, onboarding_step=0)
     oa.send_onboarding_hook(user.id)
-    assert "how's ur day going" in sms_capture[0][1]
+    assert "How's your day going" in sms_capture[0][1]
 
 
 # ── what the coach is told on a setup turn ────────────────────────────────────
@@ -280,7 +280,7 @@ def test_setting_the_goal_with_nothing_else_open_closes_setup_in_the_same_turn(d
     assert _turn(db, user, f"yeah {words}", anthropic_stub) is True
     b = _bodies(sms_capture)
     assert b[0] == "locked: bench 225 by end of spring. this week is just 2 sessions."     # nothing glued on
-    assert "cal and" in b[1] and b[2].replace(" - ", " · ").startswith("week one: mon ")
+    assert "cal and" in b[1] and b[2].replace(" - ", " · ").startswith("Week one: mon ")
     assert sum(x.count("?") for x in b) == 1
     db.expire_all()
     row = db.get(User, user.id)
@@ -352,7 +352,7 @@ def test_the_week_says_how_many_of_its_days_are_this_weeks_target(db, sms_captur
     sms_capture.clear()
     assert oa._complete_onboarding(user, "ok") is True
     week = _bodies(sms_capture)[1]
-    assert "this week the target is 2 of those." in week and week.count("?") == 1
+    assert "This week the target is 2 of those." in week and week.count("?") == 1
 
 
 # ── not the gym by default ────────────────────────────────────────────────────

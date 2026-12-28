@@ -32,12 +32,12 @@ logger = logging.getLogger("cued.sunday")
 
 KEY = "sunday_review"
 MESSAGE_TYPE = "sunday_review"
-POLL_TITLE = "got 10 min to go over ur week?"
-POLL_OPTIONS = ["yeah", "later today", "not this week"]
-WORDS = f"{POLL_TITLE} say yeah, later, or not this week"
+POLL_TITLE = "Got 10 min to go over your week?"
+POLL_OPTIONS = ["Yeah", "Later today", "Not this week"]
+WORDS = f"{POLL_TITLE} Say yeah, later, or not this week"
 ASK_WINDOW_LOCAL = (16, 19)                  # the ask goes between 4 and 7pm their time
 NO_ANSWER_AFTER = timedelta(hours=4)
-NO_FALLBACK_LINE = "all good. here's ur week at a glance for whenever u feel like looking"
+NO_FALLBACK_LINE = "All good. Here's your week at a glance for whenever you feel like looking"
 ASK_LAPSES_AFTER = timedelta(hours=30)
 MIN_GOAL_AGE_DAYS = 4
 
@@ -422,8 +422,8 @@ def no_line(user, their_text: str) -> str:
         "You asked if they had ten minutes to go over their week and they said not this week. Their words: "
         f"\"{(their_text or '').strip()[:200]}\".\n\n"
         "Write the ONE small line you text back. It takes their reason in stride and hands them their week card, "
-        "which follows your line. For \"got finals\": \"all good, finals first. here's ur week at a glance for "
-        "whenever u feel like looking\". Speak TO them (u / ur), never about them. No question, nothing to save "
+        "which follows your line. For \"got finals\": \"All good, finals first. Here's your week at a glance for "
+        "whenever you feel like looking.\" Speak TO them (you / your), never about them. No question, nothing to save "
         "or look up, no dates, no advice, no '---'. One line.")
     try:
         raw = _call(user.id, "sunday.no_line", _system(user.name or "them", getattr(user, "user_timezone", None)),
@@ -459,8 +459,8 @@ def write_line(user, progress: dict) -> str | None:
     g = goals.get(user) or {}
     instruction = (
         "They did not answer when you asked for ten minutes to go over their week. Write the ONE small line that goes "
-        "with their week card, which follows your line. Something like \"no stress, here's ur week at a glance for "
-        "whenever u feel like looking\", in your words, fitted to their week.\n\n"
+        "with their week card, which follows your line. Something like \"No stress, here's your week at a glance for "
+        "whenever you feel like looking\", in your words, fitted to their week.\n\n"
         f"Their goal: \"{g.get('destination')}\". This week's target: {((g.get('week') or {}).get('text')) or 'none set'}.\n"
         f"The week: {week_progress.line(progress)}.\n\n"
         "One short line. No question, no guilt, no list, no '---', and do not re-list what the card shows. A day with "

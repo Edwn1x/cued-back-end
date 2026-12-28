@@ -50,4 +50,4 @@ def test_voice_rules_cover_protein_over_target_and_the_fitbit_offer():
     assert "Protein OVER the target is never a problem" in raw and '"way over"' in raw
     from connect_offers import OFFER_HEALTH_LINK, OFFER_HEALTH_ASK
     assert "mentioned" not in OFFER_HEALTH_LINK and "mentioned" not in OFFER_HEALTH_ASK
-    assert OFFER_HEALTH_LINK.format(device="fitbit").startswith("u put a fitbit on ur signup")
+    assert OFFER_HEALTH_LINK.format(device="Fitbit").startswith("You put a Fitbit on your signup")

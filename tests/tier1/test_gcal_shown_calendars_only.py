@@ -190,7 +190,7 @@ def test_switched_off_calendars_that_hold_events_are_asked_about_once_by_name(as
     assert (kind, mtype) == ("text", calendar_use.ASK_TYPE)
     assert body == ("Hey btw, one thing about your calendar. Your Google account also has two other calendars on it: Alpha Upsilon "
                     "Classes and Alpha Upsilon Commitments. You keep them switched off in Google Calendar, so I'm assuming I should "
-                    "leave them out of your schedule for now. Just confirm for me rq:")
+                    "leave them out of your schedule for now. Just confirm for me real quick:")
     assert sent[1] == ("poll", "which calendars", "Want me to plan around those two calendars?",
                        ["No, leave them out", "Yes, use both", "Just one of them"])
     db.expire_all()

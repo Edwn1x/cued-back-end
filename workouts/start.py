@@ -21,6 +21,7 @@ from sms import send_sms, _resolve_channel
 from workouts.plan import build_session
 from workouts.templates import normalize_template_key, TEMPLATES, day_label, day_template
 from workouts.session_ops import active_session_id
+from plain_voice import cap_first
 
 logger = logging.getLogger("cued.workouts")
 
@@ -130,39 +131,39 @@ def intro_line(ws_state_exercises: list, key: str, *, first: bool = False, estim
     loaded = bool(lead and lead["sets"] and (lead["sets"][0].get("planned_weight") or 0))
     if setup:
         when = _when(workout_time)
-        later = f" so ur set for {when}" if when else " so ur set for when u lift"
+        later = f" so you're set for {when}" if when else " so you're set for when you lift"
         if replan_from:
             # They just reported today's session: the setup card they were holding was for a
             # day they've now done, so it's re-planned in place (live 2026-10-27, user 77).
-            return (f"u already got {day_label(replan_from)} in today, so ur card's now {day_label(key)} day"
-                    f"{' for ' + when if when else ' for next time'}. same deal: the sets r for when u lift")
+            return (f"You already got {day_label(replan_from)} in today, so your card's now {day_label(key)} day"
+                    f"{' for ' + when if when else ' for next time'}. Same deal: the sets are for when you lift")
         # "just open it": live 2026-10-27 (user 77) tapped a set row at home two minutes after
         # "tap it now" and a 165×5 he never did was logged as done.
         if loaded:
             w = float(lead["sets"][0]["planned_weight"])
-            src = ("weights are my best guess from ur stats" if estimated else "weights are off what u told me")
-            return (f"here's ur first card, {day_label(key)} day. starting u at {_fmt(w)} on {lead['label']} — {src}. "
-                    f"tap it now{later} (just open it — the sets r for when u lift). fix any number that's off, i'll remember.")
-        return f"here's ur first card, {day_label(key)} day. tap it now{later} (just open it — the sets r for when u lift)."
+            src = ("weights are my best guess from your stats" if estimated else "weights are off what you told me")
+            return (f"Here's your first card, {day_label(key)} day. Starting you at {_fmt(w)} on {lead['label']} — {src}. "
+                    f"Tap it now{later} (just open it — the sets are for when you lift). Fix any number that's off, I'll remember.")
+        return f"Here's your first card, {day_label(key)} day. Tap it now{later} (just open it — the sets are for when you lift)."
     # A one-off plan (their own list for today) is not a day of their split. Production 2026-12-07 (user 110): she
     # listed hip thrusts, lunges and hip machines and the text opened "Upper day."
-    day = "today's session" if one_off else f"{day_label(key)} day"
+    day = "Today's session" if one_off else f"{cap_first(day_label(key))} day"
     if first and loaded:
         w = float(lead["sets"][0]["planned_weight"])
         if bubbles:
             # No card on this channel: the exercises arrive as texts, so there is nothing to tap. Simulated on
             # plain SMS 2026-12-05: "first card … Tap a set and change the number if it's off".
-            src = ("first one, so the weights are my best guess from ur stats" if estimated
-                   else "first one, weights are off what u told me")
-            return (f"{day}. starting u at {_fmt(w)} on {lead['label']} — {src}. "
-                    f"if a number's off, text me the right one and i'll remember.")
-        src = ("first card, so the weights are my best guess from ur stats" if estimated
-               else "first card, weights are off what u told me")
-        return (f"{day}. starting u at {_fmt(w)} on {lead['label']} — {src}. "
-                f"tap a set and change the number if it's off, i'll remember.")
+            src = ("first one, so the weights are my best guess from your stats" if estimated
+                   else "first one, weights are off what you told me")
+            return (f"{day}. Starting you at {_fmt(w)} on {lead['label']} — {src}. "
+                    f"If a number's off, text me the right one and I'll remember.")
+        src = ("first card, so the weights are my best guess from your stats" if estimated
+               else "first card, weights are off what you told me")
+        return (f"{day}. Starting you at {_fmt(w)} on {lead['label']} — {src}. "
+                f"Tap a set and change the number if it's off, I'll remember.")
     # Founder 2026-10-09: "3 sets bench press, then the usual" meant nothing to the reader,
     # and a description of the card isn't needed either — the card is right below.
-    return "here it is, lmk if u want me to change anything"
+    return "Here it is, let me know if you want me to change anything"
 
 
 ROUTINE_NOTE_TYPE = "routine_capture_offer"
@@ -180,10 +181,10 @@ def defaults_note(key: str, *, has_routine: bool = True) -> str:
     already doing and we can build from that". The ask becomes what they'd rather do."""
     d = day_label(key)
     if not has_routine:
-        return (f"one thing — those are starter {d} day exercises. anything on there u'd rather "
-                f"not do, or something u'd rather do instead, tell me and i'll swap it")
-    return (f"one thing — those are starter {d} day exercises, not urs yet. tell me what u "
-            f"actually run on {d} day and i'll swap em in")
+        return (f"One thing — those are starter {d} day exercises. Anything on there you'd rather "
+                f"not do, or something you'd rather do instead, tell me and I'll swap it")
+    return (f"One thing — those are starter {d} day exercises, not yours yet. Tell me what you "
+            f"actually run on {d} day and I'll swap em in")
 
 
 def _user_row(user_id: int):
@@ -477,7 +478,7 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
         if alone:
             intro = None
         elif blank:
-            intro = f"here's a blank {day_label(key)} card. add each lift as u go"
+            intro = f"Here's a blank {day_label(key)} card. Add each lift as you go"
         elif not setup:
             from workouts.review import pre_session_plan
             intro = pre_session_plan(ws.id, first=first, estimated=estimated)
@@ -605,8 +606,8 @@ def _send_exercise_messages(user_id: int, phone: str, session_id: int, state: di
             continue
         w, r = sets[0]["planned_weight"], sets[0]["planned_reps"]
         # bodyweight: "pushup · 10 × 3" (reps × sets) — never "0 × 10 × 3"
-        text = (f"{ex['label']} · {r} × {len(sets)}" if not (w or 0)
-                else f"{ex['label']} · {_fmt(w)} × {r} × {len(sets)}")
+        name = cap_first(ex["label"])
+        text = f"{name} · {r} × {len(sets)}" if not (w or 0) else f"{name} · {_fmt(w)} × {r} × {len(sets)}"
         sid = send_sms(phone, text, user_id=user_id, message_type="workout_exercise")
         if sid:
             session = get_session()

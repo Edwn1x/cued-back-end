@@ -153,7 +153,7 @@ class GCalProvider(Provider):
             return None
 
     def connected_message(self, integ) -> str:
-        return "connected. i'll pull ur calendar in and plan around it"
+        return "Connected. I'll pull your calendar in and plan around it"
 
     def sync_now(self, user_id: int):
         """Immediate first pull on connect — otherwise the user waits up to the 30-min

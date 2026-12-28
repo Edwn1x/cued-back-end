@@ -42,16 +42,16 @@ def test_the_founders_structure_for_a_berkeley_student(all_on):
     text = build_rundown(_edwin())
     b1, b2 = text.split("\n---\n")
     assert b1.split("\n")[0] == RUNDOWN_INTRO
-    assert "1. i track ur calories\n- tell me what u ate (food scale = even better)\n- or a pic of the plate\n" \
-           "- i know all the dining hall macros, just ask about any of them" in b1
-    assert "2. i track ur workouts and weights at the gym\n- say 'starting workout'\n- a card shows up" in b1
-    assert b2.startswith("3. i can connect to ur calendar and bcourses\n- just tell me u want to connect it (both, or either)")
-    assert "- remind u of due dates and meetings\n- help u plan around midterms and study sessions" in b2
+    assert "1. I track your calories\n- tell me what you ate (food scale = even better)\n- or a pic of the plate\n" \
+           "- I know all the dining hall macros, just ask about any of them" in b1
+    assert "2. I track your workouts and weights at the gym\n- say 'starting workout'\n- a card shows up" in b1
+    assert b2.startswith("3. I can connect to your calendar and bCourses\n- just tell me you want to connect it (both, or either)")
+    assert "- remind you of due dates and meetings\n- help you plan around midterms and study sessions" in b2
     assert "fitbit" not in b2, "no wearable line until Google approves the API (GOOGLE_HEALTH_OFFER_ENABLED)"
-    assert "4. rsf, libraries, and study rooms\n- i know how full rsf is" in b2 and "empty library rooms" in b2
-    assert "5. and lastly, nice to haves\n- hydration: say 'remind me to drink water'" in b2, "hydration first"
-    assert "- any reminder u want" in b2 and "share anything from apps u already use" in b2
-    assert b2.rstrip().endswith("you said not knowing what to do is the hard part — ask me anything, no dumb questions")
+    assert "4. RSF, libraries, and study rooms\n- I know how full RSF is" in b2 and "empty library rooms" in b2
+    assert "5. And lastly, nice to haves\n- hydration: say 'remind me to drink water'" in b2, "Hydration first"
+    assert "- any reminder you want" in b2 and "share anything from apps you already use" in b2
+    assert b2.rstrip().endswith("You said not knowing what to do is the hard part — ask me anything, no dumb questions")
     # show-don't-tell never appears; weather is the brief's
     low = text.lower()
     for word in ("weigh in", "weighed", "weather", "jacket", "fix it", "roll your day", "chill with the texts",
@@ -61,12 +61,12 @@ def test_the_founders_structure_for_a_berkeley_student(all_on):
 
 def test_wearable_line_appears_once_google_approves(all_on, monkeypatch):
     monkeypatch.setattr(config, "GOOGLE_HEALTH_OFFER_ENABLED", True)
-    assert "- and ur fitbit: sleep, steps, heart rate" in build_rundown(_edwin())
+    assert "- and your Fitbit: sleep, steps, heart rate" in build_rundown(_edwin())
 
 
 def test_non_student_without_apps_gets_the_smaller_version(all_on):
     text = build_rundown(_edwin(occupation="works at a startup", existing_tools="none", biggest_obstacle=""))
-    assert "3. i can connect to ur google calendar\n- just tell me u want to connect it\n- i plan workouts around ur schedule" in text
+    assert "3. I can connect to your Google calendar\n- just tell me you want to connect it\n- I plan workouts around your schedule" in text
     assert "bcourses" not in text and "midterms" not in text and "fitbit" not in text
     assert "share anything from apps" not in text
     assert not text.rstrip().endswith("—") and "you said" not in text
@@ -83,15 +83,15 @@ def test_sections_follow_the_flags_and_renumber(all_on, monkeypatch):
     text = build_rundown(_edwin())
     keys = [k for k, _t, _l in rundown_sections(_edwin())]
     assert keys == ["food", "workouts", "extras"]
-    assert "3. and lastly, nice to haves" in text and "4." not in text and "connect" not in text and "rsf" not in text
+    assert "3. And lastly, nice to haves" in text and "4." not in text and "connect" not in text and "RSF" not in text
     monkeypatch.setattr(config, "GET_DINING_MENU_TOOL_ENABLED", False)
     assert "dining hall" not in build_rundown(_edwin())
 
 
 def test_screenshot_logging_only_when_they_named_a_food_app(all_on):
     assert "screenshot ur diary" not in build_rundown(_edwin())
-    assert "screenshot ur diary" in build_rundown(_edwin(existing_tools="myfitnesspal"))
-    assert "screenshot ur diary" in build_rundown(_edwin(food_logger="mfp"))
+    assert "Screenshot your diary" in build_rundown(_edwin(existing_tools="myfitnesspal"))
+    assert "Screenshot your diary" in build_rundown(_edwin(food_logger="mfp"))
 
 
 def test_nothing_enabled_means_no_rundown(monkeypatch):

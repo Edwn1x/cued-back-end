@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from models import get_session, SetLog, WorkoutSession
 from workouts.prs import check_pr
 from workouts.templates import day_label
+from plain_voice import cap_first
 
 
 def _utcnow():
@@ -96,7 +97,7 @@ def format_summary(s: dict) -> str:
         tail = f"{s['volume_lb']:,} lb total · {prs}"
     else:  # bodyweight session: sets are the story, there is no load to total
         tail = f"{s['sets_done']} sets" + (f" · {prs}" if s["pr_count"] else "")
-    return "\n".join([head, *s["lines"], tail])
+    return "\n".join(cap_first(ln) for ln in [head, *s["lines"], tail])
 
 
 def finish_session(session_id: int, *, now=None) -> dict:
