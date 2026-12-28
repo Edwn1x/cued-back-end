@@ -196,6 +196,15 @@ def test_the_album_without_a_picture_has_cueds_own_cover_and_no_clear_version():
     top = int(round(sc._album_top(sc.fields(PR_DAY, label="push day"))))
     r, g, b = im.getpixel((sc.ALBUM_L + 60, top + 60))
     assert b > 200 and r < 60                                      # the blue of the mark, not a photo
+    # Founder 2026-12-28: "can we make the cue ball logo slighlty smaller on the album, its kinda too big and
+    # competing with the large numbers". The mark sits in the top right corner and leaves the rest of the cover blue.
+    radius = sc.ALBUM_W * sc.ALBUM_MARK_R
+    cx, cy = sc.ALBUM_R - sc.ALBUM_MARK_MARGIN - radius, top + sc.ALBUM_MARK_MARGIN + radius
+    assert min(im.getpixel((int(cx), int(cy)))) > 230              # the ball, white
+    for x, y in ((cx - radius - 40, cy), (cx, cy + radius + 40), (sc.ALBUM_L + sc.ALBUM_W * 0.42, cy)):
+        r, g, b = im.getpixel((int(x), int(y)))
+        assert b > 200 and r < 60, "blue just past the ball: it is no wider than a fifth of the cover each way"
+    assert 2 * radius < sc.ALBUM_W * 0.4
     assert sc.CLEAR == ("photo", "sticker") and set(sc.CLEAR) < set(sc.ON_A_PHOTO)
     data, mime = sc.render("album", PR_DAY, transparent=True)      # asked for anyway: the album as it is
     assert mime == "image/jpeg" and _open(data).mode == "RGB"

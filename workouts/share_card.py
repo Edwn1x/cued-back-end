@@ -556,6 +556,8 @@ ALBUM_W = 780
 ALBUM_L, ALBUM_R = (W - ALBUM_W) // 2, (W + ALBUM_W) // 2
 ALBUM_ROW = 58
 ALBUM_FACTS_GAP = 40                                       # from the track list down to the facts' labels
+# Cued's own cover (no picture of theirs): the mark's radius as a share of the cover's width, and its inset.
+ALBUM_MARK_R, ALBUM_MARK_MARGIN = 0.19, 64
 
 
 def _album_fonts():
@@ -712,7 +714,10 @@ def _own_cover() -> Image.Image:
     k = 2
     im = Image.new("RGB", (ALBUM_W * k, ALBUM_W * k), BLUE)
     d = ImageDraw.Draw(im)
-    cx, cy, r = ALBUM_W * 0.66 * k, ALBUM_W * 0.30 * k, ALBUM_W * 0.27 * k     # the lower half stays blue, for the number
+    # Small enough that the number under it leads (founder 2026-12-28: "its kinda too big and competing with the
+    # large numbers"), set in from the top right corner by the same margin on both sides.
+    r, margin = ALBUM_W * ALBUM_MARK_R * k, ALBUM_MARK_MARGIN * k
+    cx, cy = ALBUM_W * k - margin - r, margin + r
     d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=WHITE)
     dr, ox, oy = r * 0.18, r * 0.27, r * 0.23
     d.ellipse((cx + ox - dr, cy + oy - dr, cx + ox + dr, cy + oy + dr), fill=BLUE)
