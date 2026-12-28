@@ -21,7 +21,7 @@ import pytest
 import config
 from tests.factories import TEMPLATE_ANCHORS, make_user
 
-TRISTAN_GOAL = ("Move my body weight around easier for rock climbing: freely do weighted pull-ups, finger dead hangs, "
+CLIMBER_GOAL = ("Move my body weight around easier for rock climbing: freely do weighted pull-ups, finger dead hangs, "
                 "arm lock-offs")
 # The session his goal describes, as the coach would list it.
 HANG_DAY = [
@@ -48,9 +48,9 @@ def kinds_on(monkeypatch):
 
 @pytest.fixture
 def climber(db, kinds_on):
-    return make_user(db, name="Tristan", onboarding_step=3, experience="none", equipment="bodyweight", goal="strength",
+    return make_user(db, name="Rowan", onboarding_step=3, experience="none", equipment="bodyweight", goal="strength",
                      preferred_channel="imessage",
-                     goal_record={"destination": TRISTAN_GOAL, "by": "2027-05-14", "status": "active"})
+                     goal_record={"destination": CLIMBER_GOAL, "by": "2027-05-14", "status": "active"})
 
 
 def _session(user, rows=HANG_DAY, key="pull", when=None):
@@ -424,7 +424,7 @@ def test_a_texted_set_on_a_hold_goes_to_the_coach_not_to_the_reps_column(db, cli
 # ─── the pieces on top: goal line, benchmarks, timer ─────────────────────────
 
 @pytest.mark.parametrize("goal, line", [
-    (TRISTAN_GOAL, "Move my body weight around easier for rock climbing"),
+    (CLIMBER_GOAL, "Move my body weight around easier for rock climbing"),
     ("The physique Brad Pitt had in Fight Club", "The physique Brad Pitt had in Fight Club"),
     ("More defined muscles and visible abs, losing fat while keeping muscle",
      "More defined muscles and visible abs, losing fat while keeping muscle"),
