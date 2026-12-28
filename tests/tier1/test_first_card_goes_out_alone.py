@@ -1,5 +1,5 @@
 """
-A first workout card at workout time goes out by itself (config.FIRST_CARD_ALONE_ENABLED).
+A first workout card goes out by itself (config.FIRST_CARD_ALONE_ENABLED), at workout time or as the setup step.
 
 Production 2026-12-27 06:40 PT (user 133, standing in the gym, his first card): the two add-on lines, a two-bubble
 note with a squat video, the card, the layout line, then the coach's own two bubbles saying the same starting
@@ -9,7 +9,9 @@ card is given out. im thinking we just strip everything and just hand over the c
 Pins: (1) nothing is texted around a first card, and the result says so; (2) the once-ever lines do not arrive late
 with the second card, which keeps its one-line reminder and its note; (3) the coach is told the facts the person was
 not given (first card, where the weights came from, the add-on) and is not told to stay silent; (4) a card edited in
-place, the at-home setup card and a blank card are as they were; (5) the switch off is the old behaviour.
+place and a blank card are as they were; (5) the switch off is the old behaviour; (6) the at-home setup card goes
+alone too, the answer to the first-card question is the coach's to read, and a send with no reply around it (the
+setup sweep) keeps its words (production 2026-12-27 18:03 PT, user 137).
 """
 
 from __future__ import annotations
@@ -206,13 +208,144 @@ def test_the_switch_off_is_the_old_first_card(db, cards_on, texts, card_ok, monk
     assert texts[:2] == list(EXTENSION_INTRO) and texts[-1] == BREAKDOWN[0] and len(texts) == 4
 
 
-def test_the_at_home_setup_card_keeps_its_words(db, cards_on, texts, card_ok):
-    from workouts.card_setup import EXTENSION_INTRO
-    from workouts.start import start_workout_session
+def test_the_at_home_setup_card_goes_alone_too(db, cards_on, texts, card_ok):
+    """Production 2026-12-27 18:03 PT (user 137): the setup card went out with three texts ahead of it and three
+    behind, all from code. It goes out by itself like any other first card, and stays planned, not started."""
+    from models import WorkoutSession, get_session
+    from workouts.start import send_defaults_note, start_workout_session
     u = _person(db)
     r = start_workout_session(u.id, "push", setup=True)
-    assert r["alone"] is False and texts[:2] == list(EXTENSION_INTRO)
-    assert any("tap it now" in t.lower() for t in texts)
+    assert r["alone"] is True and r["setup"] is True and texts == [] and len(card_ok) == 1
+    assert send_defaults_note(u.id, dict(r, used_default=True)) is False and texts == []
+    s = get_session()
+    try:
+        assert s.get(WorkoutSession, r["session_id"]).status == "planned"
+    finally:
+        s.close()
+    row = _row(u.id)
+    assert row.card_setup_at is not None and row.card_explained_at is not None
+
+
+def test_a_setup_card_sent_with_no_reply_around_it_keeps_its_words(db, cards_on, texts, card_ok):
+    """The setup sweep sends the step with no coach turn: a bare card would arrive with no words at all."""
+    from workouts.card_setup import EXTENSION_INTRO, run_onboarding_setup
+    u = _person(db)
+    assert run_onboarding_setup(u.id) == "sent"
+    assert texts[:2] == list(EXTENSION_INTRO) and any("tap it now" in t.lower() for t in texts)
+
+
+def test_the_setup_step_the_coach_asked_for_sends_the_card_alone(db, cards_on, texts, card_ok):
+    from workouts.card_setup import run_onboarding_setup
+    u = _person(db)
+    assert run_onboarding_setup(u.id, by_coach=True) == "sent"
+    assert texts == [] and len(card_ok) == 1
+
+
+def test_the_answer_to_the_first_card_question_is_left_to_the_coach(db, cards_on, texts, card_ok):
+    """His real answer. Code used to read it, send the card and end the turn with no reply."""
+    from workouts.calibrate import handle_pending_card_reply, peek_pending_card, set_pending_card
+    u = _person(db, lift_anchors={})
+    set_pending_card(u.id, "full_body", setup=True)
+    assert handle_pending_card_reply(u.id, "I don\u2019t bench but I squatted 225 for 7") is False
+    assert handle_pending_card_reply(u.id, "no clue, never really lifted") is False
+    assert texts == [] and card_ok == [] and peek_pending_card(u.id) == "full_body"
+
+
+def test_with_the_switch_off_code_still_answers_it(db, cards_on, texts, card_ok, monkeypatch):
+    import config
+    from workouts.calibrate import handle_pending_card_reply, set_pending_card
+    monkeypatch.setattr(config, "FIRST_CARD_ALONE_ENABLED", False)
+    u = _person(db, lift_anchors={})
+    set_pending_card(u.id, "push", setup=True)
+    assert handle_pending_card_reply(u.id, "bench 135 squat 185") is True
+    assert len(card_ok) == 1 and len(texts) >= 4
+
+
+def test_the_coach_is_told_a_card_is_waiting_on_the_answer(db, cards_on):
+    from workouts.calibrate import set_pending_card
+    from workouts.card_setup import ask_text, pending_ask_line
+    u = _person(db, lift_anchors={})
+    assert pending_ask_line(_row(u.id)) is None                     # nothing asked
+    set_pending_card(u.id, "push", setup=True)
+    line = pending_ask_line(_row(u.id))
+    assert line.startswith("## THEIR FIRST CARD IS WAITING ON AN ANSWER") and ask_text(_row(u.id)) in line
+    assert "set_lift_anchors" in line and "no_anchors=true" in line and "planned, not" in line
+    set_pending_card(u.id, "push", setup=False)
+    assert "planned, not" not in pending_ask_line(_row(u.id))
+
+
+def test_no_waiting_block_once_they_have_had_a_card_or_with_the_switch_off(db, cards_on, texts, card_ok, monkeypatch):
+    import config
+    from workouts.calibrate import set_pending_card
+    from workouts.card_setup import pending_ask_line
+    u = _person(db, lift_anchors={})
+    set_pending_card(u.id, "push", setup=True)
+    monkeypatch.setattr(config, "FIRST_CARD_ALONE_ENABLED", False)
+    assert pending_ask_line(_row(u.id)) is None
+    monkeypatch.setattr(config, "FIRST_CARD_ALONE_ENABLED", True)
+    from workouts.card_setup import mark_went_alone
+    mark_went_alone(u.id)
+    assert pending_ask_line(_row(u.id)) is None
+
+
+def test_the_coachs_numbers_send_the_held_setup_card_alone(db, cards_on, texts, card_ok):
+    """set_lift_anchors on his answer: the card goes by itself, planned, and the coach is told so and not silenced."""
+    import agent_tools
+    from models import WorkoutSession, get_session
+    from workouts.calibrate import set_pending_card
+    u = _person(db, lift_anchors={})
+    set_pending_card(u.id, "push", setup=True)
+    out = agent_tools.handle_set_lift_anchors(u.id, {"lifts": [{"exercise": "squat", "weight": 225, "reps": 7}]})
+    assert out.startswith("ok: saved") and texts == [] and len(card_ok) == 1, out
+    assert "went out by itself" in out and "planned for their next session" in out
+    assert "Reply with exactly [silent]" not in out
+    assert "about to lift" not in out
+    s = get_session()
+    try:
+        assert s.query(WorkoutSession).filter_by(user_id=u.id).one().status == "planned"
+    finally:
+        s.close()
+
+
+def test_no_number_sends_the_held_setup_card_light_and_never_parks_it(db, cards_on, texts, card_ok, monkeypatch):
+    import agent_tools
+    import config
+    from models import Message, WorkoutSession, get_session
+    from workouts.calibrate import peek_pending_card, set_pending_card
+    monkeypatch.setattr(config, "CARD_EARLY_SEND_GATE_ENABLED", True, raising=False)
+    u = _person(db, lift_anchors={}, workout_time="23:00")
+    set_pending_card(u.id, "push", setup=True)
+    m = Message(user_id=u.id, direction="in", body="no clue, gonna lift tonight tho", message_type="freeform")
+    db.add(m)
+    db.commit()
+    out = agent_tools.handle_start_workout_session(u.id, {"no_anchors": True}, message_id=m.id)
+    assert out.startswith("ok:") and "NOT sent" not in out, out
+    assert texts == [] and len(card_ok) == 1 and peek_pending_card(u.id) is None
+    assert "went out by itself" in out and "starting guess" in out
+    s = get_session()
+    try:
+        assert s.query(WorkoutSession).filter_by(user_id=u.id).one().status == "planned"
+    finally:
+        s.close()
+
+
+def test_the_setup_tool_says_what_will_go_and_reads_true(db, cards_on, monkeypatch):
+    """The tool's words match what is sent: no extension line and no tour offer are promised any more."""
+    import config
+    import setup_close
+    from workouts.card_setup import ask_text
+    monkeypatch.setattr(config, "FOCUS_HONOURED_ENABLED", True, raising=False)
+    known = _person(db)
+    tool = setup_close.tools(_row(known.id))
+    assert [t["name"] for t in tool] == ["send_card_setup"]
+    assert "by itself" in tool[0]["description"] and "offer to walk them through" not in tool[0]["description"]
+    assert "by itself" in setup_close.handle_send_card_setup(known.id, {})
+    new = _person(db, lift_anchors={}, phone="+15550009999")
+    out = setup_close.handle_send_card_setup(new.id, {})
+    assert ask_text(_row(new.id)) in out and "follows their answer" in out
+    monkeypatch.setattr(config, "FIRST_CARD_ALONE_ENABLED", False)
+    assert "offer to walk them through" in setup_close.tools(_row(known.id))[0]["description"]
+    assert "the extension line" in setup_close.handle_send_card_setup(known.id, {})
 
 
 def test_a_card_changed_in_place_keeps_its_line(db, cards_on, texts, card_ok):
