@@ -205,6 +205,18 @@ def set_style(user_id: int, style: str) -> bool:
     return True
 
 
+def start_over(user_id: int) -> None:
+    """Forget the style they picked and that the lineup went: every style goes again after their next finished
+    workout, as it did after their first. They asked for that one, so today's unasked card does not stand in its
+    way."""
+    def change(st: dict) -> None:
+        st.pop("style", None)
+        st.pop("lineup_at", None)
+        st.pop("unasked_on", None)
+    _update(user_id, change)
+    logger.info("SHARE_CARD_START_OVER user=%s", user_id)
+
+
 def _note_sent(job: _Job, *, lineup: bool = False) -> None:
     """After cards for `job` went: remember its comparison (once per session), and that the lineup has been seen."""
     def change(st: dict) -> None:
@@ -401,7 +413,7 @@ SEND_SHARE_CARD_TOOL = {
         "\"all\" sends every style as one stack of pictures they swipe through, so they can pick. \"next\" sends "
         "the style after the last card they were sent, same "
         "workout, and makes it theirs. \"none\" sends nothing: give it with `style` when all they did was say which "
-        "one they like.\n"
+        "one they like, or with `start_over`.\n"
         "  style: give it only when they name or point at one. A reply on one of the card pictures points at it: "
         "the text they replied to says which, \"[share card: sticker]\". It is saved as their style and later cards "
         "come in it. A heart on a picture already does this without you.\n"
@@ -414,6 +426,9 @@ SEND_SHARE_CARD_TOOL = {
         "A picture of food is still a meal to log. When you can't tell which it is, ask one question and send "
         "nothing yet. Their picture is used for this card only and is not kept, so a picture from an earlier text "
         "is gone: to put another card on it, ask them to send it again.\n"
+        "  start_over: true, with show \"none\", when they want their picked style forgotten or want every style "
+        "sent again after their next finished workout. It clears the pick, and the whole stack goes by itself after "
+        "the next workout they finish, as it did after their first.\n"
         "  clear_background: true only when they ask for one with no background, to place on their own photo or "
         "video inside Instagram. Only the sticker and photo styles have one; it comes as the sticker unless photo "
         "is the one they picked or you name.\n"
@@ -433,6 +448,8 @@ SEND_SHARE_CARD_TOOL = {
                                  "description": "true: over the picture they sent on this turn (them or the gym, not food)."},
             "clear_background": {"type": "boolean",
                                  "description": "true: no background, for placing inside Instagram. Only when asked."},
+            "start_over": {"type": "boolean",
+                           "description": "true with show none: forget their pick; every style goes after their next finished workout."},
         },
         "required": ["show"],
     },
@@ -505,9 +522,15 @@ def handle_send_share_card(user_id: int, tool_input: dict, *, message_id=None) -
     if style is not None and style not in share_card.STYLES:
         return f"error: style must be one of {', '.join(share_card.STYLES)}; nothing sent"
     theirs, clear = ti.get("on_their_picture") is True, ti.get("clear_background") is True
+    if show == "none" and ti.get("start_over") is True:
+        start_over(user_id)
+        return ("ok: their picked style is cleared, and every style goes again as one stack after the next workout "
+                "they finish (a workout card they complete; it sends by itself, once that day). Nothing was sent "
+                "now. One short line saying that, no question.")
     if show == "none":
         if style is None:
-            return "error: nothing to do: show none takes the `style` they picked; nothing sent or saved"
+            return ("error: nothing to do: show none takes the `style` they picked, or start_over; nothing sent or "
+                    "saved")
         set_style(user_id, style)
         return (f"ok: {style} is their style from now on; cards after a PR come in it. Nothing was sent. One short "
                 "line, no question.")

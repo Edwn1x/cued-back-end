@@ -466,6 +466,24 @@ def test_with_a_photo_style_picked_their_picture_comes_back_in_that_one(db, card
     assert [p["name"] for p in _pictures(card_on)] == ["cued-sticker.jpg"]
 
 
+def test_start_over_clears_the_pick_and_the_next_finished_workout_gets_every_style_again(db, card_on):
+    """Production 2026-12-27: "clear my preference on the card, I want all of them sent next time I complete a
+    workout". The coach had no way to: "I can't clear the saved style here". Now it has."""
+    u = _person(db)
+    assert share_send.after_session(_first_day(db, u, days_ago=3)) == "lineup"
+    share_send.set_style(u.id, "number")
+    assert share_send.after_session(_session(db, u, [(BENCH, 185, 5)], days_ago=1)) is None, "no PR, lineup seen: nothing"
+    del card_on[:]
+    out = _tool(u, show="none", start_over=True)
+    assert out.startswith("ok: their picked style is cleared") and not card_on
+    st = _state(db, u)
+    assert "style" not in st and "lineup_at" not in st and st["recent"], "only the pick and the lineup mark go"
+    assert share_send.after_session(_session(db, u, [(BENCH, 185, 5)], days_ago=0)) == "lineup"
+    assert len(_pictures(card_on)) == N and _state(db, u)["lineup_at"]
+    assert _tool(u, show="none").startswith("error: nothing to do")
+    assert "start_over" in share_send.SEND_SHARE_CARD_TOOL["input_schema"]["properties"]
+
+
 def test_the_album_is_asked_for_by_name_goes_on_their_picture_alone_and_has_no_clear_version(db, card_on):
     """The two styles added on 2026-12-27. Named, each goes alone and is theirs from then on. With the album picked,
     a picture of theirs comes back as the album only, and a clear background (the album has none: its picture is

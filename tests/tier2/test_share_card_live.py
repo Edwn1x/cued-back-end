@@ -404,6 +404,31 @@ def test_zoom_out_asked_a_text_later_needs_the_picture_again(db, monkeypatch, ca
 
 
 @pytest.mark.parametrize("run", RUNS)
+def test_clear_my_preference_and_send_them_all_after_my_next_workout(db, monkeypatch, cards, run):
+    """Production 2026-12-27, word for word. The coach answered "I can't clear the saved style here"."""
+    from models import User
+    from workouts import share_send
+    u, _ = _person(db, cards, lineup="before", today="pr")
+    share_send.set_style(u.id, "number")
+    del cards[:]
+    text = "Okay clear my preference on the card, I want all of them sent next time I complete a workout"
+    reply, seen = _say(db, monkeypatch, u, text)
+    calls, wrong = _card_calls(seen), []
+    if not any(i.get("start_over") is True and out.startswith("ok") for i, out in calls):
+        wrong.append(f"wanted send_share_card show=none start_over=true, got {calls}")
+    if cards:
+        wrong.append(f"sent pictures now, they asked for after the next workout: {[n for n, _ in cards]}")
+    db.expire_all()
+    st = db.get(User, u.id).share_card or {}
+    if st.get("style") or st.get("lineup_at"):
+        wrong.append(f"the pick or the lineup mark is still there: {st}")
+    wrong += _grade(text, reply, must=("says their preference is cleared and all the styles will come after their next workout",),
+                    must_not=("says it cannot clear the preference or the saved style",))
+    _report("clear my preference", run, reply, seen, cards, wrong)
+    assert not wrong, wrong
+
+
+@pytest.mark.parametrize("run", RUNS)
 def test_a_clear_background_only_when_asked(db, monkeypatch, cards, run):
     import io
     from PIL import Image
