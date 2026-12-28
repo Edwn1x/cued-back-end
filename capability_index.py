@@ -67,7 +67,8 @@ ROWS: list[dict] = [
     _r("history_search", "memory", "look back through past texts", tools=("search_history",),
        flag="SEARCH_HISTORY_TOOL_ENABLED"),
     _r("hold_texts", "talk", "hold scheduled texts until a time", tools=("hold_texts",), flag="COACH_MOVES_PINGS_ENABLED"),
-    _r("setup_close", "talk", "close setup and send the card step", tools=("finish_setup", "send_card_setup"),
+    _r("setup_close", "talk", "close setup and send the card step",
+       tools=("finish_setup", "send_card_setup", "send_setup_menu"),     # the last is setup_sequence's, same family
        flag="FOCUS_HONOURED_ENABLED"),
     _r("coaching_scope", "talk", "what they asked to be left out", tools=("set_coaching_scope",),
        flag="FOCUS_HONOURED_ENABLED"),
