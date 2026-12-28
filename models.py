@@ -389,6 +389,8 @@ class Message(Base):
     # Outbound: the iMessage effect it was sent with, and the first wording when the coach edited it (own_texts.py).
     effect = Column(String(16))
     edited_from = Column(Text)
+    # Inbound: one line saying what the photo they sent showed, written after the turn that read it (photo_notes.py).
+    image_note = Column(Text)
     # Twilio SID or Photon message id. 200, not 80: a poll vote's Photon id is
     # `${pollGuid}:${phone}:${optionUUID}:selected:${ms}` ≈ 120 chars (live 2026-11-14: the first
     # vote 500'd on StringDataRightTruncation and never got a reply).

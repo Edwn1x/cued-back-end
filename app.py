@@ -1174,6 +1174,10 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
         if turn.get("after_reply"):
             from agent_tools import flush_after_reply
             flush_after_reply(user.id, turn)
+        # What the photos on this turn showed, saved on their message so later turns can read it (photo_notes.py).
+        if turn.get("photo_blocks"):
+            import photo_notes
+            photo_notes.flush(user.id, turn)
         # The workout card's setup step the coach asked for (setup_close.send_card_setup): after its line.
         if turn.get("card_setup_after_reply") and not loop_raised:
             import setup_close
