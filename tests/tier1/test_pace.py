@@ -822,8 +822,12 @@ def test_who_is_in_on_the_goal_is_a_light_planning_question(db, on):
     u, t = _teen(db)
     _goal(u, 141)
     block = pace.context_block(_row(db, u.id), db, NOW)
-    for must in ("whether their team coach or anyone at home is in on the goal",
-                 "It is a planning question like any other you ask",
+    for must in ("whether their team coach or anyone at home is in on the goal belongs to the sit-down about the "
+                 "hard pace, and only to it",
+                 "it is not part of setting steady or firm, and not part of the day they first ask to go faster",
+                 "In that sit-down you ask it once",
+                 "If they skip it, don't ask again in that conversation; it comes up one more time only when you are "
+                 "about to record the talk with pace_talk, and never more than that",
                  "fit around practice, weigh-ins and the meals they eat at home",
                  "Ask it lightly and in passing, curious",
                  "no lead-in, no reassurance, no reason given for asking beyond the plan",
@@ -834,7 +838,15 @@ def test_who_is_in_on_the_goal_is_a_light_planning_question(db, on):
                  "never followed by advice to go and talk to a parent, a coach or a doctor",
                  "Record what they said; it decides nothing"):
         assert must in block, must
-    text = (block + str(pace.PACE_TALK_TOOL) + pace.handle_pace_talk(u.id, dict(TALK))).lower()
+    assert "(asked once, in this sit-down only;" in block                                     # the hard pace's line
+    assert "asked once, lightly and in passing, in this sit-down only" in pace.PACE_TALK_TOOL["description"]
+    err = pace.handle_pace_talk(u.id, dict(TALK))
+    assert "this is the one more time it comes up: ask it once" in err and "never again after" in err
+    # steady and firm say nothing about it
+    for line in block.splitlines():
+        if line.startswith("- steady:") or line.startswith("- firm:"):
+            assert "in on the goal" not in line
+    text = (block + str(pace.PACE_TALK_TOOL) + err).lower()
     # the first two wordings told the coach what to disclaim, and the coach said it to the person
     for gone in ("permission", "in their corner", "goes to anyone", "tell anyone", "comfortable", "who else knows",
                  "whether a parent or their team coach knows", "ask it plainly"):
