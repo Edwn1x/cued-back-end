@@ -2380,6 +2380,36 @@ FIRST_PLAN_ENABLED = os.getenv("FIRST_PLAN_ENABLED", "false").lower() == "true"
 # number inside the rules that already exist (day_one.allowed). Off: the step as before. On for the trial list.
 PLAN_FROM_FACTS_ENABLED = os.getenv("PLAN_FROM_FACTS_ENABLED", "false").lower() == "true"
 
+# The pace, set with the person (pace.py; founder 2026-12-28). A goal weight and its date are saved when they state
+# them; code works back to what that needs a week and a day; the coach prescribes one of three paces and says what it
+# costs; the range set_targets and set_plan take follows the pace; with a pace agreed the coach names the days that
+# missed the number; and code steps a pace down when the scale or the lifts say it is too much. Off: everything as
+# before. On for the trial list.
+PACE_WITH_PERSON_ENABLED = os.getenv("PACE_WITH_PERSON_ENABLED", "false").lower() == "true"
+# The paces: the most the weekly average weigh-in may fall, in percent of bodyweight a week. Change them here.
+PACE_ADULT = {"steady": 0.5, "firm": 0.75, "hard": 1.0}
+# Under 18, each pace is also held to a share of what they burn, and the stricter of the two wins. Steady has no
+# percent of its own: it is the rule the formula already uses for someone under 18 (10% under their burn). Firm is
+# the toned-down push; hard is the most an under-18 ever gets (never the adult 1%) and is locked behind the sit-down.
+PACE_UNDER_18 = {"firm": 0.5, "hard": 0.75}
+PACE_UNDER_18_MAX_UNDER_BURN = {"steady": 0.10, "firm": 0.15, "hard": 0.20}
+# The lowest daily calories the coach can set on each pace. One number per pace, so one can move without the others.
+PACE_CALORIE_FLOOR = {"steady": 1400, "firm": 1400, "hard": 1400}
+# How long a hard pace runs before it is firm again (never past the goal's date).
+PACE_HARD_WEEKS_ADULT = 12
+PACE_HARD_WEEKS_UNDER_18 = 6
+# Under 18, the hard pace needs weigh-ins on file first: this many different days, at least this far apart end to
+# end, inside this many days. Six across two weeks is about every other morning.
+PACE_UNLOCK_MIN_WEIGHINS = 6
+PACE_UNLOCK_MIN_SPAN_DAYS = 13
+PACE_UNLOCK_WEIGHIN_WINDOW_DAYS = 28
+# A recorded sit-down opens the hard pace for this many days; after that its numbers are stale and it is had again.
+PACE_TALK_GOOD_DAYS = 14
+# With a pace agreed, a day this far over the number (as a share of it, and never less than 100 cal) is a miss.
+PACE_MISS_MARGIN = 0.10
+# A burn measured from their logs and weigh-ins is kept within this share of the estimate before it.
+PACE_MEASURED_BURN_MAX_OFF = 0.15
+
 # Easy numbers to remember (macro_calculator.easy_calories / easy_protein): computed targets round calories to the
 # nearest 100 and protein up to the next 10. A number they picked themselves is never rounded.
 EASY_NUMBERS_ENABLED = os.getenv("EASY_NUMBERS_ENABLED", "false").lower() == "true"

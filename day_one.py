@@ -499,19 +499,18 @@ def allowed(user, computed: dict, eaten: int | None = None) -> dict:
       - a plan may sit at what they eat on their normal days (`eaten`): up to it for anyone, down to it for someone
         gaining, which is the step the old proposal took (one step from where they are);
       - never under macro_calculator.CALORIE_FLOOR.
-    How hard the coach may push someone toward a dated goal is still being decided; when it is, it changes here."""
+    How hard the coach may push someone toward a dated goal is the pace agreed with them (pace.py,
+    PACE_WITH_PERSON_ENABLED): macro_calculator.calorie_pick_bounds, the function set_targets asks too, moves the
+    bottom of the range by it. With that switch off this is today's range."""
     import macro_calculator as mc
-    centre = int(computed["calories"])
-    stored = getattr(user, "reported_maintenance", None)
-    if stored:
-        centre = max(mc.apply_goal(int(stored), getattr(user, "goal", None) or "", **mc.goal_profile(user))["calories"],
-                     mc.CALORIE_FLOOR)
-    lo, hi = mc.override_bounds(centre)
+    lo, hi, _centre, by_pace = mc.calorie_pick_bounds(user, computed)
     if eaten:
         hi = max(hi, int(eaten))
         if (computed.get("goal_pct") or 0) >= 0:
             lo = min(lo, int(eaten))
-    lo = max(lo, mc.CALORIE_FLOOR)
+    lo = max(lo, int(config.PACE_CALORIE_FLOOR[by_pace["level"]]) if by_pace else mc.CALORIE_FLOOR)
+    if by_pace and by_pace["teen"]:
+        lo = max(lo, int(by_pace["lowest"]))        # under 18 the pace's bottom holds whatever they have been eating
     plo, phi = (mc.protein_pick_bounds(user, computed) if mc.fit_person() else mc.override_bounds(int(computed["protein"])))
     return {"calories": (int(lo), int(max(hi, lo))), "protein": (int(plo), int(max(phi, plo)))}
 

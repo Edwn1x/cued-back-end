@@ -1134,6 +1134,12 @@ def handle_set_targets(user_id: int, tool_input: dict, *, message_id=None) -> st
                  f"Offer {rj['max']}g") +
                 f" (you would set {rj['computed']}g). Say why in your own words, from their body and their goal. "
                 "Never mention a band, a percentage, the app or a limit you were given")
+        elif rj.get("pace"):
+            # The bottom of their range is set by the pace agreed with them (pace.py), not the 15% band.
+            pc = rj["pace"]
+            parts.append(f"error: calories {rj['asked']} was not set. On their pace ({pc['level']}) the range is "
+                         f"{rj['min']:,} to {rj['max']:,}, against a burn of about {pc['burn']:,}. Offer a number "
+                         "inside it. A lower number takes a faster pace first (set_pace), with what that pace asks for")
         elif "min" in rj:
             parts.append(f"error: {field} {rj['asked']} is outside the 15% band — nearest allowed "
                          f"{rj['min']}–{rj['max']} (computed {rj['computed']}); offer one of those")
@@ -8391,6 +8397,8 @@ _HANDLERS = {
     "set_what_they_train": lambda user_id, tool_input, **kw: __import__("what_they_train").handle_set_what_they_train(user_id, tool_input, **kw),
     "mark_calendar_entry": lambda user_id, tool_input, **kw: __import__("calendar_not_theirs").handle_mark(user_id, tool_input, **kw),
     "set_plan": lambda user_id, tool_input, **kw: __import__("day_one").handle_set_plan(user_id, tool_input, **kw),
+    "set_pace": lambda user_id, tool_input, **kw: __import__("pace").handle_set_pace(user_id, tool_input, **kw),
+    "pace_talk": lambda user_id, tool_input, **kw: __import__("pace").handle_pace_talk(user_id, tool_input, **kw),
     "set_calendar_use": lambda user_id, tool_input, **kw: __import__("calendar_use").handle_set_calendar_use(user_id, tool_input, **kw),
     "send_card_setup": lambda user_id, tool_input, **kw: __import__("setup_close").handle_send_card_setup(user_id, tool_input, **kw),
     "send_setup_menu": lambda user_id, tool_input, **kw: __import__("setup_sequence").handle_send_setup_menu(user_id, tool_input, **kw),

@@ -1240,6 +1240,16 @@ def build_loop_context(user, session) -> str:
     except Exception as _e:  # noqa: BLE001 — a fact must never break the context
         logger.warning("DAY_ONE_BLOCK_FAILED user=%s err=%s", user.id, _e)
 
+    # 7a0b. Their goal weight, its date and the pace agreed with them: what the date needs, what each pace means,
+    # and, once a pace is agreed, the days that missed the number (pace.py; PACE_WITH_PERSON_ENABLED).
+    try:
+        import pace as _pace_block
+        _pb = _pace_block.context_block(user, session)
+        if _pb:
+            parts.append(_pb)
+    except Exception as _e:  # noqa: BLE001 — a fact must never break the context
+        logger.warning("PACE_BLOCK_FAILED user=%s err=%s", user.id, _e)
+
     # 7a1. The plan beside what they actually eat, their floors, and what to do when the two stay apart
     # (off_plan.py). Right under the totals, because the totals are what drove "you're 63g short" every day.
     try:
@@ -2829,6 +2839,8 @@ def reply_tools(user) -> list:
         tools.extend(_calendar_not_theirs_tools.tools())  # calendar entries they say are not theirs, in their words
         import day_one as _day_one_tools
         tools.extend(_day_one_tools.tools(user))          # set_plan: the plan, set together once they agree
+        import pace as _pace_tools
+        tools.extend(_pace_tools.tools(user))             # set_pace, pace_talk: the goal's date and the pace agreed
         import charts as _charts_tools
         tools.extend(_charts_tools.tools())               # days side by side, or a change over time, as a picture
         from workouts import share_send as _share_send_tools

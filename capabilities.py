@@ -438,7 +438,9 @@ CAPABILITIES: list[Capability] = [
         id="adjust_targets",
         what="your targets can move a bit if the number doesn't feel doable",
         how="ask for a number within about 15% of what i set and it's yours",
-        tools=("set_targets",),
+        tools=("set_targets",
+               "set_pace", "pace_talk"),    # the goal's date and the pace agreed with them (pace.py); on for the
+                                            # trial list first, so no row of its own and the index reads the same
         enabled=lambda u: config.SET_TARGETS_TOOL_ENABLED,
         relevance=lambda u: 6 if getattr(u, "targets_source", None) != "user" else 2,
         used=None,

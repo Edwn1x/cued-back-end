@@ -43,6 +43,8 @@ SWITCHES = (
     # 2026-12-27, the same way.
     "SHARE_CARD_ENABLED",                       #      a finished workout as a picture for an Instagram story
     "PLAN_FROM_FACTS_ENABLED",                  #      the plan step hands the coach facts, not a number (day_one.py)
+    # 2026-12-28, the same way.
+    "PACE_WITH_PERSON_ENABLED",                 #      a goal weight and date, three paces, held to it (pace.py)
 )
 
 
@@ -54,6 +56,7 @@ SUITE_PREDATES = (
     "MEAL_AMOUNTS_ENABLED", "FOOD_REFERENCE_ENABLED", "MEAL_PORTIONS_ENABLED", "MEAL_PHOTO_KEPT_ENABLED",
     "SHARE_CARD_ENABLED",
     "PLAN_FROM_FACTS_ENABLED",                  # the suite's plan-step tests pin the number code proposed
+    "PACE_WITH_PERSON_ENABLED",                 # the suite pins the range set_targets takes, under-18s included
 )
 
 # Builds from that merge that have since gone on for everyone (their default in config.py is on). They stay in
