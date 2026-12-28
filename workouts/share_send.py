@@ -17,9 +17,12 @@ just download straight from imessage". It has to cost the person nothing and it 
                              they name, and the card over a picture they sent on that turn. Whether a picture is a
                              mirror pic or a meal is the coach's call: it is the one looking at it.
 
-iMessage only: each picture is its own attachment bubble (sms._send_imessage_attachment) with a Message row whose
-body is a marker, "[share card: sticker]", so the coach's view of the thread shows a card went out and a tapback has
-a row to land on. SMS gets nothing for now.
+iMessage only. One card is its own picture bubble (sms._send_imessage_attachment). Several at once, the five
+styles or the two over their picture, go as ONE message (sms._send_imessage_attachments), which iMessage shows as
+a stack to swipe through with one button to save them all (founder, 2026-12-27: "all the images together as one
+image carousel"). Either way every picture has its own Message row whose body is a marker, "[share card: sticker]",
+under its own id, so the coach's view of the thread shows a card went out and a heart on one picture has a row to
+land on. SMS gets nothing for now.
 
 Their picture is used for the card it was sent for and nothing else: the bytes stay on the turn (agent_tools'
 turn state, gone when the turn ends) and are never written anywhere.
@@ -231,9 +234,39 @@ def _cannot_send(user_id: int) -> str | None:
     return None
 
 
+def _file_name(style: str, mime: str) -> str:
+    return f"cued-{style}.{'jpg' if mime == 'image/jpeg' else 'png'}"
+
+
+def _send_together(job: _Job, drawn: list) -> list[str] | None:
+    """Several cards as ONE message, which iMessage shows as one stack to swipe through, with one button to save
+    them all (founder, 2026-12-27, on five separate pictures: "can it not send all the images together as one image
+    carousel"). Each picture still has its own row under its own id, so a heart on one picture of the stack is
+    still a pick. Returns the styles that went, or None when the message was refused outright: the caller then
+    sends them one by one."""
+    import sms
+    from outbound_images import _ambiguous_dispatch
+    files = [(data, _file_name(style, mime), mime) for style, data, mime, _theirs, _cleared in drawn]
+    try:
+        _parent, ids = sms._send_imessage_attachments(job.phone, files)
+    except Exception as e:  # noqa: BLE001
+        if not _ambiguous_dispatch(e):
+            logger.warning("SHARE_CARD_TOGETHER_FAILED user=%s session=%s pictures=%s err=%s", job.user_id,
+                           job.session_id, len(files), e)
+            return None
+        ids = [None] * len(drawn)                # Photon's "dispatch may have completed": it usually landed
+    for (style, _data, _mime, theirs, cleared), pid in zip(drawn, ids):
+        sms._log_message(job.user_id, marker(style, theirs=theirs, clear=cleared), MESSAGE_TYPE, channel="imessage",
+                         provider_sid=pid, delivery_status="sent")
+    logger.info("SHARE_CARD_SENT_TOGETHER user=%s session=%s styles=%s bytes=%s ids=%s", job.user_id, job.session_id,
+                ",".join(d[0] for d in drawn), sum(len(d[1]) for d in drawn), sum(1 for i in ids if i))
+    return [d[0] for d in drawn]
+
+
 def _send_cards(job: _Job, styles, *, photo: bytes | None = None, clear: bool = False) -> list[str]:
-    """Draw every style first, then send them one after another, each its own bubble with its own row. Stops at
-    the first one that does not go; returns the styles that went."""
+    """Draw every style first, then send: several as one message (a stack to swipe through), one as its own bubble.
+    Every picture gets its own row. If the one message is refused they go one after another, stopping at the first
+    that does not go. Returns the styles that went."""
     import sms
     from outbound_images import _ambiguous_dispatch
     drawn = []
@@ -242,9 +275,13 @@ def _send_cards(job: _Job, styles, *, photo: bytes | None = None, clear: bool = 
         data, mime = share_card.render(style, job.s, photo=photo if on_photo else None,
                                        transparent=clear and on_photo, **job.about)
         drawn.append((style, data, mime, bool(photo) and on_photo and not clear, clear and on_photo))
+    if len(drawn) > 1:
+        together = _send_together(job, drawn)
+        if together is not None:
+            return together
     sent = []
     for style, data, mime, theirs, cleared in drawn:
-        name = f"cued-{style}.{'jpg' if mime == 'image/jpeg' else 'png'}"
+        name = _file_name(style, mime)
         try:
             pid = sms._send_imessage_attachment(job.phone, data, name, mime)
         except Exception as e:  # noqa: BLE001 - a card that does not go is never worth more than a log line
@@ -357,7 +394,7 @@ SEND_SHARE_CARD_TOOL = {
         "every style or a different one, when they tell you which one they like, and when they send a picture to "
         "put it on.\n"
         "  show: \"one\" sends one card: in `style` when you give it, else the style they picked, else a default. "
-        "\"all\" sends all five, so they can pick. \"next\" sends the style after the last card they were sent, same "
+        "\"all\" sends all five as one stack of pictures they swipe through, so they can pick. \"next\" sends the style after the last card they were sent, same "
         "workout, and makes it theirs. \"none\" sends nothing: give it with `style` when all they did was say which "
         "one they like.\n"
         "  style: give it only when they name or point at one. A reply on one of the card pictures points at it: "
@@ -508,9 +545,9 @@ def handle_send_share_card(user_id: int, tool_input: dict, *, message_id=None) -
     if lineup:
         stand_in = ("" if photo else " The photo and sticker ones are on a stand-in picture: a mirror pic or a pump "
                                     "pic from them replaces it.")
-        return (f"ok: sent {len(sent)} of the five styles ({', '.join(sent)}), each its own picture bubble above "
-                f"your reply: {shows}. A heart on one, or telling you which, makes it their style.{stand_in} One or "
-                f"two short lines saying that, none of the card's numbers.{body_rule}")
+        return (f"ok: sent {len(sent)} of the five styles ({', '.join(sent)}) as one stack of pictures to swipe "
+                f"through, above your reply: {shows}. A heart on one, or telling you which, makes it their "
+                f"style.{stand_in} One or two short lines saying that, none of the card's numbers.{body_rule}")
     kind = "with a clear background" if clear else ("over their picture" if theirs else "")
     saved = f" {style} is now their style." if style is not None and style in sent else ""
     return (f"ok: sent the {' and '.join(sent)} card{'s' if len(sent) > 1 else ''} {kind}".rstrip()

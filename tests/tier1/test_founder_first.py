@@ -343,7 +343,8 @@ def test_the_story_card_after_a_workout_and_its_tool_are_for_the_list_only(pair,
         done[u.id] = ws.id
     assert share_send.after_session(done[other.id]) is None and sidecar == []
     assert share_send.after_session(done[me.id]) == "lineup"
-    assert [route for route, _ in sidecar].count("send-attachment") == 5
+    together = [j for route, j in sidecar if route == "send-attachments"]
+    assert len(together) == 1 and len(together[0]["items"]) == 5, "the five styles, as one message"
     assert all(j["phone"] == me.phone for _, j in sidecar)
     db.expire_all()
     assert db.query(Message).filter(Message.user_id == other.id).count() == 0 and db.get(User, other.id).share_card is None
