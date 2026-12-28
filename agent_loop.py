@@ -2636,7 +2636,7 @@ def reply_tools(user) -> list:
         from agent_tools import SET_REMINDER_TOOL, CANCEL_REMINDER_TOOL, set_reminder_tool  # noqa: F401
         # set_reminder_tool() = SET_REMINDER_TOOL, plus the every_hours (water) affordance
         # when WATER_REMINDERS_ENABLED.
-        tools.extend([set_reminder_tool(), CANCEL_REMINDER_TOOL])
+        tools.extend([set_reminder_tool(user), CANCEL_REMINDER_TOOL])
         if config.UPDATE_REMINDER_TOOL_ENABLED:
             import ping_control as _ping_control
             if _ping_control.enabled():
@@ -2897,6 +2897,15 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
                 _sr = _sunday_review.for_reply_turn(user, session)
                 if _sr:
                     context += "\n\n" + _sr
+            except Exception:  # noqa: BLE001
+                pass
+            # A reminder is due within minutes and they are here (reminders.due_soon_line): the coach can say it in
+            # this reply and drop that one occurrence, instead of a second text right after its answer.
+            try:
+                import reminders as _reminders
+                _ds = _reminders.due_soon_line(user, session)
+                if _ds:
+                    context += "\n\n" + _ds
             except Exception:  # noqa: BLE001
                 pass
         # A continuation: the previous reply already went out AFTER this text was in the

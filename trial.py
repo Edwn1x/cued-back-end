@@ -31,6 +31,9 @@ SWITCHES = (
     "INBOUND_PDF_ENABLED",                      #      a PDF texted in is read as a document (inbound_files.py)
     # 2026-12-26, the same way.
     "ASK_BREAKDOWN_ENABLED",                    #      an ask is broken down before any look-up; computer jobs are sized
+    # 2026-12-27, the same way.
+    "REMINDER_FOLLOWS_ENABLED",                 #      a reminder can follow a logged meal or workout, not only a clock
+    "REMINDERS_ONE_TEXT_ENABLED",               #      reminders due close together go out as one text
 )
 
 

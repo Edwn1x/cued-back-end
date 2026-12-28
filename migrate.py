@@ -707,6 +707,11 @@ MIGRATIONS = [
     "ALTER TABLE messages ALTER COLUMN provider_sid TYPE VARCHAR(200)",
     "ALTER TABLE reminders ADD COLUMN IF NOT EXISTS held_reason VARCHAR(160)",
     "ALTER TABLE reminders ADD COLUMN IF NOT EXISTS held_until TIMESTAMP",
+    # A reminder tied to something they do (reminders.follow_logged). Matches models.Reminder.
+    "ALTER TABLE reminders ADD COLUMN IF NOT EXISTS follows VARCHAR(10)",
+    "ALTER TABLE reminders ADD COLUMN IF NOT EXISTS follow_delay_min INTEGER",
+    "ALTER TABLE reminders ADD COLUMN IF NOT EXISTS follows_from VARCHAR(5)",
+    "ALTER TABLE reminders ADD COLUMN IF NOT EXISTS followed_at TIMESTAMP",
     # A school's own term dates, shared by its students (school_terms.py). Matches models.School.
     """CREATE TABLE IF NOT EXISTS schools (
         id SERIAL PRIMARY KEY,

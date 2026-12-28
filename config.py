@@ -981,6 +981,28 @@ REMINDER_QUIET_CHECKIN_ENABLED = os.getenv("REMINDER_QUIET_CHECKIN_ENABLED", "tr
 # chicken, broccoli, rice or potato" right after she had told the coach the food she packed for the day.
 REMINDER_SEES_THE_DAY_ENABLED = os.getenv("REMINDER_SEES_THE_DAY_ENABLED", "false").lower() == "true"
 REMINDER_QUIET_CHECKIN_EVERY_DAYS = float(os.getenv("REMINDER_QUIET_CHECKIN_EVERY_DAYS", "14"))
+# A reminder can follow something they do instead of a clock time (reminders.follow_logged). Production 2026-12-27
+# (user 110): "would you mind remind me of that intuitive eating after dessert of a meal". The only tool took a clock
+# time, so the coach guessed 1:30pm and 7:45pm every day, next to her 12:00 lunch and 7:00pm dinner reminders: five a
+# day. With this, set_reminder takes `after` (a meal or a workout, a delay, the time of day from which one counts) and
+# `time` becomes the time it goes on a day nothing is logged. The 60s sweep moves that day's one to the delay after
+# the meal or workout is logged. Off, and not on the trial list (trial.py): the tool has no `after`, and a row that
+# has one goes at its clock time.
+REMINDER_FOLLOWS_ENABLED = os.getenv("REMINDER_FOLLOWS_ENABLED", "false").lower() == "true"
+REMINDER_FOLLOW_DEFAULT_DELAY_MIN = int(os.getenv("REMINDER_FOLLOW_DEFAULT_DELAY_MIN", "30"))
+# With no `from` given: a meal or workout logged within this long before the fallback time is the one it follows.
+REMINDER_FOLLOW_WINDOW_MIN = int(os.getenv("REMINDER_FOLLOW_WINDOW_MIN", "180"))
+# On a reply turn the coach is told which reminder is due within this many minutes, so it can say it in the reply
+# and drop that one occurrence instead of a second text landing a few minutes later. Part of the build above.
+REMINDER_IN_REPLY_MIN = int(os.getenv("REMINDER_IN_REPLY_MIN", "20"))
+# One text per moment (reminders._companions): reminders for one person due within REMINDERS_ONE_TEXT_WINDOW_MIN of
+# each other go out as one text, written once from all of them, at the time of the first. And when the coach sets a
+# reminder within REMINDER_NEAR_MIN of one they already have, the tool result says which, when, and how many a day
+# that makes, so it can put the line on that one instead. Water rhythms and the program's gym ping are never folded
+# into another text. Off, and not on the trial list: every reminder goes alone, as before.
+REMINDERS_ONE_TEXT_ENABLED = os.getenv("REMINDERS_ONE_TEXT_ENABLED", "false").lower() == "true"
+REMINDERS_ONE_TEXT_WINDOW_MIN = int(os.getenv("REMINDERS_ONE_TEXT_WINDOW_MIN", "45"))
+REMINDER_NEAR_MIN = int(os.getenv("REMINDER_NEAR_MIN", "120"))
 # First text back after a long gap is a door, not an ack (founder 2026-11-04; live u33: 26 days
 # dark, 👍 to the water-ping check-in, coach answered with a bare tapback). When the latest inbound
 # is the first in REENGAGE_REPLY_GAP_DAYS+ days the reply context carries a cue: react AND one
