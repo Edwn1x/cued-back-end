@@ -341,6 +341,11 @@ MEMORY_TYPED_DUP_SWEEP_ENABLED = os.getenv("MEMORY_TYPED_DUP_SWEEP_ENABLED", "tr
 # the category cap (the live cause of grocery/food evictions). Ship-on + instrumented
 # (every closure logs at WARNING); the flag is the rollback lever.
 MEMORY_SAFETY_SUPERSESSION_ENABLED = os.getenv("MEMORY_SAFETY_SUPERSESSION_ENABLED", "true").lower() == "true"
+# A word in a text that can mean an injury, a condition, an allergy or a diet is no longer saved by code as a
+# permanent safety note, a restriction or a diet (a joke about a dessert "giving me diabetes" became a medical
+# note; "hurt my macros" an injury). The match is kept for the coach's next reply turn, and the coach saves what
+# the person actually said about themselves (safety_mentions.py). A bug fix, on for everyone; off is the way back.
+SAFETY_MENTIONS_TO_COACH_ENABLED = os.getenv("SAFETY_MENTIONS_TO_COACH_ENABLED", "true").lower() == "true"
 
 # memory-update-recall — the `remember` tool recalled stated facts WORSE than legacy
 # extraction (parity eval 40% vs 47%) because updates duplicated instead of replacing,

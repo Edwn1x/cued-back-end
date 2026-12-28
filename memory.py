@@ -1519,7 +1519,16 @@ def apply_safety_signals_task(user_id: int, user_message: str):
       - allergies/intolerances -> append to User.restrictions, dedup
       - injuries/medical/doctor's orders -> apply_facts() to JSON constraints
         with safety_critical=True, sharing the dedup ladder + cap enforcement
+
+    With config.SAFETY_MENTIONS_TO_COACH_ENABLED (safety_mentions.py) none of that is written here. A match
+    is not a meaning: a joke about a dessert "giving me diabetes" was saved as a medical note, "hurt my macros"
+    as an injury. The match is kept for the coach's next reply turn, and the coach saves what the person
+    actually said about themselves.
     """
+    if getattr(config, "SAFETY_MENTIONS_TO_COACH_ENABLED", False):
+        import safety_mentions
+        safety_mentions.note_inbound(user_id, user_message)
+        return
     signals = detect_safety_signals(user_message)
     if (not signals["diet"] and not signals["restrictions_append"]
             and not signals["constraints"]):
