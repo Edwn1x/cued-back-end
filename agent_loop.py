@@ -2574,9 +2574,10 @@ def reply_tools(user) -> list:
     if config.REMEMBER_TOOL_ENABLED:
         import person_facts as _person_facts
         tools.append(_person_facts.remember_tool())      # REMEMBER_TOOL itself unless unconfirmed facts are on
+    import card_layout as _card_layout                   # a card row can say its kind, for the people that is on for
     if config.LOG_WORKOUT_TOOL_ENABLED:
         from agent_tools import LOG_WORKOUT_TOOL
-        tools.append(LOG_WORKOUT_TOOL)
+        tools.append(_card_layout.card_tool(user, LOG_WORKOUT_TOOL))
     import meal_parts as _meal_parts
     if config.MANAGE_LOG_TOOL_ENABLED:
         from agent_tools import MANAGE_LOG_TOOL
@@ -2614,7 +2615,8 @@ def reply_tools(user) -> list:
     if config.START_WORKOUT_TOOL_ENABLED:
         from agent_tools import (START_WORKOUT_SESSION_TOOL, SAVE_ROUTINE_TOOL, SET_LIFT_ANCHORS_TOOL,
                                   RECONSTRUCT_ROUTINE_TOOL)
-        tools.extend([START_WORKOUT_SESSION_TOOL, SAVE_ROUTINE_TOOL, SET_LIFT_ANCHORS_TOOL,
+        tools.extend([_card_layout.card_tool(user, START_WORKOUT_SESSION_TOOL),
+                      _card_layout.card_tool(user, SAVE_ROUTINE_TOOL), SET_LIFT_ANCHORS_TOOL,
                       RECONSTRUCT_ROUTINE_TOOL])
         if getattr(config, "PROGRAM_BUILDER_ENABLED", True):
             from agent_tools import ADJUST_PROGRAM_TOOL
@@ -2624,7 +2626,8 @@ def reply_tools(user) -> list:
             tools.append(RESET_WORKOUT_SESSION_TOOL)
         if config.SWAP_CARD_EXERCISE_TOOL_ENABLED:
             from agent_tools import SWAP_CARD_EXERCISE_TOOL, ADD_CARD_EXERCISE_TOOL, EDIT_CARD_EXERCISE_TOOL
-            tools.extend([SWAP_CARD_EXERCISE_TOOL, ADD_CARD_EXERCISE_TOOL, EDIT_CARD_EXERCISE_TOOL])
+            tools.extend([_card_layout.card_tool(user, t) for t in
+                          (SWAP_CARD_EXERCISE_TOOL, ADD_CARD_EXERCISE_TOOL, EDIT_CARD_EXERCISE_TOOL)])
         if config.CARD_LINK_FALLBACK_ENABLED:
             from agent_tools import SET_CARD_DELIVERY_TOOL
             tools.append(SET_CARD_DELIVERY_TOOL)
@@ -2825,6 +2828,8 @@ def reply_tools(user) -> list:
         tools.extend(_charts_tools.tools())               # days side by side, or a change over time, as a picture
         from workouts import share_send as _share_send_tools
         tools.extend(_share_send_tools.tools(user))       # a finished workout as a picture for their story
+        if config.START_WORKOUT_TOOL_ENABLED:
+            tools.extend(_card_layout.tools(user))            # set_card_layout: what sits on their card beside the rows
         # The meal builds (trial.py): for the list everyone is sent (user None) each answers by its switch alone,
         # so a build given to everyone is on the shared list, stored once, and not re-sent after each person's text.
         import food_reference as _food_reference

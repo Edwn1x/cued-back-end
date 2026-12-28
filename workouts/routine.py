@@ -427,6 +427,54 @@ def save_routine(user_id: int, text: str, *, source: str) -> dict:
         session.close()
 
 
+def save_day_rows(user_id: int, day: str, rows: list[dict], *, source: str) -> dict:
+    """One day of their routine, given as rows (the coach's save_routine with `day` and `exercises`): each row a
+    name, sets, and its numbers, with a `kind` where a set of it is not a weight and reps (workouts/kinds.py). It
+    replaces that day; the other days are kept. No model reads it: the rows are saved as passed, through the same
+    reader the card uses. → {"day": key, "rows": [each as the card will read it]} or {"error"}."""
+    from workouts import kinds
+    from workouts.start import one_off_templates
+    key = day_key_from_phrase(day) or normalize_template_key(day)
+    if not key:
+        return {"error": f"'{day}' is not a day name: use push, pull, legs, upper, lower, full body, or body parts "
+                         "(chest, back, shoulders, arms, legs, core)"}
+    session = get_session()
+    try:
+        user = session.get(User, user_id)
+        if not user:
+            return {"error": "user not found"}
+        tmpls = one_off_templates(rows, user)
+        if not tmpls:
+            return {"error": "no rows could be read: each needs a name"}
+        saved = []
+        for t in tmpls:
+            row = {"slug": t.slug, "label": t.label, "sets": t.sets, "reps": t.reps, "default_weight": t.default_weight,
+                   "plate_step": t.plate_step, "rep_step": t.rep_step}
+            if t.kind:
+                row.update(kind=t.kind, seconds=t.seconds, detail=t.detail, distance_m=t.distance_m)
+                if kinds.timed(t.kind) and not t.seconds:
+                    return {"error": f"{t.label}: a saved hold needs seconds (1 to {kinds.MAX_HOLD_S}), and a saved "
+                                     "interval its target time"}
+            saved.append(row)
+        merged = dict(user.custom_templates or {})
+        merged[key] = saved
+
+        class _U:
+            custom_templates = merged
+        valid = custom_templates_for(_U())
+        if key not in valid or len(valid[key]) != len(saved):
+            return {"error": "a row could not be saved as given: check each row's sets and numbers"}
+        user.custom_templates = {k: merged[k] for k in valid}
+        flag_modified(user, "custom_templates")
+        session.commit()
+        said = [f"{t.label} " + kinds.plan_text(t.kind, t.sets, t.default_weight, t.reps, t.seconds, t.distance_m)
+                + (f" ({t.detail})" if t.detail else "") for t in valid[key]]
+        logger.info("ROUTINE_DAY_SAVED user=%s source=%s day=%s rows=%s", user_id, source, key, len(saved))
+        return {"day": key, "rows": said}
+    finally:
+        session.close()
+
+
 def split_days_from_phrases(phrases: list[str]) -> list[str] | None:
     """Model- or extractor-given day phrases (one per day, in order) → day keys, or
     None if any phrase isn't a day. Code owns the mapping; the model owns the
