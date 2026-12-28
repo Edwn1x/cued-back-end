@@ -88,11 +88,26 @@ def hold(user_id: int, images: list) -> None:
         logger.warning("PHOTO_NOTE_HOLD_FAILED user=%s err=%s", user_id, e)
 
 
+def _data(block) -> str | None:
+    return ((block or {}).get("source") or {}).get("data") if isinstance(block, dict) else None
+
+
 def flush(user_id: int, turn: dict, *, client=None) -> str | None:
-    """Called by app.py after the reply text: writes the note on the photo message of this turn. Never raises."""
+    """Called by app.py after the reply text: writes the note on the photo message of this turn. Never raises.
+
+    A picture the turn already has the words for (`photo_note_said` = {"data", "words"}, set by the code that used
+    it) is not shown to the small model: its note is those words. That is a picture a story card was put on
+    (workouts/share_send.py): it was theirs to post, so nothing describes it."""
     images = (turn or {}).pop("photo_blocks", None)
+    said = (turn or {}).pop("photo_note_said", None)
     if not images or not enabled():
         return None
+    words = None
+    if isinstance(said, dict) and said.get("words"):
+        rest = [b for b in images if _data(b) != said.get("data")]
+        if len(rest) == len(images):
+            rest = []                    # it cannot tell which picture that was: none of them is described
+        images, words = rest, str(said["words"])
     try:
         from models import get_session, Message
         from sms import IMAGE_MARKER
@@ -108,7 +123,10 @@ def flush(user_id: int, turn: dict, *, client=None) -> str | None:
             row_id = row.id
         finally:
             session.close()
-        note = describe(images, user_id=user_id, client=client)      # the model call holds no database connection
+        # the model call holds no database connection
+        note = describe(images, user_id=user_id, client=client) if images else None
+        if words:
+            note = f"{note}; and {words}" if note else words
         if not note:
             return None
         session = get_session()
@@ -120,7 +138,8 @@ def flush(user_id: int, turn: dict, *, client=None) -> str | None:
             session.commit()
         finally:
             session.close()
-        logger.info("PHOTO_NOTE_SAVED user=%s msg=%s photos=%d chars=%d", user_id, row_id, len(images), len(note))
+        logger.info("PHOTO_NOTE_SAVED user=%s msg=%s photos=%d chars=%d said=%d", user_id, row_id, len(images),
+                    len(note), 1 if words else 0)
         return note
     except Exception as e:  # noqa: BLE001
         logger.warning("PHOTO_NOTE_FLUSH_FAILED user=%s err=%s", user_id, e)

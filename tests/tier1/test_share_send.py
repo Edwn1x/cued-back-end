@@ -449,6 +449,100 @@ def test_the_picture_a_card_was_put_on_is_not_handed_to_the_build_that_keeps_pho
     assert db.query(KeptPhoto).filter(KeptPhoto.user_id == u.id).count() == 2
 
 
+class _NoteModel:
+    """Stands in for the small model that writes what a photo showed: records the pictures it was shown."""
+
+    def __init__(self, text="A plate of rice and chicken on a white plate"):
+        self.text, self.shown = text, []
+        self.messages = self
+
+    def create(self, **kw):
+        self.shown.append([b for b in kw["messages"][0]["content"] if b.get("type") == "image"])
+
+        class _Block:
+            type = "text"
+        b = _Block()
+        b.text = self.text
+
+        class _Resp:
+            content = [b]
+            usage = None
+        return _Resp()
+
+
+def test_the_picture_a_card_was_put_on_is_not_described_on_their_message(db, card_on, monkeypatch, anthropic_stub):
+    """Seen in production, 2026-12-27. A picture came back as two cards, the coach said nothing about how the person
+    looks and the picture was kept nowhere. Then the build that writes what a photo showed on their message
+    (photo_notes.py) was shown it like any photo and described the person in it. That line is read by the coach on
+    every later turn. The picture was theirs to post: its note is a fact code knows, that it was the picture for
+    the card, and the small model is never shown it."""
+    import photo_notes
+    from agent_loop import run_agent_loop
+    from agent_tools import pop_turn_state
+    from models import Message
+    from sms import IMAGE_MARKER
+    from tests._fake_anthropic import ToolUse
+    for name in ("READ_IMAGE_ENABLED", "PHOTO_NOTES_ENABLED"):
+        monkeypatch.setattr(config, name, True)
+    u = _person(db)
+    _pr_day(db, u)
+    buf = io.BytesIO()
+    Image.new("RGB", (900, 1200), (240, 240, 240)).save(buf, "JPEG")
+    mine = {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                        "data": base64.b64encode(buf.getvalue()).decode()}}
+    plate = {"type": "image", "source": {**mine["source"], "data": base64.b64encode(buf.getvalue() + b" ").decode()}}
+
+    def _texted(body):
+        m = Message(user_id=u.id, direction="in", body=body, message_type="freeform", channel="imessage")
+        db.add(m)
+        db.commit()
+        return m.id
+
+    def _note(mid):
+        db.expire_all()
+        return db.get(Message, mid).image_note
+
+    # their picture alone: the words code has, and the small model is not called
+    mid = _texted(f"Use this image {IMAGE_MARKER}")
+    anthropic_stub.push(ToolUse("send_share_card", {"show": "one", "on_their_picture": True}), "put it on your pic.")
+    assert run_agent_loop(db.get(User, u.id), "Use this image", "freeform", image_data=mine)
+    model = _NoteModel()
+    assert photo_notes.flush(u.id, pop_turn_state(u.id), client=model) == share_send.CARD_PICTURE_NOTE
+    assert model.shown == [] and _note(mid) == "the picture they sent to put on their story card"
+
+    # with a plate in the same text: the plate is described as before, their picture is not shown
+    mid = _texted(f"and lunch {IMAGE_MARKER}")
+    anthropic_stub.push(ToolUse("send_share_card", {"show": "one", "on_their_picture": True}), "done.")
+    assert run_agent_loop(db.get(User, u.id), "and lunch", "freeform", image_data=mine, image_data_list=[mine, plate])
+    model = _NoteModel()
+    photo_notes.flush(u.id, pop_turn_state(u.id), client=model)
+    assert model.shown == [[plate]]
+    assert _note(mid) == f"A plate of rice and chicken on a white plate; and {share_send.CARD_PICTURE_NOTE}"
+
+    # a picture no card was put on is described as that build does for every photo
+    mid = _texted(f"lunch {IMAGE_MARKER}")
+    anthropic_stub.push("logged it.")
+    assert run_agent_loop(db.get(User, u.id), "lunch", "freeform", image_data=plate)
+    model = _NoteModel()
+    photo_notes.flush(u.id, pop_turn_state(u.id), client=model)
+    assert model.shown == [[plate]] and _note(mid) == "A plate of rice and chicken on a white plate"
+
+
+def test_when_it_cannot_tell_which_picture_the_card_used_none_is_described(db, monkeypatch):
+    import photo_notes
+    from models import Message
+    from sms import IMAGE_MARKER
+    monkeypatch.setattr(config, "PHOTO_NOTES_ENABLED", True)
+    u = _person(db)
+    m = Message(user_id=u.id, direction="in", body=IMAGE_MARKER, message_type="freeform", channel="imessage")
+    db.add(m)
+    db.commit()
+    model = _NoteModel()
+    block = {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "QQ=="}}
+    turn = {"photo_blocks": [block], "photo_note_said": {"data": None, "words": share_send.CARD_PICTURE_NOTE}}
+    assert photo_notes.flush(u.id, turn, client=model) == share_send.CARD_PICTURE_NOTE and model.shown == []
+
+
 def test_with_a_photo_style_picked_their_picture_comes_back_in_that_one(db, card_on):
     from agent_tools import begin_turn, dispatch_tool
     u = _person(db)
