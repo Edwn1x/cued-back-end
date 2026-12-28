@@ -58,6 +58,9 @@ def summarize(session, ws: WorkoutSession) -> dict:
     # Each row is read by its kind (workouts/kinds.py): a done hold is a done set, and only a loaded lift adds to
     # the pounds. Nothing multiplies seconds by weight, and weight added to a pull-up is not a lift of that weight.
     from workouts import kinds
+    from workouts.warmups import work
+    started = [s for s in sets if kinds.did(s)]   # warm-ups included: the workout began with the first of them
+    sets = work(sets)        # and nothing else here counts one: not the total, not a set, not a line, not a PR
     done = [s for s in sets if kinds.did(s)]
     volume = int(round(sum(kinds.lb(s) for s in done)))
     lines, seen, exercises = [], [], []
@@ -96,7 +99,7 @@ def summarize(session, ws: WorkoutSession) -> dict:
     # Duration runs from the FIRST SET, not from when the card was built — a card sent
     # at 22:55 and first tapped at 23:58 is not a 118-minute workout (live 2026-10-18,
     # user 40). Falls back to started_at / date when no set carries a timestamp.
-    first_tap = min((s.done_at for s in done if s.done_at), default=None)
+    first_tap = min((s.done_at for s in started if s.done_at), default=None)
     start, end = first_tap or ws.started_at or ws.date, ws.finished_at or _utcnow()
     minutes = max(int(round((end - start).total_seconds() / 60)), 0) if start else 0
     taps = sum(1 for s in done if s.source == "card")

@@ -20,7 +20,7 @@ def _done_rows(session, user_id: int, slug: str, exclude_session_id=None) -> lis
     """Every done set of the exercise, oldest session first, each with its session's id."""
     q = (session.query(SetLog, WorkoutSession.id, WorkoutSession.date, WorkoutSession.finished_at)
          .join(WorkoutSession, SetLog.session_id == WorkoutSession.id)
-         .filter(WorkoutSession.user_id == user_id, SetLog.exercise == slug, SetLog.done.is_(True),
+         .filter(WorkoutSession.user_id == user_id, SetLog.exercise == slug, SetLog.done.is_(True), SetLog.warmup.isnot(True),
                  WorkoutSession.status != "deleted"))
     if exclude_session_id is not None:
         q = q.filter(WorkoutSession.id != exclude_session_id)

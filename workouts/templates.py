@@ -27,6 +27,7 @@ class ExerciseTemplate:
     distance_m: float = 0.0
     given: bool = False  # the coach passed these numbers for this session: they are the plan, history does not move them
     rest: int = 0        # seconds the coach planned between sets of it (workouts/kinds.clean_rest); 0 = none planned
+    warmup: int = 0      # warm-up sets the coach planned before its working sets (workouts/warmups.py); 0 = none
 
 
 def _ex(slug, label, sets, reps, weight, step):
@@ -400,6 +401,8 @@ def _custom_template(entry) -> ExerciseTemplate | None:
     kind = entry.get("kind")
     from workouts import kinds as _kinds
     rest = _kinds.clean_rest(entry.get("rest")) or 0        # the rest saved with the row, when the coach planned one
+    from workouts.warmups import clean_count
+    warm = clean_count(entry.get("warmup")) or 0            # and the warm-ups saved with it
     if kind in ("added", "hold", "dist", "reps", "load"):
         # A row saved with its kind (the coach's save_routine with `exercises`). A hold or an interval has no reps.
         try:
@@ -413,10 +416,10 @@ def _custom_template(entry) -> ExerciseTemplate | None:
         return ExerciseTemplate(slug, label, sets, 0 if timed else reps, weight, 0.0 if kind != "load" else step, 0,
                                 kind=kind, seconds=seconds if timed else 0,
                                 detail=_kinds.clean_detail(entry.get("detail"))[:_kinds.MAX_DETAIL], distance_m=dist,
-                                rest=rest)
+                                rest=rest, warmup=warm if kind == "load" else 0)
     if sets <= 0 or reps <= 0:
         return None
-    return ExerciseTemplate(slug, label, sets, reps, weight, step, rep_step, rest=rest)
+    return ExerciseTemplate(slug, label, sets, reps, weight, step, rep_step, rest=rest, warmup=warm)
 
 
 _SEC_SUFFIX = " (sec)"

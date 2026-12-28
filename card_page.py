@@ -23,6 +23,7 @@ from flask import Blueprint, jsonify, request, make_response
 
 import config
 from models import get_session, User, WorkoutSession, SetLog
+from workouts import warmups
 
 logger = logging.getLogger("cued.card")
 
@@ -89,6 +90,7 @@ def _prior_by_exercise(session, user_id: int, session_id: int, exercises: list[s
          .join(WS, SetLog.session_id == WS.id)
          .filter(WS.user_id == user_id, SetLog.session_id != session_id, SetLog.done.is_(True), WS.status != "deleted",
                  SetLog.exercise.in_(exercises), SetLog.actual_weight.isnot(None), SetLog.actual_reps.isnot(None),
+                 warmups.WORK,   # a warm-up is never the number a PR is measured against
                  # weight added to a bodyweight move is not a lift of that weight (workouts/kinds.py)
                  SetLog.kind.is_(None) | (SetLog.kind == "load")))
     out: dict = {}
@@ -106,7 +108,7 @@ def _prior_kind_sets(session, user_id: int, session_id: int, exercises: list[str
         return {}
     q = (session.query(SetLog).join(WorkoutSession, SetLog.session_id == WorkoutSession.id)
          .filter(WorkoutSession.user_id == user_id, SetLog.session_id != session_id, SetLog.done.is_(True),
-                 WorkoutSession.status != "deleted", SetLog.exercise.in_(exercises),
+                 WorkoutSession.status != "deleted", SetLog.exercise.in_(exercises), warmups.WORK,
                  SetLog.kind.in_(("added", "hold", "dist"))))
     out: dict = {}
     for row in q.all():
@@ -126,7 +128,7 @@ def _last_by_exercise(session, user_id: int, session_id: int, rows_of: dict) -> 
     q = (session.query(SetLog, WorkoutSession.date, WorkoutSession.finished_at)
          .join(WorkoutSession, SetLog.session_id == WorkoutSession.id)
          .filter(WorkoutSession.user_id == user_id, SetLog.session_id != session_id, SetLog.done.is_(True),
-                 WorkoutSession.status != "deleted", SetLog.exercise.in_(list(rows_of)))
+                 WorkoutSession.status != "deleted", SetLog.exercise.in_(list(rows_of)), warmups.WORK)
          .order_by(SetLog.id))
     by: dict = {}
     for row, date, fin in q.all():
@@ -135,7 +137,7 @@ def _last_by_exercise(session, user_id: int, session_id: int, rows_of: dict) -> 
     out = {}
     for ex, earlier in by.items():
         newest = max(earlier, key=lambda sid: (earlier[sid]["when"], sid))
-        then, today = earlier[newest]["rows"], rows_of[ex]
+        then, today = earlier[newest]["rows"], warmups.work(rows_of[ex]) or rows_of[ex]
         kind = kinds.of(today)
         if kinds.of(then) != kind or not kinds.comparable(kind, kinds.values(today[0], planned=True), kinds.values(then[0])):
             continue
@@ -185,6 +187,12 @@ def pr_for_set(prior: list[tuple[float, int]], session_best_before: tuple | None
 def build_state(session, ws: WorkoutSession) -> dict:
     from workouts import kinds
     sets = session.query(SetLog).filter(SetLog.session_id == ws.id).order_by(SetLog.id).all()
+    if any(warmups.is_warmup(s) for s in sets):
+        # An exercise's warm-ups come first in it (workouts/warmups.py); exercises keep the order they came in.
+        first = {}
+        for s in sets:
+            first.setdefault(s.exercise, len(first))
+        sets.sort(key=lambda s: (first[s.exercise], not warmups.is_warmup(s), s.id))
     owner = session.get(User, ws.user_id)
     # Row kinds are on for them: the page is also sent each row's kind and detail, the seconds and metres of a set,
     # and the pieces on top of the card. Off: the state is what it always was, key for key.
@@ -203,12 +211,15 @@ def build_state(session, ws: WorkoutSession) -> dict:
     volume, done_count = 0, 0
     for s in sets:
         kind = kinds.stored(s)
+        warm = warmups.is_warmup(s)
         # Edited whenever the actuals differ from planned — regardless of done state, so
         # a number pre-entered on an UNDONE set shows through (edited dot) instead of the
         # row still reading the planned number and looking like the edit didn't take.
         edited = _edited(s, kind)
         pr = None
-        if kind in (None, "load"):
+        if warm:
+            pass  # a warm-up is ticked like any set and counted nowhere: not done sets, not lb moved, never a PR
+        elif kind in (None, "load"):
             if s.done and s.actual_reps:
                 done_count += 1  # bodyweight (weight 0) done sets are done
             if s.done and s.actual_weight and s.actual_reps:
@@ -231,6 +242,8 @@ def build_state(session, ws: WorkoutSession) -> dict:
             "actual_weight": s.actual_weight, "actual_reps": s.actual_reps,
             "done": bool(s.done), "edited": edited, "source": s.source, "pr": pr,
         }
+        if warm:
+            row["warmup"] = True                     # no key on a working set
         if on:
             row.update(planned_seconds=s.planned_seconds, actual_seconds=s.actual_seconds,
                        planned_distance_m=s.planned_distance_m, actual_distance_m=s.actual_distance_m,
@@ -242,9 +255,10 @@ def build_state(session, ws: WorkoutSession) -> dict:
     for ex in exercises.values():
         ex["bodyweight"] = bool(ex["sets"]) and all(not (st["planned_weight"] or 0) for st in ex["sets"])
         if on:
-            ex["kind"] = kinds.of(rows_of[ex["slug"]])
-            ex["detail"] = kinds.detail_of(rows_of[ex["slug"]])
-            rest = kinds.rest_of(rows_of[ex["slug"]])
+            mine = warmups.work(rows_of[ex["slug"]]) or rows_of[ex["slug"]]
+            ex["kind"] = kinds.of(mine)
+            ex["detail"] = kinds.detail_of(mine)
+            rest = kinds.rest_of(mine)
             if rest:
                 ex["rest_seconds"] = rest            # the rest the coach planned between its sets; no key when none
     if on:
@@ -269,11 +283,13 @@ def build_state(session, ws: WorkoutSession) -> dict:
                     **({"title": named} if named else {})},
         "exercises": [exercises[k] for k in order],
         "bodyweight": bool(order) and all(exercises[k]["bodyweight"] for k in order),
-        "volume_lb": volume, "done_count": done_count, "set_count": len(sets),
+        "volume_lb": volume, "done_count": done_count, "set_count": len(warmups.work(sets)),
         "updated_at": _utcnow().isoformat(),
     }
     if on:
         state.update(_card_pieces(session, owner, ws))
+    if owner and warmups.enabled(owner):
+        state["warmups"] = True       # the page may mark a set a warm-up and add a ramp; no key when it may not
     return state
 
 
@@ -411,6 +427,8 @@ def apply_set_update(session, ws: WorkoutSession, set_row: SetLog, *, done: bool
                                               SetLog.kind == "reps"):
             x.kind = "added"
     session.commit()
+    if warmups.is_warmup(set_row):
+        return None
     kind = kinds.stored(set_row)
     if kind in ("added", "hold", "dist"):
         if not kinds.did(set_row):
@@ -418,7 +436,7 @@ def apply_set_update(session, ws: WorkoutSession, set_row: SetLog, *, done: bool
         prior = _prior_kind_sets(session, ws.user_id, ws.id, [set_row.exercise]).get((set_row.exercise, kind), [])
         earlier = [kinds.values(x) for x in
                    session.query(SetLog).filter(SetLog.session_id == ws.id, SetLog.exercise == set_row.exercise,
-                                                SetLog.done.is_(True), SetLog.id != set_row.id).all()
+                                                SetLog.done.is_(True), SetLog.id != set_row.id, warmups.WORK).all()
                    if kinds.did(x) and x.done_at and set_row.done_at and x.done_at <= set_row.done_at]
         v = kinds.values(set_row)
         prev = kinds.beaten(kind, v, prior, earlier)
@@ -430,7 +448,7 @@ def apply_set_update(session, ws: WorkoutSession, set_row: SetLog, *, done: bool
         prior = _prior_by_exercise(session, ws.user_id, ws.id, [set_row.exercise]).get(set_row.exercise, [])
         earlier = [(float(x.actual_weight), int(x.actual_reps)) for x in
                    session.query(SetLog).filter(SetLog.session_id == ws.id, SetLog.exercise == set_row.exercise,
-                                                SetLog.done.is_(True), SetLog.id != set_row.id).all()
+                                                SetLog.done.is_(True), SetLog.id != set_row.id, warmups.WORK).all()
                    if x.actual_weight and x.actual_reps and x.done_at and set_row.done_at and x.done_at <= set_row.done_at]
         best_before = max(earlier) if earlier else None
         return pr_for_set(prior, best_before, w, r)
@@ -460,6 +478,8 @@ def card_api_set(set_id):
         if isinstance(timed, str):
             return jsonify({"ok": False, "error": timed}), 400
         was_planned = ws.status in ("planned", None)
+        if isinstance(d.get("warmup"), bool) and warmups.enabled(ws.user_id) and kinds_load(row):
+            row.warmup = True if d["warmup"] else None      # a working set carries no mark, as every set before did
         pr = apply_set_update(session, ws, row, done=d.get("done"), actual_weight=aw, actual_reps=ar, source="card",
                               **timed)
         logger.info("CARD_SET user=%s session=%s set=%s done=%s w=%s r=%s pr=%s",
@@ -535,16 +555,52 @@ def card_api_add_set():
         rows = session.query(SetLog).filter(SetLog.session_id == ws.id, SetLog.exercise == ex).order_by(SetLog.id).all()
         if not rows:
             return jsonify({"ok": False, "error": "unknown exercise in this session"}), 404
-        last = rows[-1]
         from workouts import kinds
+        working = warmups.work(rows)
+        last = working[-1] if working else rows[-1]   # one more working set, never one more warm-up
         session.add(SetLog(session_id=ws.id, exercise=ex, exercise_label=last.exercise_label,
-                           set_index=(last.set_index or 0) + 1, planned_weight=last.planned_weight,
+                           set_index=max([(r.set_index or 0) for r in working] or [-1]) + 1, planned_weight=last.planned_weight,
                            planned_reps=last.planned_reps, done=False, kind=last.kind, detail=last.detail,
                            planned_seconds=last.planned_seconds, planned_distance_m=last.planned_distance_m,
-                           rest_seconds=kinds.rest_of(rows)))       # one more set of it: the same rest before it
+                           rest_seconds=kinds.rest_of(working or rows)))       # one more set of it: the same rest before it
         session.commit()
         logger.info("CARD_ADD_SET user=%s session=%s exercise=%s", ws.user_id, ws.id, ex)
         return jsonify({"ok": True, **build_state(session, ws)})
+    finally:
+        session.close()
+
+
+def kinds_load(row: SetLog) -> bool:
+    """A loaded lift's row (the only rows a warm-up mark is for: a hold or a bodyweight row has no weight to ramp)."""
+    from workouts import kinds
+    return kinds.stored(row) in (None, "load")
+
+
+@card_bp.route("/card/api/exercise/<slug>/warmups", methods=["POST"])
+def card_api_warmups(slug):
+    """Put a ramp of warm-ups in front of an exercise's working sets ({sets: 0-4}, or none to let code size it from
+    the weight; 0 takes off the ones not ticked yet). Only where warm-ups are on (workouts/warmups.py)."""
+    ids = _auth()
+    if not ids:
+        return jsonify({"ok": False, "error": "unauthorized"}), 401
+    d = request.get_json(silent=True) or {}
+    n = warmups.clean_count(d.get("sets")) if d.get("sets") is not None else None
+    if d.get("sets") is not None and n is None:
+        return jsonify({"ok": False, "error": f"sets is 0 to {warmups.MAX_SETS}"}), 400
+    session = get_session()
+    try:
+        ws = _load(session, ids)
+        if not ws or not warmups.enabled(ws.user_id):
+            return jsonify({"ok": False, "error": "not found"}), 404
+        if ws.status in ("done", "abandoned", "deleted"):
+            return jsonify({"ok": False, "error": "session closed"}), 409
+        rows = session.query(SetLog).filter(SetLog.session_id == ws.id, SetLog.exercise == slug).all()
+        if not rows:
+            return jsonify({"ok": False, "error": "unknown exercise in this session"}), 404
+        added = warmups.add(session, ws, slug, n)
+        session.commit()
+        logger.info("CARD_WARMUPS user=%s session=%s exercise=%s n=%s added=%s", ws.user_id, ws.id, slug, n, added)
+        return jsonify({"ok": True, "added": added, **build_state(session, ws)})
     finally:
         session.close()
 
@@ -808,7 +864,8 @@ def swap_exercise(session, ws, slug: str, name: str, n_in=None, w_in=None, r_in=
     if new_slug in present:
         return {"ok": False, "error": f"{label} is already in this session", "status": 409}
     undone = [r for r in rows if not r.done]
-    n_sets = max(1, min(n_in or len(undone) or 3, 10))
+    # The new lift gets as many sets as the old one had WORKING sets left; the old one's warm-ups go with it.
+    n_sets = max(1, min(n_in or len(warmups.work(undone)) or 3, 10))
     plan = kind_plan(session, ws, session.get(User, ws.user_id), new_slug, label, w_in, r_in, spec)
     if isinstance(plan, str):
         return {"ok": False, "error": plan, "status": 400}

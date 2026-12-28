@@ -22,15 +22,17 @@ def _utcnow():
 
 def _last_session_sets(session, user_id: int, exercise: str) -> list[SetLog]:
     """All SetLogs for this exercise from the user's most recent session that has
-    at least one DONE set of it (the plan reads a whole session, not a lone set)."""
+    at least one DONE set of it (the plan reads a whole session, not a lone set). Working sets only: a warm-up is
+    not a lift of its weight, and one left unticked does not stop "hit every set, add weight" (workouts/warmups.py)."""
+    from workouts.warmups import WORK
     last = (session.query(WorkoutSession)
             .join(SetLog, SetLog.session_id == WorkoutSession.id)
-            .filter(WorkoutSession.user_id == user_id, SetLog.exercise == exercise, SetLog.done.is_(True),
+            .filter(WorkoutSession.user_id == user_id, SetLog.exercise == exercise, SetLog.done.is_(True), WORK,
                     WorkoutSession.status != "deleted")          # a session they had deleted is not history
             .order_by(WorkoutSession.date.desc(), WorkoutSession.id.desc()).first())
     if not last:
         return []
-    return (session.query(SetLog).filter(SetLog.session_id == last.id, SetLog.exercise == exercise)
+    return (session.query(SetLog).filter(SetLog.session_id == last.id, SetLog.exercise == exercise, WORK)
             .order_by(SetLog.set_index).all())
 
 
@@ -169,6 +171,14 @@ def build_session(user, template_key: str, *, now=None, exercises=None, title: s
             tmpl = _as_they_do_it(session, user.id, tmpl)
             p = next_plan(session, user.id, tmpl, user=user)
             sources[tmpl.slug] = p["source"]
+            if tmpl.warmup:
+                # The warm-ups the coach planned, ramped from the weight planned today, ahead of the working sets.
+                from workouts import warmups
+                if warmups.enabled(user):
+                    for w in warmups.rows_for(ws.id, tmpl.slug, tmpl.label, p["weight"], p["reps"], tmpl.warmup,
+                                              kind=p["kind"]):
+                        w.rest_seconds = tmpl.rest or None
+                        session.add(w)
             for i in range(tmpl.sets):
                 session.add(SetLog(session_id=ws.id, exercise=tmpl.slug, exercise_label=tmpl.label,
                                    set_index=i, planned_weight=p["weight"], planned_reps=p["reps"], done=False,

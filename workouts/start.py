@@ -372,11 +372,15 @@ def one_off_templates(rows: list[dict], user=None) -> list:
         step = base.plate_step if base else (5.0 if weight else 0.0)
         rep_step = base.rep_step if base else (2 if not weight else 0)
         rest = row_rest(r, user)
+        warm = row_warmup(r, user)
         kinded = _kinded_row(r, user, name, slug, their_label(name, slug)[:60], sets)
         if kinded is not None:
+            if kinded.kind == "load" and warm:
+                kinded = replace(kinded, warmup=warm)
             out.append(replace(kinded, rest=rest) if rest else kinded)
             continue
-        out.append(ExerciseTemplate(slug, their_label(name, slug)[:60], sets, reps, weight, step, rep_step, rest=rest))
+        out.append(ExerciseTemplate(slug, their_label(name, slug)[:60], sets, reps, weight, step, rep_step, rest=rest,
+                                    warmup=warm))
     return out
 
 
@@ -388,6 +392,14 @@ def row_rest(r: dict, user) -> int:
     from workouts import kinds
     rest = kinds.clean_rest(r.get("rest")) if isinstance(r, dict) else None
     return rest if rest and card_layout.coach(user) else 0
+
+
+def row_warmup(r: dict, user) -> int:
+    """How many warm-ups a row of the coach's list plans before its working sets (workouts/warmups.py): 0 when none,
+    when the number is not a whole number 0 to 4, or when warm-ups are not on the coach's tools for them."""
+    from workouts import warmups
+    n = warmups.clean_count(r.get("warmup")) if isinstance(r, dict) else None
+    return n if n and warmups.coach(user) else 0
 
 
 def _list_lifts(rows, user) -> list[str]:

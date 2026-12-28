@@ -585,6 +585,16 @@ def _rest_said(user_id: int, tool_input: dict) -> tuple[int | None, bool]:
     return kinds.clean_rest(raw), off
 
 
+def _warmup_said(user_id: int, tool_input: dict) -> int | None:
+    """How many warm-ups a coach's card tool asked for before a lift (workouts/warmups.py): 0 to 4, or None when it
+    said nothing, a number code does not take, or the field is not on for this person."""
+    from workouts import warmups
+    raw = (tool_input or {}).get("warmup")
+    if raw in (None, "") or not warmups.coach(user_id):
+        return None
+    return warmups.clean_count(raw)
+
+
 def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=None) -> str:
     from workouts.start import start_workout_session
     one_off = tool_input.get("exercises")
@@ -834,8 +844,12 @@ def handle_edit_card_exercise(user_id: int, tool_input: dict, *, message_id=None
         return bad
     rest, rest_off = _rest_said(user_id, tool_input)     # the rest between its sets, or 0 to take it off: the same people
     resting = rest is not None or rest_off
+    warm_n = _warmup_said(user_id, tool_input)          # warm-ups before it (workouts/warmups.py), or 0 to take them off
     only_rest = resting and not (remove or weight is not None or reps is not None or sets is not None or spec)
-    if not (remove or weight is not None or reps is not None or sets is not None or spec or resting):
+    only_warm = warm_n is not None and not (remove or weight is not None or reps is not None or sets is not None
+                                            or spec or resting)
+    if not (remove or weight is not None or reps is not None or sets is not None or spec or resting
+            or warm_n is not None):
         return "error: nothing to change: give weight, reps, sets, or remove: true"
     sid = active_session_id(user_id)
     if not sid:
@@ -855,16 +869,19 @@ def handle_edit_card_exercise(user_id: int, tool_input: dict, *, message_id=None
         if not slug:
             return f"error: '{ex}' isn't on the card. on the card: {', '.join(l for _, l in on_card)}"
         label = dict(on_card)[slug]
-        mine = [r for r in rows if r.exercise == slug]
+        from workouts import warmups
+        everything = [r for r in rows if r.exercise == slug]
+        mine = warmups.work(everything)                   # its working sets: what weight, reps and sets mean
+        warm_left = [r for r in everything if warmups.is_warmup(r) and not r.done]
         left = [r for r in mine if not r.done]
         if remove:
-            for r in left:
+            for r in left + warm_left:
                 session.delete(r)
             session.commit()
             kept = len(mine) - len(left)
             out = f"ok: took {label} off their card" + (f" ({kept} done set{'s' if kept != 1 else ''} kept in the log)" if kept else "")
-        elif only_rest:
-            out = None                                   # the rest alone: said below, no number on the row moves
+        elif only_rest or only_warm:
+            out = None                                   # the rest or the warm-ups alone: said below
         elif spec or _row_has_kind(mine):
             out = _edit_kind_row(session, sid, mine, left, label, weight, reps, sets, spec or {})
             if out.startswith("error"):
@@ -904,8 +921,18 @@ def handle_edit_card_exercise(user_id: int, tool_input: dict, *, message_id=None
             session.commit()
             said = f"{rest} s rest between sets" if rest else "no planned rest"
             out = f"ok: {label} on their card now has {said}" if out is None else f"{out}, and {said}"
+        if not remove and (warm_n is not None or (warm_left and weight is not None)):
+            # Warm-ups asked for, or a new working weight under warm-ups not done yet: the ramp is written again from
+            # the working weight as it now stands. Done warm-ups stay as they were.
+            n = warm_n if warm_n is not None else len(warm_left)
+            added = warmups.add(session, ws, slug, n)
+            session.commit()
+            said = (f"{added} warm-up set{'s' if added != 1 else ''} before it" if added
+                    else "no warm-ups left to do" if n == 0 else "no warm-ups: its weight is too light to ramp to")
+            if warm_n is not None or added:
+                out = f"ok: {label} on their card now has {said}" if out is None else f"{out}, and {said}"
         logger.info("CARD_EDIT_BY_COACH user=%s session=%s exercise=%s input=%s", user_id, sid, slug,
-                    {k: tool_input.get(k) for k in ("weight", "reps", "sets", "remove", "rest")})
+                    {k: tool_input.get(k) for k in ("weight", "reps", "sets", "remove", "rest", "warmup")})
     finally:
         session.close()
     from workouts import card as _card
@@ -1024,6 +1051,11 @@ def handle_add_card_exercise(user_id: int, tool_input: dict, *, message_id=None)
         sets = _num("sets", int)
         r = add_exercise(session, ws, name, max(1, min(sets, 10)) if sets else None, _num("weight", float),
                          _num("reps", int), spec=spec, rest=_rest_said(user_id, tool_input)[0])
+        warm_n = _warmup_said(user_id, tool_input)
+        if r["ok"] and warm_n:
+            from workouts import warmups
+            r["warmup"] = warmups.add(session, ws, r["slug"], warm_n)
+            session.commit()
     finally:
         session.close()
     if not r["ok"]:
@@ -1039,7 +1071,8 @@ def handle_add_card_exercise(user_id: int, tool_input: dict, *, message_id=None)
                 "Say it in a few words; no new card, no restart.")
     w = r["weight"]
     load = f"{w:g} lb" if w else "bodyweight"
-    return (f"ok: added {r['label']} to their open card ({r['sets']}×{r['reps']} @ {load}{_rest_note(r)}); the card updates in place. "
+    warm = f", {r['warmup']} warm-up set{'s' if r['warmup'] != 1 else ''} first" if r.get("warmup") else ""
+    return (f"ok: added {r['label']} to their open card ({r['sets']}×{r['reps']} @ {load}{_rest_note(r)}{warm}); the card updates in place. "
             "Say it in a few words; no new card, no restart.")
 
 

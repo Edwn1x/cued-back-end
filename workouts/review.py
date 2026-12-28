@@ -63,7 +63,7 @@ def exercise_history(session, user_id: int, slug: str, *, exclude_session_id=Non
     """Last `limit` sessions with done sets of this exercise: [{date, sets: [(w, r)], best}]."""
     q = (session.query(WorkoutSession.id, WorkoutSession.date, WorkoutSession.finished_at)
          .join(SetLog, SetLog.session_id == WorkoutSession.id)
-         .filter(WorkoutSession.user_id == user_id, SetLog.exercise == slug, SetLog.done.is_(True),
+         .filter(WorkoutSession.user_id == user_id, SetLog.exercise == slug, SetLog.done.is_(True), SetLog.warmup.isnot(True),
                  WorkoutSession.status != "deleted"))
     if exclude_session_id:
         q = q.filter(WorkoutSession.id != exclude_session_id)
@@ -71,7 +71,7 @@ def exercise_history(session, user_id: int, slug: str, *, exclude_session_id=Non
     out = []
     for sid, date, finished_at in rows:
         sets = [(float(s.actual_weight or 0), int(s.actual_reps or 0)) for s in
-                session.query(SetLog).filter(SetLog.session_id == sid, SetLog.exercise == slug, SetLog.done.is_(True))
+                session.query(SetLog).filter(SetLog.session_id == sid, SetLog.exercise == slug, SetLog.done.is_(True), SetLog.warmup.isnot(True))
                 .order_by(SetLog.set_index).all() if s.actual_reps]
         if sets:
             out.append({"date": (finished_at or date).strftime("%b %-d"), "sets": sets, "best": max(sets)})

@@ -321,6 +321,8 @@ MIGRATIONS = [
     # every existing row: a session is called by its day and no rest is counted, as before.
     "ALTER TABLE workout_sessions ADD COLUMN title VARCHAR(30)",
     "ALTER TABLE set_logs ADD COLUMN rest_seconds INTEGER",
+    # 2026-12-28: a warm-up set. Empty on every existing row: a working set, as before.
+    "ALTER TABLE set_logs ADD COLUMN warmup BOOLEAN",
     # RSF line / location / receipts series (2026-09-14), §1.1: shared tables.
     """CREATE TABLE IF NOT EXISTS signals (
         id SERIAL PRIMARY KEY,

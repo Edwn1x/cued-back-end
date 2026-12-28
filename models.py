@@ -667,6 +667,10 @@ class SetLog(Base):
     # The rest the coach planned between sets of this exercise, in seconds: the same value on each of its sets, empty
     # when none was planned. The card counts it down (workouts.kinds.rest_of reads it for an exercise).
     rest_seconds = Column(Integer)
+    # A warm-up set (workouts/warmups.py): on the card before the working sets, ticked like any set, and left out of
+    # everything that measures the work (PRs, totals, set counts, last time, what the next card plans). Empty on
+    # every row written before 2026-12-28 and on anyone the build is off for: a working set, as every set was.
+    warmup = Column(Boolean)
 
     session = relationship("WorkoutSession", back_populates="sets")
 

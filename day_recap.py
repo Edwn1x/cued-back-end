@@ -136,7 +136,7 @@ def facts(session, user, now: datetime | None = None, bounds: tuple[datetime, da
     for ws in (session.query(WorkoutSession)
                .filter(WorkoutSession.user_id == user.id, WorkoutSession.status == "done",
                        WorkoutSession.finished_at >= d0, WorkoutSession.finished_at < d1).order_by(WorkoutSession.id).all()):
-        rows = session.query(SetLog).filter(SetLog.session_id == ws.id, SetLog.done.is_(True)).order_by(SetLog.id).all()
+        rows = session.query(SetLog).filter(SetLog.session_id == ws.id, SetLog.done.is_(True), SetLog.warmup.isnot(True)).order_by(SetLog.id).all()
         names = []
         for r in rows:
             label = r.exercise_label or r.exercise

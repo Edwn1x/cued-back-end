@@ -253,7 +253,7 @@ def _history_best(session, user_id: int, slug: str, *, verified_only: bool = Fal
     q = (session.query(SetLog.actual_weight, SetLog.actual_reps, SetLog.planned_weight, SetLog.source,
                        SetLog.session_id)
          .join(WorkoutSession, SetLog.session_id == WorkoutSession.id)
-         .filter(WorkoutSession.user_id == user_id, SetLog.exercise == slug, SetLog.done.is_(True),
+         .filter(WorkoutSession.user_id == user_id, SetLog.exercise == slug, SetLog.done.is_(True), SetLog.warmup.isnot(True),
                  SetLog.actual_weight.isnot(None), SetLog.actual_reps.isnot(None)))
     rows = q.all()
     repeated = len({sid for *_x, sid in rows}) >= 2

@@ -298,6 +298,18 @@ def title_field() -> dict:
         "its summary and on the picture they can share. Leave it out and the card carries the day's name.")}
 
 
+def warmup_field(on_edit: bool = False) -> dict:
+    """`warmup` on a card row (workouts/warmups.py), for the people warm-ups are on the coach's tools for."""
+    from workouts.warmups import MAX_SETS
+    return {"type": "integer", "description": (
+        f"How many warm-up sets go before this lift's working sets, 0 to {MAX_SETS}. Code writes them from the "
+        "working weight: the empty bar first (a deadlift with plates on), then even steps up to about 85% of it, "
+        "fewer reps each time. They show on the card marked as warm-ups and count nowhere: not in the total, not as "
+        "sets done, not for a PR, not in what the next card plans. Plan them for a heavy barbell lift, not for a "
+        "light accessory. "
+        + ("0 takes off the warm-ups not done yet." if on_edit else "Leave it out for none."))}
+
+
 def card_tool(user, classic: dict) -> dict:
     """One of the coach's card tools as this person is offered it: the classic one, its rows able to say their kind
     where that is on for them. For the list everyone is sent (user None) it answers by the switches alone."""
@@ -313,10 +325,16 @@ def card_tool(user, classic: dict) -> dict:
     rows = _ROWS + (", a distance and a time" if "dist" in kinds.offered(user) else "")
     t["description"] += _NOTES[name].format(rows=rows)
     props = t["input_schema"]["properties"]
+    from workouts import warmups
+    warm = warmups.coach(user)
     if name in _TOP_LEVEL:
         props.update(fields)
+        if warm and name in ("add_card_exercise", "edit_card_exercise"):
+            props["warmup"] = warmup_field(on_edit=name == "edit_card_exercise")
     elif name == "start_workout_session":
         props["exercises"]["items"]["properties"].update(fields)
+        if warm:
+            props["exercises"]["items"]["properties"]["warmup"] = warmup_field()
         props["title"] = title_field()
     elif name == "log_workout":
         props["exercises"]["items"]["properties"]["seconds"] = {
@@ -329,7 +347,7 @@ def card_tool(user, classic: dict) -> dict:
             "type": "object", "required": ["name"],
             "properties": {"name": {"type": "string"}, "sets": {"type": "integer"}, "reps": {"type": "integer"},
                            "weight": {"type": "number", "description": "lb; for kind added or hold, only what is added"},
-                           **fields}}}
+                           **fields, **({"warmup": warmup_field()} if warm else {})}}}
     return t
 
 

@@ -84,7 +84,9 @@ def _mirror_rows(session, ws_id: int) -> list:
     """The done sets a closed session writes to its `workouts` row: every loaded set, as always, and every done set
     of a row that has a kind of its own (a hold has no reps and no pounds, and it still happened)."""
     from workouts import kinds
-    rows = session.query(SetLog).filter(SetLog.session_id == ws_id, SetLog.done.is_(True)).order_by(SetLog.id).all()
+    from workouts.warmups import WORK
+    # A warm-up is not history: the written row holds the working sets, as the bests and the charts read them.
+    rows = session.query(SetLog).filter(SetLog.session_id == ws_id, SetLog.done.is_(True), WORK).order_by(SetLog.id).all()
     return [s for s in rows if ((s.actual_weight and s.actual_reps) if kinds.stored(s) in (None, "load") else kinds.did(s))]
 
 
@@ -227,7 +229,16 @@ def card_lines(session, ws_id: int) -> str:
     lifts: dict[str, dict] = {}
     for s in session.query(SetLog).filter(SetLog.session_id == ws_id).order_by(SetLog.id):
         e = lifts.setdefault(s.exercise, {"label": s.exercise_label or s.exercise.replace("_", " "),
-                                          "done": [], "todo": [], "todo_text": None, "rest": None})
+                                          "done": [], "todo": [], "todo_text": None, "rest": None,
+                                          "warm_done": [], "warm_todo": 0})
+        if s.warmup:
+            # A warm-up reads as one, beside the lift: never as a set DONE, and not in what is still planned.
+            if s.done:
+                w = s.actual_weight if s.actual_weight is not None else s.planned_weight
+                e["warm_done"].append(f"{float(w or 0):g}×{s.actual_reps if s.actual_reps is not None else s.planned_reps}")
+            else:
+                e["warm_todo"] += 1
+            continue
         e["rest"] = e["rest"] or kinds.clean_rest(s.rest_seconds)
         # A row that is not a loaded lift or plain reps reads as its kind does ("+35×5", "10 s"), with its detail.
         other = kinds.stored(s) in ("added", "hold", "dist")
@@ -251,10 +262,15 @@ def card_lines(session, ws_id: int) -> str:
             plan = f"{len(e['todo'])}×{r}" + (f" @ {w:g}" if w else "")
         if plan and e["rest"]:
             plan += f" ({kinds.rest_text(e['rest'])})"       # the rest planned between its sets, which the card counts
+        label = e["label"]
+        if e["warm_done"]:
+            label += f" (warm-up {', '.join(e['warm_done'])} done" + (f", {e['warm_todo']} to go)" if e["warm_todo"] else ")")
+        elif e["warm_todo"]:
+            label += f" ({e['warm_todo']} warm-up{'s' if e['warm_todo'] > 1 else ''} first)"
         if not e["done"]:
-            out.append(f"{e['label']} {plan}")
+            out.append(f"{label} {plan}".rstrip())
         else:
-            out.append(f"{e['label']} DID {_run_lengths(e['done'])}" + (f" (still planned: {plan})" if plan else ""))
+            out.append(f"{label} DID {_run_lengths(e['done'])}" + (f" (still planned: {plan})" if plan else ""))
     return ("; " if any(e["done"] for e in lifts.values()) else ", ").join(out)
 
 
@@ -395,9 +411,11 @@ def _apply_multi(session, ws, ws_id: int, upd: SetUpdate) -> int:
                                           SetLog.source == "text", SetLog.done.is_(True)).all():
         session.delete(r)
     session.flush()
-    undone = session.query(SetLog).filter(SetLog.session_id == ws_id, SetLog.exercise == ex,
+    from workouts.warmups import WORK
+    # "3 sets of 135" are working sets: they fill the working rows, never a warm-up waiting at the top of the lift.
+    undone = session.query(SetLog).filter(SetLog.session_id == ws_id, SetLog.exercise == ex, WORK,
                                           SetLog.done.is_(False)).order_by(SetLog.set_index).all()
-    existing = session.query(SetLog).filter(SetLog.session_id == ws_id, SetLog.exercise == ex).count()
+    existing = session.query(SetLog).filter(SetLog.session_id == ws_id, SetLog.exercise == ex, WORK).count()
     applied = 0
     for i in range(upd.sets or 1):
         if i < len(undone):
@@ -412,7 +430,9 @@ def _apply_multi(session, ws, ws_id: int, upd: SetUpdate) -> int:
 
 
 def _target_set(session, ws_id: int, upd: SetUpdate) -> SetLog | None:
-    rows = session.query(SetLog).filter(SetLog.session_id == ws_id).order_by(SetLog.id).all()
+    from workouts.warmups import WORK
+    # "set 2" and "did 185 for 5" are working sets (a warm-up keeps a set_index under 0, so set numbers still match).
+    rows = session.query(SetLog).filter(SetLog.session_id == ws_id, WORK).order_by(SetLog.id).all()
     ex = upd.exercise
     if not ex:
         done = [r for r in rows if r.done and r.done_at]

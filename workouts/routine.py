@@ -457,6 +457,8 @@ def save_day_rows(user_id: int, day: str, rows: list[dict], *, source: str) -> d
                                      "interval its target time"}
             if t.rest:
                 row["rest"] = t.rest         # the rest the coach planned between its sets: on every card of this day
+            if t.warmup:
+                row["warmup"] = t.warmup     # and its warm-ups, ramped on each card from that day's working weight
             saved.append(row)
         merged = dict(user.custom_templates or {})
         merged[key] = saved

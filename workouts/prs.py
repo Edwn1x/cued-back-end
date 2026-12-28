@@ -44,7 +44,7 @@ def prior_completed_sets(session, user_id: int, exercise: str, *, exclude_sessio
     from models import SetLog, WorkoutSession
     q = (session.query(SetLog.actual_weight, SetLog.actual_reps)
          .join(WorkoutSession, SetLog.session_id == WorkoutSession.id)
-         .filter(WorkoutSession.user_id == user_id, SetLog.exercise == exercise, SetLog.done.is_(True),
+         .filter(WorkoutSession.user_id == user_id, SetLog.exercise == exercise, SetLog.done.is_(True), SetLog.warmup.isnot(True),
                  SetLog.actual_weight.isnot(None), SetLog.actual_reps.isnot(None),
                  # a loaded lift is judged against loaded sets: weight added to a pull-up is not a lift of that weight
                  SetLog.kind.is_(None) | (SetLog.kind == "load")))
@@ -70,7 +70,7 @@ def prior_kind_sets(session, user_id: int, exercise: str, kind: str, *, exclude_
     from models import SetLog, WorkoutSession
     from workouts import kinds
     q = (session.query(SetLog).join(WorkoutSession, SetLog.session_id == WorkoutSession.id)
-         .filter(WorkoutSession.user_id == user_id, SetLog.exercise == exercise, SetLog.done.is_(True),
+         .filter(WorkoutSession.user_id == user_id, SetLog.exercise == exercise, SetLog.done.is_(True), SetLog.warmup.isnot(True),
                  WorkoutSession.status != "deleted", SetLog.kind == kind))
     if exclude_session_id is not None:
         q = q.filter(SetLog.session_id != exclude_session_id)

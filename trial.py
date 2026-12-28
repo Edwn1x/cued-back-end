@@ -46,6 +46,8 @@ SWITCHES = (
     "CARD_ROW_KINDS_ENABLED",                   #      a card row has a kind (added weight, a timed hold); the goal line
     "CARD_COACH_LAYOUT_ENABLED",                #      the coach's card tools take the kind; set_card_layout
     "CARD_INTERVALS_ENABLED",                   #      distance-and-time rows and the hold timer
+    # 2026-12-28, the same way.
+    "CARD_WARMUPS_ENABLED",                     #      a set can be a warm-up, left out of PRs, totals and progression
 )
 
 
@@ -57,7 +59,7 @@ SUITE_PREDATES = (
     "MEAL_AMOUNTS_ENABLED", "FOOD_REFERENCE_ENABLED", "MEAL_PORTIONS_ENABLED", "MEAL_PHOTO_KEPT_ENABLED",
     "SHARE_CARD_ENABLED",
     # The same for the flexible card: its tests (tests/tier1/test_card_kinds.py and beside it) switch it on.
-    "CARD_ROW_KINDS_ENABLED", "CARD_COACH_LAYOUT_ENABLED", "CARD_INTERVALS_ENABLED",
+    "CARD_ROW_KINDS_ENABLED", "CARD_COACH_LAYOUT_ENABLED", "CARD_INTERVALS_ENABLED", "CARD_WARMUPS_ENABLED",
 )
 
 # Builds from that merge that have since gone on for everyone (their default in config.py is on). They stay in

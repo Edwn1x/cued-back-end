@@ -2286,6 +2286,11 @@ TOOL_RULES_ON_TOOLS_ENABLED = os.getenv("TOOL_RULES_ON_TOOLS_ENABLED", "true").l
 CARD_ROW_KINDS_ENABLED = os.getenv("CARD_ROW_KINDS_ENABLED", "false").lower() == "true"
 CARD_COACH_LAYOUT_ENABLED = os.getenv("CARD_COACH_LAYOUT_ENABLED", "false").lower() == "true"
 CARD_INTERVALS_ENABLED = os.getenv("CARD_INTERVALS_ENABLED", "false").lower() == "true"
+# Founder, 2026-12-28, on warm-up tags: "can we actually add these". A set can be a warm-up: ticked like any set and
+# left out of PRs, totals, set counts, last time and what the next card plans (workouts/warmups.py). The card can
+# add a ramp of them to a lift, and with the coach's switch on the coach can plan them. Off by default, the trial
+# list first; it needs CARD_ROW_KINDS_ENABLED for the card's side.
+CARD_WARMUPS_ENABLED = os.getenv("CARD_WARMUPS_ENABLED", "false").lower() == "true"
 
 # The trial list: the founder's own account (user 51) gets every build that is merged and not yet on for everyone,
 # whatever its switch says. Founder, 2026-12-22, on these three: first "only turn them on for me", then "lets just

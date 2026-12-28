@@ -105,7 +105,7 @@ def _lift(session, user, days, exercise):
     if not (exercise or "").strip():
         raise ChartUnavailable("say which lift, in `exercise`")
     rows = (session.query(SetLog, WorkoutSession.date).join(WorkoutSession, WorkoutSession.id == SetLog.session_id)
-            .filter(WorkoutSession.user_id == user.id, WorkoutSession.status != "deleted", SetLog.done.is_(True),
+            .filter(WorkoutSession.user_id == user.id, WorkoutSession.status != "deleted", SetLog.done.is_(True), SetLog.warmup.isnot(True),
                     WorkoutSession.date >= days[0].start, WorkoutSession.date < days[-1].end).all())
     said = " ".join(re.sub(r"[^a-z0-9 ]", " ", exercise.lower()).split())
     slug = slug_for_name(said) or said.replace(" ", "_")
