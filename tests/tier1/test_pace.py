@@ -176,8 +176,12 @@ def test_each_pace_for_an_adult():
     # 200 lb: 0.5% is 1 lb a week (500 a day), 0.75% is 1.5 lb (750), 1% is 2 lb (1,000)
     assert [pace.lb_per_week(x, False, 200, 2800) for x in pace.LEVELS] == [1.0, 1.5, 2.0]
     assert [pace.lowest(x, False, 200, 2800) for x in pace.LEVELS] == [2300, 2050, 1800]
-    # the floor holds a small person's hard pace: 130 lb on an 1,800 burn is 1,150 by the percent alone
-    assert pace.lowest("hard", False, 130, 1800) == config.PACE_CALORIE_FLOOR["hard"] == 1400
+    # the floor holds a small person's hard pace: 130 lb on an 1,800 burn is 1,150 by the percent alone.
+    # Resting about 1,300: 90% of it is under the backstop, so 1,200; firm and steady stop at resting burn.
+    assert pace.lowest("hard", False, 130, 1800, 1305) == config.PACE_FLOOR_BACKSTOP == 1200
+    assert pace.lowest("firm", False, 130, 1700, 1305) == 1310          # 1,220 by the percent alone
+    # nothing on file to work a resting burn from: today's flat floor
+    assert pace.lowest("hard", False, 130, 1800) == 1400
 
 
 def test_each_pace_for_someone_under_18():
@@ -191,10 +195,118 @@ def test_each_pace_for_someone_under_18():
     assert pace.lb_per_week("hard", True, 150, 3000) == pytest.approx(1.125)
 
 
-def test_one_floor_per_pace(monkeypatch):
+# ── the floor is the person's own ─────────────────────────────────────────────────────────────────────────────────
+
+def test_the_floor_is_a_share_of_resting_burn_and_every_number_is_a_constant(monkeypatch):
     import pace
-    monkeypatch.setattr(config, "PACE_CALORIE_FLOOR", {"steady": 1400, "firm": 1400, "hard": 1200})
-    assert pace.lowest("hard", False, 130, 1800) == 1200 and pace.lowest("firm", False, 130, 1800) == 1400
+    assert config.PACE_FLOOR_SHARE_OF_RESTING == {"steady": 1.0, "firm": 1.0, "hard": 0.90}
+    assert config.PACE_FLOOR_SHARE_OF_RESTING_UNDER_18 == {"steady": 1.0, "firm": 1.0, "hard": 1.0}
+    assert [pace.floor_for(x, False, 1900) for x in pace.LEVELS] == [1900, 1900, 1710]
+    assert [pace.floor_for(x, True, 1900) for x in pace.LEVELS] == [1900, 1900, 1900]
+    assert pace.floor_for("hard", False, 1300) == 1200 and pace.floor_for("steady", False, 1300) == 1300
+    assert pace.floor_for("hard", False, None) == 1400
+    monkeypatch.setattr(config, "PACE_FLOOR_SHARE_OF_RESTING", {"steady": 1.0, "firm": 0.95, "hard": 0.85})
+    monkeypatch.setattr(config, "PACE_FLOOR_BACKSTOP", 1300)
+    assert [pace.floor_for(x, False, 1900) for x in pace.LEVELS] == [1900, 1810, 1620]
+    assert pace.floor_for("hard", False, 1300) == 1300
+
+
+def test_resting_burn_is_the_plain_resting_equation_for_everyone(db, on):
+    import pace
+    u, t = _adult(db, gender="female", height_ft=5, height_in=4, weight_lbs=130, workout_days="3")
+    assert round(pace.resting(u)) == round(t["bmr"]) == 1305            # an adult: the bmr the formula works out
+    teen, tt = _teen(db)
+    # under 18 the formula's `bmr` is the sedentary requirement, not a resting figure: the floor uses the resting one
+    assert round(pace.resting(teen)) == 1685 and tt["bmr"] > pace.resting(teen) + 300
+    assert pace.person(teen, db, tt, NOW)["resting"] == pace.resting(teen)
+    athlete, at_ = _adult(db, workout_days="6", experience="advanced")
+    assert pace.resting(athlete) <= at_["bmr"]                           # the athlete formula never lowers the floor
+
+
+def test_a_small_adult_on_hard_can_be_set_to_1200_and_not_to_900(db, on):
+    import day_one
+    import macro_calculator as mc
+    import pace
+    from agent_tools import handle_set_targets
+    u, t = _adult(db, gender="female", height_ft=5, height_in=4, weight_lbs=130, workout_days="0",
+                  experience="beginner")
+    assert round(pace.resting(u)) == 1305
+    u = _on_pace(db, u, "hard", NOW - timedelta(days=2), goal_weight=118.0)
+    lo, hi, _c, info = mc.calorie_pick_bounds(u, t)
+    assert lo == info["floor"] == 1200 and info["lowest"] == 1200       # 1% a week alone would be under 1,200
+    assert day_one.allowed(u, t)["calories"][0] == 1200 and day_one.allowed(u, t)["floor"] == 1200
+    out = handle_set_targets(u.id, {"calories": 900})
+    assert out.startswith("error: calories 900 was not set. On their pace (hard) the range is 1,200 to")
+    assert _row(db, u.id).calorie_target == t["calories"]
+    assert mc.apply_target_override(u.id, calories=1200)["accepted"] == {"calories": 1200}
+    assert _row(db, u.id).calorie_target == 1200
+    # the same person on firm: never under resting burn
+    u = _on_pace(db, _row(db, u.id), "firm", NOW - timedelta(days=2), goal_weight=118.0)
+    lo, _hi, _c, info = mc.calorie_pick_bounds(u, t)
+    assert lo == info["floor"] == 1310
+    assert "pace" in mc.apply_target_override(u.id, calories=1250)["rejected"]["calories"]
+    block = pace.context_block(u, db, NOW)
+    assert "their resting burn is about 1,300 a day by the formula" in block
+    assert "never go under it (1,310); the lowest an agreed hard pace goes is about 1,200" in block
+    assert "A day eaten under their floor is never a good day" in block
+
+
+def test_a_large_adults_floor_on_steady_is_their_resting_burn(db, on):
+    import day_one
+    import macro_calculator as mc
+    import pace
+    u, t = _adult(db, weight_lbs=330, height_ft=6, height_in=2, workout_days="0", experience="beginner")
+    rest = pace.resting(u)
+    today_lo, hi = mc.override_bounds(t["calories"])
+    assert rest > 2400 and today_lo < rest                    # today's own-pick range reaches under resting burn
+    assert mc.calorie_pick_bounds(u, t) == (today_lo, hi, t["calories"], None)      # no pace agreed: today
+    u = _on_pace(db, u, "steady", NOW - timedelta(days=2), goal_weight=300.0)
+    floor = pace.floor_for("steady", False, rest)
+    lo, _hi, _c, info = mc.calorie_pick_bounds(u, t)
+    assert lo == info["floor"] == floor == -(-int(rest) // 10) * 10 or lo == floor >= rest
+    assert day_one.allowed(u, t)["calories"][0] == floor
+    assert "pace" in mc.apply_target_override(u.id, calories=floor - 60)["rejected"]["calories"]
+    assert mc.apply_target_override(u.id, calories=floor)["accepted"] == {"calories": floor}
+    assert pace.floor_for("hard", False, rest) < floor         # only an agreed hard pace goes under it, to 90%
+
+
+def test_under_18_no_pace_goes_under_resting_burn(db, on):
+    import macro_calculator as mc
+    import pace
+    # a light, inactive 16-year-old: the percent caps alone would put firm and hard under what they burn at rest
+    u, t = _teen(db, gender="female", weight_lbs=180, height_in=6, workout_days="0", experience="beginner")
+    rest = pace.resting(u)
+    low_burn = int(rest * 1.12)
+    assert pace.lowest("hard", True, 180, low_burn) < rest                # by the percent alone (no resting figure)
+    for level in pace.LEVELS:
+        assert pace.floor_for(level, True, rest) >= rest
+        assert pace.lowest(level, True, 180, low_burn, rest) >= rest
+    for level in pace.LEVELS:
+        u = _on_pace(db, _row(db, u.id), level, NOW - timedelta(days=2), goal_weight=165.0)
+        lo, _hi, _c, info = mc.calorie_pick_bounds(u, t)
+        assert lo >= info["floor"] >= rest
+        r = mc.apply_target_override(u.id, calories=int(rest) - 40)
+        assert "pace" in r["rejected"]["calories"] and r["rejected"]["calories"]["min"] >= rest
+    block = pace.context_block(u, db, NOW)
+    assert "Under 18 no pace goes under it" in block
+
+
+def test_the_backstop_holds_when_the_profile_gives_a_silly_resting_figure(db, on):
+    import day_one
+    import macro_calculator as mc
+    import pace
+    u, t = _adult(db, gender="female", height_ft=1, height_in=0, weight_lbs=60, age=70, workout_days="0")
+    assert pace.resting(u) < 500
+    for level in pace.LEVELS:
+        assert pace.floor_for(level, False, pace.resting(u)) == config.PACE_FLOOR_BACKSTOP == 1200
+        u = _on_pace(db, _row(db, u.id), level, NOW - timedelta(days=2), goal_weight=50.0)
+        lo, _hi, _c, info = mc.calorie_pick_bounds(u, t)
+        assert lo >= 1200 and info["floor"] == 1200
+        assert day_one.allowed(u, t)["calories"][0] >= 1200
+        assert "calories" in mc.apply_target_override(u.id, calories=900)["rejected"]
+    assert "That is under 1,200, which no number goes under for anyone" in pace.context_block(u, db, NOW)
+    teen, tt = _teen(db, height_ft=1, height_in=0, weight_lbs=60)
+    assert pace.floor_for("hard", True, pace.resting(teen)) == 1200
 
 
 def test_the_hard_pace_has_a_time_box_never_past_the_goal_date():
@@ -267,19 +379,23 @@ def test_an_adults_range_opens_with_the_pace_and_never_narrows(db, on):
     _said(db, u, "can we go faster than that? i need to be there by the end of march")
     assert mc.calorie_pick_bounds(_row(db, u.id), t)[:2] == (lo, hi)                 # a goal alone: today
     assert pace.handle_set_pace(u.id, {"level": "steady"}).startswith("ok: their pace is steady")
-    assert mc.calorie_pick_bounds(_row(db, u.id), t) == (lo, hi, t["calories"], None)   # steady: today
+    rest = pace.resting(u)
+    got = mc.calorie_pick_bounds(_row(db, u.id), t)                 # steady: today's range, their floor under it
+    assert got[:3] == (lo, hi, t["calories"]) and got[3]["floor"] == pace.floor_for("steady", False, rest) < lo
     assert pace.handle_set_pace(u.id, {"level": "firm", "their_words": "can we go faster than that"}).startswith("ok")
     u = _row(db, u.id)
-    firm = max(min(lo, pace.lowest("firm", False, 200, burn)), 1400)
+    firm = max(min(lo, pace.lowest("firm", False, 200, burn)), pace.floor_for("firm", False, rest))
     assert mc.calorie_pick_bounds(u, t)[:2] == (firm, hi) and firm <= lo
     # hard, set on file directly here (its lock has its own tests)
     st = dict(u.features_introduced["pace"], level="hard", until=GOAL_BY.isoformat())
     u.features_introduced = {**u.features_introduced, "pace": st}
     db.commit()
     u = _row(db, u.id)
-    hard = pace.lowest("hard", False, 200, burn)
+    hard = pace.lowest("hard", False, 200, burn, rest)
     got = mc.calorie_pick_bounds(u, t)
-    assert got[:2] == (hard, hi) and hard < lo and got[3] == {"level": "hard", "lowest": hard, "teen": False, "burn": burn}
+    assert got[:2] == (hard, hi) and hard < lo
+    assert got[3] == {"level": "hard", "lowest": hard, "teen": False, "burn": burn,
+                      "floor": pace.floor_for("hard", False, rest)}
     # set_targets and the plan step read the same function
     assert day_one.allowed(u, t)["calories"] == (hard, hi)
     assert pace.tool_range(u, db, t) == (hard, hi)
@@ -409,7 +525,9 @@ def test_under_18_weighins_without_a_talk_stays_locked(db, on):
 def test_under_18_the_talk_needs_their_answer_about_who_knows(db, on):
     import pace
     u, _ = _teen_ready(db, weighins=True)
-    assert "asked whether a parent or their team coach knows" in pace.handle_pace_talk(u.id, dict(TALK))
+    out = pace.handle_pace_talk(u.id, dict(TALK))
+    assert "until you have asked who else knows they are doing this" in out
+    assert "not asking permission, nothing they tell you goes to anyone" in out
     out = pace.handle_pace_talk(u.id, {**TALK, "who_knows": "both parents are aware"})       # not their words
     assert out.startswith("error: who_knows has to be their own answer")
     assert "talk" not in _row(db, u.id).features_introduced["pace"]
@@ -502,8 +620,9 @@ def test_stepping_down_needs_nothing_and_is_recorded(db, on):
 
 # ── tripwires ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-def _on_pace(db, user, level: str, agreed: datetime, number: int | None = None, until: date | None = GOAL_BY):
-    st = {"goal": {"weight": 180.0, "by": GOAL_BY.isoformat(), "at": agreed.isoformat()}, "level": level,
+def _on_pace(db, user, level: str, agreed: datetime, number: int | None = None, until: date | None = GOAL_BY,
+             goal_weight: float = 180.0):
+    st = {"goal": {"weight": goal_weight, "by": GOAL_BY.isoformat(), "at": agreed.isoformat()}, "level": level,
           "agreed_at": agreed.isoformat()}
     if level == "hard":
         st["until"] = until.isoformat()
@@ -626,7 +745,9 @@ def test_the_held_to_it_lines_come_only_with_an_agreed_pace(db, on):
     assert "The days since they agreed, against their number of 2,050 (a day more than 205 over it is a miss):" in block
     assert "- Tue Jan 19 2,650 (600 over: a miss)" in block
     assert "- Mon Jan 18 2,040 (on it)" in block
-    assert "- Sun Jan 17 900 (under 1,400: either not everything was logged, or they ate too little)" in block
+    floor = pace.floor_for("firm", False, pace.resting(u))
+    assert floor == 1890                                    # 200 lb, 5'10", 28: resting about 1,883
+    assert f"- Sun Jan 17 900 (under {floor:,}: either not everything was logged, or they ate too little)" in block
     assert "Those days average 2,345." in block                       # the day under the floor is not averaged in
     first = "- Yesterday was a miss and this is your first text since it ended. Raise it in THIS reply"
     assert first in block
@@ -635,7 +756,7 @@ def test_the_held_to_it_lines_come_only_with_an_agreed_pace(db, on):
     db.commit()
     assert first not in pace.context_block(_row(db, u.id), db, NOW)   # a text has gone out since: the thread decides
     assert HELD in block and "On the firm pace, also say what the miss does" in block
-    assert "Never shame them." in block and "A day under 1,400 is never praised" in block
+    assert "Never shame them." in block and f"A day under {floor:,} is never praised" in block
     assert "What would make you slow it down:" in block
     assert "diet" not in block and "deficit" not in block             # an adult's block has no under-18 line
 
@@ -677,6 +798,36 @@ def test_no_held_to_it_while_the_plan_step_is_open(db, on):
     assert day_one.is_open(u)
     block = pace.context_block(u, db, NOW)
     assert block and HELD not in block and "a miss" not in block
+
+
+def test_a_day_a_few_calories_under_the_floor_is_not_called_too_little(db, on):
+    import pace
+    u, t = _adult(db)
+    floor = pace.floor_for("firm", False, pace.resting(u))
+    u = _on_pace(db, u, "firm", NOW - timedelta(days=4), number=floor)          # a number that sits on their floor
+    _eat(db, u, date(2027, 1, 19), floor - 20)
+    _eat(db, u, date(2027, 1, 18), floor - config.PACE_FLOOR_DAY_SLACK - 10)
+    block = pace.context_block(u, db, NOW)
+    assert f"- Tue Jan 19 {floor - 20:,} (on it)" in block
+    assert f"- Mon Jan 18 {floor - 60:,} (under {floor:,}: either not everything was logged" in block
+
+
+def test_the_who_else_knows_question_is_asked_in_their_corner(db, on):
+    """The wording the coach is given (founder 2026-12-28): never as a check on them, never a hint of telling anyone."""
+    import pace
+    u, t = _teen(db)
+    _goal(u, 141)
+    block = pace.context_block(_row(db, u.id), db, NOW)
+    for must in ("who else knows they are leaning out for this", "Ask it once, in passing, as someone in their corner",
+                 "plan around the support they have", "it is not asking permission",
+                 "nothing they tell you goes to anyone", "Never suggest that you will tell anyone, or that they should",
+                 "Take whatever they answer without pushing", "it decides nothing"):
+        assert must in block, must
+    text = block + str(pace.PACE_TALK_TOOL) + pace.handle_pace_talk(u.id, dict(TALK))
+    assert "whether a parent or their team coach knows" not in text and "Ask it plainly" not in text
+    adult, _ = _adult(db)
+    _goal(adult, 186)
+    assert "who else knows" not in pace.context_block(_row(db, adult.id), db, NOW)
 
 
 def test_under_18_the_block_keeps_the_words_rule_and_shows_the_lock(db, on):

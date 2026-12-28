@@ -29,6 +29,7 @@ State lives in users.features_introduced["pace"]:
    "talk": {"at": iso, "after_msg": 1234, "covered": {...}, "who_knows": "...", "used": bool},
    "stepped": {"at": iso, "from": "hard", "to": "firm", "why": "..."},
    "log": [{"at": iso, "level": "firm", "why": "..."}]}
+The floor under a pace is the person's own: a share of their resting burn (floor_for), never under a backstop.
 A number set by hand is not touched by any of this.
 """
 from __future__ import annotations
@@ -118,18 +119,28 @@ def lb_per_week(level: str, teen: bool, weight: float, burn: float) -> float:
     return float(config.PACE_ADULT[level]) / 100.0 * weight
 
 
-def lowest(level: str, teen: bool, weight: float, burn: float) -> int:
-    """The lowest daily calories this pace allows: the burn less the pace's gap, never under the pace's floor."""
+def floor_for(level: str, teen: bool, rest: float | None) -> int:
+    """The person's floor on this pace: a share of their resting burn (config.PACE_FLOOR_SHARE_OF_RESTING*), never
+    under config.PACE_FLOOR_BACKSTOP. With no resting figure to go on, today's flat floor."""
+    if not rest:
+        import macro_calculator as mc
+        return int(mc.CALORIE_FLOOR)
+    share = (config.PACE_FLOOR_SHARE_OF_RESTING_UNDER_18 if teen else config.PACE_FLOOR_SHARE_OF_RESTING)[level]
+    return max(int(config.PACE_FLOOR_BACKSTOP), _ceil10(float(share) * float(rest)))
+
+
+def lowest(level: str, teen: bool, weight: float, burn: float, rest: float | None = None) -> int:
+    """The lowest daily calories this pace allows: the burn less the pace's gap, never under the person's floor."""
     gap = lb_per_week(level, teen, weight, burn) * KCAL_PER_LB / 7.0
-    return max(int(config.PACE_CALORIE_FLOOR[level]), _ceil10(burn - gap))
+    return max(floor_for(level, teen, rest), _ceil10(burn - gap))
 
 
 def lowest_for(level: str, p: dict) -> int:
     """lowest() for this person. Under 18 on steady it is never above the formula's own number for them: steady IS
     that rule, and rounding (or a ramp) must not leave the number they were given outside their own range."""
-    low = lowest(level, p["teen"], p["weight"], p["burn"])
+    low = lowest(level, p["teen"], p["weight"], p["burn"], p["resting"])
     if p["teen"] and level == "steady":
-        low = min(low, max(int(p["computed"]["calories"]), int(config.PACE_CALORIE_FLOOR[level])))
+        low = min(low, max(int(p["computed"]["calories"]), floor_for(level, True, p["resting"])))
     return low
 
 
@@ -216,6 +227,22 @@ def weight(user, session) -> tuple[float | None, str]:
     return (float(w), "their form") if w else (None, "")
 
 
+def resting(user) -> float | None:
+    """What they burn at rest, by the plain resting equation (Mifflin-St Jeor) from the height, weight, age and sex
+    on file. The floor rests on it. One equation for everyone, on purpose:
+      - calculate_targets' `bmr` for someone under 18 is the sedentary requirement, not a resting figure;
+      - for an adult on the athlete formula (ten Haaf) it runs a couple of hundred higher, and a floor has to be the
+        conservative number (off_plan.floors makes the same choice, for the same reason).
+    None without a height and weight."""
+    import macro_calculator as mc
+    if not (getattr(user, "weight_lbs", None) and getattr(user, "height_ft", None)):
+        return None
+    kg = float(user.weight_lbs) * 0.45359237
+    cm = (int(user.height_ft) * 12 + int(getattr(user, "height_in", 0) or 0)) * 2.54
+    return (10 * kg + 6.25 * cm - 5 * int(getattr(user, "age", None) or 25) - 161
+            + 166 * mc.male_share(getattr(user, "gender", None)))
+
+
 def burn(user, session, computed: dict, now: datetime | None = None) -> tuple[int, str]:
     """What they burn a day, and what that rests on. Measured from their logged days and weigh-ins when there are
     enough of both (adaptive_targets.evaluate, blended with the estimate before it the way the two-week cycle does,
@@ -251,7 +278,8 @@ def person(user, session=None, computed: dict | None = None, now: datetime | Non
     g = goal(user)
     losing = (g["weight"] < w) if (g["weight"] and w) else (computed.get("goal_pct") or 0) < 0
     return {"teen": bool((computed.get("basis") or {}).get("teen")), "weight": w, "weight_from": w_from,
-            "burn": int(b), "burn_from": b_from, "losing": bool(losing), "computed": computed}
+            "burn": int(b), "burn_from": b_from, "losing": bool(losing), "computed": computed,
+            "resting": resting(user)}
 
 
 def weighins(user, session, now: datetime | None = None) -> dict:
@@ -272,9 +300,10 @@ def calorie_range(user, computed: dict, lo: int, hi: int, session=None, now: dat
     """(lo, hi, info) for this person's pace, from today's range (lo, hi). Read by
     macro_calculator.calorie_pick_bounds, which set_targets and set_plan both ask.
 
-    Switched off for them, or not losing: today's range, unchanged, and info None.
-    18 and over: the pace only ever opens the bottom. Steady is today's range; firm and hard reach down to the pace's
-      lowest number when that is under today's, and never under the pace's floor.
+    Switched off for them, not losing, or 18 and over with no pace agreed: today's range, unchanged, and info None.
+    18 and over with a pace agreed: the pace opens the bottom and the person's floor holds it. Steady is today's
+      range; firm and hard reach down to the pace's lowest number when that is under today's; none goes under their
+      floor (floor_for: their resting burn, 90% of it on hard, never under the backstop).
     Under 18 and losing: the ladder governs. The bottom is the pace's lowest number when that is above today's, which
       it is at every level: today's range lets an under-18 pick about 23% under their burn, past the hard pace's 20%.
     The top of the range is never changed."""
@@ -284,15 +313,20 @@ def calorie_range(user, computed: dict, lo: int, hi: int, session=None, now: dat
         p = person(user, session, computed, now)
         if not p["losing"] or not p["weight"]:
             return lo, hi, None
-        level = current(user, now)["level"]
+        cur = current(user, now)
+        level = cur["level"]
         low = lowest_for(level, p)
+        floor = floor_for(level, p["teen"], p["resting"])
         if p["teen"]:
             new_lo = max(int(lo), low)
-        elif level == "steady":
+        elif not cur["agreed"]:
             return lo, hi, None
+        elif level == "steady":
+            new_lo = max(int(lo), floor)
         else:
-            new_lo = max(min(int(lo), low), int(config.PACE_CALORIE_FLOOR[level]))
-        return int(new_lo), int(max(hi, new_lo)), {"level": level, "lowest": low, "teen": p["teen"], "burn": p["burn"]}
+            new_lo = max(min(int(lo), low), floor)
+        return int(new_lo), int(max(hi, new_lo)), {"level": level, "lowest": low, "teen": p["teen"], "burn": p["burn"],
+                                                   "floor": floor}
     except Exception as e:  # noqa: BLE001 — a pace must never break a set
         logger.warning("PACE_RANGE_FAILED user=%s err=%s", getattr(user, "id", None), e)
         return lo, hi, None
@@ -380,7 +414,7 @@ def hard_locks(user, session, st: dict, teen: bool, their_words: str, now: datet
         if missing:
             why.append("the talk on record did not cover " + ", ".join(missing))
         if teen and not talk.get("who_knows"):
-            why.append("the talk on record has no answer from them about whether a parent or their team coach knows")
+            why.append("the talk on record has no answer from them about who else knows they are doing this")
     if teen:
         w = weighins(user, session, now)
         if not w["ok"]:
@@ -546,7 +580,7 @@ def _pace_lines(user, session, p: dict, st: dict, g: dict, now: datetime, wb: di
                 f"(about {rate:.1f} lb), which means eating no lower than {low:,} a day, "
                 f"{max(b - low, 0) / b:.0%} under what they burn")
         if real < rate - 0.05:
-            line += (f" (the floor of {config.PACE_CALORIE_FLOOR[level]:,} holds it to about {real:.1f} lb a week)")
+            line += (f" (their floor of {floor_for(level, teen, p['resting']):,} holds it to about {real:.1f} lb a week)")
         if wb and g["weight"] and real > 0:
             lands = w - real * wb["weeks"]
             if lands <= g["weight"] + 0.05:
@@ -618,8 +652,8 @@ def _who_can(user, session, level: str, teen: bool, st: dict, cur: dict, g: dict
             if w["days"] else "they have no weigh-ins on file")
     return ("LOCKED. It is the hardest pace someone under 18 gets, and never the adult one. It opens only after all "
             "three: (1) you and they have sat down and gone through it thoroughly: what the goal needs a week, what "
-            "this pace costs them day to day, what would make you slow it down, the date it ends, and whether a parent "
-            "or their team coach knows (ask it and record their answer; it is a fact to have on file, not a condition), "
+            "this pace costs them day to day, what would make you slow it down, the date it ends, and who else knows "
+            "they are doing this (how to ask it is below; their answer is recorded and decides nothing), "
             f"recorded with pace_talk; (2) at least {config.PACE_UNLOCK_MIN_WEIGHINS} morning weigh-ins across two "
             f"weeks are on file, so their burn is measured and not a formula's guess ({have}"
             + (", which is enough" if w["ok"] else "") + "); (3) their own yes, in a message after that talk. Until "
@@ -638,8 +672,11 @@ _UNDER_18 = (
     "is open to them, say what it gets them by the date and what it does not, and say what the harder one takes. "
     "Don't refuse the goal, and don't send them to get someone's permission before you will coach it: a young "
     "athlete with a weigh-in who is told no does it alone, with skipped meals and no water, and these paces exist so "
-    "that does not happen. Whether a parent or their team coach knows is a question you ask in the sit-down and "
-    "record; it is a fact to have, not a condition. When the hard pace's three steps are done and their yes comes, "
+    "that does not happen. In the sit-down you ask who else knows they are leaning out for this: a parent, their "
+    "team coach, anyone. Ask it once, in passing, as someone in their corner, because you want to plan around "
+    "the support they have. Say it is not asking permission, and that nothing they tell you goes to anyone. Never "
+    "suggest that you will tell anyone, or that they should. Take whatever they answer without pushing, and record "
+    "it; it decides nothing. When the hard pace's three steps are done and their yes comes, "
     "set it and set the number: they did the two weeks of weigh-ins and the conversation you asked for, and going "
     "back on it then teaches them not to bring this to you. Its number is still a full day of food, shown above. "
     "If the date needs more than the hard pace gives, say so plainly "
@@ -683,6 +720,20 @@ def _facts_lines(user, session, f: dict, now: datetime) -> list[str]:
                    f"there is one, ask for it and save it with set_pace. They are about {w:.0f} lb ({p['weight_from']}).")
     out.append(f"- What they burn: about {_r10(b):,} a day ({p['burn_from']}). An estimate; every figure below rests "
                "on it.")
+    if p["losing"] and p["resting"]:
+        base, hard = floor_for("steady", p["teen"], p["resting"]), floor_for("hard", p["teen"], p["resting"])
+        line = (f"- Their floor: their resting burn is about {_r10(p['resting']):,} a day by the formula (from the "
+                "height, weight, age and sex on file; an estimate). ")
+        if base > _ceil10(p["resting"]):
+            line += (f"That is under {config.PACE_FLOOR_BACKSTOP:,}, which no number goes under for anyone, so their "
+                     f"floor is {base:,} on every pace.")
+        elif p["teen"]:
+            line += (f"Under 18 no pace goes under it ({base:,})"
+                     + (", and the paces below stop well above it." if lowest_for("hard", p) > base else "."))
+        else:
+            line += (f"The steady and firm paces never go under it ({base:,}); the lowest an agreed hard pace goes is "
+                     f"about {hard:,}.")
+        out.append(line + " A day eaten under their floor is never a good day, whatever the scale says.")
     if wb:
         out.append(f"- To go: {wb['to_go']:g} lb in {wb['weeks']:g} weeks. That needs about {wb['need_lb']:.1f} lb a "
                    f"week ({wb['need_pct']:.2g}% of their bodyweight), which is about {wb['need_gap']:,} a day under "
@@ -711,7 +762,7 @@ def _held_lines(user, session, f: dict, now: datetime) -> list[str]:
     from models import Meal, active
     from timefmt import local_day_bounds, to_local
     level = cur["level"]
-    floor = int(config.PACE_CALORIE_FLOOR[level])
+    floor = floor_for(level, p["teen"], p["resting"])
     margin = max(100, int(round(number * float(config.PACE_MISS_MARGIN))))
     # The day they agreed was mostly eaten before the number existed: the days that count start the morning after.
     first = (to_local(cur["since"], user).date() if cur["since"] else f["today"]) + timedelta(days=1)
@@ -721,7 +772,7 @@ def _held_lines(user, session, f: dict, now: datetime) -> list[str]:
     words, missed = [], 0
     for d in seen:
         diff = d["calories"] - number
-        if d["calories"] < floor:
+        if d["calories"] < floor - config.PACE_FLOOR_DAY_SLACK:
             words.append(f"{d['day'].strftime('%a %b %-d')} {d['calories']:,} (under {floor:,}: either not everything "
                          "was logged, or they ate too little)")
         elif diff > margin:
@@ -753,7 +804,7 @@ def _held_lines(user, session, f: dict, now: datetime) -> list[str]:
         out.append(f"- Today so far: {so_far:,}, already {so_far - number:,} over the number. Today is a miss.")
     elif so_far:
         out.append(f"- Today so far: {so_far:,} of {number:,}.")
-    full = [d["calories"] for d in seen if d["calories"] >= floor]
+    full = [d["calories"] for d in seen if d["calories"] >= floor - config.PACE_FLOOR_DAY_SLACK]
     if len(full) >= 2 and wb:
         avg = int(round(sum(full) / len(full)))
         rate = (p["burn"] - avg) * 7.0 / KCAL_PER_LB
@@ -907,7 +958,8 @@ PACE_TALK_TOOL = {
     "description": (
         "Record that you went through the hard pace with them, before they decide on it. Each field is what you "
         "told them, in a line. 18 and over: call it in the turn your reply lays it out. Under 18: only once they "
-        "have also answered whether a parent or their team coach knows. It opens nothing by itself: their yes has to "
+        "have also answered who else knows they are doing this (asked once, in passing, as someone in their corner: "
+        "not for permission, and nothing they say goes to anyone). It opens nothing by itself: their yes has to "
         "come in a message after this one, and then set_pace sets it. Ask for that yes plainly, or with a poll. "
         "These steps are yours: never describe them to the person."
     ),
@@ -917,7 +969,7 @@ PACE_TALK_TOOL = {
         "tripwires": {"type": "string", "description": "what you told them would make you slow it down"},
         "end_date": {"type": "string", "description": "the date you told them it ends, YYYY-MM-DD"},
         "who_knows": {"type": "string", "description": "under 18: their answer, in their own words as they sent it, "
-                                                       "to whether a parent or their team coach knows. Any answer is "
+                                                       "to who else knows they are doing this. Any answer is "
                                                        "recorded; it decides nothing"}},
         "required": ["needs_per_week", "cost", "tripwires", "end_date"]},
 }
@@ -965,9 +1017,11 @@ def handle_pace_talk(user_id: int, tool_input: dict, *, message_id=None) -> str:
         who = _clean(ti.get("who_knows"))
         if p["teen"]:
             if not who:
-                return ("error: they are under 18, and the talk is not finished until you have asked whether a parent "
-                        "or their team coach knows about this, and they have answered. Ask it plainly. Whatever they "
-                        "answer is recorded as they said it; it decides nothing.")
+                return ("error: they are under 18, and the talk is not finished until you have asked who else knows "
+                        "they are doing this, and they have answered. Ask once, in passing, as someone in their "
+                        "corner, so you can plan around the support they have. It is not asking permission, nothing "
+                        "they tell you goes to anyone, and you never suggest telling anyone. Whatever they answer is "
+                        "recorded as they said it and decides nothing.")
             if not said_recently(session, user.id, who, now, min_words=1):
                 return ("error: who_knows has to be their own answer, quoted as they sent it. No text of theirs from "
                         "the last few days carries those words. If you have not asked yet, ask; if they answered, "

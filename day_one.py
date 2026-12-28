@@ -508,11 +508,12 @@ def allowed(user, computed: dict, eaten: int | None = None) -> dict:
         hi = max(hi, int(eaten))
         if (computed.get("goal_pct") or 0) >= 0:
             lo = min(lo, int(eaten))
-    lo = max(lo, int(config.PACE_CALORIE_FLOOR[by_pace["level"]]) if by_pace else mc.CALORIE_FLOOR)
+    floor = int(by_pace["floor"]) if by_pace else mc.CALORIE_FLOOR       # with a pace, the floor is the person's own
+    lo = max(lo, floor)
     if by_pace and by_pace["teen"]:
         lo = max(lo, int(by_pace["lowest"]))        # under 18 the pace's bottom holds whatever they have been eating
     plo, phi = (mc.protein_pick_bounds(user, computed) if mc.fit_person() else mc.override_bounds(int(computed["protein"])))
-    return {"calories": (int(lo), int(max(hi, lo))), "protein": (int(plo), int(max(phi, plo)))}
+    return {"calories": (int(lo), int(max(hi, lo))), "protein": (int(plo), int(max(phi, plo))), "floor": int(floor)}
 
 
 def _avg(days: list[dict]) -> tuple[int, int] | None:
@@ -658,7 +659,7 @@ def _goal_lines(user, session, f: dict, now: datetime) -> list[str]:
         logger.warning("PLAN_FACTS_WEIGHT_FAILED user=%s err=%s", getattr(user, "id", None), e)
     lines.append("- Every 500 cal a day under or over what they burn is about 1 lb a week.")
     (lo, hi), (plo, phi) = f["allowed"]["calories"], f["allowed"]["protein"]
-    lines.append(f"- Limits: no plan under {mc.CALORIE_FLOOR:,} cal. For them set_plan takes {lo:,} to {hi:,} cal and "
+    lines.append(f"- Limits: no plan under {f['allowed'].get('floor', mc.CALORIE_FLOOR):,} cal. For them set_plan takes {lo:,} to {hi:,} cal and "
                  f"{plo} to {phi}g protein.")
     return lines
 

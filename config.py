@@ -2393,8 +2393,17 @@ PACE_ADULT = {"steady": 0.5, "firm": 0.75, "hard": 1.0}
 # the toned-down push; hard is the most an under-18 ever gets (never the adult 1%) and is locked behind the sit-down.
 PACE_UNDER_18 = {"firm": 0.5, "hard": 0.75}
 PACE_UNDER_18_MAX_UNDER_BURN = {"steady": 0.10, "firm": 0.15, "hard": 0.20}
-# The lowest daily calories the coach can set on each pace. One number per pace, so one can move without the others.
-PACE_CALORIE_FLOOR = {"steady": 1400, "firm": 1400, "hard": 1400}
+# The floor under a pace is the person's own (founder 2026-12-28: someone who burns 1,300 at rest is not set to 900):
+# a share of their resting burn by the plain resting equation (pace.resting). 18 and over: steady and firm never go
+# under resting burn; an agreed, time-boxed hard pace may go to 90% of it. Under 18: never under resting burn on any
+# pace. And nothing goes under the backstop, because the resting figure is itself an estimate and a wrong height or
+# weight on file would otherwise give a silly floor. With the switch off, macro_calculator.CALORIE_FLOOR is as before.
+PACE_FLOOR_SHARE_OF_RESTING = {"steady": 1.0, "firm": 1.0, "hard": 0.90}
+PACE_FLOOR_SHARE_OF_RESTING_UNDER_18 = {"steady": 1.0, "firm": 1.0, "hard": 1.0}
+PACE_FLOOR_BACKSTOP = 1200
+# A logged day this close under their floor is not called too little: a day's log is itself an estimate, and a number
+# that sits on the floor would otherwise have every day a few calories under it flagged.
+PACE_FLOOR_DAY_SLACK = 50
 # How long a hard pace runs before it is firm again (never past the goal's date).
 PACE_HARD_WEEKS_ADULT = 12
 PACE_HARD_WEEKS_UNDER_18 = 6
