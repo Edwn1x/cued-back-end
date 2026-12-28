@@ -162,9 +162,18 @@ def headline(s: dict, session: str = "workout") -> dict:
         return {"kind": "pr", "value": f"{_w(pr['weight'])} × {pr['reps']}", "lift": lift,
                 "label": f"new {lift} pr." if len(lift) <= 16 else "new pr.", "sub": sub}
     if s.get("volume_lb"):
-        return {"kind": "volume", "value": f"{int(s['volume_lb']):,} lb", "lift": "", "label": f"{session}.", "sub": ""}
+        n, unit = _total(s)
+        return {"kind": "volume", "value": f"{n:,} {unit}", "lift": "", "label": f"{session}.", "sub": ""}
     n = int(s.get("sets_done") or 0)
     return {"kind": "sets", "value": f"{n} set{'' if n == 1 else 's'}", "lift": "", "label": f"{session}.", "sub": ""}
+
+
+def _total(s: dict) -> tuple[int, str]:
+    """The total as its owner reads it: kilograms when the summary was built for someone whose card is in them
+    (workouts/units.py), else the pounds it always was."""
+    from workouts import units
+    n, unit = units.total(s)
+    return int(n), unit
 
 
 def _segments(ex: dict) -> list[tuple[str, bool]]:
@@ -237,9 +246,10 @@ def fields(s: dict, *, label: str | None = None, when: str = "", avoid=(), sessi
                "pr": bool(ex.get("pr")) and (_top(ex)[0] > 0 or ex.get("kind") in _OWN_UNITS)}
               for ex in sorted(exercises, key=_top, reverse=True)[:MAX_ROWS]]
     volume = int(s.get("volume_lb") or 0)
-    cmp_ = comparison(volume, avoid=avoid) if volume else None
+    cmp_ = comparison(volume, avoid=avoid) if volume else None      # the comparison is always picked from pounds
+    shown, unit = _total(s) if volume else (0, "lb")
     return {"session": session, "when": when or (s.get("weekday") or ""), "minutes": int(s.get("minutes") or 0),
-            "sets": int(s.get("sets_done") or 0), "lifts": len(exercises), "volume": volume,
+            "sets": int(s.get("sets_done") or 0), "lifts": len(exercises), "volume": shown, "unit": unit,
             "pr_count": int(s.get("pr_count") or 0), "headline": headline(s, session),
             "comparison": cmp_[1] if cmp_ else "", "comparison_key": cmp_[0] if cmp_ else None,
             "rows": rows, "balls": balls, "more": more, "ranked": ranked, "session_no": session_no, "week": week}
@@ -389,7 +399,8 @@ def _facts(f: dict, *, unit_in_label: bool = False) -> list[tuple[str, str]]:
     h = f["headline"]
     cells = [(str(f["minutes"]), "minutes")] if f["minutes"] else []
     if f["volume"] and h["kind"] != "volume":
-        cells.append((f"{f['volume']:,}", "lb moved") if unit_in_label else (f"{f['volume']:,} lb", "moved"))
+        unit = f.get("unit", "lb")
+        cells.append((f"{f['volume']:,}", f"{unit} moved") if unit_in_label else (f"{f['volume']:,} {unit}", "moved"))
     if h["kind"] != "sets":
         cells.append((str(f["sets"]), "sets"))
     if h["kind"] != "pr" and f["lifts"]:
@@ -455,7 +466,7 @@ def _number(f: dict) -> _Layer:
     y = 1150
     L.rule(LEFT, RIGHT, y, WHITE, width=3)
     time = f"{f['minutes']} min" if f["minutes"] else f"{f['sets']} sets"
-    third = (("moved", f"{f['volume']:,} lb") if h["kind"] == "pr" and f["volume"] else ("sets", str(f["sets"])))
+    third = (("moved", f"{f['volume']:,} {f.get('unit', 'lb')}") if h["kind"] == "pr" and f["volume"] else ("sets", str(f["sets"])))
     cells = [(f["session"], "session"), (time, "time" if f["minutes"] else "sets"), (third[1], third[0])]
     if not f["minutes"] and third[0] == "sets":
         cells = cells[:2]
@@ -487,7 +498,7 @@ def _photo(f: dict) -> _Layer:
         y -= 96 + 44
     cells = [(str(f["minutes"]), "minutes")] if f["minutes"] else []
     if f["volume"] and h["kind"] != "volume":
-        cells.append((f"{f['volume']:,}", "lb moved"))
+        cells.append((f"{f['volume']:,}", f"{f.get('unit', 'lb')} moved"))
     cells.append((str(f["sets"]), "sets"))
     if h["kind"] == "volume" and f["lifts"]:
         cells.append((str(f["lifts"]), "lifts"))
@@ -512,7 +523,7 @@ def _sticker(f: dict) -> _Layer:
     y = _brand_row(L, f, extra=extra) - 40
     line = f["comparison"]
     if line and h["kind"] != "volume":
-        line = f"{f['volume']:,} lb moved. {line}"
+        line = f"{f['volume']:,} {f.get('unit', 'lb')} moved. {line}"
     if line:
         L.bubble(LEFT, y - 96, line, WHITE, INK)
         y -= 96 + 44
@@ -547,7 +558,7 @@ def _pass(f: dict) -> tuple[_Layer, Image.Image | None]:
     y_label = top + 110 + 86
     y_big = y_label + 30 + _cap(big)
     grid = [("split", f["session"]), ("time", f"{f['minutes']} min" if f["minutes"] else "—"),
-            ("moved", f"{f['volume']:,} lb" if f["volume"] else "—"), ("sets", str(f["sets"]))]
+            ("moved", f"{f['volume']:,} {f.get('unit', 'lb')}" if f["volume"] else "—"), ("sets", str(f["sets"]))]
     y_grid = y_big + 62
     y_bubble = y_grid + 2 * 122 + 14
     y_perf = (y_bubble + 96 + 44) if f["comparison"] else (y_bubble + 6)

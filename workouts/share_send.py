@@ -149,7 +149,8 @@ def _load(*, session_id: int | None = None, user_id: int | None = None, now: dat
         user = session.get(User, ws.user_id)
         if user is None or not user.phone or getattr(user, "archived_at", None):
             return None
-        s = summarize(session, ws)
+        from workouts import units
+        s = summarize(session, ws, unit=units.of(user))     # the story card reads the unit their card does
         if not s.get("sets_done"):
             return None
         state = dict(user.share_card) if isinstance(user.share_card, dict) else {}

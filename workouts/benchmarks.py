@@ -29,8 +29,8 @@ def _done_rows(session, user_id: int, slug: str, exclude_session_id=None) -> lis
     return rows
 
 
-def _text(kind, v: dict) -> str:
-    return kinds.text(kind, v["weight"], v["reps"], v["seconds"], v["distance_m"], spaced=True)
+def _text(kind, v: dict, unit: str = "lb") -> str:
+    return kinds.text(kind, v["weight"], v["reps"], v["seconds"], v["distance_m"], spaced=True, unit=unit)
 
 
 def sessions(session, user_id: int, slug: str, *, exclude_session_id=None, limit: int = 3) -> list[dict]:
@@ -50,9 +50,10 @@ def sessions(session, user_id: int, slug: str, *, exclude_session_id=None, limit
     return out
 
 
-def for_exercise(session, user_id: int, slug: str, *, exclude_session_id=None) -> dict | None:
+def for_exercise(session, user_id: int, slug: str, *, exclude_session_id=None, unit: str = "lb") -> dict | None:
     """{"slug", "label", "kind", "detail", "best", "last"} or None when they have never logged a set of it. `best`
-    is their best ever among sets that can be held against their last session of it, `last` that session's best."""
+    is their best ever among sets that can be held against their last session of it, `last` that session's best.
+    `unit`: what the two are written in (workouts/units.py), pounds unless the reader's card is in kilograms."""
     rows = _done_rows(session, user_id, slug, exclude_session_id)
     if not rows:
         return None
@@ -64,4 +65,4 @@ def for_exercise(session, user_id: int, slug: str, *, exclude_session_id=None) -
     same = [v for v in same if kinds.comparable(kind, ref, v)]
     best = max(same, key=lambda v: kinds.rank(kind, v))
     return {"slug": slug, "label": last_rows[0].exercise_label or slug.replace("_", " "), "kind": kind,
-            "detail": ref["detail"], "best": _text(kind, best), "last": _text(kind, ref)}
+            "detail": ref["detail"], "best": _text(kind, best, unit), "last": _text(kind, ref, unit)}

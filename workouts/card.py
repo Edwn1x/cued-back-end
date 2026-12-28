@@ -38,6 +38,9 @@ def card_layout(state: dict) -> dict:
     key = session_name(s)                       # the title the coach gave this card, else its day
     caption = f"{key} · {s['weekday']}"
     done, total, vol = state["done_count"], state["set_count"], state["volume_lb"]
+    unit = "lb"
+    if state.get("unit") == "kg" and state.get("volume") is not None:
+        vol, unit = state["volume"], "kg"          # their card reads kilograms (workouts/units.py): so does its bubble
     bodyweight = bool(state.get("bodyweight"))  # no load → no "lb" anywhere on the bubble
     # The same for a card with no loaded lift on it (hangs, added-weight pull-ups, intervals: workouts/kinds.py):
     # its sets are the story, and "0 lb" would be wrong.
@@ -45,9 +48,9 @@ def card_layout(state: dict) -> dict:
     if kinds_on_card and len(kinds_on_card) == len(state["exercises"]) and "load" not in kinds_on_card:
         bodyweight = True
     if s["status"] == "done":
-        sub = f"done · {done} sets — tap for the log" if bodyweight else f"done · {vol:,} lb — tap for the log"
+        sub = f"done · {done} sets — tap for the log" if bodyweight else f"done · {vol:,} {unit} — tap for the log"
     elif done:
-        sub = f"{done}/{total} sets — tap to log" if bodyweight else f"{done}/{total} sets · {vol:,} lb — tap to log"
+        sub = f"{done}/{total} sets — tap to log" if bodyweight else f"{done}/{total} sets · {vol:,} {unit} — tap to log"
     else:
         # The lead exercise stays on the bubble (its alternatives label is the one place
         # the options show); nothing else — "then the usual" and counts are gone.

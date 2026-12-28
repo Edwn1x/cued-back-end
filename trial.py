@@ -48,6 +48,7 @@ SWITCHES = (
     "CARD_INTERVALS_ENABLED",                   #      distance-and-time rows and the hold timer
     # 2026-12-28, the same way.
     "CARD_WARMUPS_ENABLED",                     #      a set can be a warm-up, left out of PRs, totals and progression
+    "CARD_UNITS_ENABLED",                       #      a person can have their card in kilograms (workouts/units.py)
 )
 
 
@@ -60,6 +61,8 @@ SUITE_PREDATES = (
     "SHARE_CARD_ENABLED",
     # The same for the flexible card: its tests (tests/tier1/test_card_kinds.py and beside it) switch it on.
     "CARD_ROW_KINDS_ENABLED", "CARD_COACH_LAYOUT_ENABLED", "CARD_INTERVALS_ENABLED", "CARD_WARMUPS_ENABLED",
+    # The same for the card in kilograms (tests/tier1/test_card_units.py).
+    "CARD_UNITS_ENABLED",
 )
 
 # Builds from that merge that have since gone on for everyone (their default in config.py is on). They stay in

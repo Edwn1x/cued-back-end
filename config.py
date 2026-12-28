@@ -2292,6 +2292,13 @@ CARD_INTERVALS_ENABLED = os.getenv("CARD_INTERVALS_ENABLED", "false").lower() ==
 # list first; it needs CARD_ROW_KINDS_ENABLED for the card's side.
 CARD_WARMUPS_ENABLED = os.getenv("CARD_WARMUPS_ENABLED", "false").lower() == "true"
 
+# The card in kilograms (workouts/units.py). Founder, 2026-12-27: "can we add some sort of way to switch between lb
+# system and kg system". A person picks lb or kg on their own card; pounds stay what is stored and what the coach's
+# tools take and give, and the card, its PR lines and bests, the bubble, the summary and the story card show the
+# weights in their unit. Off by default and asked through trial.on (the founder's account first), on its own: it does
+# not need row kinds. Off, or with nothing chosen, nobody's card or summary changes. Code only.
+CARD_UNITS_ENABLED = os.getenv("CARD_UNITS_ENABLED", "false").lower() == "true"
+
 # The trial list: the founder's own account (user 51) gets every build that is merged and not yet on for everyone,
 # whatever its switch says. Founder, 2026-12-22, on these three: first "only turn them on for me", then "lets just
 # turn on all the switches for everyone as well? how bad could that be?"; an audit of the 14 current pages that
