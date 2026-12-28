@@ -24,7 +24,7 @@ from datetime import date, timedelta
 
 MIN_RUNWAY_WEEKS = 10
 DEFAULT_DAYS = 105                 # about three and a half months
-TERM_QUESTION = "when does ur term end (and are u on semesters or quarters)"
+TERM_QUESTION = "when does your term end (and are you on semesters or quarters)"
 MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september",
           "october", "november", "december")
 

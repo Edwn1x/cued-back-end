@@ -36,6 +36,7 @@ from zoneinfo import ZoneInfo
 
 import config
 from models import Message, Reminder, User, get_session
+from plain_voice import cap_first
 
 logger = logging.getLogger("cued.reminders")
 
@@ -269,13 +270,161 @@ def gym_hours_note(fire_utc_naive: datetime, local_time: str, tz: ZoneInfo) -> s
             f"so it's set for {_fmt_time(local.strftime('%H:%M'))}")
 
 
+# ─── following what they do (REMINDER_FOLLOWS_ENABLED) ────────────────────────
+# Production 2026-12-27 (user 110): "would you mind remind me of that intuitive eating after dessert of a meal".
+# The tool took a clock time, so the coach guessed 1:30pm and 7:45pm every day, next to her noon lunch and 7pm
+# dinner reminders. A row with `follows` goes follow_delay_min after a meal or workout is logged from follows_from
+# on; local_time is when it goes on a day nothing is logged. Nothing hooks the places a meal or a workout is
+# written: the 60s sweep reads the log, so a meal moved or added by any path counts the same.
+
+FOLLOWS = ("meal", "workout")
+FOLLOW_MAX_DELAY_MIN = 240
+
+
+def follows_on(user) -> bool:
+    import trial
+    return trial.on("REMINDER_FOLLOWS_ENABLED", user)
+
+
+def one_text_on(user) -> bool:
+    import trial
+    return trial.on("REMINDERS_ONE_TEXT_ENABLED", user)
+
+
+def parse_after(after, local_time) -> dict:
+    """What set_reminder's `after` asks for: {} when it is not given, {"what", "delay", "from"} when it is good,
+    {"error": ...} when it is not. `local_time` is the reminder's own time, which `from` must come before."""
+    if after in (None, "", {}):
+        return {}
+    if isinstance(after, str):
+        after = {"what": after}
+    if not isinstance(after, dict):
+        return {"error": "after must be an object like {\"what\": \"meal\", \"delay_min\": 30, \"from\": \"11:00\"}"}
+    what = str(after.get("what") or "").strip().lower()
+    if what not in FOLLOWS:
+        return {"error": f"after.what {after.get('what')!r} not understood: use 'meal' or 'workout'"}
+    delay = after.get("delay_min")
+    if delay in (None, ""):
+        delay = int(getattr(config, "REMINDER_FOLLOW_DEFAULT_DELAY_MIN", 30))
+    try:
+        delay = int(delay)
+    except (TypeError, ValueError):
+        return {"error": f"after.delay_min {after.get('delay_min')!r} must be a whole number of minutes"}
+    if not (0 <= delay <= FOLLOW_MAX_DELAY_MIN):
+        return {"error": f"after.delay_min must be 0 to {FOLLOW_MAX_DELAY_MIN}, got {delay}"}
+    frm = after.get("from")
+    if frm in (None, ""):
+        frm = None
+    else:
+        hm, slot = parse_local_time(frm), parse_local_time(local_time)
+        if hm is None:
+            return {"error": f"after.from {frm!r} not understood: use their local 'HH:MM' (24h)"}
+        if slot is None:
+            return {"error": "a reminder that follows something needs `time`: when it goes on a day nothing is logged"}
+        if hm >= slot:
+            return {"error": f"after.from ({hm[0]:02d}:{hm[1]:02d}) must be earlier than time ({slot[0]:02d}:{slot[1]:02d}): "
+                             "from is when one starts to count, time is the latest the reminder goes"}
+        frm = f"{hm[0]:02d}:{hm[1]:02d}"
+    return {"what": what, "delay": delay, "from": frm}
+
+
+def _on_its_slot(row: Reminder, tz: ZoneInfo) -> bool:
+    """Its next one is at its own clock time: not moved for a meal or workout, and not moved by the coach for today."""
+    return row.fire_at.replace(tzinfo=timezone.utc).astimezone(tz).strftime("%H:%M") == _norm_hhmm(row.local_time)
+
+
+def _follow_window_start(row: Reminder, tz: ZoneInfo) -> datetime:
+    """From when a meal or workout counts for the occurrence at row.fire_at (naive UTC)."""
+    slot = row.fire_at.replace(tzinfo=timezone.utc).astimezone(tz)
+    hm = parse_local_time(row.follows_from) if row.follows_from else None
+    if hm is None:
+        return row.fire_at - timedelta(minutes=int(getattr(config, "REMINDER_FOLLOW_WINDOW_MIN", 180)))
+    start = slot.replace(hour=hm[0], minute=hm[1], second=0, microsecond=0)
+    return start.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _followed_event(session, row: Reminder, start: datetime, end: datetime) -> datetime | None:
+    """When the first meal was eaten, or workout done, between start and end (naive UTC). None when there is none."""
+    from models import Meal, Workout
+    if row.follows == "meal":
+        got = (session.query(Meal.eaten_at)
+               .filter(Meal.user_id == row.user_id, Meal.deleted_at.is_(None), Meal.eaten_at >= start, Meal.eaten_at <= end)
+               .order_by(Meal.eaten_at).first())
+    else:
+        got = (session.query(Workout.date)
+               .filter(Workout.user_id == row.user_id, Workout.deleted_at.is_(None), Workout.completed.is_(True),
+                       Workout.date >= start, Workout.date <= end)
+               .order_by(Workout.date).first())
+    return got[0] if got else None
+
+
+def follow_logged(now: datetime | None = None) -> int:
+    """Sweep: each reminder that follows a meal or a workout, and is still at its clock time, moves to its delay
+    after the first one logged since its `from`. Returns how many moved. Nothing logged: nothing changes, and it goes
+    at its clock time."""
+    now = now or _naive_utcnow()
+    session = get_session()
+    moved = 0
+    try:
+        rows = (session.query(Reminder)
+                .filter(Reminder.active.is_(True), Reminder.follows.isnot(None), Reminder.fire_at > now,
+                        Reminder.fire_at <= now + timedelta(hours=24)).all())
+        for row in rows:
+            try:
+                user = session.get(User, row.user_id)
+                if user is None or row.follows not in FOLLOWS or not follows_on(user):
+                    continue
+                import reminder_season
+                if reminder_season.is_held(row):
+                    continue
+                tz = _tz(user.user_timezone)
+                if not _on_its_slot(row, tz):
+                    continue
+                start = _follow_window_start(row, tz)
+                if now < start:
+                    continue
+                at = _followed_event(session, row, start, now)
+                if at is None:
+                    continue
+                delay = row.follow_delay_min
+                if delay is None:
+                    delay = int(getattr(config, "REMINDER_FOLLOW_DEFAULT_DELAY_MIN", 30))
+                was = row.fire_at
+                row.fire_at = max(at + timedelta(minutes=int(delay)), now)
+                row.followed_at = at
+                row.deferred_since = None
+                session.commit()
+                moved += 1
+                logger.info("REMINDER_FOLLOWED user=%s id=%s follows=%s logged_for=%s delay_min=%s was=%s now=%s",
+                            row.user_id, row.id, row.follows, at, delay, was, row.fire_at)
+            except Exception as e:  # noqa: BLE001 — one bad row must not stop the others, or the sends after
+                session.rollback()
+                logger.warning("REMINDER_FOLLOW_FAILED id=%s err=%s", getattr(row, "id", None), e)
+        return moved
+    finally:
+        session.close()
+
+
+def _after_its_slot(row: Reminder, tz: ZoneInfo, after: datetime | None) -> datetime | None:
+    """A reminder that moved earlier for a meal has had today's one: the next is never today's clock time."""
+    if not getattr(row, "follows", None) or row.followed_at is None:
+        return after
+    hm = parse_local_time(row.local_time)
+    if hm is None:
+        return after
+    day = row.followed_at.replace(tzinfo=timezone.utc).astimezone(tz)
+    slot = day.replace(hour=hm[0], minute=hm[1], second=0, microsecond=0).astimezone(timezone.utc).replace(tzinfo=None)
+    base = after or _naive_utcnow()
+    return slot if base < slot else after
+
+
 def _next_for_row(user, row: Reminder, tz: ZoneInfo, *, after: datetime | None = None) -> datetime | None:
     """Re-arm helper: the right next instant for any recurring row (interval or weekly)."""
     if row.every_hours:
         ws, we = interval_window(user, row)
         return next_interval_fire_at(tz, row.every_hours, ws, we, after=after)
     if row.recur_days:
-        return next_fire_at(tz, row.local_time, row.recur_days, after=after,
+        return next_fire_at(tz, row.local_time, row.recur_days, after=_after_its_slot(row, tz, after),
                             adjust=gym_hours_adjuster(user, row.text))
     return None
 
@@ -308,7 +457,8 @@ def rearm_for_timezone(user_id: int) -> int:
 
 def create_reminder(user_id: int, text: str, local_time: str | None = None, *, days=None,
                     date_str: str | None = None, source: str = "model", replace_id: int | None = None,
-                    every_hours=None, window_start: str | None = None, window_end: str | None = None) -> dict:
+                    every_hours=None, window_start: str | None = None, window_end: str | None = None,
+                    after=None) -> dict:
     """Create (or, with replace_id, rewrite) a reminder. Returns {"id", "fire_at", "local_time",
     "recur_days", "every_hours"} or {"error": ...}. Never raises on bad input. With
     every_hours the row is an interval reminder: local_time is optional (it records the
@@ -330,6 +480,11 @@ def create_reminder(user_id: int, text: str, local_time: str | None = None, *, d
     elif parse_local_time(local_time) is None:
         return {"error": f"time {local_time!r} not understood — use local 'HH:MM' (24h)"}
     recur = None if interval else parse_days(days)
+    follow = parse_after(after, local_time)
+    if "error" in follow:
+        return follow
+    if follow and interval:
+        return {"error": "a reminder is either every N hours or after something they do, not both"}
     session = get_session()
     try:
         user = session.get(User, user_id)
@@ -363,6 +518,10 @@ def create_reminder(user_id: int, text: str, local_time: str | None = None, *, d
         note = gym_hours_note(fire, local_norm, tz) if (not interval and adjust is not None) else None
         row.text, row.local_time, row.recur_days, row.fire_at, row.active = text[:300], local_norm, recur, fire, True
         row.cancelled_at = None
+        row.follows = follow.get("what")
+        row.follow_delay_min = follow.get("delay")
+        row.follows_from = follow.get("from")
+        row.followed_at = None
         session.commit()
         logger.info("REMINDER_SET user=%s id=%s text=%r at=%s days=%s every_hours=%s fire_at=%s source=%s%s",
                     user_id, row.id, text[:60], local_norm, recur, interval, fire, source,
@@ -449,6 +608,14 @@ def describe(row: Reminder, tz: ZoneInfo, user=None) -> str:
         when = f"{row.recur_days.replace(',', '/')} {_fmt_time(row.local_time)}"
     else:
         when = _fmt_local(row.fire_at, tz)
+    if getattr(row, "follows", None) in FOLLOWS:
+        delay = row.follow_delay_min
+        if delay is None:
+            delay = int(getattr(config, "REMINDER_FOLLOW_DEFAULT_DELAY_MIN", 30))
+        thing = "a meal" if row.follows == "meal" else "a workout"
+        frm = f" from {_fmt_time(row.follows_from)} on" if row.follows_from else ""
+        days = f"{row.recur_days.replace(',', '/')}, " if row.recur_days else ""
+        when = (f"{days}{delay} min after {thing} is logged{frm}; at {_fmt_time(row.local_time)} on a day none is")
     return f"'{row.text}' — {when} (next: {_fmt_local(row.fire_at, tz)}, id={row.id})"
 
 
@@ -489,6 +656,140 @@ def context_block(user, session) -> str | None:
     for r in sent:
         lines.append(f"- sent {_fmt_local(r.last_sent_at, tz)}: '{r.text}'")
     return "\n".join(lines)
+
+
+def due_soon_line(user, session, now: datetime | None = None) -> str | None:
+    """For a reply turn: what code is about to send while they are here. The coach can say it in the reply and drop
+    that one occurrence (update_reminder `once`), so a second text does not land a few minutes after its answer.
+    None when the build is off for them, the coach cannot move pings, or nothing is that close."""
+    try:
+        import ping_control
+        if not config.REMINDERS_ENABLED or not follows_on(user) or not ping_control.enabled():
+            return None
+        now = now or _naive_utcnow()
+        soon = now + timedelta(minutes=int(getattr(config, "REMINDER_IN_REPLY_MIN", 20)))
+        import reminder_season
+        tz = _tz(user.user_timezone)
+        rows = [r for r in active_reminders(user.id, session)
+                if not r.every_hours and r.fire_at <= soon and now - r.fire_at < timedelta(hours=1)
+                and not reminder_season.is_held(r)]
+        if not rows:
+            return None
+        named = "; ".join(f"'{r.text}' ({_fmt_local(r.fire_at, tz)}, id={r.id})" for r in rows)
+        return ("## A REMINDER IS ABOUT TO GO WHILE THEY ARE HERE\n"
+                f"Due within minutes: {named}. You are answering them now, so you can say it in this reply instead: "
+                "work it in where it fits, then drop that one occurrence (update_reminder with once: {\"skip\": true}; "
+                "for a one-off, cancel_reminder) so it does not also arrive as a separate text right after. If it does "
+                "not fit this reply, leave it and code sends it at its time.")
+    except Exception as e:  # noqa: BLE001 — a block must never break a turn
+        logger.warning("REMINDER_DUE_SOON_FAILED user=%s err=%s", getattr(user, "id", None), e)
+        return None
+
+
+def _minute_of_day(local_time: str) -> int | None:
+    hm = parse_local_time(local_time)
+    return hm[0] * 60 + hm[1] if hm else None
+
+
+def _days_of(row: Reminder, tz: ZoneInfo) -> set[str]:
+    if row.recur_days:
+        return {d for d in row.recur_days.split(",") if d in DAY_ABBR}
+    return {DAY_ABBR[row.fire_at.replace(tzinfo=timezone.utc).astimezone(tz).weekday()]}
+
+
+def nearby_note(user_id: int, reminder_id: int) -> str | None:
+    """A fact for the coach, in the result of set_reminder: this one lands near one they already have. Which, when,
+    how many that makes on such a day. None when nothing is within REMINDER_NEAR_MIN, or the build is off for them.
+    The coach decides what to do with it."""
+    session = get_session()
+    try:
+        row = session.get(Reminder, reminder_id)
+        user = session.get(User, user_id) if row else None
+        if row is None or user is None or row.every_hours or not one_text_on(user):
+            return None
+        import reminder_season
+        tz = _tz(user.user_timezone)
+        mine, days = _minute_of_day(row.local_time), _days_of(row, tz)
+        if mine is None:
+            return None
+        same_day = []
+        for o in active_reminders(user_id, session):
+            if o.id == row.id or o.every_hours or reminder_season.is_held(o):
+                continue
+            at = _minute_of_day(o.local_time)
+            if at is None or not (_days_of(o, tz) & days):
+                continue
+            if not o.recur_days and not row.recur_days and (
+                    o.fire_at.replace(tzinfo=timezone.utc).astimezone(tz).date()
+                    != row.fire_at.replace(tzinfo=timezone.utc).astimezone(tz).date()):
+                continue
+            same_day.append((at, o))
+        near = [(abs(at - mine), at, o) for at, o in same_day
+                if abs(at - mine) <= int(getattr(config, "REMINDER_NEAR_MIN", 120))]
+        if not near:
+            return None
+        gap, at, nearest = min(near, key=lambda x: (x[0], x[2].id))
+        day = sorted(same_day + [(mine, row)], key=lambda x: (x[0], x[1].id))
+        listed = ", ".join(f"{_fmt_time(o.local_time)} " + ("this one" if o.id == row.id else f"'{o.text[:50]}' (id={o.id})")
+                           for _, o in day)
+        where = "at the same time as" if gap == 0 else f"{gap} minutes {'before' if at < mine else 'after'}"
+        window = int(getattr(config, "REMINDERS_ONE_TEXT_WINDOW_MIN", 45))
+        return (f"On a day this goes out they now have {len(day)} reminders: {listed}. The nearest is '{nearest.text[:50]}' "
+                f"(id={nearest.id}), {where} this one. If this belongs with one of those, put the line on that reminder "
+                f"instead (update_reminder with its whole new text) and cancel this one (id={row.id}). Reminders due within "
+                f"{window} minutes of each other go out as one text.")
+    except Exception as e:  # noqa: BLE001 — the reminder is set either way
+        logger.warning("REMINDER_NEARBY_NOTE_FAILED user=%s id=%s err=%s", user_id, reminder_id, e)
+        return None
+    finally:
+        session.close()
+
+
+def _companions(session, user, row: Reminder, now: datetime, tz: ZoneInfo) -> list:
+    """The other reminders of theirs that go out in the same text as `row`, which is due now: the ones due already or
+    within REMINDERS_ONE_TEXT_WINDOW_MIN. Never a water rhythm, the program's gym ping (it has its own rules for when
+    it may go), one on hold, or one still waiting for the meal or workout it follows. A one-off is a ping they asked
+    for at a named time: it is never sent early inside another text, only joined when it is already due."""
+    if row.every_hours or not one_text_on(user):
+        return []
+    import reminder_season
+    until = now + timedelta(minutes=int(getattr(config, "REMINDERS_ONE_TEXT_WINDOW_MIN", 45)))
+    rows = (session.query(Reminder)
+            .filter(Reminder.user_id == user.id, Reminder.active.is_(True), Reminder.id != row.id,
+                    Reminder.every_hours.is_(None), Reminder.fire_at <= until)
+            .order_by(Reminder.fire_at, Reminder.id).all())
+    out = []
+    for r in rows:
+        if r.source == "program" or reminder_season.is_held(r) or now - r.fire_at > timedelta(hours=24):
+            continue
+        if r.fire_at > now and not r.recur_days:
+            continue
+        if r.fire_at > now and getattr(r, "follows", None) in FOLLOWS and follows_on(user) and _on_its_slot(r, tz):
+            continue
+        out.append(r)
+    return out
+
+
+def _many_fallback(rows: list) -> str:
+    return "Reminder: " + "; ".join(r.text for r in rows)
+
+
+def _many_instruction(user, rows: list, day: str | None) -> str:
+    tz = _tz(user.user_timezone)
+    listed = "\n".join(f"- due {_fmt_local(r.fire_at, tz)}: \"{r.text}\"" for r in rows)
+    n = len(rows)
+    ask = (f"{n} reminders for them are due around now. Each one's purpose, as written when it was set up:\n{listed}\n"
+           f"Write ONE text that carries all of them, in the order they happen, so they get one text and not {n}. "
+           f"In your voice, no greeting, no explanation of why you are texting, under {20 + 12 * (n - 1)} words. If one "
+           "is for a time later than now, say that time.")
+    if day:
+        ask += (" Their day so far is above. Where today's thread says something specific, use it instead of the "
+                "generic words in a reminder, and never suggest something that contradicts what they told you. Leave "
+                "out one that is plainly moot today (they already did it, or told you they won't).")
+        if all(r.recur_days for r in rows):
+            ask += (f" If every one of them is moot today, send nothing: reply with exactly `{SKIP_PREFIX} <the reason, "
+                    "a few words>`. When in doubt, send it.")
+    return ask
 
 
 # ─── composing + firing ──────────────────────────────────────────────────────
@@ -573,15 +874,18 @@ def _day_context(user, row: Reminder) -> str | None:
         return None
 
 
-def _compose(user, row: Reminder) -> str:
+def _compose(user, row: Reminder, also: list | None = None) -> str:
     """One short line in the coach's voice that does exactly what they asked. Any
     failure → the plain line; the promise is kept either way. When the reminder may go out
     as a poll (_poll_ok) the line can come back as 'question\nPOLL: a / b / c' — _fire_one
     splits it; otherwise any POLL line is dropped here."""
-    fallback = f"reminder: {row.text}"
+    fallback = f"Reminder: {row.text}"
     in_block = _program_block_note(user, row)
     if in_block:
-        fallback += f" — after {in_block[0]}, ur out at {in_block[1]}"
+        fallback += f" — after {in_block[0]}, you're out at {in_block[1]}"
+    if also:
+        # One text for every reminder due around now (REMINDERS_ONE_TEXT_ENABLED): `row` and the ones in `also`.
+        fallback = _many_fallback([row] + list(also))
     try:
         from agent_loop import _join_text, _voice_prompt, stable_cache_control
         from cost_tracking import track
@@ -652,7 +956,9 @@ def _compose(user, row: Reminder) -> str:
                 f" This one is a standing ping they get every {row.every_hours} hours, not a one-off: "
                 f"a few words, no question, no explanation, and not the same wording every time."
             )
-        poll_ok = _poll_ok(user, row)
+        poll_ok = _poll_ok(user, row) and not also
+        if also:
+            instruction = _many_instruction(user, [row] + list(also), day)
         if poll_ok:
             instruction += (
                 " ONE exception to the single line: if — and only if — the reminder is itself a "
@@ -714,6 +1020,10 @@ def fire_due(now: datetime | None = None) -> int:
     if not config.REMINDERS_ENABLED:
         return 0
     now = now or _naive_utcnow()
+    try:
+        follow_logged(now)          # one that follows a meal or workout just logged may be due in this same sweep
+    except Exception as e:  # noqa: BLE001 — the sends below never wait on it
+        logger.error("REMINDER_FOLLOW_SWEEP_FAILED err=%s", e, exc_info=True)
     session = get_session()
     try:
         due = (session.query(Reminder)
@@ -917,8 +1227,8 @@ def _send_demo_links_once(user, row: Reminder) -> bool:
         demos = demo_links_for_reminder(user, row.text)
         if not demos:
             return False
-        lines = "\n".join(f"{name}\n{url}" for name, url in demos.items())
-        send_sms(user.phone, f"how-to clips, about a minute each:\n{lines}", user_id=user.id, message_type="reminder")
+        lines = "\n".join(f"{cap_first(name)}\n{url}" for name, url in demos.items())
+        send_sms(user.phone, f"How-to clips, about a minute each:\n{lines}", user_id=user.id, message_type="reminder")
         keys = [k for k in (_resolve(n) for n in demos) if k]
         mark_demos_seen(user.id, keys)
         logger.info("REMINDER_DEMO_LINKS_SENT user=%s id=%s keys=%s", user.id, row.id, keys)
@@ -1145,7 +1455,7 @@ def _quiet_checkin_text(row: Reminder) -> str:
         what = "the gym pings"
     else:
         what = f"the '{row.text}' reminders"
-    return f"been a min. still want {what}? 👍 and they stay, say stop and they're gone"
+    return f"Been a min. Still want {what}? 👍 and they stay, say stop and they're gone"
 
 
 def _fire_one(rid: int, now: datetime) -> bool:
@@ -1350,6 +1660,7 @@ def _fire_one(rid: int, now: datetime) -> bool:
                         ask[:80], row.fire_at)
             return True
         sent_as_gif = False
+        also: list = []
         if row.every_hours and config.WATER_GIF_ENABLED:
             from water_gif import MARKER, is_water_row, send_water_gif
             if is_water_row(row):
@@ -1359,15 +1670,35 @@ def _fire_one(rid: int, now: datetime) -> bool:
         else:
             # A POLL line never reaches a phone: the line splits into (question, options) and
             # goes out as a poll when it can; refused or failed → the question in words.
-            composed = _compose(user, row)
-            why_over = reminder_season.parse_hold(composed) if (row.recur_days or row.every_hours) else None
+            # One text per moment (REMINDERS_ONE_TEXT_ENABLED): what else of theirs is due now or within the window
+            # goes out in this same text, written once from all of them.
+            try:
+                also = _companions(session, user, row, now, tz)
+            except Exception as e:  # noqa: BLE001 — on any doubt this one goes alone, as before
+                logger.warning("REMINDER_COMPANIONS_FAILED user=%s id=%s err=%s", user.id, rid, e)
+                also = []
+            composed = _compose(user, row, also) if also else _compose(user, row)
+            if also:
+                everyone = [row] + also
+                head = (composed or "").strip().upper()
+                if head.startswith(SKIP_PREFIX) and all(r.recur_days for r in everyone):
+                    why = composed.strip()[len(SKIP_PREFIX):].strip()[:160]
+                    for r in everyone:
+                        r.deferred_since = None
+                        r.fire_at = _next_for_row(user, r, tz, after=max(now, r.fire_at)) or r.fire_at
+                    session.commit()
+                    logger.info("REMINDER_SKIPPED_BY_COACH user=%s ids=%s why=%r", user.id, [r.id for r in everyone], why)
+                    return False
+                if head.startswith(SKIP_PREFIX) or head.startswith("HOLD:") or _POLL_LINE_RE.search(composed or ""):
+                    composed = _many_fallback(everyone)     # a text that carries a one-off always goes, in words
+            why_over = reminder_season.parse_hold(composed) if ((row.recur_days or row.every_hours) and not also) else None
             if why_over and reminder_season.enabled():
                 reminder_season.hold_for(user, row, why_over, session, now)
                 row.fire_at = _next_for_row(user, row, tz, after=max(now, row.held_until or now)) or row.fire_at
                 session.commit()
                 return True
             if (composed or "").strip().upper().startswith("HOLD:"):
-                composed = f"reminder: {row.text}"          # a one-off always goes
+                composed = f"Reminder: {row.text}"          # a one-off always goes
             if (composed or "").strip().upper().startswith(SKIP_PREFIX):
                 why = composed.strip()[len(SKIP_PREFIX):].strip()[:160]
                 if row.recur_days or row.every_hours:
@@ -1377,9 +1708,9 @@ def _fire_one(rid: int, now: datetime) -> bool:
                     session.commit()
                     logger.info("REMINDER_SKIPPED_BY_COACH user=%s id=%s why=%r next=%s", user.id, rid, why, row.fire_at)
                     return False
-                composed = f"reminder: {row.text}"          # a one-off always goes
+                composed = f"Reminder: {row.text}"          # a one-off always goes
             text, options = _split_poll(composed)
-            text = text or f"reminder: {row.text}"
+            text = text or f"Reminder: {row.text}"
             as_poll = False
             if options and not row.every_hours:
                 from polls import QUESTION_OUT_PREFIX, poll_row_body, reminder_topic, send_poll_to_user
@@ -1408,9 +1739,21 @@ def _fire_one(rid: int, now: datetime) -> bool:
             row.fire_at = _next_for_row(user, row, tz, after=now) or row.fire_at
         else:
             row.active = False
+        for r in (also if not sent_as_gif else []):
+            # It went in this text: sent, and its next one is the one after the time it was due.
+            r.last_sent_at = now
+            r.sent_count = (r.sent_count or 0) + 1
+            r.deferred_since = None
+            if r.recur_days:
+                r.fire_at = _next_for_row(user, r, tz, after=max(now, r.fire_at)) or r.fire_at
+            else:
+                r.active = False
+            _send_demo_links_once(user, r)
         session.commit()
         logger.info("REMINDER_SENT user=%s id=%s text=%r next=%s", user.id, rid, text[:80],
                     row.fire_at if row.active else None)
+        if also and not sent_as_gif:
+            logger.info("REMINDERS_SENT_AS_ONE user=%s lead=%s with=%s", user.id, rid, [r.id for r in also])
         return True
     finally:
         session.close()

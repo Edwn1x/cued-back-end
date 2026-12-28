@@ -104,11 +104,11 @@ def test_completion_sends_framing_first_card_and_tour_and_defers_water(db, setup
     oa._complete_onboarding(_u(u.id), "yes")
 
     bodies = sidecar_ok
-    assert bodies[0].startswith("ok so far this is what i have: ") and bodies[1].startswith("im thinking "), bodies[:2]   # the code summary, two bubbles
+    assert bodies[0].startswith("Ok so far this is what I have: ") and bodies[1].startswith("I'm thinking "), bodies[:2]   # the code summary, two bubbles
     assert bodies[2:4] == list(EXTENSION_INTRO)
     intro = bodies[4]
-    assert intro.startswith("here's ur first card") and "tap it now so ur set for 6pm" in intro, intro
-    assert re.search(r"starting u at \d+ on bench press — weights are off what u told me", intro), intro
+    assert intro.startswith("Here's your first card") and "Tap it now so you're set for 6pm" in intro, intro
+    assert re.search(r"Starting you at \d+ on bench press — weights are off what you told me", intro), intro
     assert bodies[5:7] == list(BREAKDOWN_SETUP)
     assert OFFER_TEXT not in bodies                       # water waits for its sweep
     assert len(card_ok["sent"]) == 1 and card_ok["sent"][0]["caption"].startswith("push")
@@ -126,15 +126,15 @@ def test_no_lifts_asks_first_and_the_answer_sends_the_setup_card(db, setup_on, s
     anthropic_stub.reply_with(lambda kw: "locked in")
     u = _imsg_user(db, experience="beginner", lift_anchors=None)
     oa._complete_onboarding(_u(u.id), "yes")
-    assert sidecar_ok[0].startswith("ok so far") and sidecar_ok[2:] == [ASK_NEW], sidecar_ok
+    assert sidecar_ok[0].startswith("Ok so far") and sidecar_ok[2:] == [ASK_NEW], sidecar_ok
     assert card_ok["sent"] == []
     assert peek_pending_card(u.id) == "push" and peek_pending_setup(u.id) is True
 
     assert handle_pending_card_reply(u.id, "bench 65 for 5") is True
     bodies = sidecar_ok[3:]
     assert bodies[:2] == list(EXTENSION_INTRO)
-    assert bodies[2].startswith("here's ur first card") and re.search(r"starting u at \d+ on bench press", bodies[2]), bodies[2]
-    assert "weights are off what u told me" in bodies[2]
+    assert bodies[2].startswith("Here's your first card") and re.search(r"Starting you at \d+ on bench press", bodies[2]), bodies[2]
+    assert "weights are off what you told me" in bodies[2]
     assert bodies[3:5] == list(BREAKDOWN_SETUP)
     assert len(card_ok["sent"]) == 1
     assert peek_pending_card(u.id) is None
@@ -147,8 +147,8 @@ def test_no_clue_answer_sends_the_estimated_setup_card(db, setup_on, sidecar_ok,
     u = _imsg_user(db, experience="none", lift_anchors=None)
     oa._complete_onboarding(_u(u.id), "yes")
     assert handle_pending_card_reply(u.id, "no clue, never really lifted") is True
-    intro = [b for b in sidecar_ok if b.startswith("here's ur first card")]
-    assert intro and "my best guess from ur stats" in intro[0], sidecar_ok
+    intro = [b for b in sidecar_ok if b.startswith("Here's your first card")]
+    assert intro and "my best guess from your stats" in intro[0], sidecar_ok
     assert len(card_ok["sent"]) == 1
 
 
@@ -167,7 +167,7 @@ def test_gym_time_reuses_the_untouched_setup_card_in_place(db, setup_on, sidecar
     r = start_workout_session(u.id)
     assert r["surface"] == "card" and r["setup"] is False and r["session_id"] != setup_sid
     assert sidecar_ok[0] == EXTENSION_REMINDER
-    assert sidecar_ok[1].startswith("push day.") and "tap it now" not in sidecar_ok[1]
+    assert sidecar_ok[1].startswith("Push day.") and "tap it now" not in sidecar_ok[1]
     assert not any(b in BREAKDOWN_SETUP or b in EXTENSION_INTRO for b in sidecar_ok)
     assert len(card_ok["sent"]) == 1                      # no second bubble
     assert len(card_ok["updated"]) == 1 and card_ok["updated"][0][0] == {"id": "photon-card-1"}
@@ -207,7 +207,7 @@ def test_opening_the_card_stamps_the_user_and_silences_the_extension_line(db, se
     del sidecar_ok[:]
     start_workout_session(u.id)           # gym time: reuse, and no extension talk at all
     assert not any(b == EXTENSION_REMINDER or b in EXTENSION_INTRO for b in sidecar_ok), sidecar_ok
-    assert sidecar_ok[0].startswith("push day.")
+    assert sidecar_ok[0].startswith("Push day.")
 
 
 def test_sms_user_gets_no_setup_and_water_waits_for_the_sweep(db, setup_on, sms_capture, card_ok, anthropic_stub):
@@ -218,7 +218,7 @@ def test_sms_user_gets_no_setup_and_water_waits_for_the_sweep(db, setup_on, sms_
     u = _imsg_user(db, preferred_channel="sms")
     oa._complete_onboarding(_u(u.id), "yes")
     bodies = [b for _p, b in sms_capture]
-    assert len(bodies) == 2 and bodies[0].startswith("ok so far"), bodies
+    assert len(bodies) == 2 and bodies[0].startswith("Ok so far"), bodies
     assert OFFER_TEXT not in bodies and card_ok["sent"] == []
     assert _u(u.id).card_setup_at is None
 
@@ -231,7 +231,7 @@ def test_flag_off_keeps_the_kickoff_water_offer(db, setup_on, sidecar_ok, card_o
     anthropic_stub.reply_with(lambda kw: "locked in")
     u = _imsg_user(db)
     oa._complete_onboarding(_u(u.id), "yes")
-    assert sidecar_ok[0].startswith("ok so far") and sidecar_ok[2:] == [OFFER_TEXT], sidecar_ok
+    assert sidecar_ok[0].startswith("Ok so far") and sidecar_ok[2:] == [OFFER_TEXT], sidecar_ok
     assert card_ok["sent"] == []
 
 
@@ -376,7 +376,7 @@ def test_set_lift_anchors_keeps_the_setup_card_in_setup_mode(db, setup_on, sidec
     out = handle_set_lift_anchors(u.id, {"lifts": [{"exercise": "bench", "weight": 135, "reps": 10}]})
     bodies = sidecar_ok[3:]
     assert bodies[:2] == list(EXTENSION_INTRO)
-    assert bodies[2].startswith("here's ur first card") and "tap it now" in bodies[2], bodies[2]
+    assert bodies[2].startswith("Here's your first card") and "Tap it now" in bodies[2], bodies[2]
     assert bodies[3:5] == list(BREAKDOWN_SETUP)
     assert _sessions(u.id)[-1][1] == "planned"                      # setup card: planned, not active
     assert peek_pending_card(u.id) is None

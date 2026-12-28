@@ -247,7 +247,7 @@ def test_summon_text_and_leave(db, rsf_on, monkeypatch, sms_capture):
     ww.join(user.id, "Nau", user.phone)
     monkeypatch.setattr(ww, "transport_get", lambda url: _Resp(200, {"position": 0, "summoned": True}))
     assert gym_beats.poll_open_tickets() == 1
-    assert sms_capture[-1][1] == "you're up at rsf. 10 min to get to the weight room door."
+    assert sms_capture[-1][1] == "You're up at RSF. 10 min to get to the weight room door."
     s = get_session()
     try:
         assert s.query(QueueTicket).filter_by(user_id=user.id).one().status == "summoned"
@@ -272,7 +272,7 @@ def test_dead_beat_only_with_a_planned_untrained_day_and_once(db, rsf_on, monkey
     try:
         u = s.get(User, user.id)
         b = gym_beats.propose(u, s, _now_local(15))
-        assert b and b.kind == "dead" and b.text == "gym's dead right now. quick legs?"
+        assert b and b.kind == "dead" and b.text == "Gym's dead right now. Quick legs?"
         s.add(Message(user_id=user.id, direction="out", body=b.text, message_type=b.message_type,
                       created_at=datetime.now(timezone.utc).replace(tzinfo=None)))
         s.commit()
@@ -317,7 +317,7 @@ def test_forty_five_percent_is_not_called_dead(db, rsf_on, monkeypatch):
         assert gym_beats.propose(u, s, _now_local(15)) is None            # 45% ≠ dead, no beat
         _reading(db, 18)
         b = gym_beats.propose(u, s, _now_local(15))
-        assert b and b.kind == "dead" and b.text == "gym's dead right now. quick legs?"  # <25 stays 'dead'
+        assert b and b.kind == "dead" and b.text == "Gym's dead right now. Quick legs?"  # <25 stays 'dead'
     finally:
         s.close()
     # a fresh user (clear of the one-per-day gate) sees the honest 'quiet' word in the light band
@@ -326,7 +326,7 @@ def test_forty_five_percent_is_not_called_dead(db, rsf_on, monkeypatch):
     try:
         _reading(db, 30)
         b = gym_beats.propose(s.get(User, other.id), s, _now_local(15))
-        assert b and b.kind == "dead" and b.text == "gym's quiet right now. quick legs?"
+        assert b and b.kind == "dead" and b.text == "Gym's quiet right now. Quick legs?"
     finally:
         s.close()
 
@@ -382,9 +382,9 @@ def test_line_beat_asks_opt_in_once_then_d1_then_d2_on_yes(db, rsf_on, monkeypat
     finally:
         s.close()
     # 'no' → D1 that time
-    assert gym_beats.handle_text(user.id, "nah").startswith("no stress — here's the link") and ww.PUBLIC_URL in gym_beats.handle_text(user.id, "nah")
+    assert gym_beats.handle_text(user.id, "No").startswith("No stress — here's the link") and ww.PUBLIC_URL in gym_beats.handle_text(user.id, "No")
     # later: 'handle the line for me' flips it on
-    assert gym_beats.handle_text(user.id, "handle the line for me").startswith("bet — when rsf's packed")
+    assert gym_beats.handle_text(user.id, "handle the line for me").startswith("Got it — when RSF's packed")
     s = get_session()
     try:
         u = s.get(User, user.id)
@@ -393,13 +393,13 @@ def test_line_beat_asks_opt_in_once_then_d1_then_d2_on_yes(db, rsf_on, monkeypat
         _reading(db, 96, at=_now_local(15, 29, day=15))
         monkeypatch.setattr(ww, "transport_post", lambda url, data: _Resp(403, None, {"cf-mitigated": "challenge"}, "Just a moment"))
         b = gym_beats.propose(u, s, _now_local(15, 30, day=15))
-        assert b.kind == "line_d1" and ww.PUBLIC_URL in b.text and b.text.startswith("rsf is at 96%, line's on. join now → ")
+        assert b.kind == "line_d1" and ww.PUBLIC_URL in b.text and b.text.startswith("RSF is at 96%, line's on. Join now → ")
         assert "leave in about 10 min" in b.text
         # opted in, join works → D2 with real numbers
         monkeypatch.setattr(ww, "transport_post", lambda url, data: _Resp(200, {"ticket_id": "t-2", "position": 9, "est_wait_min": 25}))
         b = gym_beats.propose(u, s, _now_local(15, 30, day=15))
         assert b.kind == "line_d2"
-        assert b.text == "line at rsf is 25 min. put you in the virtual queue — you're up at 3:55, leave in about 15 min."
+        assert b.text == "Line at RSF is 25 min. Put you in the virtual queue — you're up at 3:55, leave in about 15 min."
         assert gym_beats.propose(u, s, _now_local(15, 40, day=15)) is None   # open ticket → no second beat
     finally:
         s.close()
@@ -418,7 +418,7 @@ def test_d2_uses_the_walk_time_from_a_fresh_location_signal(db, rsf_on, monkeypa
         s.commit()
         monkeypatch.setattr(ww, "transport_post", lambda url, data: _Resp(200, {"ticket_id": "t-3", "position": 9, "est_wait_min": 25}))
         b = gym_beats.propose(s.get(User, user.id), s, _now_local(15, 30))
-        assert b.text == "line at rsf is 25 min. put you in the virtual queue — you're up at 3:55, leave by 3:49."
+        assert b.text == "Line at RSF is 25 min. Put you in the virtual queue — you're up at 3:55, leave by 3:49."
     finally:
         s.close()
 
@@ -433,7 +433,7 @@ def test_sweep_respects_guardrails_and_sends(db, rsf_on, monkeypatch, sms_captur
     assert gym_beats.sweep() == 0 and sms_capture == []
     monkeypatch.setattr(heartbeat, "guardrail_reason", lambda u, s: None)
     assert gym_beats.sweep() == 1
-    assert sms_capture[-1][1] == "gym's dead right now. quick legs?"
+    assert sms_capture[-1][1] == "Gym's dead right now. Quick legs?"
     assert gym_beats.sweep() == 0         # one per day
 
 
@@ -476,7 +476,7 @@ def test_heading_out_with_the_line_on_sends_the_form_link_in_code(db, meter_only
     _reading(db, 97)
     b = gym_beats.heading_out(user.id, phrase)
     assert b is not None and b.kind == "line_d1" and b.message_type == "gym_line_d1"
-    assert b.text.startswith("rsf is at 97%, line's on. join now → ")
+    assert b.text.startswith("RSF is at 97%, line's on. Join now → ")
     assert ww.JOIN_URL in b.text and ww.JOIN_URL.endswith("/join/48")     # the FORM, one tap — not the landing page
     assert "leave in about 10 min" in b.text                                # no location signal → the default framing
 
@@ -549,7 +549,7 @@ def test_heading_out_opted_in_tries_the_queue_then_falls_back_to_the_link(db, me
     # a real transport → D2 with the numbers, and a second 'heading out' says nothing new (open ticket)
     monkeypatch.setattr(ww, "transport_post", lambda url, data: _Resp(200, {"ticket_id": "t-8", "position": 4, "est_wait_min": 20}))
     b = gym_beats.heading_out(user.id, "heading out")
-    assert b.kind == "line_d2" and b.text.startswith("line at rsf is 20 min. put you in the virtual queue")
+    assert b.kind == "line_d2" and b.text.startswith("Line at RSF is 20 min. Put you in the virtual queue")
     assert gym_beats.heading_out(user.id, "heading out") is None
 
 

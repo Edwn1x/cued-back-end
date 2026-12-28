@@ -73,11 +73,11 @@ def test_their_own_list_for_today_is_not_called_a_split_day():
     from workouts.start import intro_line
     ex = [{"label": "hip thrust", "sets": [{"planned_weight": 20, "planned_reps": 12}]}]
     one_off = intro_line(ex, "upper", first=True, estimated=False, bubbles=True, one_off=True)
-    assert one_off.startswith("today's session. starting u at 20 on hip thrust") and "upper" not in one_off.lower()
+    assert one_off.startswith("Today's session. Starting you at 20 on hip thrust") and "upper" not in one_off.lower()
     usual = intro_line(ex, "upper", first=True, estimated=False, bubbles=True)
-    assert usual.startswith("upper day.")
+    assert usual.startswith("Upper day.")
     card = intro_line(ex, "upper", first=True, estimated=False, one_off=True)
-    assert card.startswith("today's session.") and "tap a set" in card
+    assert card.startswith("Today's session.") and "Tap a set" in card
 
 
 def test_the_tool_tells_the_coach_to_pass_the_numbers_they_said():

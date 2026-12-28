@@ -22,7 +22,7 @@ import config
 from tests.tier1.test_berkeley_friend_onboarding import _is_extract, _new_signup
 from tests.tier1.test_onboarding_restructure_1 import _bodies, _coach_said, reactions, _flags  # noqa: F401 (fixtures)
 
-GLUE = "also, roughly how many steps u get in a day?"
+GLUE = "Also, roughly how many steps you get in a day?"
 ASK_1 = "physics is a lot of sitting. u know roughly how many steps u get a day, ur phone's health app probably has it"
 ASK_2 = "ur phone tracks steps without a watch, what's a normal day look like?"
 NO_QUESTION = "mb, i heard u lol. ima guess around 4000 steps a day since it's mostly desk stuff, fix it whenever u check."
@@ -76,7 +76,7 @@ def test_the_glued_question_is_never_one_already_asked_twice(db, anthropic_stub,
     oa.handle_onboarding_reply(user, "said ill check steps later")
     sent = _bodies(sms_capture)
     assert len(sent) == 1 and "steps u get in a day?" not in sent[0]
-    assert sent[0].startswith(NO_QUESTION) and "how many cals u eat" in sent[0]   # the next thing, asked once
+    assert sent[0].startswith(NO_QUESTION) and "how many cals you eat" in sent[0]   # the next thing, asked once
 
 
 def test_with_nothing_new_to_ask_the_reply_goes_as_written(db, anthropic_stub, sms_capture, reactions, monkeypatch):

@@ -482,6 +482,20 @@ def _inbound_body(message_id) -> str | None:
         session.close()
 
 
+def _first_card_alone_note(r: dict) -> str:
+    """What the coach is told when a first card went out by itself (workouts/start.py, FIRST_CARD_ALONE_ENABLED):
+    the facts the person has not been given, since no code-sent text went with the card. Facts, not a script."""
+    src = ("a starting guess from their stats, since nothing is known about what they lift" if r.get("estimated")
+           else "set from what they told you they lift")
+    add_on = (" They have never opened a card: it is an iMessage add-on that is not on their phone yet, and one tap "
+              "on the card adds it (nothing goes on their home screen, they never leave Messages)."
+              if r.get("needs_add_on") else "")
+    return (" This is their first card, and it went out by itself: nothing was texted before it or after it, so "
+            f"your reply is the only words they get with it. Keep it short, they are about to lift. The weights are "
+            f"{src}; they can change any number on the card, and what they log is what next time is built from."
+            f"{add_on}")
+
+
 def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=None) -> str:
     from workouts.start import start_workout_session
     one_off = tool_input.get("exercises")
@@ -533,7 +547,11 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
     # this turn is "the card speaking". A parked or refused one is not.
     set_turn_note(user_id, "card_sent", r.get("surface") in ("card", "messages"))
     first = ""
-    if r.get("first"):
+    alone = bool(r.get("alone"))
+    silent = "" if alone else " Reply with exactly [silent]."      # a card that went alone has no other words
+    if alone:
+        first = _first_card_alone_note(r)
+    elif r.get("first"):
         first = (" First card: the intro already told them the weights are a guess from their stats they can edit."
                  if r.get("estimated") else " First card: the intro already said the weights are from what they told you.")
     if r.get("blank"):
@@ -542,8 +560,8 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
                 f"that template_key. Otherwise reply with exactly [silent].")
     if r.get("one_off"):
         return (f"ok: {r['template_key']} session #{r['session_id']} sent as a {how} ({r['sets']} sets) from your "
-                f"one-off list — NOT saved as their routine (their usual {r['template_key']} day is untouched).{first} "
-                f"Reply with exactly [silent].")
+                f"one-off list — NOT saved as their routine (their usual {r['template_key']} day is untouched).{first}"
+                f"{silent}")
     base = f"ok: {r['template_key']} session #{r['session_id']} sent as a {how} ({r['sets']} sets).{first}"
     card = ", ".join(r.get("card") or [])
     if r.get("plan_text") and getattr(config, "CARD_PLAN_TEXT_SILENT_ENABLED", True):
@@ -565,7 +583,9 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
         if card:
             line += f" The card shows: {card} — if you name a weight, it is one of THESE, never another number."
         return base + " " + line
-    return base + " Reply with exactly [silent]."
+    if alone and card:
+        return base + f" The card shows: {card}. If you name a weight, it is one of these."
+    return base + silent
 
 
 def _defaults_again_note(key: str) -> str:
@@ -940,11 +960,16 @@ def handle_set_lift_anchors(user_id: int, tool_input: dict, *, message_id=None) 
             logger.info("LIFT_ANCHORS_SENT_PENDING_CARD user=%s key=%s session=%s setup=%s", user_id, pending, sr["session_id"], setup)
             base = (f"ok: saved {saved}{rej}. Their {sr['template_key']} session #{sr['session_id']} already went out "
                     f"as a {how} ({sr['sets']} sets) starting from these numbers.")
+            if sr.get("alone"):
+                base += _first_card_alone_note(sr)
+                shown = ", ".join(sr.get("card") or [])
+                if shown:
+                    base += f" The card shows: {shown}. If you name a weight, it is one of these."
             if sr.get("used_default") and sr.get("defaults_noted_today"):
                 return base + " " + _defaults_again_note(sr["template_key"])
             if sr.get("used_default"):
                 return base + " " + _defaults_instruction(sr["template_key"], beginner=bool(sr.get("novice")))
-            return base + " Reply with exactly [silent]."
+            return base + ("" if sr.get("alone") else " Reply with exactly [silent].")
         except Exception as e:  # noqa: BLE001 — anchors are saved regardless
             logger.warning("LIFT_ANCHORS_PENDING_CARD_FAILED user=%s key=%s err=%s", user_id, pending, e)
             return f"ok: saved {saved}{rej} — but the card didn't send ({e}); call start_workout_session."
@@ -1847,6 +1872,15 @@ def handle_log_meal(user_id: int, tool_input: dict, *, message_id=None) -> str:
         return "error: description required"
 
     from_app = _canon_app(tool_input.get("from_app"))
+    import meal_parts
+    if meal_parts.on(user_id) or any(isinstance(it, dict) and meal_parts.has_parts(it) for it in items):
+        # An item given as an amount eaten and the numbers for a known amount: code multiplies (meal_parts.py).
+        # One that cannot be worked out is refused whole, like an item missing a macro. Asked of the item as
+        # well as of the switch: numbers that say what amount they are for are never written down as the total,
+        # whoever sent them (the tool that takes them is offered only where the switch is on).
+        items, err = meal_parts.resolve_items(items, printed_only=bool(from_app))
+        if err:
+            return err
     if not from_app:
         # §4: all four macros on every ESTIMATE (app rows are printed-only, blanks allowed).
         for it in items:
@@ -1973,7 +2007,7 @@ def handle_log_meal(user_id: int, tool_input: dict, *, message_id=None) -> str:
     # THIS batch share it; a later separate call gets its own id (never merges meals).
     group_id = uuid.uuid4().hex if config.MEAL_GROUP_ENABLED else None
 
-    logged, guessed = [], []
+    logged, guessed, with_parts = [], [], []
     session = get_session()
     try:
         for it, when_i in zip(items, item_when):
@@ -1989,11 +2023,14 @@ def handle_log_meal(user_id: int, tool_input: dict, *, message_id=None) -> str:
                 source=source, log_type="app_reported" if from_app else "user_reported",
                 confidence="high" if from_app else ("low" if is_guess else None),
                 notes=notes, eaten_at=when_i, meal_group_id=group_id,
+                parts=it.get("_parts"),
             )
             session.add(meal)
             session.flush()
             logged.append((meal.id, meal.description, it.get("calories") or 0,
                            it.get("protein_g") or 0, saw))
+            if it.get("_parts"):
+                with_parts.append((meal.id, it["_parts"], {m: it.get(m) for m in meal_parts.MACROS}))
             if is_guess:
                 guessed.append((meal.id, meal.description))
         session.commit()
@@ -2052,13 +2089,36 @@ def handle_log_meal(user_id: int, tool_input: dict, *, message_id=None) -> str:
             # use the app — record the coexist (no-op when state already exists).
             from food_logger import app_write_side_effects
             app_write_side_effects(user_id, app=from_app)
-    if guessed:
+    import meal_portions
+    if guessed and meal_portions.on(user_id):
+        # The amounts sized by eye, with the calories resting on each, largest first (meal_portions.py).
+        cal_of = {mid: cal for mid, _d, cal, _p, _s in logged}
+        tail += meal_portions.guessed([(m, d, cal_of.get(m, 0)) for m, d in guessed],
+                                      sum(c for _m, _d, c, _p, _s in logged))
+    elif guessed:
         # §1 affordance-in-tool-result: the reply names EVERY guess in one line so the
         # user corrects all of them at once (Sep 22: asked about two of four, three turns).
         names = ", ".join(f"'{d}' [id {m}]" for m, d in guessed)
         tail += (f" | portions guessed: {names} — say every guessed portion in ONE line so they can "
                  "fix any of them at once (\"2 eggs, 3/4 cup yogurt, 2 toasts — fix any of those\"); "
                  "a correction is a manage_log edit on that id")
+
+    import food_reference
+    on_file_ids = set()
+    if with_parts and food_reference.on(user_id):
+        # What is held here about each food (food_reference.py): a number read off a label or a maker's page is
+        # kept for the next person, and an item logged on the coach's own estimate is compared with the table.
+        refined_ids = {r[0] for r in refined}
+        for mid, parts, totals in with_parts:
+            if mid in refined_ids:
+                continue                     # the dining menu's numbers replaced it
+            food_reference.remember_known(parts)
+            said = food_reference.after_log(parts, totals)
+            if said:
+                logger.info("FOOD_REFERENCE_FAR user=%s meal_id=%s %s", user_id, mid, said[:160])
+                tail += f" | [id {mid}] {said}"
+                if "On file from an earlier reading" in said:
+                    on_file_ids.add(mid)     # the posted number is already here: no search to ask for
 
     if getattr(config, "LOG_MEAL_BRAND_HINT_ENABLED", True) and not from_app:
         # Named brand / chain / venue with published nutrition, written with no search this
@@ -2068,11 +2128,26 @@ def handle_log_meal(user_id: int, tool_input: dict, *, message_id=None) -> str:
         from named_brands import names_brand, has_source_tag
         searched = bool(_TURN_STATE.get(user_id, {}).get("web_search_used"))
         refined_ids = {r[0] for r in refined}
+        basis_of = {mid: (parts.get("ref") or {}).get("basis") for mid, parts, _t in with_parts}
         for mid, desc, _cal, _pro, _saw in logged:
             if mid in refined_ids:
                 continue  # menu-matched — the hall is its source
             brand = names_brand(desc)
             if not brand:
+                continue
+            if mid in on_file_ids:
+                continue  # the result already gives the number on file for it (food_reference.py)
+            if basis_of.get(mid) in ("label", "official", "menu", "history"):
+                # logged with its amount and a stated source (meal_parts.py): the numbers are not a guess
+                logger.info("LOG_MEAL_BRAND_SOURCED user=%s meal_id=%s brand=%r basis=%s desc=%r",
+                            user_id, mid, brand, basis_of[mid], desc[:60])
+                continue
+            if mid in basis_of:
+                logger.info("LOG_MEAL_BRAND_UNSOURCED user=%s meal_id=%s brand=%r desc=%r", user_id, mid, brand, desc[:60])
+                tail += (f" | '{desc}' [id {mid}] names a brand ({brand}) and its numbers are your own estimate. "
+                         "The maker posts them: look them up (food_reference first, then web_search for the "
+                         f"brand's OFFICIAL nutrition), then manage_log edit id {mid} `reference` to the posted "
+                         "numbers with basis official; say 'estimate' only if the brand posts nothing")
                 continue
             if searched or has_source_tag(desc):
                 logger.info("LOG_MEAL_BRAND_SOURCED user=%s meal_id=%s brand=%r searched=%s desc=%r",
@@ -2219,11 +2294,45 @@ SET_REMINDER_TOOL = {
 }
 
 
-def set_reminder_tool() -> dict:
+def set_reminder_tool(user=None) -> dict:
     """The set_reminder tool as offered THIS turn. With WATER_REMINDERS_ENABLED it gains
     `every_hours` (an interval reminder between their wake and sleep, every day) and
     names hydration as the canonical use; `time` becomes optional for that shape. Flag
-    off → exactly SET_REMINDER_TOOL. The engine accepts every_hours either way."""
+    off → exactly SET_REMINDER_TOOL. The engine accepts every_hours either way.
+
+    `user`: whose turn it is. With REMINDER_FOLLOWS_ENABLED (or for someone on the trial list) the tool also takes
+    `after`, a reminder that follows a logged meal or workout. `user=None` is the list everyone is sent
+    (shared_tools.py): it changes only when the switch itself is on."""
+    import reminders as _reminders
+    base = _set_reminder_base()
+    if not _reminders.follows_on(user):
+        return base
+    tool = copy.deepcopy(base)
+    tool["description"] += (
+        " When what they asked for comes AFTER something they do, not at a time on the clock ('after lunch', 'once "
+        "I've eaten', 'after dessert', 'when I'm done at the gym'), pass `after`: code sends it that many minutes "
+        "after they log the meal or the workout, whenever that is that day. `time` is then when it goes on a day "
+        "they log nothing, so make it the latest that still makes sense. Do not guess a clock time for something "
+        "that follows a meal."
+    )
+    tool["input_schema"]["properties"]["after"] = {
+        "type": "object",
+        "description": "send it after something they log, instead of at a fixed time",
+        "properties": {
+            "what": {"type": "string", "enum": ["meal", "workout"]},
+            "delay_min": {"type": "integer", "description": "minutes after it is logged (default 30)"},
+            "from": {"type": "string",
+                     "description": "local 'HH:MM' (24h): only one logged from this time on counts, e.g. '11:00' for "
+                                    "lunch, '17:30' for dinner. Omit for the 3 hours before `time`."},
+        },
+        "required": ["what"],
+    }
+    tool["input_schema"]["properties"]["time"]["description"] += \
+        "; with `after`, the time it goes on a day nothing is logged"
+    return tool
+
+
+def _set_reminder_base() -> dict:
     if not config.WATER_REMINDERS_ENABLED:
         return SET_REMINDER_TOOL
     tool = copy.deepcopy(SET_REMINDER_TOOL)
@@ -2540,10 +2649,12 @@ UPDATE_REMINDER_TOOL = {
 
 
 def handle_set_reminder(user_id: int, tool_input: dict, *, message_id=None) -> str:
-    from reminders import create_reminder, describe, _tz
+    from reminders import create_reminder, describe, follows_on, nearby_note, _tz
+    # `after` (a reminder that follows a logged meal or workout) is read only for someone the build is on for.
+    after = tool_input.get("after") if follows_on(user_id) else None
     r = create_reminder(user_id, tool_input.get("text"), tool_input.get("time"),
                         days=tool_input.get("days"), date_str=tool_input.get("date"), source="model",
-                        every_hours=tool_input.get("every_hours"))
+                        every_hours=tool_input.get("every_hours"), after=after)
     if "error" in r:
         return f"error: {r['error']}"
     session = get_session()
@@ -2552,9 +2663,11 @@ def handle_set_reminder(user_id: int, tool_input: dict, *, message_id=None) -> s
         row = session.get(Reminder, r["id"])
         user = session.get(User, user_id)
         note = f"; {r['note']} — tell them that in your reply" if r.get("note") else ""
-        return f"ok: reminder set — {describe(row, _tz(user.user_timezone if user else None), user)}{note}"
+        out = f"ok: reminder set — {describe(row, _tz(user.user_timezone if user else None), user)}{note}"
     finally:
         session.close()
+    near = nearby_note(user_id, r["id"])       # None unless one-text-per-moment is on for them and one is close
+    return f"{out}\n{near}" if near else out
 
 
 def handle_save_routine(user_id: int, tool_input: dict, *, message_id=None) -> str:
@@ -3354,6 +3467,27 @@ def handle_manage_log(user_id: int, tool_input: dict, *, message_id=None) -> str
         noop_note = None
         from_app = _canon_app(tool_input.get("from_app")) if entity == "meal" else None
         old_cal = getattr(row, "calories", None)
+        amounts_note = ""
+        if entity == "meal":
+            # A meal logged as an amount and the numbers it is multiplied from (meal_parts.py): a correction to
+            # the amount, the share eaten or the reference sets all four totals in code. A finished number edited
+            # directly on such a row drops the amount, since the totals no longer follow from it.
+            import meal_parts
+            _now_iso = _naive_utcnow().isoformat()
+            if meal_parts.wants_edit(fields):
+                p_applied, p_err = meal_parts.apply_edit(row, fields, audit, _now_iso)
+                if p_err:
+                    return p_err
+                applied.update(p_applied)
+                fields = {k: v for k, v in fields.items()
+                          if k not in meal_parts.EDIT_KEYS and k not in meal_parts.MACROS and k != "description"}
+                amounts_note = (f" | now '{row.description}': {row.calories or 0} cal, {row.protein_g or 0} g protein, "
+                                f"{row.carbs_g or 0} g carbs, {row.fat_g or 0} g fat, worked out from the amount")
+                if not p_applied and not fields:
+                    return (f"ok: meal id={entry_id} already had that amount and reference; nothing changed "
+                            f"('{row.description}', {row.calories or 0} cal)")
+            else:
+                meal_parts.after_direct_edit(row, fields, audit, _now_iso)
         # A day move (event_date) must land BEFORE a time move (event_time) in the
         # same call — event_time reads its target day off the row's CURRENT
         # occurred_at, so a combined {"date": ..., "starts_at": ...} edit only lands
@@ -3524,8 +3658,8 @@ def handle_manage_log(user_id: int, tool_input: dict, *, message_id=None) -> str
             from food_logger import app_write_side_effects
             app_write_side_effects(user_id, app=from_app)
         if noop_note:
-            return f"ok: edited {entity} id={entry_id} ({applied}). {noop_note}" + day + parity
-        return f"ok: edited {entity} id={entry_id} ({applied})" + day + parity
+            return f"ok: edited {entity} id={entry_id} ({applied}). {noop_note}" + amounts_note + day + parity
+        return f"ok: edited {entity} id={entry_id} ({applied})" + amounts_note + day + parity
     finally:
         session.close()
 
@@ -4716,6 +4850,9 @@ SEND_POLL_TOOL = {
 }
 
 
+POLL_AFTER_REPLY = "poll_after_reply"
+
+
 def handle_send_poll(user_id: int, tool_input: dict, *, message_id=None) -> str:
     """An iMessage poll (or its SMS list fallback) via polls.send_poll_to_user — every gate
     (setup done, one open poll, 2–4 distinct short options) answers with an honest line."""
@@ -4734,6 +4871,29 @@ def handle_send_poll(user_id: int, tool_input: dict, *, message_id=None) -> str:
             set_turn_note(user_id, "poll_answer_shown", True)
             record_note(user_id, "coach", ti.get("title"), answered)
             return answered
+    try:
+        import sunday_review
+        follows = sunday_review.poll_follows_reply(user_id)
+    except Exception as e:  # noqa: BLE001 — the poll still goes, the old way
+        logger.warning("POLL_FOLLOWS_REPLY_CHECK_FAILED user=%s err=%s", user_id, e)
+        follows = False
+    if follows:
+        # In an open sit-down the poll is the confirm at the end of the coach's read. Sent from here it would land
+        # before the read (the reply text goes out when the turn ends), and "reply with nothing" would lose the read
+        # altogether (live replay 2026-12-27, 1 of 9). So it waits for the reply and goes right after it.
+        from polls import validate
+        cleaned = validate(ti.get("title"), ti.get("options"), ti.get("topic"))
+        if isinstance(cleaned, str):
+            return cleaned
+        st = _TURN_STATE.setdefault(user_id, {"reacted": False, "reply_to": None})
+        queued = st.setdefault("after_reply", [])
+        if any(t == POLL_AFTER_REPLY for _b, t in queued):
+            return "ok: a poll is already going out after your reply; one is enough"
+        queued.append(({"title": cleaned[0], "options": cleaned[1], "topic": ti.get("topic")}, POLL_AFTER_REPLY))
+        logger.info("SEND_POLL user=%s when=after_reply title=%r", user_id, cleaned[0][:60])
+        return ("ok: the poll goes out right after your reply, as its last bubble. Now write the reply itself: "
+                "anything you wrote before this call was not sent, so your reply is the whole message. Do not "
+                "repeat the poll's question in words.")
     out = send_poll_to_user(user_id, ti.get("title"), ti.get("options"), topic=ti.get("topic"), source="coach")
     logger.info("SEND_POLL user=%s ok=%s title=%r", user_id, out.startswith("ok:"), str(ti.get("title") or "")[:60])
     return out
@@ -4983,12 +5143,12 @@ def handle_move_to_imessage(user_id: int, tool_input: dict, *, message_id=None) 
     import sms as _sms
     if (tool_input or {}).get("knows_iphone") is False:
         body = _sms.normalize_for_sms(
-            f"if you're on an iPhone: tap this once and send the text it opens, and i'll pick up over there on "
-            f"iMessage: {link}\n\nnot on an iPhone? skip this, texting here works fine")
+            f"If you're on an iPhone: tap this once and send the text it opens, and I'll pick up over there on "
+            f"iMessage: {link}\n\nNot on an iPhone? Skip this, texting here works fine")
     else:
         body = _sms.normalize_for_sms(
-            f"tap this once and send the text it opens, i'll pick up over there: {link}\n\n"
-            f"if my reply doesn't show up there, save that number as a contact, iphone hides new numbers sometimes")
+            f"Tap this once and send the text it opens, I'll pick up over there: {link}\n\n"
+            f"If my reply doesn't show up there, save that number as a contact, iPhone hides new numbers sometimes")
     try:
         sid = _sms._send_single(phone, body)
     except Exception as e:  # noqa: BLE001
@@ -5779,6 +5939,13 @@ def flush_after_reply(user_id: int, turn: dict) -> int:
         for body, message_type in items:
             if message_type == profile_page.PROFILE_MESSAGE_TYPE:
                 profile_page.send_profile(user_id)        # a card or the link, decided at send time
+            elif message_type == POLL_AFTER_REPLY:
+                from polls import send_poll_to_user
+                out = send_poll_to_user(user_id, body["title"], body["options"], topic=body.get("topic"), source="coach")
+                if not str(out).startswith("ok"):
+                    # The question still has to reach them: in words, the way a poll that cannot go always does.
+                    logger.warning("POLL_AFTER_REPLY_FAILED user=%s out=%r", user_id, str(out)[:120])
+                    send_sms(phone, body["title"], user_id=user_id, message_type="freeform")
             elif message_type == "chart":
                 import charts
                 charts.send(user_id, body)
@@ -8217,6 +8384,12 @@ _HANDLERS = {
     "match_meal_history": handle_match_meal_history,
     "match_dining_item": handle_match_dining_item,
     "usda_food_lookup": handle_usda_food_lookup,
+    # What a food holds, from the table and the saved look-ups held here (food_reference.py).
+    "food_reference": lambda user_id, tool_input, **kw: __import__("food_reference").handle_food_reference(
+        user_id, tool_input, **kw),
+    # A photo they texted in the last few hours, handed back to look at again (photo_keep.py).
+    "look_at_photo": lambda user_id, tool_input, **kw: __import__("photo_keep").handle_look_at_photo(
+        user_id, tool_input, **kw),
 }
 
 
@@ -8229,6 +8402,7 @@ READ_ONLY_TOOLS = frozenset({
     "get_weather", "lookup_events", "schedule_rundown", "get_dining_menu",
     "match_meal_history", "match_dining_item", "usda_food_lookup", "find_study_space",
     "react_to_message", "reply_in_thread", "send_with_effect",
+    "food_reference", "look_at_photo",
 })
 
 

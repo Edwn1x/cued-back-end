@@ -137,7 +137,7 @@ def test_angel_gets_a_chest_and_biceps_card_not_full_body(db, imessage_on, sidec
                       lift_anchors=TEMPLATE_ANCHORS)   # lifts on file → template loads, no first-card ask
     r = start_workout_session(angel.id)
     assert r["template_key"] == "chest_biceps"
-    assert sidecar_ok == ["chest + biceps day. starting u at 135 on bench press — first card, weights are off what u told me. tap a set and change the number if it's off, i'll remember."]
+    assert sidecar_ok == ["Chest + biceps day. Starting you at 135 on bench press — first card, weights are off what you told me. Tap a set and change the number if it's off, I'll remember."]
     assert card_ok[0]["caption"].startswith("chest + biceps · ")
     s = get_session()
     try:
@@ -160,7 +160,7 @@ def test_unmapped_split_refuses_with_an_ask_instead_of_a_full_body_card(db, imes
     assert out.startswith("error: their split isn't mapped") and "save_routine" in out
     assert sidecar_ok == [] and card_ok == []                                         # nothing went out
     # naming a body-part day still works without a saved cycle
-    assert dispatch_tool("start_workout_session", {"template_key": "chest_biceps"}, u.id) == "ok" or "chest" in sidecar_ok[0]
+    assert dispatch_tool("start_workout_session", {"template_key": "chest_biceps"}, u.id) == "ok" or "Chest" in sidecar_ok[0]
 
 
 def test_session_summary_and_caption_use_the_readable_day_label(db, imessage_on, sidecar_ok, card_ok):
@@ -171,7 +171,7 @@ def test_session_summary_and_caption_use_the_readable_day_label(db, imessage_on,
     assert r["template_key"] == "legs_shoulders" and card_ok[0]["caption"].startswith("legs + shoulders · ")
     head = format_summary({"template_key": "legs_shoulders", "weekday": "tue", "minutes": 0, "pr_count": 0,
                            "volume_lb": 0, "sets_done": 3, "lines": []}).splitlines()[0]
-    assert head == "legs + shoulders · tue"
+    assert head == "Legs + shoulders · tue"
 
 
 # ─── saving the split from the loop (save_routine tool, form 2) ─────────────

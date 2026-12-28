@@ -31,10 +31,10 @@ import config
 logger = logging.getLogger("cued.water_offer")
 
 MESSAGE_TYPE = "water_offer"
-OFFER_TEXT = ("one more thing: want me to ping u to drink water every few hours while ur up? "
-              "yes or no")
-YES_REPLY = "bet, every ~{n}h while ur up. say 'stop the water reminders' anytime"
-NO_REPLY = "all good, won't bring it up again"
+OFFER_TEXT = ("One more thing: want me to ping you to drink water every few hours while you're up? "
+              "Yes or no")
+YES_REPLY = "Got it, every ~{n}h while you're up. Say 'stop the water reminders' anytime"
+NO_REPLY = "All good, won't bring it up again"
 REMINDER_TEXT = "drink water"
 WATER_OFFER_DEFAULT_HOURS = 3
 WATER_OFFER_MAX_AGE_HOURS = 48    # a yes two days later is still a yes; older → lapsed
@@ -266,7 +266,7 @@ def handle_reply(user_id: int, text: str) -> str | None:
             r = create_reminder(user_id, REMINDER_TEXT, None, every_hours=n, source="offer")
             if "error" in r:
                 logger.warning("WATER_OFFER_CREATE_FAILED user=%s err=%s", user_id, r["error"])
-                return "hm, couldn't set that up just now. say 'remind me to drink water' later and i'll sort it"
+                return "Hm, couldn't set that up just now. Say 'remind me to drink water' later and I'll sort it"
             logger.info("WATER_OFFER_YES user=%s every_hours=%s reminder=%s", user_id, n, r.get("id"))
             return YES_REPLY.format(n=n)
         if NO_RE.match(body):

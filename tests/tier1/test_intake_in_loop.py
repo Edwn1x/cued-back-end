@@ -144,7 +144,7 @@ def test_a_meal_mid_setup_is_logged_and_the_question_rides_the_same_reply(db, sm
     assert db.query(Meal).filter(Meal.user_id == u.id).count() == 1
     out = _bodies(sms_capture)
     assert len(out) == 1, "one bubble: the meal AND the next ask — no 'logged. back to setup' second line"
-    assert out[0] == "chicken burrito, ~650 cal and 35g protein. logged. also, ur height and weight?"
+    assert out[0] == "chicken burrito, ~650 cal and 35g protein. logged. Also, your height and weight?"
 
 
 def test_stats_land_and_the_unknowns_the_block_lists_are_the_ones_after_this_turn(db, sms_capture, anthropic_stub, monkeypatch):
@@ -237,7 +237,7 @@ def test_a_silent_non_continuation_reply_still_gets_the_next_ask(db, sms_capture
     _intake_counter(monkeypatch)
     anthropic_stub.reply_with(lambda kw: "[silent]" if _is_loop(kw) else "{}")
     appmod.process_buffered_message(u.id, "ok", "freeform")
-    assert _bodies(sms_capture) == ["quick one: ur height and weight?"]
+    assert _bodies(sms_capture) == ["Quick one: your height and weight?"]
 
 
 def test_card_ask_mode_when_they_want_the_workout_before_the_basics(db, sms_capture, anthropic_stub, monkeypatch):

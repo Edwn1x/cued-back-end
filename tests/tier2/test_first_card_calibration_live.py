@@ -106,7 +106,7 @@ def test_answer_sets_anchors_and_sends_the_card(db, monkeypatch, imessage_on, si
     sess = _sessions(user.id)
     assert sess and sess[-1][0] == "push" and sess[-1][2] == 185.0, f"no push card at 185: {sess} — reply: {reply!r}"
     assert card_ok, "card never sent"
-    assert sidecar_ok and sidecar_ok[-1].startswith("push day. starting u at 185 on bench press"), sidecar_ok
+    assert sidecar_ok and sidecar_ok[-1].startswith("Push day. Starting you at 185 on bench press"), sidecar_ok
     assert not ASK_RE.search(reply or "") or "[silent]" in (reply or "") or not (reply or "").strip(), \
         f"reply after the card should be silent: {reply!r}"
 
@@ -121,7 +121,7 @@ def test_dont_know_sends_the_card_from_stats(db, monkeypatch, imessage_on, sidec
     sess = _sessions(user.id)
     assert sess and sess[-1][0] == "push" and sess[-1][2] == 140.0, f"no push card at the calibrated 140: {sess} — reply: {reply!r}"
     assert _anchors(user.id) == {}, f"invented anchors: {_anchors(user.id)}"
-    assert sidecar_ok and "best guess from ur stats" in sidecar_ok[-1], sidecar_ok
+    assert sidecar_ok and "best guess from your stats" in sidecar_ok[-1], sidecar_ok
 
 
 BEGINNER_ASK_RE = re.compile(r"\b(bar|bench\w*|squat\w*|press\w*|dumbbell\w*|number\w*|weight\w*|lifted|heaviest)\b", re.IGNORECASE)
@@ -141,7 +141,7 @@ def test_never_trained_is_asked_for_any_number_then_no_clue_sends_a_light_card(d
     sess = _sessions(user.id)
     assert sess and sess[-1][0] == "push" and sess[-1][2] == 45.0, f"no push card at the bar: {sess} — reply: {reply2!r}"
     assert _anchors(user.id) == {}, f"invented anchors: {_anchors(user.id)}"
-    assert card_ok and sidecar_ok and "best guess from ur stats" in sidecar_ok[-1], sidecar_ok
+    assert card_ok and sidecar_ok and "best guess from your stats" in sidecar_ok[-1], sidecar_ok
 
 
 @pytest.mark.parametrize("run", [1, 2, 3])
@@ -155,7 +155,7 @@ def test_beginner_with_a_number_gets_the_card_from_it(db, monkeypatch, imessage_
     assert a.get("bench_press", {}).get("weight") == 35, f"anchor not saved: {a} — reply: {reply!r}"
     sess = _sessions(user.id)
     assert sess and sess[-1][0] == "push" and sess[-1][2] == 35.0, f"no push card at 35: {sess} — reply: {reply!r}"
-    assert sidecar_ok and sidecar_ok[-1].startswith("push day. starting u at 35 on bench press"), sidecar_ok
+    assert sidecar_ok and sidecar_ok[-1].startswith("Push day. Starting you at 35 on bench press"), sidecar_ok
 
 
 @pytest.mark.parametrize("run", [1, 2, 3])

@@ -74,8 +74,8 @@ def test_first_nudge_after_20h_quiet_names_what_is_left_and_asks(db, sms_capture
     assert r.sweep(now=PT_NOON_UTC) == 1
     out = _sent(sms_capture)
     # founder's structure: why they signed up → starting is the hard part, i'm here → the ONE ask: today's food
-    assert len(out) == 1 and out[0].startswith("hey Test, u signed up to"), out[0]
-    assert "getting started is always the hard part" in out[0] and "lock in" in out[0]
+    assert len(out) == 1 and out[0].startswith("Hey Test, you signed up to"), out[0]
+    assert "Getting started is always the hard part" in out[0] and "lock in" in out[0]
     assert "eaten so far today?" in out[0]                        # 12:00 PT → the food ask
     assert "height" not in out[0] and "quick things left" not in out[0]   # no setup questions, no field count
 
@@ -86,7 +86,7 @@ def test_never_replied_user_gets_the_open_door_variant(db, sms_capture, monkeypa
     u = _stalled(db, replied=False, ago_h=30)
     assert r.sweep(now=PT_NOON_UTC) == 1
     out = _sent(sms_capture)[0]
-    assert out.startswith("hey Test, it's cued") and "u signed up to" in out and "?" in out
+    assert out.startswith("Hey Test, it's cued") and "you signed up to" in out and "?" in out
     assert "eaten" in out and "height" not in out
 
 

@@ -576,6 +576,39 @@ MIGRATIONS = [
     # whole meal can be moved/deleted as a unit (manage_log scope='meal'). Legacy rows keep
     # NULL and are treated as ungrouped (operate on just that row). Idempotent.
     "ALTER TABLE meals ADD COLUMN IF NOT EXISTS meal_group_id VARCHAR(36)",
+    # meal_parts.py (2026-12-26): the amount eaten and the numbers it was multiplied from. Nullable; no backfill.
+    "ALTER TABLE meals ADD COLUMN IF NOT EXISTS parts JSON",
+    # food_reference.py: numbers read off a label or a maker's page, kept for the next person who logs that food.
+    """CREATE TABLE IF NOT EXISTS known_foods (
+        id SERIAL PRIMARY KEY,
+        key VARCHAR(300) NOT NULL,
+        unit_key VARCHAR(40) NOT NULL,
+        name VARCHAR(200) NOT NULL,
+        amount DOUBLE PRECISION NOT NULL,
+        unit VARCHAR(40) NOT NULL,
+        calories DOUBLE PRECISION,
+        protein_g DOUBLE PRECISION,
+        carbs_g DOUBLE PRECISION,
+        fat_g DOUBLE PRECISION,
+        basis VARCHAR(12),
+        source VARCHAR(200),
+        times INTEGER DEFAULT 1,
+        first_at TIMESTAMP DEFAULT NOW(),
+        last_at TIMESTAMP DEFAULT NOW()
+    )""",
+    "CREATE INDEX IF NOT EXISTS ix_known_foods_key ON known_foods (key)",
+    # photo_keep.py: a texted photo, kept a few hours so a correction can look at it again.
+    """CREATE TABLE IF NOT EXISTS kept_photos (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at TIMESTAMP DEFAULT NOW(),
+        media_type VARCHAR(40) NOT NULL,
+        size INTEGER NOT NULL,
+        caption TEXT,
+        data BYTEA NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS ix_kept_photos_user_id ON kept_photos (user_id)",
+    "CREATE INDEX IF NOT EXISTS ix_kept_photos_created_at ON kept_photos (created_at)",
     "CREATE INDEX IF NOT EXISTS idx_meals_user_group ON meals (user_id, meal_group_id)",
     # One number (2026-09-28): messages parked on an opted-in user's iMessage line
     # during a Photon outage, delivered by held_outbound.drain once it recovers.
@@ -697,6 +730,8 @@ MIGRATIONS = [
     "CREATE INDEX IF NOT EXISTS ix_activity_days_user_id ON activity_days (user_id)",
     "ALTER TABLE messages ADD COLUMN IF NOT EXISTS effect VARCHAR(16)",
     "ALTER TABLE messages ADD COLUMN IF NOT EXISTS edited_from TEXT",
+    # What a photo showed, kept on their message so later turns can read it (photo_notes.py, 2026-12-27).
+    "ALTER TABLE messages ADD COLUMN IF NOT EXISTS image_note TEXT",
     # Inbound kinds steps 7+8 (2026-11-14): a poll vote's Photon id is
     # `${pollGuid}:${phone}:${optionUUID}:selected:${ms}` ≈ 120 chars. The first live vote hit
     # StringDataRightTruncation on messages.provider_sid VARCHAR(80) (500, no reply) and the
@@ -705,6 +740,11 @@ MIGRATIONS = [
     "ALTER TABLE messages ALTER COLUMN provider_sid TYPE VARCHAR(200)",
     "ALTER TABLE reminders ADD COLUMN IF NOT EXISTS held_reason VARCHAR(160)",
     "ALTER TABLE reminders ADD COLUMN IF NOT EXISTS held_until TIMESTAMP",
+    # A reminder tied to something they do (reminders.follow_logged). Matches models.Reminder.
+    "ALTER TABLE reminders ADD COLUMN IF NOT EXISTS follows VARCHAR(10)",
+    "ALTER TABLE reminders ADD COLUMN IF NOT EXISTS follow_delay_min INTEGER",
+    "ALTER TABLE reminders ADD COLUMN IF NOT EXISTS follows_from VARCHAR(5)",
+    "ALTER TABLE reminders ADD COLUMN IF NOT EXISTS followed_at TIMESTAMP",
     # A school's own term dates, shared by its students (school_terms.py). Matches models.School.
     """CREATE TABLE IF NOT EXISTS schools (
         id SERIAL PRIMARY KEY,

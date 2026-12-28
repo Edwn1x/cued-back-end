@@ -108,13 +108,11 @@ def test_switched_off_the_plain_text_goes(db, monkeypatch):
 
 
 def test_the_sms_layout_is_sent_exactly_as_built(db, monkeypatch):
-    """Plain voice capitalizes line starts and collapses spaces; the layout is exempt. (Demo to the founder,
-    12-09: it arrived as "Squat 35×12 ×3".)"""
+    """The layout's lowercase lines and two-space columns reach the phone as built. (Demo to the founder, 12-09: a
+    step that re-spelled every outgoing text sent it as "Squat 35×12 ×3"; that step is gone since 2026-12-27.)"""
     import sms
     from workouts.summary_card import sms_text
     u = make_user(db, onboarding_step=3)
-    import plain_voice
-    monkeypatch.setattr(plain_voice, "for_user_id", lambda uid, text: text.upper())
     captured = []
     monkeypatch.setattr(sms, "_send_single", lambda phone, body: (captured.append(body), "SM1")[1])
     monkeypatch.setattr(sms, "_resolve_channel", lambda uid: "sms")

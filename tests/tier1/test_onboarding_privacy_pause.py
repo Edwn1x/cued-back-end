@@ -64,7 +64,7 @@ def test_ordinary_turn_still_gets_the_question_backstop(db, anthropic_stub, sms_
     caplog.set_level(logging.INFO)
     oa.handle_onboarding_reply(user, "i cook myself")
     out = _bodies(sms_capture)
-    assert len(out) == 1 and "also," in out[0] and out[0].endswith("?")
+    assert len(out) == 1 and "move. Also," in out[0] and out[0].endswith("?")   # after a full stop it opens its own sentence
     assert "ONBOARDING_QUESTION_APPENDED" in caplog.text
 
 

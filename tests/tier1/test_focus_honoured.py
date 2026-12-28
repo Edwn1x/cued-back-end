@@ -73,7 +73,7 @@ def test_asked_to_leave_food_out_the_close_has_no_numbers_and_no_text_me_what_yo
     u = _left_out(db, _goal(db, _ready(db), ["training"]))
     _close(u)
     out = _bodies(sms_capture)
-    assert len(out) == 1 and out[0].startswith("week one:"), out
+    assert len(out) == 1 and out[0].startswith("Week one:"), out
     assert not any("cal" in b and "protein" in b for b in out)
     assert not any("what you eat" in b.lower() or "what u eat" in b.lower() for b in out)
 
@@ -82,7 +82,7 @@ def test_their_reaction_still_goes_and_it_is_all_the_first_bubble_says(db, sms_c
     u = _left_out(db, _goal(db, _ready(db), ["training"]))
     _close(u, reaction="Got it, I'll stop asking about food")
     out = _bodies(sms_capture)
-    assert out[0] == "Got it, I'll stop asking about food" and out[1].startswith("week one:") and len(out) == 2
+    assert out[0] == "Got it, I'll stop asking about food" and out[1].startswith("Week one:") and len(out) == 2
 
 
 @pytest.mark.parametrize("focus", [["food", "training"], ["training"], None])
@@ -182,7 +182,7 @@ def test_the_setup_card_line_does_not_ask_for_food_when_they_are_here_for_workou
     assert out[-1].endswith("this card's ready") and "eat" not in " ".join(out)
     v = _ready(db, onboarding_step=3, phone="+15550007002")
     cs.send_breakdown_if_due(v.id, v.phone, setup=True)
-    assert _bodies(sms_capture)[-1].endswith("til then, text me what u eat")
+    assert _bodies(sms_capture)[-1].endswith("Til then, text me what you eat")
 
 
 # ── the coach closes setup ────────────────────────────────────────────────────

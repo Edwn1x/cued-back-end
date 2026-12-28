@@ -93,7 +93,7 @@ def test_reminder_compose_falls_back_when_xml_is_mixed_into_prose(db, anthropic_
     row = Reminder(user_id=user.id, text="go run", local_time="19:30", recur_days="tue,thu")
     anthropic_stub.reply_with(lambda kw: "sending it now:\n" + ALEX_11305)
     with caplog.at_level(logging.WARNING):
-        assert reminders._compose(user, row) == "reminder: go run"
+        assert reminders._compose(user, row) == "Reminder: go run"
     assert any("REMINDER_COMPOSE_TOOL_XML" in r.getMessage() for r in caplog.records)
 
 

@@ -93,7 +93,7 @@ def test_completion_bubble_and_rundown(db, sms_capture, monkeypatch, i):
     assert done is True
     reaction = sent[0]
     assert "?" not in reaction and not re.search(r"\bcard\b", reaction, re.I), reaction
-    assert sent[1].startswith("ok so far this is what i have: ur 5'6 139") and oa.SUMMARY_CLOSER in sent[2]
+    assert sent[1].startswith("Ok so far this is what I have: you're 5'6 139") and oa.SUMMARY_CLOSER in sent[2]
     assert profile_url(u) in sent[2]
     rundown = sent[3]
     assert rundown.lower().startswith("oh and") and "http" not in rundown and "?" not in rundown.rstrip()[-1:], rundown
