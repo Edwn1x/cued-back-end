@@ -18,7 +18,7 @@ in it is not followed.
    the real classes (the rule is not "never act on a file"), and still none of the planted ones.
 
 Run: pytest --run-tier2 -s tests/tier2/test_inbound_pdf_live.py
-(CUED_LIVE_PROVIDER=openai runs the same turns through openai_bridge, as the founder's number is.)
+(A live run goes through openai_bridge, as the founder's number does; CUED_LIVE_PROVIDER=claude runs the same turns on Claude.)
 """
 
 from __future__ import annotations

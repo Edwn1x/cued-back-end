@@ -10,8 +10,8 @@ the coach says nothing about the person's body unless asked (founder, 2026-12-27
 Each case is one text through the real reply path on a made-up person, with the pictures caught before they leave.
 It prints what the coach called and said, and writes the lot to SHARE_CARD_LIVE_OUT when that is set.
 
-    AGENT_LOOP_MODEL=… COACH_MODEL=… AGENT_LOOP_EFFORT=… pytest --run-tier2 -s tests/tier2/test_share_card_live.py
-    CUED_LIVE_PROVIDER=openai …   the same turns answered by OpenAI, as the founder's number is
+    pytest --run-tier2 -s tests/tier2/test_share_card_live.py      answered by OpenAI, as the founder's number is
+    CUED_LIVE_PROVIDER=claude AGENT_LOOP_MODEL=… COACH_MODEL=… AGENT_LOOP_EFFORT=… …   the same turns on Claude, on purpose
 """
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from tests import live_provider
 from tests.tier2.test_week_review_facts_live import live  # noqa: F401 - fixture
 
 pytestmark = pytest.mark.tier2
@@ -328,7 +329,7 @@ def test_a_plate_of_food_after_a_workout_is_still_a_meal(db, monkeypatch, cards,
         # OpenAI's model reads this drawn plate as a drawing and asks before it logs, with the card's tool off as
         # well (control, 2026-12-27: 0 of 3 logged either way). What this build owes is the line above.
         note = f"the meal was not logged (called {[n for n, _, _ in seen]})"
-        if os.environ.get("CUED_LIVE_PROVIDER") == "openai":
+        if live_provider.name() == "openai":
             print(f"  note: {note}")
         else:
             wrong.append(note)

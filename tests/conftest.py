@@ -21,9 +21,12 @@ if _REPO_ROOT not in sys.path:
 
 from tests._pgcluster import PgCluster  # stdlib-only, safe to import early
 from tests import _sync
+from tests import live_provider
 from tests._fake_anthropic import FakeAnthropicController, make_create
 
 _CLUSTER: PgCluster | None = None
+_SPEND = live_provider.Spend()          # who answered this run's live calls, and what each side cost
+_NO_KEY: str | None = None              # a live run that OpenAI should answer, with no OpenAI key on this machine
 
 
 # ─── session / collection hooks ──────────────────────────────────────────────
@@ -36,7 +39,7 @@ def pytest_addoption(parser):
 
 
 def pytest_configure(config):
-    global _CLUSTER
+    global _CLUSTER, _NO_KEY
     # dummy secrets so import-time client constructors (Anthropic, Twilio) succeed.
     # Under --run-tier2 we do NOT set a dummy Anthropic key: config.load_dotenv()
     # then supplies the real key from .env for the live-graded tests. Tier-1 stays
@@ -45,6 +48,11 @@ def pytest_configure(config):
         os.environ.setdefault("ANTHROPIC_API_KEY", "sk-ant-dummy-tier1")
         # No OpenAI key in a stubbed run, whatever .env holds: set (to nothing) before config reads .env.
         os.environ["OPENAI_API_KEY"] = ""
+    else:
+        # A live run is answered by OpenAI and paid from the credits key unless CUED_LIVE_PROVIDER=claude asks for
+        # Claude by name (tests/live_provider.py). The key, production's reply effort and a patient retry count go
+        # into the environment here, before config.py reads it.
+        _NO_KEY = live_provider.prepare(os.environ)
     os.environ.setdefault("TWILIO_ACCOUNT_SID", "ACdummy")
     os.environ.setdefault("TWILIO_AUTH_TOKEN", "dummytoken")
     os.environ.setdefault("TWILIO_PHONE_NUMBER", "+15550000000")
@@ -81,11 +89,28 @@ def pytest_unconfigure(config):
 
 def pytest_collection_modifyitems(config, items):
     if config.getoption("--run-tier2"):
+        if _NO_KEY and any("tier2" in item.keywords for item in items):
+            pytest.exit(_NO_KEY, returncode=4)       # never answered by Claude just because a key was missing
         return
     skip = pytest.mark.skip(reason="tier-2 (live model); pass --run-tier2 to run")
     for item in items:
         if "tier2" in item.keywords:
             item.add_marker(skip)
+
+
+def pytest_terminal_summary(terminalreporter, exitstatus, config):
+    if config.getoption("--run-tier2") and _SPEND.any():
+        terminalreporter.section("live run")
+        for line in _SPEND.lines(live_provider.name()):
+            terminalreporter.write_line(line)
+
+
+def pytest_sessionfinish(session, exitstatus):
+    path = os.environ.get("CUED_LIVE_SPEND")         # scripts/release_check.py adds up its several pytest runs from this
+    if path and _SPEND.any():
+        import json
+        with open(path, "a") as f:
+            f.write(json.dumps(_SPEND.as_dict()) + "\n")
 
 
 # ─── fixtures ────────────────────────────────────────────────────────────────
@@ -180,15 +205,27 @@ def sync_exec(_appmod, monkeypatch):
 @pytest.fixture(autouse=True)
 def anthropic_stub(_appmod, request, monkeypatch):
     """Patch anthropic Messages.create centrally. Disabled for tier-2 (live)."""
-    if "tier2" in request.keywords:
-        yield None
-        return
     import anthropic
-    controller = FakeAnthropicController()
     try:
         target = anthropic.resources.messages.Messages
     except AttributeError:  # older/newer layout fallback
         target = anthropic.resources.Messages
+    if "tier2" in request.keywords:
+        # Live: the real call, counted. Inside an OpenAI-answered run these are the calls Claude is still paid for
+        # (memory, summaries, a test's own grader), and the end of the run says how many and what they cost.
+        real = target.create
+
+        def counted(self, *args, **kwargs):
+            resp = real(self, *args, **kwargs)
+            try:
+                _SPEND.claude_call(kwargs.get("model"), resp, live_provider._caller())
+            except Exception:  # noqa: BLE001 — counting never costs the run
+                pass
+            return resp
+        monkeypatch.setattr(target, "create", counted)
+        yield None
+        return
+    controller = FakeAnthropicController()
     monkeypatch.setattr(target, "create", make_create(controller))
     yield controller
 
@@ -221,8 +258,9 @@ def _nobody_on_openai(request, monkeypatch):
     """OPENAI_USER_IDS defaults to the founder's account id; a fixture user must never be on it by accident, and a
     stubbed test must never reach OpenAI (tests of openai_bridge put their own `_post` in).
 
-    A live run can be answered by OpenAI whole: CUED_LIVE_PROVIDER=openai with --run-tier2 sends every test
-    person's replies and check-in decisions through openai_bridge (the release check on gpt-6.2-sol)."""
+    A live run is answered by OpenAI whole (founder, 2026-12-28: all testing on the OpenAI credits, Claude's for the
+    people texting): with --run-tier2 every test person's replies and check-in decisions go through openai_bridge,
+    as the founder's own number's do, unless CUED_LIVE_PROVIDER=claude asks for Claude by name."""
     import config
     import openai_bridge
     monkeypatch.setattr(config, "OPENAI_USER_IDS", frozenset(), raising=False)
@@ -231,36 +269,47 @@ def _nobody_on_openai(request, monkeypatch):
         def _never(body):
             raise AssertionError("a stubbed test reached OpenAI")
         monkeypatch.setattr(openai_bridge, "_post", _never)
-    elif os.environ.get("CUED_LIVE_PROVIDER") == "openai":
+    elif live_provider.name() == "openai":
+        if _SPEND.stop:
+            pytest.exit(_SPEND.stop, returncode=4)
         monkeypatch.setattr(openai_bridge, "listed", lambda user_id: True)
-        tally = os.environ.get("CUED_OPENAI_TALLY")      # a file: one line per call and per fall-back to Claude,
-        if tally:                                        # so a run can show it really was answered by OpenAI
-            import json
-            real_post, real_fallback = openai_bridge._post, openai_bridge.fallback
+        import json
+        tally = os.environ.get("CUED_OPENAI_TALLY")      # a file: one line per call and per hand-over to Claude
+        real_post, real_fallback, the_key = openai_bridge._post, openai_bridge.fallback, config.OPENAI_API_KEY
 
-            def note(row):
+        def note(row):
+            if tally:
                 with open(tally, "a") as f:
                     f.write(json.dumps({"test": request.node.nodeid, **row}) + "\n")
 
-            def post(body):
-                status, data, headers = real_post(body)
-                wrote = []                           # per tool call: the fields it wrote, and which of them came empty
-                for item in (data.get("output") or []) if isinstance(data, dict) else []:
-                    if item.get("type") == "function_call":
-                        try:
-                            args = json.loads(item.get("arguments") or "{}")
-                        except ValueError:
-                            args = {}
-                        wrote.append([item.get("name"), len(args), sorted(k for k, v in args.items() if v in ("", [], {}, None))])
-                note({"t": "call", "status": status, "usage": (data or {}).get("usage") if isinstance(data, dict) else None,
-                      "tools": wrote})
-                return status, data, headers
+        def post(body):
+            status, data, headers = real_post(body)
+            if status == 200:
+                _SPEND.openai_call(data)
+            wrote = []                           # per tool call: the fields it wrote, and which of them came empty
+            for item in (data.get("output") or []) if isinstance(data, dict) else []:
+                if item.get("type") == "function_call":
+                    try:
+                        args = json.loads(item.get("arguments") or "{}")
+                    except ValueError:
+                        args = {}
+                    wrote.append([item.get("name"), len(args), sorted(k for k, v in args.items() if v in ("", [], {}, None))])
+            note({"t": "call", "status": status, "usage": (data or {}).get("usage") if isinstance(data, dict) else None,
+                  "tools": wrote,
+                  **({} if status == 200 else {"said": {h: headers.get(h) for h in (
+                      "retry-after", "retry-after-ms", "x-ratelimit-remaining-tokens", "x-ratelimit-reset-tokens") if headers.get(h)}})})
+            return status, data, headers
 
-            def fallback(user_id, site, err):
-                note({"t": "fallback", "site": site, "status": getattr(err, "status_code", None), "code": getattr(err, "code", None)})
-                return real_fallback(user_id, site, err)
-            monkeypatch.setattr(openai_bridge, "_post", post)
-            monkeypatch.setattr(openai_bridge, "fallback", fallback)
+        def fallback(user_id, site, err):
+            status, code = getattr(err, "status_code", None), getattr(err, "code", None)
+            note({"t": "fallback", "site": site, "status": status, "code": code})
+            # A test that hands OpenAI a made-up key is asking for the hand-over; the real key refused is the
+            # credits gone or the key withdrawn, and every test after it would be paid for by Claude.
+            _SPEND.hand_over(request.node.nodeid, site, status, code, real_key=config.OPENAI_API_KEY == the_key)
+            return real_fallback(user_id, site, err)
+        monkeypatch.setattr(openai_bridge, "_post", post)
+        monkeypatch.setattr(openai_bridge, "fallback", fallback)
+        monkeypatch.setattr(openai_bridge, "_wait", live_provider.patient_wait)     # a test waits; a person is not
 
 
 @pytest.fixture(autouse=True)
