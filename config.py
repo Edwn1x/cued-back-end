@@ -1444,6 +1444,11 @@ CHARTS_ENABLED = os.getenv("CHARTS_ENABLED", "true").lower() == "true"
 # The coach can put its own wrong words right inside iMessage's 15 minutes (own_texts.py); 14 leaves time for the call.
 TEXT_EDIT_ENABLED = os.getenv("TEXT_EDIT_ENABLED", "true").lower() == "true"
 TEXT_EDIT_WINDOW_MIN = int(os.getenv("TEXT_EDIT_WINDOW_MIN", "14"))
+# A text typed by hand on the admin page stands, and a number set by hand holds (hand_texts.py): the coach is shown
+# which of its recent texts are settled and goes along with them, the target tool can set a number one of them
+# names, and the nightly adjust and the plan step leave a hand-set number alone. Founder 2026-12-27: "it needs to
+# go along with the texts im sending". Off: a hand-typed text is one more line in the thread, as before.
+HAND_TEXTS_STAND_ENABLED = os.getenv("HAND_TEXTS_STAND_ENABLED", "true").lower() == "true"
 # A text sent with confetti or fireworks, for a real moment; at most one per this many days for a person.
 TEXT_EFFECTS_ENABLED = os.getenv("TEXT_EFFECTS_ENABLED", "true").lower() == "true"
 EFFECT_GAP_DAYS = int(os.getenv("EFFECT_GAP_DAYS", "7"))

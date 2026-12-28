@@ -1129,6 +1129,16 @@ def build_loop_context(user, session) -> str:
         window = "\n".join(_line(m) for m in msgs)
         parts.append(f"## RECENT CONVERSATION\n{window}")
 
+    # 6a. Which of those texts are settled, and a number that was set on purpose (hand_texts.py). A text typed on the
+    # admin page reads 'Coach:' above like any other; without this the coach took two of them back in one evening.
+    try:
+        import hand_texts as _hand_texts
+        _ht = _hand_texts.block(user, session)
+        if _ht:
+            parts.append(_ht)
+    except Exception as e:  # noqa: BLE001 — never break a turn over this
+        logger.warning("HAND_TEXTS_CONTEXT_FAILED user=%s err=%s", user.id, e)
+
     # 7. Today's logged meals (ACTIVE only) — with short IDs + macros. This is the
     # "read" for read-before-write: the model sees what's already logged and decides
     # log vs skip vs a legitimate second serving, instead of a deterministic dedup
