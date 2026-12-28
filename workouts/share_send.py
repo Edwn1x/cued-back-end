@@ -56,9 +56,6 @@ _MARKER_RE = re.compile(r"^\[share card: (?P<style>[a-z]+)")
 ONE_LINE = "Made you one for your story."
 LINEUP_LINE = "Made these for your story. Heart the one you like and I'll send that style from now on."
 SWAP_LINE = "Send me a mirror pic or a pump pic and I'll put it on that instead."
-# What their message says on later turns where the picture a card was put on was ("[image attached: …]"). A fact
-# code knows, in place of a description of the picture: it was theirs to post, and it is used for the card only.
-CARD_PICTURE_NOTE = "the picture they sent to put on their story card"
 
 RECENT_KEEP = 5                                  # comparisons remembered, so the same one is not said twice running
 LIKES = ("❤", "👍", "‼", "love", "like", "emphasize")   # a tapback that means "this one" (compared without U+FE0F)
@@ -447,11 +444,6 @@ def _turn_photo(user_id: int) -> bytes | None:
         return None
 
 
-def _turn_photo_data(user_id: int) -> str | None:
-    from agent_tools import get_turn_note
-    return ((get_turn_note(user_id, "share_photo") or {}).get("source") or {}).get("data")
-
-
 def without_the_card_picture(user_id: int, images: list | None) -> list:
     """This turn's pictures, less the one a card was just put on. Their picture is used for the card and kept
     nowhere, so the build that keeps a texted photo for a few hours (photo_keep.py, there for meal corrections)
@@ -545,9 +537,6 @@ def handle_send_share_card(user_id: int, tool_input: dict, *, message_id=None) -
     set_turn_note(user_id, "share_card_sent", True)
     if photo is not None:
         set_turn_note(user_id, "share_photo_used", True)     # so nothing else keeps it (without_the_card_picture)
-        # ... and nothing describes it: on later turns the thread says only that this was the picture for the card
-        # (photo_notes.flush writes these words on their message in place of a description of the picture).
-        set_turn_note(user_id, "photo_note_said", {"data": _turn_photo_data(user_id), "words": CARD_PICTURE_NOTE})
     _note_sent(job, lineup=lineup and len(sent) == len(styles))
     if style is not None and style in sent:
         set_style(user_id, style)
