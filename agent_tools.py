@@ -8376,6 +8376,7 @@ _HANDLERS = {
     "set_plan": lambda user_id, tool_input, **kw: __import__("day_one").handle_set_plan(user_id, tool_input, **kw),
     "set_calendar_use": lambda user_id, tool_input, **kw: __import__("calendar_use").handle_set_calendar_use(user_id, tool_input, **kw),
     "send_card_setup": lambda user_id, tool_input, **kw: __import__("setup_close").handle_send_card_setup(user_id, tool_input, **kw),
+    "send_setup_menu": lambda user_id, tool_input, **kw: __import__("setup_sequence").handle_send_setup_menu(user_id, tool_input, **kw),
     "update_goal_milestones": lambda user_id, tool_input, **kw: __import__("goals").handle_update_goal_milestones(user_id, tool_input, **kw),
     "set_checkin_level": handle_set_checkin_level,
     "stop_all_texts": handle_stop_all_texts,

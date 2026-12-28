@@ -628,6 +628,10 @@ def build_loop_context(user, session) -> str:
         _sc = _setup_close.context_block(user)
         if _sc:
             parts.append(_sc)
+        import setup_sequence as _setup_sequence
+        _sm = _setup_sequence.context_block(session, user)   # the setup poll, while it is the coach's to send
+        if _sm:
+            parts.append(_sm)
     except Exception as _e:  # noqa: BLE001
         logger.warning("SETUP_CLOSE_BLOCK_FAILED user=%s err=%s", user.id, _e)
 
@@ -2804,6 +2808,8 @@ def reply_tools(user) -> list:
         tools.extend(_handoffs_tools.tools())
         import setup_close as _setup_close_tools
         tools.extend(_setup_close_tools.tools(user))      # finish_setup on a setup turn, send_card_setup after
+        import setup_sequence as _setup_sequence_tools
+        tools.extend(_setup_sequence_tools.menu_tools(user))   # send_setup_menu while the menu is the coach's to send
         import coaching_scope as _coaching_scope_tools
         tools.extend(_coaching_scope_tools.tools())       # what they asked to be left out, in their words
         import what_they_train as _what_they_train_tools
