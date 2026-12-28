@@ -319,3 +319,38 @@ def test_an_ask_is_broken_down_before_a_look_up_and_jobs_are_sized_for_the_list_
     assert "ask_breakdown" not in open(__import__("heartbeat").__file__).read()
     # the food ladder is left as it was, and the block says so
     assert "a named brand or restaurant still gets its look-up" in ask_breakdown.BLOCK
+
+
+# ── 2026-12-27: the story card, merged the same way ──────────────────────────
+
+def test_the_story_card_after_a_workout_and_its_tool_are_for_the_list_only(pair, db, imessage_on, sidecar):
+    """Founder, 2026-12-27: a picture of a finished workout for an Instagram story, on his own number before anyone
+    else gets it. Everyone else finishes a workout and is sent what they were sent before, and has no such tool."""
+    import agent_loop
+    from models import Message, SetLog, User, WorkoutSession
+    from workouts import share_send
+    me, other = pair
+    done = {}
+    for u in (me, other):
+        t = _now() - timedelta(minutes=5)
+        ws = WorkoutSession(user_id=u.id, status="done", template_key="push", date=t, started_at=t - timedelta(minutes=40),
+                            finished_at=t)
+        db.add(ws)
+        db.commit()
+        db.add(SetLog(session_id=ws.id, exercise="bench_press", exercise_label="Bench press", set_index=0, planned_weight=185,
+                      planned_reps=5, actual_weight=185, actual_reps=5, done=True, done_at=t - timedelta(minutes=30)))
+        db.commit()
+        done[u.id] = ws.id
+    assert share_send.after_session(done[other.id]) is None and sidecar == []
+    assert share_send.after_session(done[me.id]) == "lineup"
+    assert [route for route, _ in sidecar].count("send-attachment") == 5
+    assert all(j["phone"] == me.phone for _, j in sidecar)
+    db.expire_all()
+    assert db.query(Message).filter(Message.user_id == other.id).count() == 0 and db.get(User, other.id).share_card is None
+    # the tool is his alone, and it is never on the list everyone is sent
+    names = lambda u: [t.get("name") for t in agent_loop.reply_tools(u)]
+    assert "send_share_card" in names(me) and "send_share_card" not in names(other) and "send_share_card" not in names(None)
+    assert share_send.handle_send_share_card(other.id, {"show": "one"}) == "error: not available"
+    # a heart on a card row sets a style only where it is on
+    assert share_send.pick_from_tapback(other.id, "[share card: pass]", "share_card", "❤️") is None
+    assert share_send.pick_from_tapback(me.id, "[share card: pass]", "share_card", "❤️") == "pass"

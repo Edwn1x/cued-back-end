@@ -2816,6 +2816,8 @@ def reply_tools(user) -> list:
         tools.extend(_day_one_tools.tools())              # set_plan: the plan, set together once they agree
         import charts as _charts_tools
         tools.extend(_charts_tools.tools())               # days side by side, or a change over time, as a picture
+        from workouts import share_send as _share_send_tools
+        tools.extend(_share_send_tools.tools(user))       # a finished workout as a picture for their story
         # The meal builds (trial.py): for the list everyone is sent (user None) each answers by its switch alone,
         # so a build given to everyone is on the shared list, stored once, and not re-sent after each person's text.
         import food_reference as _food_reference
@@ -3169,6 +3171,12 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
                      "model_ms": [], "tool_ms": 0}
     _late_folds = 0                       # late texts folded into this turn (config.LATE_TEXT_FOLD_MAX)
     _st["has_image"] = bool(image_data and config.READ_IMAGE_ENABLED)
+    if image_data:
+        # For send_share_card(on_their_picture): this turn's picture, for the people the story card is on for
+        # (workouts/share_send.py). It lives on the turn's state and goes when the turn ends; it is written nowhere.
+        from workouts import share_send as _share_send
+        if _share_send.on(user):
+            _st["share_photo"] = image_data
     if _card_kind:
         # The code-decided stat card rides the same queue the tool uses; app.py flushes it
         # after the reply text (flush_stat_cards). A tool call for the same kind this turn
@@ -3653,7 +3661,10 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
             _persist_recent_photo(user.id, image_data or (docs[0] if docs else None), combined_body, text)
             if images and config.READ_IMAGE_ENABLED:
                 import photo_keep as _photo_keep
-                _photo_keep.keep(user, images, combined_body)   # a few hours, so a correction can look again
+                from workouts import share_send as _share_send_used
+                # a few hours, so a correction can look again. Not the picture a story card was just put on: that
+                # one was theirs to post, and the card is the only thing it is used for.
+                _photo_keep.keep(user, _share_send_used.without_the_card_picture(user.id, images), combined_body)
             from plain_voice import plain_voice as _plain_voice
             if config.LOWERCASE_REPLIES_ENABLED and not _plain_voice(user):
                 from voice_norm import lowercase_lead

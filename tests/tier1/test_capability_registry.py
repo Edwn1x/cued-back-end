@@ -13,6 +13,7 @@ Behind CAPABILITY_INDEX_ENABLED (the block). The table and its test are always o
 """
 from __future__ import annotations
 
+import importlib
 import re
 
 import pytest
@@ -32,8 +33,8 @@ def _loop_tool_names() -> set:
             c = c.strip()
             if c.endswith("_TOOL") and hasattr(agent_tools, c):
                 names.add(getattr(agent_tools, c)["name"])
-    for mod in re.findall(r"import (\w+) as _\w+_tools\b", src):
-        m = __import__(mod)
+    for pkg, mod in re.findall(r"(?:from (\w+) )?import (\w+) as _\w+_tools\b", src):
+        m = importlib.import_module(f"{pkg}.{mod}" if pkg else mod)      # `from workouts import share_send as …` too
         for attr in dir(m):
             v = getattr(m, attr)
             if attr.endswith("_TOOL") and isinstance(v, dict) and "name" in v:

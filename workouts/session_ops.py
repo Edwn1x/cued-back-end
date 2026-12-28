@@ -554,6 +554,13 @@ def close_session(session_id: int, *, via: str = "card", fill_as_planned: bool =
             if not post_session_review(session_id):
                 from workouts.close import send_first_workout_line
                 send_first_workout_line(session_id)
+            # Last, so it never sits between the summary and the coach's note: the picture for their story, for
+            # the people it is on for (workouts/share_send.py). Returns at once for everyone else.
+            try:
+                from workouts.share_send import after_session
+                after_session(session_id)
+            except Exception as e:  # noqa: BLE001 — the card is extra; the mirror below must still run
+                logger.warning("SHARE_CARD_HOOK_FAILED user=%s session=%s err=%s", uid, session_id, e)
         mirror_to_legacy(session_id)
     threading.Thread(target=_after, daemon=True).start()
     return s

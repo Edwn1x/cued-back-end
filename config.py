@@ -2314,6 +2314,12 @@ ASK_BREAKDOWN_ENABLED = os.getenv("ASK_BREAKDOWN_ENABLED", "false").lower() == "
 # every path (data_layout.COPYABLE, under the shape pointer every context ends on; founder 2026-12-24, "yeah do this
 # also"). Off: nothing is said about it, and a file link the computer's text forgot is added on a new line as before.
 COPYABLE_OWN_TEXT_ENABLED = os.getenv("COPYABLE_OWN_TEXT_ENABLED", "false").lower() == "true"
+# A finished workout as a 1080x1920 picture made for an Instagram story, in five styles (workouts/share_card.py draws
+# it, workouts/share_send.py decides when it goes; founder 2026-12-27: "make some sort of card for workouts that can
+# be shared/posted on IG stories when workouts are completed"). iMessage only. Their first finished session gets all
+# five and they heart one; after that a session with a PR gets that one; and the coach has a tool to make one when
+# asked or to put it on a picture they send. Off: nothing is drawn or sent and the coach has no such tool.
+SHARE_CARD_ENABLED = os.getenv("SHARE_CARD_ENABLED", "false").lower() == "true"
 
 # Better meal estimates (2026-12-26, founder: "go ahead and do 1-4"). Four builds, each off by default and asked
 # through trial.on (the founder's account first). Off: log_meal, the prompts and the tool results are what they were.

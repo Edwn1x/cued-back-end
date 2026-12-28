@@ -6166,6 +6166,11 @@ def handle_send_chart(user_id: int, tool_input: dict, *, message_id=None) -> str
     return charts.handle_send_chart(user_id, tool_input, message_id=message_id)
 
 
+def handle_send_share_card(user_id: int, tool_input: dict, *, message_id=None) -> str:
+    from workouts import share_send
+    return share_send.handle_send_share_card(user_id, tool_input, message_id=message_id)
+
+
 STAT_CARD_REPEAT_MIN = 20     # the same card again within this window is refused (nagging)
 STAT_CARD_MAX_PER_TURN = 2
 
@@ -8312,6 +8317,7 @@ _HANDLERS = {
     "find_study_space": handle_find_study_space,
     "send_study_room_link": handle_send_study_room_link,
     "send_stat_card": handle_send_stat_card,
+    "send_share_card": handle_send_share_card,
     "send_chart": handle_send_chart,
     "set_day_reset": handle_set_day_reset,
     "save_menu": handle_save_menu,

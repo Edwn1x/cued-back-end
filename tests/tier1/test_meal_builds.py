@@ -628,7 +628,7 @@ def pair(db, monkeypatch):
 
 
 def test_the_four_builds_are_founder_first_switches_the_suite_leaves_off():
-    assert set(BUILDS) <= set(trial.SWITCHES) and set(trial.SUITE_PREDATES) == set(BUILDS)
+    assert set(BUILDS) <= set(trial.SWITCHES) and set(BUILDS) <= set(trial.SUITE_PREDATES)   # (the story card is there too)
     assert not set(BUILDS) & set(trial.ON_FOR_EVERYONE)
 
 
