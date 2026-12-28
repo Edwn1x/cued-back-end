@@ -743,3 +743,150 @@ def test_the_story_card_leads_with_a_lift_pr_when_there_is_one_and_reads_a_lifte
                           "prev_text": "+35 × 5"}]}
     assert sc.headline(s2) == {"kind": "pr", "value": "+40 × 5", "lift": "weighted pull up",
                                "label": "new weighted pull up pr.", "sub": "last time was +35 × 5."}
+
+
+# ─── a first card that waits on the lift question keeps the coach's list ─────
+#
+# Production answers the first-card question in code before the coach's turn (app.process_buffered_message →
+# calibrate.handle_pending_card_reply), and the coach's own two ways to send the waiting card are set_lift_anchors and
+# start_workout_session(no_anchors=true). Each of them sent the DAY that was waiting, by its name. A list the coach had
+# written (pull-ups, hangs and one row) came back as that day's default lifts: a deadlift day for a climber.
+
+MIXED_DAY = HANG_DAY[:2] + [{"name": "barbell row", "sets": 3, "reps": 8}]
+THE_LIST = [("weighted_pull_up", "added")] * 4 + [("dead_hang", "hold")] * 6 + [("barbell_row", None)] * 3
+
+
+@pytest.fixture
+def no_sends(monkeypatch):
+    """Nothing leaves: the session is built, each text is kept here, and the card goes as texts (no iMessage)."""
+    from workouts import card
+    import workouts.start as start_mod
+    monkeypatch.setattr(card, "refresh_card_async", lambda sid: None)
+    monkeypatch.setattr(start_mod, "_resolve_channel", lambda uid: "sms")
+    sent = []
+    monkeypatch.setattr(start_mod, "send_sms", lambda phone, body, **kw: sent.append(body) or {"sid": f"m{len(sent)}"})
+    return sent
+
+
+def _never_had_a_card(db):
+    """At a gym with weights, never sent a card, and nothing is known about what they lift."""
+    return make_user(db, onboarding_step=3, experience="intermediate", equipment="full_gym", current_split="none",
+                     preferred_channel="imessage")
+
+
+def _went_out(db, user_id):
+    from models import SetLog, WorkoutSession
+    db.expire_all()
+    ws = (db.query(WorkoutSession).filter(WorkoutSession.user_id == user_id)
+          .order_by(WorkoutSession.id.desc()).first())
+    return ws, (db.query(SetLog).filter(SetLog.session_id == ws.id).order_by(SetLog.id).all() if ws else [])
+
+
+def _asked(user_id, key="pull", rows=MIXED_DAY):
+    from workouts.start import NeedsAnchors, start_workout_session
+    with pytest.raises(NeedsAnchors) as e:
+        start_workout_session(user_id, key, one_off=rows)
+    return str(e.value)
+
+
+def test_a_list_that_waits_on_the_lift_question_is_the_card_that_goes_out(db, kinds_on, no_sends):
+    from agent_tools import dispatch_tool
+    from workouts.calibrate import handle_pending_card_reply, peek_pending_card, pending_rows
+    from workouts.start import start_workout_session
+
+    # the question is about the one lift on the list, and the coach is told its list is kept
+    u = _never_had_a_card(db)
+    ask = _asked(u.id)
+    assert "what weight they use for barbell row" in ask.lower() and "bench and squat" not in ask
+    assert "Your list is kept" in ask and "no_anchors=true" in ask and "set_lift_anchors" in ask
+    assert pending_rows(u.id) == MIXED_DAY and pending_rows(u.id, "pull") == MIXED_DAY and pending_rows(u.id, "push") is None
+
+    # 1. the answer is read in code, with a number: the list goes out, the row at what they said
+    assert handle_pending_card_reply(u.id, "i row 135 for 8") is True
+    ws, rows = _went_out(db, u.id)
+    assert [(r.exercise, r.kind) for r in rows] == THE_LIST and ws.template_key == "pull"
+    hang, row = rows[4], rows[-1]
+    assert (hang.planned_seconds, hang.detail, hang.planned_reps) == (10, "20 mm edge", None)
+    assert (row.planned_weight, row.planned_reps) == (135.0, 8)
+    assert peek_pending_card(u.id) is None and pending_rows(u.id) is None
+
+    # 2. the answer is read in code, "no clue": the list goes out, the row at a starting guess
+    v = _never_had_a_card(db)
+    _asked(v.id)
+    assert handle_pending_card_reply(v.id, "no clue honestly") is True
+    ws, rows = _went_out(db, v.id)
+    assert [(r.exercise, r.kind) for r in rows] == THE_LIST and rows[-1].planned_weight > 0
+
+    # 3. the coach reads the answer and saves the number: the card the tool sends is the list
+    w = _never_had_a_card(db)
+    _asked(w.id)
+    out = dispatch_tool("set_lift_anchors", {"lifts": [{"exercise": "row", "weight": 135, "reps": 8}]}, w.id)
+    assert out.startswith("ok: saved") and "already went out" in out and "the list you wrote before asking" in out, out
+    ws, rows = _went_out(db, w.id)
+    assert [(r.exercise, r.kind) for r in rows] == THE_LIST and rows[-1].planned_weight == 135.0
+
+    # 4. the coach is told "just start me light" and calls the start tool again with no list, as it was told it may
+    x = _never_had_a_card(db)
+    _asked(x.id)
+    r = start_workout_session(x.id, None, no_anchors=True)
+    ws, rows = _went_out(db, x.id)
+    assert [(s.exercise, s.kind) for s in rows] == THE_LIST and r["template_key"] == "pull" and r["one_off"] is True
+    assert pending_rows(x.id) is None
+
+    # a different day asked for by name is that day: the waiting list is not put on it
+    y = _never_had_a_card(db)
+    _asked(y.id)
+    start_workout_session(y.id, "push", no_anchors=True)
+    ws, rows = _went_out(db, y.id)
+    assert ws.template_key == "push" and not {"dead_hang", "weighted_pull_up"} & {s.exercise for s in rows}
+
+    # and a list sent again by the coach is the list it sends, whatever was waiting
+    z = _never_had_a_card(db)
+    _asked(z.id)
+    start_workout_session(z.id, "pull", no_anchors=True, one_off=HANG_DAY[1:2])
+    ws, rows = _went_out(db, z.id)
+    assert {s.exercise for s in rows} == {"dead_hang"}
+
+
+def test_a_waiting_list_lapses_with_its_question(db, kinds_on, no_sends, monkeypatch):
+    """Three hours on, the question is no longer waiting (as before), and neither is the list."""
+    from workouts import calibrate
+    from workouts.start import start_workout_session
+    u = _never_had_a_card(db)
+    _asked(u.id)
+    later = _now() + timedelta(hours=4)
+    monkeypatch.setattr(calibrate, "_utcnow", lambda: later)
+    assert calibrate.peek_pending_card(u.id) is None and calibrate.pending_rows(u.id) is None
+    assert calibrate.handle_pending_card_reply(u.id, "no clue honestly") is False
+    start_workout_session(u.id, "pull", no_anchors=True)
+    ws, rows = _went_out(db, u.id)
+    assert "dead_hang" not in {s.exercise for s in rows}
+
+
+def test_a_list_with_no_lift_to_pick_a_weight_for_goes_out_without_the_question(db, kinds_on, no_sends):
+    """Pull-ups written with no kind, hangs, and a row done with nothing on it: no weight on this card is a guess."""
+    from workouts.start import start_workout_session
+    u = _never_had_a_card(db)
+    r = start_workout_session(u.id, "pull", one_off=HANG_DAY[1:3] + [{"name": "pull ups", "sets": 3, "reps": 8},
+                                                                     {"name": "wrist roller", "sets": 2, "reps": 10}])
+    assert (r["no_lifts"], r["estimated"], r["one_off"]) == (True, False, True)
+    ws, rows = _went_out(db, u.id)
+    assert {s.exercise for s in rows} == {"dead_hang", "lock_off", "pull_ups", "wrist_roller"}
+
+
+def test_with_the_build_off_a_waiting_card_is_the_days_name_and_nothing_else(db, no_sends):
+    """Everyone the build is off for: the question, what is kept and the card that follows are what they were. (The
+    list is forgotten there too: that is how the first-card question has always worked, and it is left alone here.)"""
+    from models import User
+    from workouts.calibrate import handle_pending_card_reply, pending_rows
+    u = _never_had_a_card(db)
+    ask = _asked(u.id)
+    assert ask == ("first card and nothing is known about what they lift — ask in ONE line what they bench and squat for "
+                   "~5 (or the main lifts of today's day), then set_lift_anchors with what they say (the card goes out on "
+                   "its own) — or, if they don't know / say just start light, call start_workout_session with "
+                   "no_anchors=true")
+    db.expire_all()
+    assert set(db.get(User, u.id).lift_anchors["_pending_card"]) == {"key", "at", "setup"} and pending_rows(u.id) is None
+    assert handle_pending_card_reply(u.id, "no clue honestly") is True
+    ws, rows = _went_out(db, u.id)
+    assert "dead_hang" not in {s.exercise for s in rows} and all(s.kind is None for s in rows)

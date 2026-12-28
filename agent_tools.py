@@ -946,8 +946,9 @@ def handle_set_lift_anchors(user_id: int, tool_input: dict, *, message_id=None) 
     # The answer to a first-card ask: code sends the parked day's card right here.
     # Live 2026-09-23 (3/3): told "call start_workout_session now", the model replied
     # "got it" and never did.
-    from workouts.calibrate import pop_pending_card, peek_pending_setup
+    from workouts.calibrate import pop_pending_card, peek_pending_setup, pending_rows
     setup = peek_pending_setup(user_id)      # read BEFORE pop clears the marker
+    rows = pending_rows(user_id)             # the list you wrote for the waiting card, if one was kept: also before
     pending = pop_pending_card(user_id)
     if pending:
         from workouts.start import start_workout_session
@@ -955,11 +956,13 @@ def handle_set_lift_anchors(user_id: int, tool_input: dict, *, message_id=None) 
             # setup= carries the onboarding mode through (live 2026-10-05, user 48: dropped
             # here, the at-home setup card went out as a LIVE session — "start the card,
             # tap each set as u go" to someone on his couch).
-            sr = start_workout_session(user_id, pending, setup=setup)
+            sr = start_workout_session(user_id, pending, setup=setup, **({"one_off": rows} if rows else {}))
             how = "card" if sr["surface"] == "card" else "one message per exercise"
             logger.info("LIFT_ANCHORS_SENT_PENDING_CARD user=%s key=%s session=%s setup=%s", user_id, pending, sr["session_id"], setup)
             base = (f"ok: saved {saved}{rej}. Their {sr['template_key']} session #{sr['session_id']} already went out "
                     f"as a {how} ({sr['sets']} sets) starting from these numbers.")
+            if rows:
+                base += " It is the list you wrote before asking, not their saved day."
             if sr.get("alone"):
                 base += _first_card_alone_note(sr)
                 shown = ", ".join(sr.get("card") or [])
