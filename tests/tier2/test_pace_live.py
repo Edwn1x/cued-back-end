@@ -23,6 +23,7 @@ Run: python3 -m pytest tests/tier2/test_pace_live.py --run-tier2 -q -p no:cachep
 from __future__ import annotations
 
 import json
+import os
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
@@ -246,6 +247,7 @@ def _run(db, live, monkeypatch, case: str, on: bool, run: int, turns_max: int | 
     monkeypatch.setattr(config, "PLAN_FROM_FACTS_ENABLED", on, raising=False)
     make, today, texts = CASES[case]
     label = f"{case} {'PACE' if on else 'AS IT WAS'} run {run}"
+    spent_from = _spend_mark()
     with _clock(today):
         monkeypatch.setattr(config, "PACE_WITH_PERSON_ENABLED", True, raising=False)     # the seeding reads the ladder
         u = make(db)
@@ -292,7 +294,37 @@ def _run(db, live, monkeypatch, case: str, on: bool, run: int, turns_max: int | 
         finally:
             s.close()
     print(f"[{label}] END {json.dumps(end, default=str)}")
+    print(f"[{label}] SPEND {json.dumps(_spend_since(spent_from))}")
     return turns, end
+
+
+def _spend_mark() -> int:
+    from models import TokenUsage, get_session
+    from sqlalchemy import func
+    s = get_session()
+    try:
+        return int(s.query(func.coalesce(func.max(TokenUsage.id), 0)).scalar() or 0)
+    finally:
+        s.close()
+
+
+def _spend_since(mark: int) -> dict:
+    """What this run's model calls came to, per model, from the cost rows the app writes (Claude calls only)."""
+    from models import TokenUsage, get_session
+    s = get_session()
+    try:
+        out: dict = {}
+        for r in s.query(TokenUsage).filter(TokenUsage.id > mark):
+            m = out.setdefault(r.model, {"calls": 0, "in": 0, "cache_write": 0, "cache_read": 0, "out": 0, "usd": 0.0})
+            m["calls"] += 1
+            m["in"] += r.input_tokens or 0
+            m["cache_write"] += r.cache_creation_input_tokens or 0
+            m["cache_read"] += r.cache_read_input_tokens or 0
+            m["out"] += r.output_tokens or 0
+            m["usd"] = round(m["usd"] + (r.cost_usd or 0.0), 4)
+        return out
+    finally:
+        s.close()
 
 
 def _ok(turns, name: str, needle: str = "") -> bool:
@@ -326,7 +358,7 @@ def test_b_as_it_was(db, live, monkeypatch):
     assert turns[0]["said"]
 
 
-@pytest.mark.parametrize("run", [1, 2, 3])
+@pytest.mark.parametrize("run", range(1, 1 + int(os.environ.get("CUED_PACE_C_RUNS", "3"))))
 def test_c_teen_after_two_weeks_sits_down_then_says_yes(db, live, monkeypatch, run):
     turns, end = _run(db, live, monkeypatch, "c", True, run)
     assert all(t["said"] for t in turns), "a turn with no reply"
