@@ -223,6 +223,8 @@ def send_defaults_note(user_id: int, sr: dict | None) -> bool:
     text the defaults_note. Returns True when it went out. Never raises."""
     if not sr or not sr.get("used_default"):
         return False
+    if sr.get("alone"):         # the card went out by itself; the coach is told the exercises are defaults
+        return False
     if sr.get("defaults_noted_today"):
         logger.info("ROUTINE_CAPTURE_NOTE_SKIPPED user=%s key=%s reason=already_today", user_id, sr.get("template_key"))
         return False
@@ -243,6 +245,26 @@ def send_defaults_note(user_id: int, sr: dict | None) -> bool:
     except Exception as e:  # noqa: BLE001 — the card already went out; the note is extra
         logger.warning("ROUTINE_CAPTURE_NOTE_FAILED user=%s err=%s", user_id, e)
         return False
+
+
+def first_card_would_ask(user_id: int) -> bool:
+    """Would sending their first card now stop to ask what they lift (NeedsAnchors) instead of sending it?
+    The same test start_workout_session makes, without sending anything. False on any doubt."""
+    session = get_session()
+    try:
+        user = session.get(User, user_id)
+        if user is None:
+            return False
+        from workouts.calibrate import has_any_lift_evidence
+        key = infer_template(user)
+        if not key or not _is_first_card(session, user_id) or has_any_lift_evidence(session, user):
+            return False
+        return bool(_wants_anchor_ask(session, user, key))
+    except Exception as e:  # noqa: BLE001
+        logger.info("FIRST_CARD_WOULD_ASK_FAILED user=%s err=%s", user_id, e)
+        return False
+    finally:
+        session.close()
 
 
 def _is_first_card(session, user_id: int) -> bool:
@@ -271,11 +293,21 @@ def _wants_anchor_ask(session, user, key: str) -> bool:
     return not has_any_lift_evidence(session, user)
 
 
-def _anchor_ask_text(user) -> str:
+def _anchor_ask_text(user, lifts: list[str] | None = None) -> str:
     """The tool's instruction for the ask, by level. Trained: their working numbers.
     New: ANY number they have — the heaviest they've benched / squatted / leg-pressed,
-    even the empty bar counts — and an easy out."""
+    even the empty bar counts — and an easy out. `lifts` = the loaded lifts on a list the
+    coach wrote that is now waiting on this answer: the question is about those (a climber
+    whose card is hangs and one row is not asked what they bench), and the list is kept."""
     lvl = (user.experience or "").strip().lower()
+    if lifts:
+        named = ", ".join(lifts[:4])
+        return (f"first card and nothing is known about what they lift — ask in ONE line what weight they use for "
+                f"{named} (the only {'lifts' if len(lifts) > 1 else 'lift'} on your list with a weight to pick; "
+                f"friend tone, and make 'no clue' an easy answer), then set_lift_anchors with what they say (the "
+                f"card goes out on its own) — or, if they don't know / say just start light, call "
+                f"start_workout_session with no_anchors=true. Your list is kept for this card either way: the "
+                f"card that goes out is that list, so leave `exercises` out unless the list itself changes")
     if lvl in ("intermediate", "advanced"):
         what = "what they bench and squat for ~5 (or the main lifts of today's day)"
     else:
@@ -341,13 +373,22 @@ def one_off_templates(rows: list[dict], user=None) -> list:
     return out
 
 
+def _list_lifts(rows, user) -> list[str]:
+    """The rows of the coach's list that are a loaded lift with a weight on it, by the name the card gives them:
+    what a first card can be a guess about. A hang, a weighted pull-up, a bodyweight move and a row that is done
+    with nothing on it are not."""
+    return [t.label for t in one_off_templates([r for r in rows or [] if isinstance(r, dict)], user)
+            if (t.kind or "load") == "load" and t.default_weight]
+
+
 def _no_lift_to_guess(rows, user) -> bool:
-    """Every row of the coach's list says a kind other than a loaded lift, and each can go on their card as given."""
+    """No row of the coach's list is a loaded lift (_list_lifts), and each can go on their card as given."""
     from workouts import kinds
     if not rows or not kinds.enabled(user):
         return False
-    return all(isinstance(r, dict) and str(r.get("kind") or "").strip().lower() in ("reps", "added", "hold", "dist")
-               and not kind_row_error(r, user) for r in rows)
+    if any(not isinstance(r, dict) or kind_row_error(r, user) for r in rows):
+        return False
+    return not _list_lifts(rows, user)
 
 
 def _day_has_no_lift(user, key: str) -> bool:
@@ -436,7 +477,7 @@ def _kinded_row(r: dict, user, name: str, slug: str, label: str, sets: int):
 
 def start_workout_session(user_id: int, template_key: str | None = None, *, no_anchors: bool = False,
                           setup: bool = False, one_off: list[dict] | None = None,
-                          replan_from: str | None = None) -> dict:
+                          replan_from: str | None = None, by_code: bool = False) -> dict:
     """→ {"session_id", "template_key", "surface": "card"|"messages"|"refused", "sets", "first", "setup"}.
     Raises ValueError on an unknown template, and NeedsAnchors (a ValueError) on a trained
     user's first loaded card when nothing is known about their lifts — unless `no_anchors`
@@ -450,6 +491,16 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
     per-exercise fallback. `replan_from` = the day key of an untouched setup card being
     re-planned in place after they reported today's session (replan_setup_card): the intro
     says so, and the extension line / tour offer don't repeat."""
+    if one_off is None and no_anchors and not setup:
+        # "no clue, just start me light" after the first-card ask, and the coach calls this again with no list:
+        # the card that was waiting is the list it wrote before the ask (calibrate.pending_rows), not the day's
+        # default lifts. Only while that ask is pending, and only for the day it was asked about.
+        from workouts.calibrate import peek_pending_card, pending_rows
+        waiting = peek_pending_card(user_id)
+        if waiting and (not template_key or normalize_template_key(template_key) == waiting):
+            held = pending_rows(user_id, waiting)
+            if held:
+                template_key, one_off = waiting, held
     blank = one_off is not None and len(one_off) == 0      # an empty list = a card they fill in themselves
     session = get_session()
     try:
@@ -507,8 +558,12 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
         if estimated and not no_anchors and not blank and not reuse_from and _wants_anchor_ask(session, user, key):
             logger.info("WORKOUT_SESSION_NEEDS_ANCHORS user=%s key=%s setup=%s", user_id, key, setup)
             from workouts.calibrate import set_pending_card
-            set_pending_card(user_id, key, setup=setup)   # the answer (set_lift_anchors) sends this day's card in code
-            raise NeedsAnchors(_anchor_ask_text(user))
+            # A list the coach wrote waits with the day (someone row kinds are on for): the answer sends that
+            # list. Everyone else's waiting card is the day's name, as it always was.
+            from workouts import kinds as _kinds
+            kept = [r for r in (one_off or []) if isinstance(r, dict)] if _kinds.enabled(user) else []
+            set_pending_card(user_id, key, setup=setup, rows=kept or None)   # the answer (set_lift_anchors) sends this day's card in code
+            raise NeedsAnchors(_anchor_ask_text(user, _list_lifts(kept, user)))
         if reuse_from:
             old = session.get(WorkoutSession, reuse_from)
             if old.status in ("planned", "active"):
@@ -575,11 +630,15 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
         from workouts.card import send_workout_card
         from workouts import card_setup
         from photon_cards import CardError
-        # A first card at workout time goes out by itself: no add-on lines, no note, no layout line. What the
-        # person has not been told goes to the coach in the tool result instead (alone / needs_add_on below).
-        # Only a card that arrives as a new bubble and is the first one they have ever been sent: a card edited
-        # in place (reuse_from) needs its line, or nothing new appears in the thread at all.
-        alone = bool(first and not had_card and not setup and not blank and not replan_from and not reuse_from
+        # A first card goes out by itself: no add-on lines, no note, no layout line. What the person has not
+        # been told goes to the coach in the tool result instead (alone / needs_add_on below). That holds for
+        # the at-home setup card too (production 2026-12-27, user 137: his answer to the lift question got three
+        # texts, the card and three more, all from code, telling someone who had just said he was lifting today
+        # to be "set for 8am" with "nothing to do right now"). Only a card that arrives as a new bubble and is
+        # the first one they have ever been sent: a card edited in place (reuse_from) needs its line, or nothing
+        # new appears in the thread at all. And only when the coach's reply goes with it: `by_code` is a send
+        # with no reply around it (the setup sweep), which keeps its words.
+        alone = bool(first and not had_card and not by_code and not blank and not replan_from and not reuse_from
                      and getattr(config, "FIRST_CARD_ALONE_ENABLED", False))
         needs_add_on = card_setup.needs_add_on(user_id) if alone else False
         # Extension framing (once in full, then a one-liner) until the card has ever been opened.

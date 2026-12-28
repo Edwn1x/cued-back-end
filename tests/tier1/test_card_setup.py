@@ -32,6 +32,9 @@ def setup_on(monkeypatch):
     # (test_setup_sequence.py); here it's off so the step itself is under test.
     monkeypatch.setattr(config, "SETUP_SEQUENCE_ENABLED", False)
     monkeypatch.setattr(config, "WATER_OFFER_MIN_HOURS_ONBOARDED", 0)
+    # This file pins the step as code sends it with no coach reply around it. With a first card going out alone the
+    # answer to the lift question is the coach's to read (tests/tier1/test_first_card_goes_out_alone.py).
+    monkeypatch.setattr(config, "FIRST_CARD_ALONE_ENABLED", False, raising=False)
 
 
 @pytest.fixture

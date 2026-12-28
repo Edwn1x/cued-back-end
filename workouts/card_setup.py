@@ -128,6 +128,67 @@ def needs_add_on(user_id: int) -> bool:
     return not (getattr(u, "prefers_card_link", False) and config.CARD_LINK_FALLBACK_ENABLED)
 
 
+def first_card_goes_alone(user_id: int) -> bool:
+    """Their first card would go out by itself with the coach's reply as its only words (workouts/start.py): the
+    switch is on, they are on iMessage and no card has ever been sent to them. While this holds, the answer to the
+    first-card question is the coach's to read (workouts.calibrate.handle_pending_card_reply steps aside)."""
+    if not getattr(config, "FIRST_CARD_ALONE_ENABLED", False):
+        return False
+    u = _user(user_id)
+    if u is None or getattr(u, "card_setup_at", None):
+        return False
+    from sms import _resolve_channel
+    return _resolve_channel(user_id) == "imessage"
+
+
+def pending_ask_line(user) -> str | None:
+    """What the coach is told while a first-card question waits on their answer and the card will go out alone.
+    Facts and what each tool does; the reading of their answer is the coach's."""
+    uid = getattr(user, "id", None)
+    if not uid or not first_card_goes_alone(uid):
+        return None
+    from workouts.calibrate import peek_pending_card, peek_pending_setup
+    key = peek_pending_card(uid)
+    if not key:
+        return None
+    from workouts.templates import day_label
+    asked = ""
+    try:
+        from workouts.calibrate import _PENDING_KEY
+        at = datetime.fromisoformat(((user.lift_anchors or {}).get(_PENDING_KEY) or {}).get("at"))
+        mins = max(0, int((_naive_utcnow() - at).total_seconds() // 60))
+        asked = (f" {mins} minutes ago" if mins < 120 else f" about {mins // 60} hours ago" if mins < 2880
+                 else f" {mins // 1440} days ago")
+    except Exception:  # noqa: BLE001 — the age is a help, not a need
+        asked = ""
+    at_home = (" It was asked as the setup step, so the card that goes out is for their next session: planned, not "
+               "started. When they say they are heading in, start_workout_session makes that same card live."
+               if peek_pending_setup(uid) else "")
+    # A list the coach wrote is what is waiting (calibrate.pending_rows; someone row kinds are on for): the question
+    # was the coach's own, about the lifts on that list, and the card that goes out is that list.
+    question, what = f": \"{ask_text(user)}\"", ""
+    try:
+        from workouts.calibrate import pending_rows
+        from workouts.start import _list_lifts
+        rows = pending_rows(uid, key)
+        if rows:
+            lifts = ", ".join(_list_lifts(rows, user)[:4])
+            names = ", ".join(str(r.get("name") or "").strip() for r in rows[:10])
+            question = f" what weight they use for {lifts} (your own question, about the list you wrote for this card)."
+            what = (f" It is the list you wrote ({names}), not their saved day: leave `exercises` out unless the list "
+                    "itself changes.")
+    except Exception:  # noqa: BLE001 — the line as it always was
+        question, what = f": \"{ask_text(user)}\"", ""
+    return ("## THEIR FIRST CARD IS WAITING ON AN ANSWER\n"
+            f"they were asked{asked}{question} Nothing else has been sent: no card, nothing about how it "
+            "works. "
+            f"The {day_label(key)} card is held until that is answered.{what} set_lift_anchors with the numbers they give "
+            "sends it the moment they are saved (only lifts they named: something they say they do not do is not a "
+            "number). start_workout_session with no_anchors=true sends it starting light when they have no number. "
+            "Either way the card goes out by itself and your reply is the only words they get with it." + at_home +
+            " If what they sent is not an answer to that question, answer what they sent; the card keeps waiting.")
+
+
 def mark_went_alone(user_id: int) -> None:
     """A first card went out with nothing around it (config.FIRST_CARD_ALONE_ENABLED). The two-line add-on framing
     and the layout line are once-ever texts keyed on these stamps; stamped here, neither arrives late with a second
@@ -239,7 +300,7 @@ def setup_card_refused(user_id: int, phone: str, session_id: int) -> None:
     logger.warning("CARD_SETUP_REFUSED user=%s session=%s", user_id, session_id)
 
 
-def run_onboarding_setup(user_id: int) -> str:
+def run_onboarding_setup(user_id: int, *, by_coach: bool = False) -> str:
     """The setup step at onboarding completion. Returns 'sent' (framing + card + tour
     went out), 'asked' (the first-card ask went out; the answer sends the rest through
     workouts.calibrate.handle_pending_card_reply), or 'skipped:<why>'."""
@@ -258,7 +319,9 @@ def run_onboarding_setup(user_id: int) -> str:
     if u is None:
         return "skipped:no_user"
     try:
-        r = start_workout_session(user_id, setup=True)
+        # by_coach: the coach asked for the step this turn (setup_close.send_card_setup) and its reply went out
+        # just before, so a first card goes alone. From the setup sweep there is no reply: the card keeps its words.
+        r = start_workout_session(user_id, setup=True, by_code=not by_coach)
         send_defaults_note(user_id, r)
     except NeedsAnchors:
         send_sms(u.phone, ask_text(u), user_id=user_id, message_type=MESSAGE_TYPE)

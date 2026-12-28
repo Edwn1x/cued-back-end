@@ -633,10 +633,11 @@ _PENDING_KEY = "_pending_card"
 PENDING_CARD_TTL_S = 3 * 3600
 
 
-def set_pending_card(user_id: int, template_key: str, *, setup: bool = False) -> None:
+def set_pending_card(user_id: int, template_key: str, *, setup: bool = False, rows: list | None = None) -> None:
     """Park the day whose card the ask's answer will send. `setup` = the ask came from
     the onboarding setup step (workouts/card_setup.py), so the card goes out in setup
-    mode (framing + 'tap it now' intro + tour)."""
+    mode (framing + 'tap it now' intro + tour). `rows` = the list the coach wrote for this
+    card (see pending_rows): kept, so the answer sends that list and not the day's defaults."""
     from models import get_session, User
     from sqlalchemy.orm.attributes import flag_modified
     session = get_session()
@@ -646,6 +647,8 @@ def set_pending_card(user_id: int, template_key: str, *, setup: bool = False) ->
             return
         merged = dict(u.lift_anchors or {})
         merged[_PENDING_KEY] = {"key": template_key, "at": _utcnow().isoformat(), "setup": bool(setup)}
+        if rows:
+            merged[_PENDING_KEY]["rows"] = [dict(r) for r in rows if isinstance(r, dict)]
         u.lift_anchors = merged
         flag_modified(u, "lift_anchors")
         session.commit()
@@ -699,6 +702,28 @@ def peek_pending_card(user_id: int) -> str | None:
     # a next-day "no clue" would have gone to the model. Past the TTL only a STRONG answer
     # takes it (handle_pending_card_reply); a coach's mid-conversation ask lapses as before.
     return str(entry["key"]) if (entry.get("setup") or _entry_is_fresh(entry)) else None
+
+
+def pending_rows(user_id: int, key: str | None = None) -> list | None:
+    """The list the coach wrote for the card that is waiting on the first-card ask, while that ask is pending
+    (the same rule as peek_pending_card), else None. `key` = only if the waiting card is this day.
+
+    Until rows had kinds the waiting card was a day's name and nothing else, so a list the coach had written was
+    forgotten at the question: the answer sent that day's default lifts. For a climber whose list was pull-ups,
+    hangs and one row, that is a deadlift day in place of the card they were promised (workouts/kinds.py). The
+    list is kept only for someone row kinds are on for (start_workout_session decides)."""
+    from models import get_session, User
+    session = get_session()
+    try:
+        u = session.get(User, user_id)
+        entry = (u.lift_anchors or {}).get(_PENDING_KEY) if u and isinstance(u.lift_anchors, dict) else None
+    finally:
+        session.close()
+    if not isinstance(entry, dict) or not entry.get("key") or not isinstance(entry.get("rows"), list):
+        return None
+    if not (entry.get("setup") or _entry_is_fresh(entry)) or (key and str(entry["key"]) != key):
+        return None
+    return [dict(r) for r in entry["rows"] if isinstance(r, dict)] or None
 
 
 def peek_pending_setup(user_id: int) -> bool:
@@ -759,6 +784,21 @@ def handle_pending_card_reply(user_id: int, text: str) -> bool:
     if not key or not (text or "").strip():
         return False
     setup = peek_pending_setup(user_id)
+    # A first card that goes out alone has the coach's reply as its only words, so the answer is the coach's to
+    # read (set_lift_anchors sends the held card; start_workout_session no_anchors=true starts it light). Code
+    # answering here sent the card with no reply at all, and could not hear "I don't bench" or "I'm lifting
+    # today" (production 2026-12-27, user 137).
+    try:
+        from workouts.card_setup import first_card_goes_alone
+        if first_card_goes_alone(user_id):
+            logger.info("PENDING_CARD_LEFT_TO_COACH user=%s key=%s setup=%s", user_id, key, setup)
+            return False
+    except Exception as e:  # noqa: BLE001 — the code answer below is the fallback
+        logger.warning("PENDING_CARD_ALONE_CHECK_FAILED user=%s err=%s", user_id, e)
+    # The coach's own list for this card, read before the entry is cleared. With no list kept, the call below is
+    # the one it always was.
+    rows = pending_rows(user_id, key)
+    listed = {"one_off": rows} if rows else {}
     from workouts.start import start_workout_session, send_defaults_note
     # "leg press 150, never done anything with a bar" — the preference lands BEFORE the
     # card is built, so the card is the machine day.
@@ -788,7 +828,7 @@ def handle_pending_card_reply(user_id: int, text: str) -> bool:
         if r.get("saved"):
             try:
                 pop_pending_card(user_id)
-                sr = start_workout_session(user_id, key, setup=setup)
+                sr = start_workout_session(user_id, key, setup=setup, by_code=True, **listed)
                 logger.info("PENDING_CARD_ANSWERED user=%s key=%s anchors=%s session=%s", user_id, key, r["saved"], sr["session_id"])
                 send_defaults_note(user_id, sr)
                 return True
@@ -800,7 +840,7 @@ def handle_pending_card_reply(user_id: int, text: str) -> bool:
     # this. Only the strong forms ("no clue", "never lifted", "just start light") take it.
     if model_no_number or is_no_number_answer(text, strong_only=not pending_card_is_fresh(user_id)):
         try:
-            sr = start_workout_session(user_id, key, no_anchors=True, setup=setup)
+            sr = start_workout_session(user_id, key, no_anchors=True, setup=setup, by_code=True, **listed)
             logger.info("PENDING_CARD_NO_NUMBER user=%s key=%s session=%s", user_id, key, sr["session_id"])
             send_defaults_note(user_id, sr)
             return True

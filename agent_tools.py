@@ -492,9 +492,11 @@ def _first_card_alone_note(r: dict) -> str:
     add_on = (" They have never opened a card: it is an iMessage add-on that is not on their phone yet, and one tap "
               "on the card adds it (nothing goes on their home screen, they never leave Messages)."
               if r.get("needs_add_on") else "")
+    when = (" It is planned for their next session and not started: there is nothing to do on it until they lift, "
+            "and when they say they are heading in, this is the card they use." if r.get("setup")
+            else f" Keep it short, they are about to {'start' if r.get('no_lifts') else 'lift'}.")
     return (" This is their first card, and it went out by itself: nothing was texted before it or after it, so "
-            f"your reply is the only words they get with it. Keep it short, they are about to "
-            f"{'start' if r.get('no_lifts') else 'lift'}. The {'numbers' if r.get('no_lifts') else 'weights'} are "
+            f"your reply is the only words they get with it.{when} The {'numbers' if r.get('no_lifts') else 'weights'} are "
             f"{src}; they can change any number on the card, and what they log is what next time is built from."
             f"{add_on}")
 
@@ -571,9 +573,20 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
     bad = _kind_rows_error(user_id, one_off)
     if bad:
         return bad
+    # "No clue" to the setup step's lift question (workouts/card_setup.pending_ask_line): the held card goes out as
+    # the setup card it was asked for, planned and not started, and is never parked for later.
+    held = held_setup = False
+    try:
+        from workouts.card_setup import first_card_goes_alone
+        from workouts.calibrate import peek_pending_card, peek_pending_setup
+        held = bool(first_card_goes_alone(user_id) and peek_pending_card(user_id))
+        held_setup = bool(held and tool_input.get("no_anchors") and one_off is None and peek_pending_setup(user_id))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("HELD_FIRST_CARD_CHECK_FAILED user=%s err=%s", user_id, e)
     # Going, not mentioning going (founder 2026-10-22): a statement hours before their usual
-    # start parks the card instead of sending it; an ask / arrival line always sends.
-    if config.CARD_EARLY_SEND_GATE_ENABLED and message_id:
+    # start parks the card instead of sending it; an ask / arrival line always sends. A card held on the first-card
+    # question was already asked for, so answering the question sends it.
+    if config.CARD_EARLY_SEND_GATE_ENABLED and message_id and not held:
         try:
             from workouts import park
             from models import get_session, User
@@ -604,7 +617,7 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
     try:
         r = start_workout_session(user_id, (tool_input.get("template_key") or "").strip() or None,
                                   no_anchors=bool(tool_input.get("no_anchors")),
-                                  one_off=one_off)
+                                  one_off=one_off, setup=held_setup)
     except ValueError as e:
         return f"error: {e}"
     except Exception as e:  # noqa: BLE001 — a send failure must not crash the turn
@@ -1129,20 +1142,26 @@ def handle_set_lift_anchors(user_id: int, tool_input: dict, *, message_id=None) 
     # The answer to a first-card ask: code sends the parked day's card right here.
     # Live 2026-09-23 (3/3): told "call start_workout_session now", the model replied
     # "got it" and never did.
-    from workouts.calibrate import pop_pending_card, peek_pending_setup
+    from workouts.calibrate import pop_pending_card, peek_pending_card, peek_pending_setup, pending_rows
     setup = peek_pending_setup(user_id)      # read BEFORE pop clears the marker
-    pending = pop_pending_card(user_id)
+    rows = pending_rows(user_id)             # the list you wrote for the waiting card, if one was kept: also before
+    # peek, not pop's return: the setup step's question never lapses (calibrate.peek_pending_card), so numbers given
+    # the next afternoon still send the card. pop alone returns nothing once the question is a few hours old.
+    pending = peek_pending_card(user_id)
+    pop_pending_card(user_id)
     if pending:
         from workouts.start import start_workout_session
         try:
             # setup= carries the onboarding mode through (live 2026-10-05, user 48: dropped
             # here, the at-home setup card went out as a LIVE session — "start the card,
             # tap each set as u go" to someone on his couch).
-            sr = start_workout_session(user_id, pending, setup=setup)
+            sr = start_workout_session(user_id, pending, setup=setup, **({"one_off": rows} if rows else {}))
             how = "card" if sr["surface"] == "card" else "one message per exercise"
             logger.info("LIFT_ANCHORS_SENT_PENDING_CARD user=%s key=%s session=%s setup=%s", user_id, pending, sr["session_id"], setup)
             base = (f"ok: saved {saved}{rej}. Their {sr['template_key']} session #{sr['session_id']} already went out "
                     f"as a {how} ({sr['sets']} sets) starting from these numbers.")
+            if rows:
+                base += " It is the list you wrote before asking, not their saved day."
             if sr.get("alone"):
                 base += _first_card_alone_note(sr)
                 shown = ", ".join(sr.get("card") or [])
@@ -8601,6 +8620,7 @@ _HANDLERS = {
     "set_plan": lambda user_id, tool_input, **kw: __import__("day_one").handle_set_plan(user_id, tool_input, **kw),
     "set_calendar_use": lambda user_id, tool_input, **kw: __import__("calendar_use").handle_set_calendar_use(user_id, tool_input, **kw),
     "send_card_setup": lambda user_id, tool_input, **kw: __import__("setup_close").handle_send_card_setup(user_id, tool_input, **kw),
+    "send_setup_menu": lambda user_id, tool_input, **kw: __import__("setup_sequence").handle_send_setup_menu(user_id, tool_input, **kw),
     "update_goal_milestones": lambda user_id, tool_input, **kw: __import__("goals").handle_update_goal_milestones(user_id, tool_input, **kw),
     "set_checkin_level": handle_set_checkin_level,
     "stop_all_texts": handle_stop_all_texts,
