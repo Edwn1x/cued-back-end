@@ -105,6 +105,15 @@ def test_the_marker_names_the_style_and_is_read_back():
     assert share_send.style_of("[share card: poster]") is None and share_send.style_of("made you one") is None
 
 
+def test_the_lines_the_code_sends_are_written_in_standard_english():
+    """What the code writes is standard English where it is written, and nothing respells it at the door (the
+    2026-12-27 evening ship). The handoff's lines were in the retired lowercase voice."""
+    from plain_voice import plainify
+    for line in (share_send.ONE_LINE, share_send.LINEUP_LINE, share_send.SWAP_LINE):
+        assert plainify(line) == line and line[0].isupper(), line
+    assert '("Made you one for your story.")' in share_send.SEND_SHARE_CARD_TOOL["description"]
+
+
 # ── after a finished workout ──────────────────────────────────────────────────────────────────────────────────────
 
 def test_the_first_finished_session_gets_all_five_then_one_line_and_the_swap_line(db, card_on):

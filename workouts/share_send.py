@@ -50,9 +50,9 @@ MESSAGE_TYPE = "share_card"
 MARKER_PREFIX = "[share card: "
 _MARKER_RE = re.compile(r"^\[share card: (?P<style>[a-z]+)")
 
-ONE_LINE = "made you one for your story."
-LINEUP_LINE = "made these for your story. heart the one you like and i'll send that style from now on."
-SWAP_LINE = "send me a mirror pic or a pump pic and i'll put it on that instead."
+ONE_LINE = "Made you one for your story."
+LINEUP_LINE = "Made these for your story. Heart the one you like and I'll send that style from now on."
+SWAP_LINE = "Send me a mirror pic or a pump pic and I'll put it on that instead."
 
 RECENT_KEEP = 5                                  # comparisons remembered, so the same one is not said twice running
 LIKES = ("❤", "👍", "‼", "love", "like", "emphasize")   # a tapback that means "this one" (compared without U+FE0F)
@@ -372,7 +372,7 @@ SEND_SHARE_CARD_TOOL = {
         "video inside Instagram. Only the sticker and photo styles have one; it comes as the sticker unless photo "
         "is the one they picked or you name.\n"
         "A picture of them is not a question about how they look: say nothing about their body, their physique or "
-        "how it has changed unless they ask you. Your reply is one short line (\"made you one for your story.\"), "
+        "how it has changed unless they ask you. Your reply is one short line (\"Made you one for your story.\"), "
         "never the card's numbers again and no question after it. iMessage only. An error means nothing went out: "
         "say so plainly, and never say a card was sent."
     ),
