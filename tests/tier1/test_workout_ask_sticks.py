@@ -81,7 +81,7 @@ def test_the_answer_to_the_one_thing_the_card_needed_closes_setup(db, anthropic_
     db.expire_all()
     row = db.get(User, user.id)
     assert row.onboarding_step == 3 and "shoulder" in (row.injuries or "")
-    assert any(b.startswith("ok so far this is what i have") for b in _bodies(sms_capture))
+    assert any(b.startswith("Ok so far this is what I have") for b in _bodies(sms_capture))
 
 
 def test_without_a_request_setup_goes_on_as_before(db, anthropic_stub, sms_capture, reactions, quiet):

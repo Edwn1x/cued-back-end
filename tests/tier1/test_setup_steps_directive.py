@@ -41,8 +41,8 @@ def test_completion_sends_the_summary_then_the_first_step_as_a_thing_to_do(db, d
     u = _user(db)
     oa._complete_onboarding(_u(u.id), "yes")
     b = sidecar_ok
-    assert b[0].startswith("ok so far this is what i have: ") and oa.SUMMARY_FOOD_CLAUSE in b[0], b[0]
-    assert b[1] == f"first thing: {STEP_GCAL_LINK}", b[1]
+    assert b[0].startswith("Ok so far this is what I have: ") and oa.SUMMARY_FOOD_CLAUSE in b[0], b[0]
+    assert b[1] == f"First thing: {STEP_GCAL_LINK}", b[1]
     assert b[2].startswith("https://app.example/c/gcal/"), b[2]
     assert len(b) == 3, b
     assert not any("quick version" in x or "quick rundown" in x for x in b), "no rundown bubble"
@@ -60,7 +60,7 @@ def test_the_next_step_leads_with_next(db, directive, sidecar_ok, card_ok, sync_
     sidecar_ok.clear()
     _inbound(u.id, "done")                                    # they answered the calendar step
     assert ss.on_inbound(u.id) == "connect:bcourses"
-    assert sidecar_ok == [f"next: {STEP_BCOURSES}"], sidecar_ok
+    assert sidecar_ok == [f"Next: {STEP_BCOURSES}"], sidecar_ok
 
 
 def test_directive_off_keeps_the_rundown_and_the_ask_copy(db, seq_on, sidecar_ok, card_ok, sync_threads,
@@ -75,8 +75,8 @@ def test_directive_off_keeps_the_rundown_and_the_ask_copy(db, seq_on, sidecar_ok
     anthropic_stub.reply_with(lambda kw: "locked in")
     u = _user(db)
     oa._complete_onboarding(_u(u.id), "yes")
-    assert sidecar_ok[0].startswith("ok so far") and oa.SUMMARY_FOOD_CLAUSE not in sidecar_ok[0]
-    assert sidecar_ok[1].startswith("quick version: ")
+    assert sidecar_ok[0].startswith("Ok so far") and oa.SUMMARY_FOOD_CLAUSE not in sidecar_ok[0]
+    assert sidecar_ok[1].startswith("Quick version: ")
     assert len(sidecar_ok) == 2
     sidecar_ok.clear()
     _inbound(u.id, "ok")
@@ -106,7 +106,7 @@ def test_testing_mode_ask_is_directive_too(db, directive, sidecar_ok, card_ok, s
     anthropic_stub.reply_with(lambda kw: "locked in")
     u = _user(db)
     oa._complete_onboarding(_u(u.id), "yes")
-    assert sidecar_ok[1] == f"first thing: {STEP_GCAL_ASK}" and len(sidecar_ok) == 2
+    assert sidecar_ok[1] == f"First thing: {STEP_GCAL_ASK}" and len(sidecar_ok) == 2
 
 
 def test_the_card_art_is_served_as_a_static_file(client):

@@ -319,6 +319,36 @@ def test_their_picture_comes_back_under_the_photo_styles_and_is_kept_nowhere(db,
     assert _tool(u, show="one", on_their_picture=True).startswith("error: there is no picture on this turn")
 
 
+def test_the_picture_a_card_was_put_on_is_not_handed_to_the_build_that_keeps_photos(db, card_on, monkeypatch,
+                                                                                   anthropic_stub):
+    """photo_keep.py keeps a texted photo a few hours so a meal correction can look at it again. A picture that went
+    back as a story card was theirs to post: it is used for the card and kept nowhere."""
+    from agent_loop import run_agent_loop
+    from models import KeptPhoto
+    from tests._fake_anthropic import ToolUse
+    for name in ("READ_IMAGE_ENABLED", "MEAL_PHOTO_KEPT_ENABLED"):
+        monkeypatch.setattr(config, name, True)
+    u = _person(db)
+    _pr_day(db, u)
+    buf = io.BytesIO()
+    Image.new("RGB", (900, 1200), (240, 240, 240)).save(buf, "JPEG")
+    mine = {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                        "data": base64.b64encode(buf.getvalue()).decode()}}
+    plate = {"type": "image", "source": {**mine["source"], "data": base64.b64encode(buf.getvalue() + b" ").decode()}}
+    anthropic_stub.push(ToolUse("send_share_card", {"show": "one", "on_their_picture": True}), "put it on your pic.")
+    assert run_agent_loop(db.get(User, u.id), "", "freeform", image_data=mine, image_data_list=[mine, plate])
+    assert [p["name"] for p in _pictures(card_on)] == ["cued-photo.jpg", "cued-sticker.jpg"]
+    db.expire_all()
+    kept = db.query(KeptPhoto).filter(KeptPhoto.user_id == u.id).all()
+    assert len(kept) == 1, "the other picture of the turn is kept as before; the one on the card is not"
+    assert bytes(kept[0].data) != buf.getvalue()
+    # a turn whose picture no card used keeps it, as that build does for every photo
+    anthropic_stub.push("logged it.")
+    run_agent_loop(db.get(User, u.id), "lunch", "freeform", image_data=mine)
+    db.expire_all()
+    assert db.query(KeptPhoto).filter(KeptPhoto.user_id == u.id).count() == 2
+
+
 def test_with_a_photo_style_picked_their_picture_comes_back_in_that_one(db, card_on):
     from agent_tools import begin_turn, dispatch_tool
     u = _person(db)

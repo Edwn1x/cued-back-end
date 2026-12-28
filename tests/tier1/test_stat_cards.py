@@ -347,8 +347,8 @@ def test_link_fallback_user_gets_the_url_as_text(db, sidecar, sms_capture):
     # The week label is "this week" only when the grid starts on a Monday, else "next 5 days"
     # (#179/#184) — read it from the shipped rule so the test isn't red six days out of seven.
     from stat_cards import week_state
-    label = week_state(u.id)["label"]
-    assert any(t.startswith(f"{label}: ") and "/card/stat/week?t=" in t for t in texts)
+    label = week_state(u.id)["label"]            # lowercase on the card; as a line of text it opens with a capital
+    assert any(t.startswith(f"{label[:1].upper()}{label[1:]}: ") and "/card/stat/week?t=" in t for t in texts)
 
 
 def test_sms_only_user_gets_the_link_in_one_gsm_segment(db, sidecar, sms_capture, monkeypatch):
@@ -360,7 +360,7 @@ def test_sms_only_user_gets_the_link_in_one_gsm_segment(db, sidecar, sms_capture
     r = send_stat_card(u.id, "macros")
     assert r["mode"] == "link" and not any(url.endswith("/send-card") for url, _ in sidecar)
     body = sms_capture[-1][1]
-    assert body.startswith("today: https://web.test/card/stat/macros?t=") and body.isascii()
+    assert body.startswith("Today: https://web.test/card/stat/macros?t=") and body.isascii()
 
 
 def test_image_refused_by_photon_falls_back_to_captions(db, monkeypatch):

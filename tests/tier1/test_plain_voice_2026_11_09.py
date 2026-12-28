@@ -7,11 +7,13 @@ actually help: gonna get to know u a bit…". Founder: "for older folks, like ro
 whole slang spelling and all of that. we type out normally and text like a normal regular person."
 
 1. The gate: a hand-set users.plain_voice wins; otherwise age >= PLAIN_VOICE_MIN_AGE; flag off = nobody.
-2. plainify: the re-spelling is right on the templates that actually go out, idempotent, and
-   leaves URLs / ALLCAPS / numbers / --- alone.
-3. The wiring: every send_sms to them is re-spelled (both channels, the SMS invite too); the
-   coach-loop context and the onboarding prompt carry the voice block; the lowercase pass is off
-   for them; a 20-year-old sees none of it.
+2. plainify: the old spelling to the new, idempotent, and leaves URLs / ALLCAPS / numbers / --- alone.
+   Since 2026-12-27 it is used on prompt text only (the examples inside the prompts, when the app starts).
+3. The wiring: the coach-loop context and the onboarding prompt carry the voice block; a 20-year-old
+   sees none of it. A text is sent as it was written: until 2026-12-27 every send was re-spelled on its
+   way out, which covered the texts the code wrote in the old register and also rewrote the model's own
+   ("on W Benjamin Holt" went out as "on With Benjamin Holt"). The code's texts are now written in
+   standard English where they are written, and nothing touches a text at send time.
 """
 from __future__ import annotations
 
@@ -49,15 +51,6 @@ def test_age_floor_zero_means_by_hand_only(monkeypatch):
     monkeypatch.setattr(config, "PLAIN_VOICE_MIN_AGE", 0)
     assert plain_voice(NS(age=67, plain_voice=None)) is False
     assert plain_voice(NS(age=67, plain_voice=True)) is True
-
-
-def test_gate_from_user_id(db):
-    robert = make_user(db, name="Robert", age=67)
-    kid = make_user(db, name="Jonah", age=21)
-    assert pv.plain_voice_for(robert.id) is True
-    assert pv.plain_voice_for(kid.id) is False
-    assert pv.plain_voice_for(None) is False
-    assert pv.plain_voice_for(999999) is False
 
 
 # ─── 2. the re-spelling ───────────────────────────────────────────────────────
@@ -110,9 +103,12 @@ def test_plainify_leaves_standard_english_alone():
     assert plainify(s) == s
 
 
-def test_for_user_is_the_gate_plus_the_pass():
-    assert pv.for_user(NS(age=67, plain_voice=None), "ur in") == "You're in"
-    assert pv.for_user(NS(age=20, plain_voice=None), "ur in") == "ur in"
+@pytest.mark.parametrize("text,out", [
+    ("push day", "Push day"), ("Push day", "Push day"), ("", ""), ("45 on bench", "45 on bench"),
+    ("bCourses due dates", "bCourses due dates"), ("iPhone hides new numbers", "iPhone hides new numbers"),
+])
+def test_cap_first_opens_a_sentence_that_starts_with_a_piece_of_data(text, out):
+    assert pv.cap_first(text) == out
 
 
 # ─── 3. the wiring ────────────────────────────────────────────────────────────
@@ -128,38 +124,37 @@ def _capture_sends(monkeypatch):
     return sent
 
 
-def test_send_sms_respells_for_robert_over_sms(db, monkeypatch):
+# What the re-spelling did to texts that were already right (production, 2026-12-23 to 12-27): a name, an
+# abbreviation and a time of day, each rewritten on the way out.
+AS_WRITTEN = ("Dinner with W Benjamin Holt at 7. I'll check in around 6 a.m. tomorrow, ok? idk if rsf is open, "
+              "bet on the 8am slot")
+
+
+@pytest.mark.parametrize("age", [67, 21])
+def test_a_text_is_sent_as_it_was_written_over_sms(db, monkeypatch, age):
     import sms
-    robert = make_user(db, name="Robert", age=67)
+    u = make_user(db, name="Robert", age=age)
     monkeypatch.setattr(sms, "_resolve_channel", lambda uid: "sms")
     sent = _capture_sends(monkeypatch)
-    sms.send_sms(robert.phone, "hey Robert, it's cued. ur in. how's ur day going", user_id=robert.id, message_type="onboarding")
-    assert sent and sent[0][0] == "sms"
-    assert sent[0][1].startswith("Hey Robert, it's cued. You're in. How's your day going")
+    sms.send_sms(u.phone, AS_WRITTEN, user_id=u.id, message_type="freeform")
+    assert sent and sent[0][0] == "sms" and sent[0][1].startswith(AS_WRITTEN)
 
 
-def test_send_sms_respells_for_robert_over_imessage_bubbles(db, monkeypatch):
+@pytest.mark.parametrize("age", [67, 21])
+def test_each_imessage_bubble_is_sent_as_it_was_written(db, monkeypatch, age):
     import sms
-    robert = make_user(db, name="Robert", age=67)
+    u = make_user(db, name="Robert", age=age)
     monkeypatch.setattr(sms, "_resolve_channel", lambda uid: "imessage")
     monkeypatch.setattr(sms, "_hold_eligible", lambda uid: False)
     sent = _capture_sends(monkeypatch)
-    sms.send_sms(robert.phone, "got it\n---\nu want the numbers rn?", user_id=robert.id, message_type="freeform")
-    assert [b for c, b in sent if c == "imessage"] == ["Got it", "You want the numbers right now?"]
+    sms.send_sms(u.phone, f"{AS_WRITTEN}\n---\nok, with W. Holt then", user_id=u.id, message_type="freeform")
+    assert [b for c, b in sent if c == "imessage"] == [AS_WRITTEN, "ok, with W. Holt then"]
 
 
-def test_send_sms_leaves_a_student_alone(db, monkeypatch):
+@pytest.mark.parametrize("age", [67, 21])
+def test_the_imessage_invite_is_written_in_standard_english(db, monkeypatch, age):
     import sms
-    kid = make_user(db, name="Jonah", age=21)
-    monkeypatch.setattr(sms, "_resolve_channel", lambda uid: "sms")
-    sent = _capture_sends(monkeypatch)
-    sms.send_sms(kid.phone, "ur in. how's ur day going", user_id=kid.id, message_type="onboarding")
-    assert sent[0][1].startswith("ur in. how's ur day going")
-
-
-def test_imessage_invite_is_plain_for_robert(db, monkeypatch):
-    import sms
-    robert = make_user(db, name="Robert", age=67)
+    robert = make_user(db, name="Robert", age=age)
     monkeypatch.setattr("photon.imessage_link_for_user", lambda uid: "https://spectrum.photon.codes/users/abc/redirect?msg=hey%20cued")
     out = sms._with_imessage_invite(robert.id, "Hey Robert, you're in.")
     assert "P.S. — I can text you on iMessage instead. Tap this once" in out

@@ -77,7 +77,7 @@ def test_sleep_classifier_reads_the_held_texts_of_the_burst(db, anthropic_stub, 
         "the vague sleep answer was in a HELD text — code still pins it in the turn that answers the burst"
     assert done is True
     assert "code's default is up around 11" in seen["instruction"]
-    summary = [b for b in _bodies(sms_capture) if b.startswith("ok so")][0]
+    summary = [b for b in _bodies(sms_capture) if b.startswith("Ok so")][0]
     assert "up around 11am down around 2am (my guess, fix it anytime)" in summary
 
 
@@ -133,7 +133,7 @@ def test_continuation_completion_skips_the_reaction_bubble(db, anthropic_stub, s
     row = _row(db, user.id)
     assert (row.wake_time, row.sleep_time) == ("11:00", "02:00")
     bodies = _bodies(sms_capture)
-    assert bodies[0].startswith("ok so") and "up around 11am down around 2am (my guess" in bodies[0], bodies
+    assert bodies[0].startswith("Ok so") and "up around 11am down around 2am (my guess" in bodies[0], bodies
     assert not any("peg u at" in b for b in bodies), "no second peg line — the previous reply was the reaction"
     assert generated == [], "the completion reaction was never generated"
     assert "ONBOARDING_CONTINUATION_COMPLETION" in caplog.text and "reaction=skipped" in caplog.text
@@ -148,7 +148,7 @@ def test_fresh_turn_completion_keeps_the_reaction_bubble(db, anthropic_stub, sms
     assert oa.handle_onboarding_reply(user, "And idk, sleep schedule is cooked") is True
     bodies = _bodies(sms_capture)
     assert bodies[0] == "ima guess up around 11am and down by 2am, fix it anytime", "a fresh turn keeps the stated-guess bubble"
-    assert bodies[1].startswith("ok so")
+    assert bodies[1].startswith("Ok so")
 
 
 # ── 3. the coach loop: a CONTINUATION block, [silent] → 👍 ─────────────────────

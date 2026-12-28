@@ -623,7 +623,10 @@ def send_stat_card(user_id: int, kind: str, *, mode: str | None = None, live: bo
     if (prefers_link and config.CARD_LINK_FALLBACK_ENABLED) or _resolve_channel(user_id) != "imessage":
         from sms import send_sms
         # Plain ASCII so it stays one GSM-7 segment; the preview carries the numbers.
-        sid = send_sms(phone, f"{state['label']}: {url}", user_id=user_id, message_type=f"stat_card_{kind}")
+        # The card's label is lowercase on the card ("rsf right now"); as a line of text it opens a sentence.
+        from plain_voice import cap_first
+        title = "RSF right now" if kind == "rsf" else cap_first(state["label"])
+        sid = send_sms(phone, f"{title}: {url}", user_id=user_id, message_type=f"stat_card_{kind}")
         logger.info("STAT_CARD_LINK_SENT user=%s kind=%s id=%s", user_id, kind, sid)
         return {"provider_message_id": sid, "card_session": None, "url": url, "state": state, "mode": "link"}
 

@@ -31,6 +31,7 @@ from zoneinfo import ZoneInfo
 import config
 from cost_tracking import track as track_usage
 from llm_client import make_client
+from plain_voice import cap_first
 from models import get_session, User, PantryItem, Signal
 
 logger = logging.getLogger("cued.receipts")
@@ -325,7 +326,7 @@ def canonicalize(name: str, merchant: str | None = None) -> tuple[str, float | N
 
 
 def _weekday_name(d) -> str:
-    return d.strftime("%A").lower()
+    return d.strftime("%A")
 
 
 def _listed(labels: list[str]) -> str:
@@ -405,7 +406,7 @@ def ingest_receipt(user_id: int, extraction: dict) -> str | None:
         session.close()
 
     top = [lbl for lbl, _p in sorted(written_labels, key=lambda t: -t[1])[:3]]
-    reply = f"got your {store} receipt. stocked {_listed(top)}"
+    reply = f"Got your {store} receipt. Stocked {_listed(top)}"
     protein_on_hand = sum(r["protein_g"] for r in rows)
     if target and protein_on_hand > 0:
         days = min(int(protein_on_hand // target), config.PANTRY_MAX_STOCKED_DAYS)
@@ -467,7 +468,7 @@ def ingest_restaurant_receipt(user_id: int, extraction: dict) -> str | None:
     names = [r["description"] for r in rows]
     shown = names if len(names) <= 5 else names[:5] + [f"+{len(names) - 5} more"]
     total = sum(r["calories"] or 0 for r in rows)
-    reply = f"got the {merchant} receipt — logged it as {slot}: {', '.join(shown)} (~{total} cal). fix any if off"
+    reply = f"Got the {merchant} receipt — logged it as {slot}: {', '.join(shown)} (~{total} cal). Fix any if off"
     logger.info("RECEIPT_INGESTED user=%s kind=restaurant store=%r items=%d cal=%d group=%s",
                 user_id, merchant, len(rows), total, res["group_id"])
     return reply
@@ -509,8 +510,8 @@ def _pop_pending(user_id: int) -> dict | None:
 
 def _ask_kind_line(extraction: dict) -> str:
     m = merchant_of(extraction)
-    lead = f"got the {m} receipt — " if m else "got the receipt — "
-    return lead + "that a meal u just ate, or groceries?"
+    lead = f"Got the {m} receipt — " if m else "Got the receipt — "
+    return lead + "that a meal you just ate, or groceries?"
 
 
 def handle_pending_receipt_reply(user_id: int, text: str) -> str | None:
@@ -541,7 +542,7 @@ def _ingest_by_kind(user_id: int, data: dict, kind: str) -> str:
         reply = ingest_restaurant_receipt(user_id, data)
     else:
         reply = ingest_receipt(user_id, data)
-    return reply or "got the receipt but nothing on it looked like food to me. send me what you actually bought?"
+    return reply or "Got the receipt but nothing on it looked like food to me. Send me what you actually bought?"
 
 
 def handle_receipt_image(user_id: int, image_data: dict, caption: str | None = None) -> str | None:
@@ -555,16 +556,16 @@ def handle_receipt_image(user_id: int, image_data: dict, caption: str | None = N
     if data is TRUNCATED:
         # The photo was fine — the receipt was just too long to itemize. Ask for the
         # part that matters instead of blaming the image (which loops when they resend).
-        return ("that's a long receipt — too many lines for me to pull clean. just tell me the "
-                "main protein stuff you got (meat, eggs, dairy, etc.) and i'll log it")
+        return ("That's a long receipt — too many lines for me to pull clean. Just tell me the "
+                "main protein stuff you got (meat, eggs, dairy, etc.) and I'll log it")
     if not data:
-        return "couldn't pull the items off that one. just type the main things you got and i'll save it"
+        return "Couldn't pull the items off that one. Just type the main things you got and I'll save it"
     kind = receipt_kind(data, caption) if config.RECEIPT_RESTAURANT_MEAL_ENABLED else "grocery"
     logger.info("RECEIPT_KIND user=%s kind=%s model_kind=%s merchant=%r", user_id, kind,
                 data.get("kind"), merchant_of(data))
     if kind == "ask":
         if not _food_items(data):
-            return "got the receipt but nothing on it looked like food to me. send me what you actually bought?"
+            return "Got the receipt but nothing on it looked like food to me. Send me what you actually bought?"
         _no_wait_gate()
         _set_pending(user_id, data)
         return _ask_kind_line(data)
@@ -791,7 +792,7 @@ def handle_pantry_text(user_id: int, text: str) -> str | None:
         finally:
             session.close()
         logger.info("PANTRY_DEPLETED user=%s item=%r", user_id, label)
-        return f"noted — {label} is off the list."
+        return f"Noted — {label} is off the list."
     if INVENTORY_RE.match(text):
         return inventory_line(user_id)
     return None
@@ -804,8 +805,8 @@ def inventory_line(user_id: int) -> str:
     finally:
         session.close()
     if not parts:
-        return "nothing in the pantry yet — send me a receipt or tell me what you've got."
-    return ", ".join(parts) + ". low on everything else."
+        return "Nothing in the pantry yet — send me a receipt or tell me what you've got."
+    return cap_first(", ".join(parts)) + ". Low on everything else."
 
 
 # ─── 1.5 context ────────────────────────────────────────────────────────────

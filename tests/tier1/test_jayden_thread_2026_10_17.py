@@ -133,7 +133,7 @@ def test_a_high_schooler_is_never_offered_bcourses_or_told_about_it(db, monkeypa
     assert "bcourses" in [p for _k, p, *_r in first_offer_candidates(db, cal, offers={"gcal": "x"})]
     assert "bcourses" not in capabilities.build_short_rundown(hs)
     assert "bcourses" not in capabilities.build_rundown(hs) and "midterms" not in capabilities.build_rundown(hs)
-    assert "bcourses" in capabilities.build_short_rundown(cal)
+    assert "bCourses" in capabilities.build_short_rundown(cal)
 
 
 # ── 4. a text typed before the offer is not its answer ───────────────────────
@@ -166,7 +166,7 @@ def test_a_text_after_the_offer_still_lapses_it(db, offer_on):
 
 def test_defaults_note_does_not_quiz_a_beginner_on_their_routine():
     from workouts.start import defaults_note, has_routine
-    assert "tell me what u actually run" in defaults_note("full_body")
+    assert "Tell me what you actually run" in defaults_note("full_body")
     note = defaults_note("full_body", has_routine=False)
     assert "actually run" not in note and "not urs yet" not in note and "rather" in note and "full body" in note
     assert has_routine(NS(current_split="ppl", experience="beginner")) is True
@@ -236,7 +236,7 @@ def test_live_user_40_first_card_is_the_machine_day(db, setup_on, sidecar_ok, ca
     assert slugs == ["leg_press", "chest_press_machine", "seated_cable_row", "shoulder_press_machine", "leg_extension"], slugs
     assert weights["leg_press"] > 0 and weights["leg_extension"] > 0      # live: leg extension went out at 0
     assert _u(u.id).equipment == "machines"
-    intro = [b for b in sidecar_ok if b.startswith("here's ur first card")][0]
+    intro = [b for b in sidecar_ok if b.startswith("Here's your first card")][0]
     assert "leg press" in intro and "squat" not in intro, intro
     assert sidecar_ok[-1] == defaults_note("full_body", has_routine=False)
 

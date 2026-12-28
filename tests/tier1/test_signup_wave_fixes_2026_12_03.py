@@ -51,7 +51,7 @@ def test_uses_canvas_reads_the_school(occupation, school, canvas):
 def test_canvas_copy_never_says_bcourses():
     from connect_offers import STEP_CANVAS, OFFER_CANVAS
     for t in (STEP_CANVAS, OFFER_CANVAS):
-        assert "bcourses" not in t and "canvas" in t and "calendar feed" in t
+        assert "bcourses" not in t.lower() and "Canvas" in t and "calendar feed" in t
 
 
 def test_directive_step_for_a_mudd_student_says_canvas():

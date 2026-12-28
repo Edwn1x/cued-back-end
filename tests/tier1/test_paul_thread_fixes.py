@@ -33,7 +33,7 @@ def test_program_days_yes_advances_the_setup_sequence(db, sms_capture, driver, a
     assert send_program_brief(u.id) is True
     sms_capture.clear()
     replies = driver.send(u, "sounds good")
-    assert replies and replies[0].startswith("locked in."), replies
+    assert replies and replies[0].startswith("Locked in."), replies
     assert anthropic_stub.calls == [], "the yes stays in code"
     assert setup_calls == [u.id], "…and the setup sequence advances, as after any turn"
 

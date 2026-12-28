@@ -32,7 +32,7 @@ def session_summary_text(session_id: int) -> str | None:
 # One line after the summary the FIRST time they ever close a session. Code-sent: the
 # summary is code-only and nothing warm followed user 40's first workout (2026-10-18 00:53)
 # until he asked "so how'd i do". Plain, no promise about a schedule.
-FIRST_WORKOUT_LINE = "first one in the books. showing up was the hard part, the rest is just reps"
+FIRST_WORKOUT_LINE = "First one in the books. Showing up was the hard part, the rest is just reps"
 
 
 def send_first_workout_line(session_id: int) -> bool:

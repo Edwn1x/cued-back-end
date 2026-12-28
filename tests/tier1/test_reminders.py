@@ -155,7 +155,7 @@ def test_fire_due_keeps_the_promise_when_the_model_fails(db, sms_capture, anthro
     r = create_reminder(u.id, "go run", "19:30")
     db.expire_all()
     assert fire_due(now=db.get(Reminder, r["id"]).fire_at) == 1
-    assert sms_capture[-1][1] == "reminder: go run"
+    assert sms_capture[-1][1] == "Reminder: go run"
 
 
 def test_fire_due_skips_opted_out_and_stale_rows(db, sms_capture, anthropic_stub):

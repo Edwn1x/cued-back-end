@@ -21,6 +21,7 @@ from sms import send_sms, _resolve_channel
 from workouts.plan import build_session
 from workouts.templates import normalize_template_key, TEMPLATES, day_label, day_template
 from workouts.session_ops import active_session_id
+from plain_voice import cap_first
 
 logger = logging.getLogger("cued.workouts")
 
@@ -130,39 +131,39 @@ def intro_line(ws_state_exercises: list, key: str, *, first: bool = False, estim
     loaded = bool(lead and lead["sets"] and (lead["sets"][0].get("planned_weight") or 0))
     if setup:
         when = _when(workout_time)
-        later = f" so ur set for {when}" if when else " so ur set for when u lift"
+        later = f" so you're set for {when}" if when else " so you're set for when you lift"
         if replan_from:
             # They just reported today's session: the setup card they were holding was for a
             # day they've now done, so it's re-planned in place (live 2026-10-27, user 77).
-            return (f"u already got {day_label(replan_from)} in today, so ur card's now {day_label(key)} day"
-                    f"{' for ' + when if when else ' for next time'}. same deal: the sets r for when u lift")
+            return (f"You already got {day_label(replan_from)} in today, so your card's now {day_label(key)} day"
+                    f"{' for ' + when if when else ' for next time'}. Same deal: the sets are for when you lift")
         # "just open it": live 2026-10-27 (user 77) tapped a set row at home two minutes after
         # "tap it now" and a 165×5 he never did was logged as done.
         if loaded:
             w = float(lead["sets"][0]["planned_weight"])
-            src = ("weights are my best guess from ur stats" if estimated else "weights are off what u told me")
-            return (f"here's ur first card, {day_label(key)} day. starting u at {_fmt(w)} on {lead['label']} — {src}. "
-                    f"tap it now{later} (just open it — the sets r for when u lift). fix any number that's off, i'll remember.")
-        return f"here's ur first card, {day_label(key)} day. tap it now{later} (just open it — the sets r for when u lift)."
+            src = ("weights are my best guess from your stats" if estimated else "weights are off what you told me")
+            return (f"Here's your first card, {day_label(key)} day. Starting you at {_fmt(w)} on {lead['label']} — {src}. "
+                    f"Tap it now{later} (just open it — the sets are for when you lift). Fix any number that's off, I'll remember.")
+        return f"Here's your first card, {day_label(key)} day. Tap it now{later} (just open it — the sets are for when you lift)."
     # A one-off plan (their own list for today) is not a day of their split. Production 2026-12-07 (user 110): she
     # listed hip thrusts, lunges and hip machines and the text opened "Upper day."
-    day = "today's session" if one_off else f"{day_label(key)} day"
+    day = "Today's session" if one_off else f"{cap_first(day_label(key))} day"
     if first and loaded:
         w = float(lead["sets"][0]["planned_weight"])
         if bubbles:
             # No card on this channel: the exercises arrive as texts, so there is nothing to tap. Simulated on
             # plain SMS 2026-12-05: "first card … Tap a set and change the number if it's off".
-            src = ("first one, so the weights are my best guess from ur stats" if estimated
-                   else "first one, weights are off what u told me")
-            return (f"{day}. starting u at {_fmt(w)} on {lead['label']} — {src}. "
-                    f"if a number's off, text me the right one and i'll remember.")
-        src = ("first card, so the weights are my best guess from ur stats" if estimated
-               else "first card, weights are off what u told me")
-        return (f"{day}. starting u at {_fmt(w)} on {lead['label']} — {src}. "
-                f"tap a set and change the number if it's off, i'll remember.")
+            src = ("first one, so the weights are my best guess from your stats" if estimated
+                   else "first one, weights are off what you told me")
+            return (f"{day}. Starting you at {_fmt(w)} on {lead['label']} — {src}. "
+                    f"If a number's off, text me the right one and I'll remember.")
+        src = ("first card, so the weights are my best guess from your stats" if estimated
+               else "first card, weights are off what you told me")
+        return (f"{day}. Starting you at {_fmt(w)} on {lead['label']} — {src}. "
+                f"Tap a set and change the number if it's off, I'll remember.")
     # Founder 2026-10-09: "3 sets bench press, then the usual" meant nothing to the reader,
     # and a description of the card isn't needed either — the card is right below.
-    return "here it is, lmk if u want me to change anything"
+    return "Here it is, let me know if you want me to change anything"
 
 
 ROUTINE_NOTE_TYPE = "routine_capture_offer"
@@ -180,10 +181,10 @@ def defaults_note(key: str, *, has_routine: bool = True) -> str:
     already doing and we can build from that". The ask becomes what they'd rather do."""
     d = day_label(key)
     if not has_routine:
-        return (f"one thing — those are starter {d} day exercises. anything on there u'd rather "
-                f"not do, or something u'd rather do instead, tell me and i'll swap it")
-    return (f"one thing — those are starter {d} day exercises, not urs yet. tell me what u "
-            f"actually run on {d} day and i'll swap em in")
+        return (f"One thing — those are starter {d} day exercises. Anything on there you'd rather "
+                f"not do, or something you'd rather do instead, tell me and I'll swap it")
+    return (f"One thing — those are starter {d} day exercises, not yours yet. Tell me what you "
+            f"actually run on {d} day and I'll swap em in")
 
 
 def _user_row(user_id: int):
@@ -428,6 +429,7 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
             if defaults_noted_today:
                 logger.info("DEFAULTS_NOTE_ALREADY_TODAY user=%s key=%s earlier_session=%s", user_id, key, earlier[0])
         phone, workout_time = user.phone, user.workout_time
+        had_card = bool(getattr(user, "card_setup_at", None))    # a card has gone out to them before
     finally:
         session.close()
 
@@ -458,29 +460,43 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
 
     surface = "messages"
     intro = None                                # the coach's plan text, when one went out (iMessage only)
+    alone = went_alone = needs_add_on = False   # a first card that went out with nothing around it
     if _resolve_channel(user_id) == "imessage":
         from workouts.card import send_workout_card
         from workouts import card_setup
         from photon_cards import CardError
+        # A first card at workout time goes out by itself: no add-on lines, no note, no layout line. What the
+        # person has not been told goes to the coach in the tool result instead (alone / needs_add_on below).
+        # Only a card that arrives as a new bubble and is the first one they have ever been sent: a card edited
+        # in place (reuse_from) needs its line, or nothing new appears in the thread at all.
+        alone = bool(first and not had_card and not setup and not blank and not replan_from and not reuse_from
+                     and getattr(config, "FIRST_CARD_ALONE_ENABLED", False))
+        needs_add_on = card_setup.needs_add_on(user_id) if alone else False
         # Extension framing (once in full, then a one-liner) until the card has ever been opened.
-        if not replan_from:
+        if not replan_from and not alone:
             card_setup.send_extension_intro_if_due(user_id, phone)
-        if blank:
-            intro = f"here's a blank {day_label(key)} card. add each lift as u go"
+        if alone:
+            intro = None
+        elif blank:
+            intro = f"Here's a blank {day_label(key)} card. Add each lift as you go"
         elif not setup:
             from workouts.review import pre_session_plan
             intro = pre_session_plan(ws.id, first=first, estimated=estimated)
-        send_sms(phone, intro or intro_line(state["exercises"], key, first=first, estimated=estimated,
-                                            setup=setup, workout_time=workout_time, replan_from=replan_from,
-                                            one_off=bool(adhoc)),
-                 user_id=user_id, message_type="workout_intro")
+        if not alone:
+            send_sms(phone, intro or intro_line(state["exercises"], key, first=first, estimated=estimated,
+                                                setup=setup, workout_time=workout_time, replan_from=replan_from,
+                                                one_off=bool(adhoc)),
+                     user_id=user_id, message_type="workout_intro")
         try:
             send_workout_card(ws.id, reuse_from=reuse_from)
             surface = "card"
         except CardError as e:
             logger.warning("WORKOUT_CARD_REFUSED user=%s session=%s err=%s — %s", user_id, ws.id, e,
                            "setup: one line, no exercise texts" if setup else "per-exercise messages instead")
-        if surface == "card" and not replan_from:
+        if surface == "card" and alone:
+            card_setup.mark_went_alone(user_id)
+            went_alone = True
+        elif surface == "card" and not replan_from:
             card_setup.send_breakdown_if_due(user_id, phone, setup=setup)   # the tour offer, once ever
     if surface == "messages" and blank:
         # Refused (their phone, the line): with no lifts there is nothing to send one by one.
@@ -498,12 +514,19 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
             card_setup.setup_card_refused(user_id, phone, ws.id)
             surface = "refused"
         else:
-            _send_exercise_messages(user_id, phone, ws.id, state, intro=(_resolve_channel(user_id) != "imessage"),
+            # `alone` and the card was refused: the note that normally goes ahead of it was skipped, so the
+            # per-exercise texts carry their own first line.
+            _send_exercise_messages(user_id, phone, ws.id, state,
+                                    intro=(alone or _resolve_channel(user_id) != "imessage"),
                                     first=first, estimated=estimated, one_off=bool(adhoc))
-    logger.info("WORKOUT_SESSION_STARTED user=%s session=%s template=%s surface=%s sets=%s first=%s estimated=%s setup=%s reuse_from=%s plan_text=%s",
-                user_id, ws.id, key, surface, state["set_count"], first, estimated, setup, reuse_from, bool(intro))
+    logger.info("WORKOUT_SESSION_STARTED user=%s session=%s template=%s surface=%s sets=%s first=%s estimated=%s setup=%s reuse_from=%s plan_text=%s alone=%s",
+                user_id, ws.id, key, surface, state["set_count"], first, estimated, setup, reuse_from, bool(intro),
+                went_alone)
     return {"session_id": ws.id, "template_key": key, "surface": surface, "sets": state["set_count"],
             "first": first, "estimated": estimated, "setup": setup, "used_default": used_default,
+            # A first card that went out by itself (FIRST_CARD_ALONE_ENABLED): nothing was texted around it.
+            # needs_add_on: they have never opened a card, so the add-on is not on their phone yet.
+            "alone": went_alone, "needs_add_on": bool(went_alone and needs_add_on),
             "defaults_noted_today": defaults_noted_today and not adhoc,
             "one_off": bool(adhoc), "blank": blank, "has_routine": has_routine(_user_row(user_id)),
             "novice": is_novice(_user_row(user_id)),
@@ -583,8 +606,8 @@ def _send_exercise_messages(user_id: int, phone: str, session_id: int, state: di
             continue
         w, r = sets[0]["planned_weight"], sets[0]["planned_reps"]
         # bodyweight: "pushup · 10 × 3" (reps × sets) — never "0 × 10 × 3"
-        text = (f"{ex['label']} · {r} × {len(sets)}" if not (w or 0)
-                else f"{ex['label']} · {_fmt(w)} × {r} × {len(sets)}")
+        name = cap_first(ex["label"])
+        text = f"{name} · {r} × {len(sets)}" if not (w or 0) else f"{name} · {_fmt(w)} × {r} × {len(sets)}"
         sid = send_sms(phone, text, user_id=user_id, message_type="workout_exercise")
         if sid:
             session = get_session()

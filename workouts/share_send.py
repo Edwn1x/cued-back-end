@@ -393,6 +393,21 @@ def _turn_photo(user_id: int) -> bytes | None:
         return None
 
 
+def without_the_card_picture(user_id: int, images: list | None) -> list:
+    """This turn's pictures, less the one a card was just put on. Their picture is used for the card and kept
+    nowhere, so the build that keeps a texted photo for a few hours (photo_keep.py, there for meal corrections)
+    is not handed it. Never raises; when it cannot tell, nothing is kept."""
+    try:
+        from agent_tools import get_turn_note
+        if not images or not get_turn_note(user_id, "share_photo_used"):
+            return list(images or [])
+        used = ((get_turn_note(user_id, "share_photo") or {}).get("source") or {}).get("data")
+        return [b for b in images if ((b or {}).get("source") or {}).get("data") != used]
+    except Exception as e:  # noqa: BLE001
+        logger.warning("SHARE_CARD_KEEP_CHECK_FAILED user=%s err=%s", user_id, e)
+        return []
+
+
 def _last_sent_style(user_id: int) -> str | None:
     from models import get_session, Message
     session = get_session()
@@ -443,8 +458,8 @@ def handle_send_share_card(user_id: int, tool_input: dict, *, message_id=None) -
     if theirs:
         photo = _turn_photo(user_id)
         if photo is None:
-            return ("error: there is no picture on this turn to put it on (a picture from an earlier text is not "
-                    "kept). Nothing was sent. Ask them to send it again, or send the card without it.")
+            return ("error: there is no picture on this turn to put it on (a card can only use a picture that "
+                    "came with this text). Nothing was sent. Ask them to send it again, or send the card without it.")
     job = _load(user_id=user_id)
     if job is None:
         return ("error: no finished workout on file to make a card from, so nothing was sent. A card is made from "
@@ -469,6 +484,8 @@ def handle_send_share_card(user_id: int, tool_input: dict, *, message_id=None) -
     if not sent:
         return "error: the picture did not go through, so nothing was sent. Say so plainly; they can ask again."
     set_turn_note(user_id, "share_card_sent", True)
+    if photo is not None:
+        set_turn_note(user_id, "share_photo_used", True)     # so nothing else keeps it (without_the_card_picture)
     _note_sent(job, lineup=lineup and len(sent) == len(styles))
     if style is not None and style in sent:
         set_style(user_id, style)

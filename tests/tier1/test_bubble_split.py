@@ -14,7 +14,8 @@ def test_split_bubbles_cap_and_fold():
     from sms import split_bubbles
     assert split_bubbles("a --- b") == ["a", "b"]
     assert split_bubbles("just one") == ["just one"]
-    assert split_bubbles("a --- b --- c --- d --- e") == ["a", "b", "c\n\nd\n\ne"]   # cap 3, extras fold
+    assert split_bubbles("a --- b --- c --- d --- e") == ["a", "b", "c", "d", "e"]      # five parts, five bubbles
+    assert split_bubbles("a --- b --- c --- d --- e", cap=3) == ["a", "b", "c\n\nd\n\ne"]   # a given cap still folds
     assert split_bubbles("  ---  a  ---  ") == ["a"]                                   # empty parts dropped
 
 
@@ -120,3 +121,34 @@ def test_a_br_on_its_own_line_is_the_part_boundary_it_stood_for():
     for tag in ("<br/>", "<BR />", "  <br>  "):
         assert split_bubbles(f"a\n{tag}\nb") == ["a", "b"]
     assert split_bubbles("use a <br> tag in html") == ["use a <br> tag in html"]      # inside a sentence: their words, left alone
+
+
+def test_a_message_written_in_six_parts_goes_out_as_six_bubbles(db, monkeypatch):
+    """Production 2026-12-27: a six-part close of a Sunday sit-down went out as two bubbles and one of 1,200
+    characters. Founder: "this shouldve been broken up into seperate messages"."""
+    import sms
+    sent = []
+    monkeypatch.setattr(sms, "_resolve_channel", lambda uid: "imessage")
+    monkeypatch.setattr(sms, "outage_active", lambda: False)
+    monkeypatch.setattr(sms, "_send_imessage", lambda phone, body, reply_to=None: sent.append(body) or f"PH{len(sent)}")
+    monkeypatch.setattr(sms, "bubble_delay", lambda part: 0)
+    u = make_user(db, preferred_channel="imessage")
+    parts = ["Before we close out the week.", "Your scale read about the same.", "All of your cardio stays.",
+             "One pattern from your log.", "WEEK 1, IN SHORT\n• Cardio\n• Calories", "Does this work for Week 1?"]
+    sms.send_sms(u.phone, "\n---\n".join(parts), user_id=u.id, message_type="admin")
+    assert sent == parts
+
+
+def test_a_broken_reply_is_still_held_to_the_ceiling(monkeypatch, caplog):
+    """`---` also turns up in a table's ruled line. The ceiling is what keeps that from being a dozen texts, and
+    a fold is logged, never silent."""
+    import logging
+    import config
+    from sms import bubble_cap, split_bubbles
+    assert bubble_cap() == 8
+    table = "| a | b | c |\n|---|---|---|\n| 1 | 2 | 3 |\n" * 6
+    with caplog.at_level(logging.WARNING):
+        out = split_bubbles(table)
+    assert len(out) == 8 and "BUBBLES_FOLDED" in caplog.text
+    monkeypatch.setattr(config, "BUBBLE_CAP", 3)
+    assert split_bubbles("a --- b --- c --- d") == ["a", "b", "c\n\nd"]            # the setting is read at send time

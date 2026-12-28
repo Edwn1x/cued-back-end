@@ -93,7 +93,7 @@ def test_the_card_goes_out_after_the_reply_text(driver, db, anthropic_stub, monk
     anthropic_stub.reply_with(handler)
     out = driver.send(u, "how am i doing today")
     assert out[0] == "logged it."
-    assert out[1].startswith("today: https://web.test/card/stat/macros?t=")
+    assert out[1].startswith("Today: https://web.test/card/stat/macros?t=")
     from models import Message
     db.expire_all()
     assert db.query(Message).filter(Message.user_id == u.id, Message.message_type == "stat_card_macros").count() == 1
@@ -140,7 +140,7 @@ def test_a_card_asked_for_first_lands_before_the_reply_and_only_once(driver, db,
                 else "lunch: 2 chicken thighs · potatoes\ndinner: 2 chicken thighs · potatoes")
     anthropic_stub.reply_with(handler)
     out = driver.send(u, "What did I eat today")
-    assert out[0].startswith("today: https://web.test/card/stat/macros?t=")
+    assert out[0].startswith("Today: https://web.test/card/stat/macros?t=")
     assert "chicken thighs" in out[1] and len(out) == 2
     from models import Message
     db.expire_all()

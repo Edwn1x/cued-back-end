@@ -57,7 +57,7 @@ def test_the_close_asks_for_a_day_of_eating_in_his_words_and_gives_no_number(db,
     out = _bodies(sms_capture)
     assert out[0] == "A comfortable 5k at 8:45 is a good base for a half. " + day_one.LINE
     assert "cal and" not in out[0] and "protein" not in out[0] and "we adjust in a few weeks" not in out[0]
-    assert out[1].startswith("week one:")                                   # their week still goes
+    assert out[1].startswith("Week one:")                                   # their week still goes
     assert day_one.is_open(_row(db, u.id))
 
 
@@ -146,7 +146,7 @@ def test_someone_who_asked_for_food_to_be_left_out_is_not_asked_for_a_day_of_it(
     coaching_scope.set_scope(u.id, "food", False, "im just here to track my workouts")
     _close(_row(db, u.id))
     out = _bodies(sms_capture)
-    assert len(out) == 1 and out[0].startswith("week one:")
+    assert len(out) == 1 and out[0].startswith("Week one:")
     assert not day_one.is_open(_row(db, u.id))
 
 

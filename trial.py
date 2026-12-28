@@ -29,12 +29,30 @@ SWITCHES = (
     "COMPUTER_FOR_COACHING_ENABLED",            # the computer's tool leads with the jobs that serve the coaching
     "COPYABLE_OWN_TEXT_ENABLED",                # a link, a code or an address goes alone in its own text
     "INBOUND_PDF_ENABLED",                      #      a PDF texted in is read as a document (inbound_files.py)
+    "SUNDAY_REVIEW_REMINDERS_ENABLED",          #      (2026-12-27) the sit-down looks at their standing reminders
     # 2026-12-26, the same way.
     "ASK_BREAKDOWN_ENABLED",                    #      an ask is broken down before any look-up; computer jobs are sized
+    # 2026-12-27, the same way.
+    "REMINDER_FOLLOWS_ENABLED",                 #      a reminder can follow a logged meal or workout, not only a clock
+    "REMINDERS_ONE_TEXT_ENABLED",               #      reminders due close together go out as one text
+    # 2026-12-26, better meal estimates, the same way: merged off, on for the list.
+    "MEAL_AMOUNTS_ENABLED",                     #      amount eaten and the numbers it is multiplied from; code multiplies
+    "FOOD_REFERENCE_ENABLED",                   #      USDA's tables and saved look-ups, held here; compared after a log
+    "MEAL_PORTIONS_ENABLED",                    #      guessed amounts by what rests on them; cooking fat; their own dishes
+    "MEAL_PHOTO_KEPT_ENABLED",                  #      a texted photo is kept a few hours and can be looked at again
     # 2026-12-27, the same way.
     "SHARE_CARD_ENABLED",                       #      a finished workout as a picture for an Instagram story
 )
 
+
+# The suite was written before these builds and pins what the coach is sent without them, so tests/conftest.py
+# leaves them off; their own tests (tests/tier1/test_meal_builds.py) and the live runs switch them on.
+# The story card is here for what it sends: five pictures and two texts after a finished workout, and dozens of
+# tests finish one and count what went out (its own: tests/tier1/test_share_send.py).
+SUITE_PREDATES = (
+    "MEAL_AMOUNTS_ENABLED", "FOOD_REFERENCE_ENABLED", "MEAL_PORTIONS_ENABLED", "MEAL_PHOTO_KEPT_ENABLED",
+    "SHARE_CARD_ENABLED",
+)
 
 # Builds from that merge that have since gone on for everyone (their default in config.py is on). They stay in
 # SWITCHES so the questions code asks keep working; the list no longer makes a difference for them.
