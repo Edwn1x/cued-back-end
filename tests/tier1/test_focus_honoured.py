@@ -251,7 +251,8 @@ def test_send_card_setup_goes_out_after_the_reply(db, monkeypatch):
     monkeypatch.setattr(config, "START_WORKOUT_TOOL_ENABLED", True)
     monkeypatch.setattr(sms, "_resolve_channel", lambda uid: "imessage")
     ran = []
-    monkeypatch.setattr(cs, "run_onboarding_setup", lambda uid: ran.append(uid) or "sent")
+    monkeypatch.setattr(cs, "run_onboarding_setup", lambda uid, **kw: ran.append(uid) or "sent")
+    monkeypatch.setattr(config, "FIRST_CARD_ALONE_ENABLED", False, raising=False)     # the step with its own words
     u = _ready(db, onboarding_step=3)
     begin_turn(u.id)
     assert setup_close.handle_send_card_setup(u.id, {}).startswith("ok: the card setup step goes out right after your reply")

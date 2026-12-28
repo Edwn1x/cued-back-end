@@ -784,6 +784,17 @@ def handle_pending_card_reply(user_id: int, text: str) -> bool:
     if not key or not (text or "").strip():
         return False
     setup = peek_pending_setup(user_id)
+    # A first card that goes out alone has the coach's reply as its only words, so the answer is the coach's to
+    # read (set_lift_anchors sends the held card; start_workout_session no_anchors=true starts it light). Code
+    # answering here sent the card with no reply at all, and could not hear "I don't bench" or "I'm lifting
+    # today" (production 2026-12-27, user 137).
+    try:
+        from workouts.card_setup import first_card_goes_alone
+        if first_card_goes_alone(user_id):
+            logger.info("PENDING_CARD_LEFT_TO_COACH user=%s key=%s setup=%s", user_id, key, setup)
+            return False
+    except Exception as e:  # noqa: BLE001 — the code answer below is the fallback
+        logger.warning("PENDING_CARD_ALONE_CHECK_FAILED user=%s err=%s", user_id, e)
     # The coach's own list for this card, read before the entry is cleared. With no list kept, the call below is
     # the one it always was.
     rows = pending_rows(user_id, key)
@@ -817,7 +828,7 @@ def handle_pending_card_reply(user_id: int, text: str) -> bool:
         if r.get("saved"):
             try:
                 pop_pending_card(user_id)
-                sr = start_workout_session(user_id, key, setup=setup, **listed)
+                sr = start_workout_session(user_id, key, setup=setup, by_code=True, **listed)
                 logger.info("PENDING_CARD_ANSWERED user=%s key=%s anchors=%s session=%s", user_id, key, r["saved"], sr["session_id"])
                 send_defaults_note(user_id, sr)
                 return True
@@ -829,7 +840,7 @@ def handle_pending_card_reply(user_id: int, text: str) -> bool:
     # this. Only the strong forms ("no clue", "never lifted", "just start light") take it.
     if model_no_number or is_no_number_answer(text, strong_only=not pending_card_is_fresh(user_id)):
         try:
-            sr = start_workout_session(user_id, key, no_anchors=True, setup=setup, **listed)
+            sr = start_workout_session(user_id, key, no_anchors=True, setup=setup, by_code=True, **listed)
             logger.info("PENDING_CARD_NO_NUMBER user=%s key=%s session=%s", user_id, key, sr["session_id"])
             send_defaults_note(user_id, sr)
             return True

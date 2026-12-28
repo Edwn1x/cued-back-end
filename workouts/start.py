@@ -223,6 +223,8 @@ def send_defaults_note(user_id: int, sr: dict | None) -> bool:
     text the defaults_note. Returns True when it went out. Never raises."""
     if not sr or not sr.get("used_default"):
         return False
+    if sr.get("alone"):         # the card went out by itself; the coach is told the exercises are defaults
+        return False
     if sr.get("defaults_noted_today"):
         logger.info("ROUTINE_CAPTURE_NOTE_SKIPPED user=%s key=%s reason=already_today", user_id, sr.get("template_key"))
         return False
@@ -243,6 +245,26 @@ def send_defaults_note(user_id: int, sr: dict | None) -> bool:
     except Exception as e:  # noqa: BLE001 — the card already went out; the note is extra
         logger.warning("ROUTINE_CAPTURE_NOTE_FAILED user=%s err=%s", user_id, e)
         return False
+
+
+def first_card_would_ask(user_id: int) -> bool:
+    """Would sending their first card now stop to ask what they lift (NeedsAnchors) instead of sending it?
+    The same test start_workout_session makes, without sending anything. False on any doubt."""
+    session = get_session()
+    try:
+        user = session.get(User, user_id)
+        if user is None:
+            return False
+        from workouts.calibrate import has_any_lift_evidence
+        key = infer_template(user)
+        if not key or not _is_first_card(session, user_id) or has_any_lift_evidence(session, user):
+            return False
+        return bool(_wants_anchor_ask(session, user, key))
+    except Exception as e:  # noqa: BLE001
+        logger.info("FIRST_CARD_WOULD_ASK_FAILED user=%s err=%s", user_id, e)
+        return False
+    finally:
+        session.close()
 
 
 def _is_first_card(session, user_id: int) -> bool:
@@ -455,7 +477,7 @@ def _kinded_row(r: dict, user, name: str, slug: str, label: str, sets: int):
 
 def start_workout_session(user_id: int, template_key: str | None = None, *, no_anchors: bool = False,
                           setup: bool = False, one_off: list[dict] | None = None,
-                          replan_from: str | None = None) -> dict:
+                          replan_from: str | None = None, by_code: bool = False) -> dict:
     """→ {"session_id", "template_key", "surface": "card"|"messages"|"refused", "sets", "first", "setup"}.
     Raises ValueError on an unknown template, and NeedsAnchors (a ValueError) on a trained
     user's first loaded card when nothing is known about their lifts — unless `no_anchors`
@@ -608,11 +630,15 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
         from workouts.card import send_workout_card
         from workouts import card_setup
         from photon_cards import CardError
-        # A first card at workout time goes out by itself: no add-on lines, no note, no layout line. What the
-        # person has not been told goes to the coach in the tool result instead (alone / needs_add_on below).
-        # Only a card that arrives as a new bubble and is the first one they have ever been sent: a card edited
-        # in place (reuse_from) needs its line, or nothing new appears in the thread at all.
-        alone = bool(first and not had_card and not setup and not blank and not replan_from and not reuse_from
+        # A first card goes out by itself: no add-on lines, no note, no layout line. What the person has not
+        # been told goes to the coach in the tool result instead (alone / needs_add_on below). That holds for
+        # the at-home setup card too (production 2026-12-27, user 137: his answer to the lift question got three
+        # texts, the card and three more, all from code, telling someone who had just said he was lifting today
+        # to be "set for 8am" with "nothing to do right now"). Only a card that arrives as a new bubble and is
+        # the first one they have ever been sent: a card edited in place (reuse_from) needs its line, or nothing
+        # new appears in the thread at all. And only when the coach's reply goes with it: `by_code` is a send
+        # with no reply around it (the setup sweep), which keeps its words.
+        alone = bool(first and not had_card and not by_code and not blank and not replan_from and not reuse_from
                      and getattr(config, "FIRST_CARD_ALONE_ENABLED", False))
         needs_add_on = card_setup.needs_add_on(user_id) if alone else False
         # Extension framing (once in full, then a one-liner) until the card has ever been opened.

@@ -92,7 +92,7 @@ def test_setup_ask_outlives_the_ttl_and_only_a_strong_answer_takes_it_late(db, m
     assert handle_pending_card_reply(u.id, "lol idk") is False
     assert started == [] and peek_pending_card(u.id) == "upper"
     assert handle_pending_card_reply(u.id, "no clue honestly") is True
-    assert started == [("upper", {"no_anchors": True, "setup": True})]
+    assert started == [("upper", {"no_anchors": True, "setup": True, "by_code": True})]
     # fresh: the weak forms still answer, as before
     monkeypatch.setattr(cal, "PENDING_CARD_TTL_S", 3 * 3600)
     v = make_user(db, phone="+15550004444")
