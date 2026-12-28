@@ -35,8 +35,8 @@ WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 DAY_WORDS = {"mon": "monday", "tue": "tuesday", "wed": "wednesday", "thu": "thursday", "fri": "friday",
              "sat": "saturday", "sun": "sunday"}
 EARLY_MARGIN_MIN = 30          # a session less than this after they wake is "before they are awake"
-LIST_OFFER = "say 'list' and i'll text u each day's exercises"
-FOOD_QUESTION = "what've u eaten so far today?"
+LIST_OFFER = "Say 'list' and I'll text you each day's exercises"
+FOOD_QUESTION = "What've you eaten so far today?"
 
 
 def enabled_for(user) -> bool:
@@ -112,13 +112,13 @@ def numbers_bubble(user, targets: dict, clamp_note: str | None, reaction: str | 
     numbers in the same words the summary has always used, then how logging works."""
     from onboarding_agent import numbers_sentence, SUMMARY_FOOD_CLAUSE
     numbers = numbers_sentence(user, targets, clamp_note)
-    if numbers.startswith("so "):
+    if numbers.startswith("So "):
         numbers = numbers[3:]
     lead = (reaction or "").strip()
     if lead and lead[-1] not in ".!?":
         lead += "."                      # the model's line and code's numbers are two sentences
     if lead and numbers[:1].isdigit():
-        numbers = "ur numbers: " + numbers       # after a reaction, a bare "3950 cal…" reads as part of it
+        numbers = "Your numbers: " + numbers       # after a reaction, a bare "3950 cal…" reads as part of it
     return f"{lead + ' ' if lead else ''}{numbers}. {SUMMARY_FOOD_CLAUSE}"
 
 
@@ -129,7 +129,7 @@ def week_bubble(user, prog: dict, *, channel: str, local_now: datetime, done_tod
     from workouts.program import describe_week, day_label
     from workouts.start import _when
     from onboarding_agent import _clock
-    text = f"week one: {describe_week(prog)}."
+    text = f"Week one: {describe_week(prog)}."
     first = first_session(prog, local_now, done_today=done_today)
     if first:
         # The day is named only when the card builder would pick the same one right now
@@ -138,12 +138,12 @@ def week_bubble(user, prog: dict, *, channel: str, local_now: datetime, done_tod
         # week it sits next to (sim 2026-12-04: "first one's tomorrow, legs" → a pull card).
         from workouts.templates import normalize_template_key
         same = first_label is None or normalize_template_key(first_label) == normalize_template_key(first[2])
-        text += f" first one's {first[1]}, {day_label(first[2])}." if same else f" first one's {first[1]}."
+        text += f" First one's {first[1]}, {day_label(first[2])}." if same else f" First one's {first[1]}."
     # The goal's week one is often smaller than the full week (sim 2026-12-04: a 6-day week shown
     # right after "this week all u need is 3 sessions" → "Thought u said 3 this week?").
     target = _week_sessions(user)
     if target and 0 < target < len(prog.get("days") or {}):
-        text += f" this week the target is {target} of those."
+        text += f" This week the target is {target} of those."
     if channel != "imessage":
         text += f" {LIST_OFFER}."
     early = too_early(user, prog)
@@ -151,13 +151,13 @@ def week_bubble(user, prog: dict, *, channel: str, local_now: datetime, done_tod
         # A wake time code guessed from a vague answer is said as a guess, never as their words
         # (sim 2026-12-04: "u said ur up around 9" → "I said 7 or 3 not 9").
         what = f"{early[2]}'s at {_when(early[0])}" if early[2] else f"these are at {_when(early[0])}"
-        ask = "want it later?" if early[2] else "want them later?"
+        ask = "Want it later?" if early[2] else "Want them later?"
         if getattr(user, "sleep_estimated", False):
-            text += f" i guessed ur up around {_clock(early[1])} tho, and {what}. {ask}"
+            text += f" I guessed you're up around {_clock(early[1])} though, and {what}. {ask}"
         else:
-            text += f" u said ur up at {_clock(early[1])} tho, and {what}. {ask}"
+            text += f" You said you're up at {_clock(early[1])} though, and {what}. {ask}"
         return text, "time"
-    text += " those days work, or wanna swap any?" if prog.get("days_source") == "default" else " that work?"
+    text += " Those days work, or want to swap any?" if prog.get("days_source") == "default" else " That work?"
     return text, None
 
 

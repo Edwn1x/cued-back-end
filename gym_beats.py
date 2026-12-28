@@ -122,19 +122,19 @@ def d1_text(reading: dict, walk_min: int | None) -> str:
     params (it reads only c/cat/h/qid), so their phone is the one thing they type."""
     pct = reading["pct"]
     if walk_min is not None:
-        return (f"rsf is at {pct}%, line's on. join now → {JOIN_URL} — you're ~{walk_min} min out so "
+        return (f"RSF is at {pct}%, line's on. Join now → {JOIN_URL} — you're ~{walk_min} min out so "
                 f"you'll clear it about when you get there.")
-    return f"rsf is at {pct}%, line's on. join now → {JOIN_URL} — leave in about 10 min and you'll clear it around when you get there."
+    return f"RSF is at {pct}%, line's on. Join now → {JOIN_URL} — leave in about 10 min and you'll clear it around when you get there."
 
 
 def d2_text(wait_min: int, now_local, walk_min: int | None) -> str:
     up = now_local + timedelta(minutes=wait_min)
     if walk_min is not None:
         leave = up - timedelta(minutes=walk_min)
-        return (f"line at rsf is {wait_min} min. put you in the virtual queue — you're up at "
+        return (f"Line at RSF is {wait_min} min. Put you in the virtual queue — you're up at "
                 f"{up.strftime('%-I:%M')}, leave by {leave.strftime('%-I:%M')}.")
     leave_in = max(wait_min - DEFAULT_WALK_MIN, 0)
-    return (f"line at rsf is {wait_min} min. put you in the virtual queue — you're up at "
+    return (f"Line at RSF is {wait_min} min. Put you in the virtual queue — you're up at "
             f"{up.strftime('%-I:%M')}, leave in about {leave_in} min.")
 
 
@@ -152,8 +152,8 @@ def _line_beat(user, reading: dict, now_local, walk: int | None) -> Beat | None:
         return Beat("line_d1", d1_text(reading, walk), "gym_line_d1")
 
 
-OPTIN_ASK = ("rsf line's on. want me to handle the queue for you from now on when it's packed? "
-             "i'll use your number so their texts come to you.")
+OPTIN_ASK = ("RSF line's on. Want me to handle the queue for you from now on when it's packed? "
+             "I'll use your number so their texts come to you.")
 
 
 def minutes_to_close(now_local: datetime) -> int:
@@ -318,7 +318,7 @@ def propose(user, session, now_utc: datetime | None = None) -> Beat | None:
         return None
     if reading["pct"] < config.GYM_DEAD_MAX_PCT:
         mood = "dead" if reading["label"] == "dead" else "quiet"
-        return Beat("dead", f"gym's {mood} right now. quick {_template_for(user, now_local)}?", "gym_dead")
+        return Beat("dead", f"Gym's {mood} right now. Quick {_template_for(user, now_local)}?", "gym_dead")
     return None
 
 
@@ -445,19 +445,19 @@ def handle_text(user_id: int, text: str) -> str | None:
         if HANDLE_RE.search(text):
             user.queue_opt_in = True; session.commit()
             logger.info("QUEUE_OPT_IN user=%s via=text", user_id)
-            return "bet — when rsf's packed and you've got a session coming up, i'll put you in the line and text you the leave-by."
+            return "Got it — when RSF's packed and you've got a session coming up, I'll put you in the line and text you the leave-by."
         if STOP_RE.search(text):
             user.queue_opt_in = False; session.commit()
-            return "ok, i'll just send you the link when the line's on."
+            return "Ok, I'll just send you the link when the line's on."
         last = (session.query(Message).filter(Message.user_id == user_id, Message.direction == "out")
                 .order_by(Message.id.desc()).first())
         if last and last.message_type == "gym_optin_ask":
             if YES_RE.match(text):
                 user.queue_opt_in = True; session.commit()
                 logger.info("QUEUE_OPT_IN user=%s via=ask", user_id)
-                return "bet — i'll handle it from now on. joining you now."
+                return "Got it — I'll handle it from now on. Joining you now."
             if NO_RE.match(text):
-                return f"no stress — here's the link when you want it: {JOIN_URL}"
+                return f"No stress — here's the link when you want it: {JOIN_URL}"
         if NOT_GOING_RE.match(text):
             t = open_ticket(user_id)
             if t:
@@ -547,7 +547,7 @@ def send_line_link(user_id: int) -> str:
     if reading and reading["line_on"]:
         text = d1_text(reading, walk)   # quotes the live % + the leave-by framing
     else:
-        text = f"here's the rsf virtual-line link — one tap, drop your number and you're in: {JOIN_URL}"
+        text = f"Here's the RSF virtual-line link — one tap, drop your number and you're in: {JOIN_URL}"
     send_sms(phone, text, user_id=user_id, message_type="gym_line_d1")
     logger.info("GYM_LINE_LINK_SENT user=%s ondemand=1 line_on=%s", user_id, bool(reading and reading["line_on"]))
     return "ok: sent the rsf virtual-line link"
@@ -600,6 +600,6 @@ def poll_open_tickets() -> int:
                 user = session.get(User, uid); phone = user.phone
             finally:
                 session.close()
-            send_sms(phone, "you're up at rsf. 10 min to get to the weight room door.", user_id=uid, message_type="gym_summon")
+            send_sms(phone, "You're up at RSF. 10 min to get to the weight room door.", user_id=uid, message_type="gym_summon")
             n += 1
     return n

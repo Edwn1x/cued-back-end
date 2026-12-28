@@ -541,7 +541,7 @@ def format_open(libs: list[LibraryDay], *, at_local: datetime, limit: int = 6) -
 
 
 def link_text(r: Room) -> str:
-    return (f"here's the booking link for {r.name} at {r.library} (fits {r.capacity}) — tap it, sign in "
+    return (f"Here's the booking link for {r.name} at {r.library} (fits {r.capacity}) — tap it, sign in "
             f"with calnet, pick your hour: {r.url}")
 
 

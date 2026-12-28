@@ -73,8 +73,8 @@ def test_a_cycle_with_repeats_lists_each_day_once():
     p = build_program(u)
     assert p["cycle"] == ["push", "pull", "legs", "push", "pull"]      # their own five-day order stands
     b = program_brief(u, p)
-    assert b[1].count("push =") == 1 and b[1].count("pull =") == 1 and b[1].count("legs =") == 1, b[1]
-    assert b[1].index("push =") < b[1].index("pull =") < b[1].index("legs =")
+    assert b[1].count("Push =") == 1 and b[1].count("Pull =") == 1 and b[1].count("Legs =") == 1, b[1]
+    assert b[1].index("Push =") < b[1].index("Pull =") < b[1].index("Legs =")
 
 
 # ─── 3. the gcal step for a non-student ───────────────────────────────────────
@@ -82,11 +82,11 @@ def test_a_cycle_with_repeats_lists_each_day_once():
 def test_a_known_non_student_is_not_promised_classes():
     from connect_offers import _directive_text, STEP_GCAL_LINK, STEP_GCAL_ASK
     desk = NS(occupation="desk job", year=None)
-    out = _directive_text("offer_link", "gcal", None, "first thing:", user=desk)
-    assert out.startswith("first thing: connect ur google calendar") and "classes" not in out and "due dates" not in out, out
-    assert "ur week" in out and "tap this" in out
-    ask = _directive_text("offer_ask", "gcal", None, "next:", user=desk)
-    assert "classes" not in ask and "which google account" in ask, ask
+    out = _directive_text("offer_link", "gcal", None, "First thing:", user=desk)
+    assert out.startswith("First thing: connect your Google calendar") and "classes" not in out and "due dates" not in out, out
+    assert "your week" in out and "Tap this" in out
+    ask = _directive_text("offer_ask", "gcal", None, "Next:", user=desk)
+    assert "classes" not in ask and "Which Google account" in ask, ask
 
 
 def test_a_student_or_an_unknown_occupation_keeps_the_classes_copy():

@@ -51,7 +51,7 @@ def test_vague_sleep_answer_is_pinned_by_code_even_when_the_extractor_guessed_ti
         "code's estimate, flagged as a guess — not the extractor's 12:00 as fact"
     assert "ONBOARDING_SLEEP_MODEL_GUESS_DROPPED" in caplog.text and "ONBOARDING_SLEEP_ESTIMATED" in caplog.text
     assert "code's default is up around 11" in seen["instruction"]
-    summary = [b for b in _bodies(sms_capture) if b.startswith("ok so")][0]
+    summary = [b for b in _bodies(sms_capture) if b.startswith("Ok so")][0]
     assert "up around 11am down around 2am (my guess, fix it anytime)" in summary
 
 
@@ -134,8 +134,22 @@ def test_a_reply_with_no_question_gets_the_next_fields_ask_appended(db, anthropi
     oa.handle_onboarding_reply(user, "Cs")
     sent = _bodies(sms_capture)[-1]
     first = [f for f in oa._get_missing_fields(_row(db, user.id)) if f[0] != "wake_sleep"][0]
-    assert sent == f"cs, so ur basically living in soda. also, {oa._plain(first)}?", sent
+    assert sent == f"cs, so ur basically living in soda. Also, {oa._plain(first)}?", sent
     assert "ONBOARDING_QUESTION_APPENDED" in caplog.text
+
+
+def test_the_appended_ask_runs_on_when_the_reply_did_not_end_its_sentence(db, anthropic_stub, sms_capture):
+    """After a full stop the ask opens its own sentence ("… soda. Also, …"); after a reply left open it carries on
+    in lowercase. Nothing re-capitalises a text on its way out (2026-12-27), so the line is written right here."""
+    import onboarding_agent as oa
+    user = _new_signup(db, onboarding_step=2, height_ft=5, height_in=6, weight_lbs=142, occupation="cs student")
+    _coach_said(user, "im guessing ur a berkeley student? what's ur major")
+    sms_capture.clear()
+    anthropic_stub.reply_with(lambda kw: "{}" if _is_extract(kw) else "Cs, nice 💪")
+    oa.handle_onboarding_reply(user, "Cs")
+    sent = _bodies(sms_capture)[-1]
+    first = [f for f in oa._get_missing_fields(_row(db, user.id)) if f[0] != "wake_sleep"][0]
+    assert sent == f"Cs, nice 💪 also, {oa._plain(first)}?", sent
 
 
 def test_a_reply_that_already_asks_is_left_alone(db, anthropic_stub, sms_capture):
@@ -200,7 +214,7 @@ def test_the_coachs_stated_guess_is_parsed_and_adopted():
     assert oa.parse_stated_sleep_guess("lol it's cs, everyone's is.") is None
     # no pair stated → code's clause is appended so the guess is said once
     out = oa.enforce_sleep_clause("lol it's cs, everyone's is.", "11:00", "02:00")
-    assert out.endswith("ima guess up around 11am and down by 2am, fix it anytime")
+    assert out.endswith("I'm going to guess up around 11am and down by 2am, fix it anytime")
 
 
 def test_the_live_reply_keeps_its_numbers_and_the_db_follows(db, anthropic_stub, sms_capture, caplog):
@@ -270,15 +284,15 @@ def test_an_answer_with_a_time_in_it_is_not_a_vague_one(msg):
 @pytest.mark.parametrize("reply, want", [
     # the coach wrote its guess as two sentences; the first is replaced by code's clause, which already ends that way
     ("I'd guess you rise at 10 and hit the pillow at 1. Fix it anytime. You already have the gym in your day, so we'll make it count.",
-     "ima guess up around 11am and down by 2am, fix it anytime. You already have the gym in your day, so we'll make it count."),
+     "I'm going to guess up around 11am and down by 2am, fix it anytime. You already have the gym in your day, so we'll make it count."),
     ("I'd guess you rise at 10 and hit the pillow at 1. You can change it whenever.",
-     "ima guess up around 11am and down by 2am, fix it anytime."),
+     "I'm going to guess up around 11am and down by 2am, fix it anytime."),
     # a sentence in the middle is replaced without eating the space before it
     ("You already have the gym in your day. I'd guess you rise at 10 and hit the pillow at 1. What do you eat?",
-     "You already have the gym in your day. ima guess up around 11am and down by 2am, fix it anytime. What do you eat?"),
+     "You already have the gym in your day. I'm going to guess up around 11am and down by 2am, fix it anytime. What do you eat?"),
     # the coach's own "fix it anytime" with no guess next to it: the appended clause says it, once
-    ("Fix it anytime. Makes sense for a student.", "Makes sense for a student. ima guess up around 11am and down by 2am, fix it anytime"),
-    ("lol it's cs, everyone's is.", "lol it's cs, everyone's is. ima guess up around 11am and down by 2am, fix it anytime"),
+    ("Fix it anytime. Makes sense for a student.", "Makes sense for a student. I'm going to guess up around 11am and down by 2am, fix it anytime"),
+    ("lol it's cs, everyone's is.", "lol it's cs, everyone's is. I'm going to guess up around 11am and down by 2am, fix it anytime"),
 ])
 def test_the_guess_is_said_once(reply, want):
     import onboarding_agent as oa
@@ -330,6 +344,6 @@ def test_a_guessed_time_is_said_with_am_or_pm(reply, pair, sent):
     import onboarding_agent as oa
     assert oa.parse_stated_sleep_guess(reply) == pair
     assert oa._stated_pair_with_ampm(reply, pair) == sent
-    assert oa.enforce_sleep_clause("ok.", "11:00", "02:00").endswith("ima guess up around 11am and down by 2am, fix it anytime")
+    assert oa.enforce_sleep_clause("Ok.", "11:00", "02:00").endswith("I'm going to guess up around 11am and down by 2am, fix it anytime")
     assert oa._clock_ampm("00:00") == "12am" and oa._clock_ampm("12:00") == "12pm" and oa._clock_ampm("23:30") == "11:30pm"
 

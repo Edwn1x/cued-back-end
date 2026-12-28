@@ -398,6 +398,6 @@ def test_all_day_item_on_dst_fallback_day_is_kept(db, monkeypatch):
 def test_empty_feed_reply_names_canvas_not_bcourses_for_another_school():
     """The 'nothing on ur bcourses calendar' line is wrong for a UC Merced CatCourses feed."""
     from integrations.bcourses import empty_feed_line
-    assert "bcourses" in empty_feed_line("https://bcourses.berkeley.edu/feeds/calendars/user_a.ics")
-    assert "canvas" in empty_feed_line("https://catcourses.ucmerced.edu/feeds/calendars/user_a.ics")
+    assert "bCourses" in empty_feed_line("https://bcourses.berkeley.edu/feeds/calendars/user_a.ics")
+    assert "Canvas" in empty_feed_line("https://catcourses.ucmerced.edu/feeds/calendars/user_a.ics")
     assert "bcourses" not in empty_feed_line("https://catcourses.ucmerced.edu/feeds/calendars/user_a.ics")

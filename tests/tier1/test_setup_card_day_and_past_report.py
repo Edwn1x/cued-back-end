@@ -152,7 +152,7 @@ def test_a_morning_report_logs_on_its_own_and_replans_the_setup_card(db, setup_o
     assert rows[0] == (setup_sid, "abandoned", {"id": "photon-card-1"})
     assert rows[1][1] == "planned" and rows[1][2] == {"id": "photon-card-1"}       # same bubble, still a setup card
     assert len(card_ok["sent"]) == 1 and len(card_ok["updated"]) == 1
-    assert sidecar_ok == ["u already got push in today, so ur card's now pull day for 8am. same deal: the sets r for when u lift"], sidecar_ok
+    assert sidecar_ok == ["You already got push in today, so your card's now pull day for 8am. Same deal: the sets are for when you lift"], sidecar_ok
     assert EXTENSION_REMINDER not in sidecar_ok and not any(b in BREAKDOWN_SETUP for b in sidecar_ok)
 
 
@@ -226,5 +226,5 @@ def test_tool_schema_and_copy():
     assert "never absorbs a report" in LOG_WORKOUT_TOOL["description"]
     ex = [{"label": "bench press", "sets": [{"planned_weight": 135, "planned_reps": 5}]}]
     line = intro_line(ex, "pull", first=True, setup=True, workout_time="08:00")
-    assert "tap it now so ur set for 8am (just open it — the sets r for when u lift)" in line, line
-    assert intro_line(ex, "pull", setup=True, workout_time="08:00", replan_from="push").startswith("u already got push in today")
+    assert "Tap it now so you're set for 8am (just open it — the sets are for when you lift)" in line, line
+    assert intro_line(ex, "pull", setup=True, workout_time="08:00", replan_from="push").startswith("You already got push in today")

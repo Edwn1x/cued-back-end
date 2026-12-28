@@ -61,8 +61,9 @@ def _send_card_as_link(session_id: int, user_id: int, phone: str, url: str, layo
     web app taps + logs the same. send_sms logs the outbound row; there's no card_session to
     store (the web page reflects live session state on its own, so nothing to refresh)."""
     from sms import send_sms
+    from plain_voice import cap_first
     caption = (layout or {}).get("caption") or "your workout"
-    body = f"{caption} — opens in ur browser, tap sets as u go: {url}"
+    body = f"{cap_first(caption)} — opens in your browser, tap sets as you go: {url}"
     sid = send_sms(phone, body, user_id=user_id, message_type="workout_card")
     logger.info("WORKOUT_CARD_LINK_SENT user=%s session=%s id=%s", user_id, session_id, sid)
     return {"card_link": url, "provider_message_id": sid}

@@ -45,40 +45,40 @@ GOOGLE_PROVIDERS = ("gcal", "google_health")
 OFFER_GAP_HOURS = 24
 MIN_DAYS_ONBOARDED = 1
 
-OFFER_GCAL_LINK = ("want me on ur google calendar? i plan ur workouts around ur week with it. "
-                   "tap to connect, or ignore this and i won't bring it up again")
+OFFER_GCAL_LINK = ("Want me on your Google calendar? I plan your workouts around your week with it. "
+                   "Tap to connect, or ignore this and I won't bring it up again")
 # Directive setup steps (founder, 2026-10-12): a thing to do, with its why, not an offer to
 # consider. setup_sequence prefixes the lead ("first thing:" / "next:").
-STEP_GCAL_LINK = "connect ur google calendar so i plan workouts around ur classes and catch due dates. tap this"
-STEP_GCAL_ASK = ("connect ur google calendar so i plan workouts around ur classes and catch due dates. "
-                 "which google account is it on")
+STEP_GCAL_LINK = "connect your Google calendar so I plan workouts around your classes and catch due dates. Tap this"
+STEP_GCAL_ASK = ("connect your Google calendar so I plan workouts around your classes and catch due dates. "
+                 "Which Google account is it on")
 # A known non-student (live 2026-10-28, user 80: 26, desk job) has no classes or due dates.
-STEP_GCAL_LINK_NONSTUDENT = "connect ur google calendar so i plan workouts around ur week and catch what's coming up. tap this"
-STEP_GCAL_ASK_NONSTUDENT = ("connect ur google calendar so i plan workouts around ur week and catch what's coming up. "
-                            "which google account is it on")
-STEP_BCOURSES = ("bcourses. in bcourses go to calendar, then 'calendar feed' (bottom right), and paste me that "
-                 "link — ur due dates go on my radar")
+STEP_GCAL_LINK_NONSTUDENT = "connect your Google calendar so I plan workouts around your week and catch what's coming up. Tap this"
+STEP_GCAL_ASK_NONSTUDENT = ("connect your Google calendar so I plan workouts around your week and catch what's coming up. "
+                            "Which Google account is it on")
+STEP_BCOURSES = ("bCourses. In bCourses go to calendar, then 'calendar feed' (bottom right), and paste me that "
+                 "link — your due dates go on my radar")
 # The same product under the school's own name. Live 2026-12-03 (user 104, Harvey Mudd):
 # "I have canvas, not bcourses" — the feed parser already took any Canvas host; only the
 # words were Berkeley's. A student whose school is named and isn't Berkeley hears "canvas".
-STEP_CANVAS = ("canvas. in canvas go to calendar, then 'calendar feed' (bottom right), and paste me that "
-               "link — ur due dates go on my radar")
-OFFER_GCAL_ASK = ("want me on ur google calendar? i plan ur workouts around ur week with it. "
-                  "if yes, which google account is it on")
+STEP_CANVAS = ("Canvas. In Canvas go to calendar, then 'calendar feed' (bottom right), and paste me that "
+               "link — your due dates go on my radar")
+OFFER_GCAL_ASK = ("Want me on your Google calendar? I plan your workouts around your week with it. "
+                  "If yes, which Google account is it on")
 # "u mentioned ur fitbit" asserted a chat mention that never happened: the device comes
 # from the signup form's apps field (live 2026-10-07, user 48). Say where it came from.
-OFFER_HEALTH_LINK = ("u put a {device} on ur signup. want me reading it? sleep, steps and heart rate, so i go "
-                     "easier on a 5h night. tap to connect")
-OFFER_HEALTH_ASK = ("u put a {device} on ur signup. want me reading it? sleep, steps and heart rate, so i go "
-                    "easier on a 5h night. if yes, which google account is it on")
-OFFER_BCOURSES = ("if u want ur bcourses due dates on my radar: in bcourses go to calendar, then 'calendar feed' "
-                  "(bottom right), and paste me that link. i'll track them from there")
-OFFER_CANVAS = ("if u want ur canvas due dates on my radar: in canvas go to calendar, then 'calendar feed' "
-                "(bottom right), and paste me that link. i'll track them from there")
-RECONNECT_LINE = {"gcal": "ur google calendar disconnected on google's end. tap to reconnect",
-                  "google_health": "ur {device} disconnected on google's end. tap to reconnect"}
-ALLOWLISTED_LINE = {"gcal": "ur set on my end. tap to connect ur calendar",
-                    "google_health": "ur set on my end. tap to connect ur {device}"}
+OFFER_HEALTH_LINK = ("You put a {device} on your signup. Want me reading it? Sleep, steps and heart rate, so I go "
+                     "easier on a 5h night. Tap to connect")
+OFFER_HEALTH_ASK = ("You put a {device} on your signup. Want me reading it? Sleep, steps and heart rate, so I go "
+                    "easier on a 5h night. If yes, which Google account is it on")
+OFFER_BCOURSES = ("If you want your bCourses due dates on my radar: in bCourses go to calendar, then 'calendar feed' "
+                  "(bottom right), and paste me that link. I'll track them from there")
+OFFER_CANVAS = ("If you want your Canvas due dates on my radar: in Canvas go to calendar, then 'calendar feed' "
+                "(bottom right), and paste me that link. I'll track them from there")
+RECONNECT_LINE = {"gcal": "Your Google calendar disconnected on Google's end. Tap to reconnect",
+                  "google_health": "Your {device} disconnected on Google's end. Tap to reconnect"}
+ALLOWLISTED_LINE = {"gcal": "You're set on my end. Tap to connect your calendar",
+                    "google_health": "You're set on my end. Tap to connect your {device}"}
 
 _EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]{2,}$")
 
@@ -99,9 +99,9 @@ def _parse_iso(s: str | None) -> datetime | None:
 def device_label(user) -> str:
     tools = (getattr(user, "existing_tools", None) or "").lower()
     if "pixel" in tools:
-        return "pixel watch"
+        return "Pixel watch"
     if "fitbit" in tools:
-        return "fitbit"
+        return "Fitbit"
     return "watch"
 
 
@@ -414,7 +414,7 @@ def _action_for(session, user, now: datetime, *, min_gap: timedelta | None = Non
                 if revoked_at and (nudged_at is None or nudged_at < revoked_at):
                     line = RECONNECT_LINE[provider].format(device=device_label(user))
                     if r.account and r.external_id:
-                        line = line.replace("ur google calendar", f"ur google calendar ({r.external_id})")
+                        line = line.replace("Your Google calendar", f"Your Google calendar ({r.external_id})")
                     return ("reconnect", provider, line)
 
     offers = _offers(user)

@@ -53,7 +53,7 @@ def test_first_follow_up_is_one_bubble_one_small_ask_and_no_push(db, sms_capture
     assert r.sweep(now=PT_NOON_UTC) == 1
     out = _sent(sms_capture)
     assert len(out) == 1, out
-    assert out[0].startswith("hey Test, no rush") and "eaten so far today?" in out[0]
+    assert out[0].startswith("Hey Test, no rush") and "eaten so far today?" in out[0]
     _light(out[0])
 
 
@@ -62,7 +62,7 @@ def test_someone_who_never_replied_gets_the_same_tone(db, sms_capture):
     _stalled(db, replied=False, ago_h=30)
     assert r.sweep(now=PT_NOON_UTC) == 1
     out = _sent(sms_capture)
-    assert len(out) == 1 and out[0].startswith("hey Test, it's cued") and "eaten" in out[0]
+    assert len(out) == 1 and out[0].startswith("Hey Test, it's cued") and "eaten" in out[0]
     _light(out[0])
 
 
@@ -74,7 +74,7 @@ def test_the_second_and_last_follow_up_is_unchanged(db, sms_capture):
     sms_capture.clear()
     assert r.sweep(now=PT_NOON_UTC + timedelta(hours=73)) == 1
     out = _sent(sms_capture)
-    assert len(out) == 1 and "last one from me" in out[0] and "no stress if not" in out[0]
+    assert len(out) == 1 and "last one from me" in out[0] and "No stress if not" in out[0]
     assert r.sweep(now=PT_NOON_UTC + timedelta(hours=200)) == 0          # and never a third
 
 
@@ -88,7 +88,7 @@ def test_model_copy_must_be_light_or_the_template_goes_out(db, sms_capture, anth
     assert r.sweep(now=PT_NOON_UTC) == 1
     assert _sent(sms_capture) == [good]
     brief = str(anthropic_stub.calls[-1]["messages"][0]["content"])
-    assert "busy and tired" in brief and "ONE short bubble" in brief and "what have u eaten so far today?" in brief
+    assert "busy and tired" in brief and "ONE short bubble" in brief and "what have you eaten so far today?" in brief
     assert "u just gotta lock in" not in brief and "'u signed up so u want this' energy" not in brief
 
     # the old push, written by the model, is refused: the light template goes out instead
@@ -102,7 +102,7 @@ def test_model_copy_must_be_light_or_the_template_goes_out(db, sms_capture, anth
         anthropic_stub.reply_with(lambda kw, t=pushy: t)
         assert r.sweep(now=PT_NOON_UTC) == 1, pushy
         out = _sent(sms_capture)
-        assert len(out) == 1 and out[0].startswith("hey Test, no rush on the setup stuff"), (pushy, out)
+        assert len(out) == 1 and out[0].startswith("Hey Test, no rush on the setup stuff"), (pushy, out)
         _light(out[0])
 
 
@@ -124,4 +124,4 @@ def test_flag_off_is_the_old_copy(db, sms_capture, monkeypatch):
     _stalled(db, ago_h=24)
     assert r.sweep(now=PT_NOON_UTC) == 1
     out = _sent(sms_capture)
-    assert out[0].startswith("hey Test, u signed up to") and "lock in" in out[0]
+    assert out[0].startswith("Hey Test, you signed up to") and "lock in" in out[0]

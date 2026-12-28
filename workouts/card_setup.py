@@ -37,34 +37,34 @@ MESSAGE_TYPE = "card_setup"
 # Founder 2026-10-09 (change 11): GamePigeon by name for anyone who's played iMessage
 # games; the install is the tap on the card itself (there is no store link).
 EXTENSION_INTRO = (
-    "last thing: ur workouts show up right here as a card u tap as u go",
-    "if ur familiar with imessage games, yk gamepigeon. we got a similar extension. one tap to add, "
-    "nothing on ur home screen, and u never leave messages for any of it. tap the card below to add it",
+    "Last thing: your workouts show up right here as a card you tap as you go",
+    "If you're familiar with iMessage games, you know gamepigeon. We got a similar extension. One tap to add, "
+    "nothing on your home screen, and you never leave messages for any of it. Tap the card below to add it",
 )
 # Someone who moved to iMessage after setup (founder 2026-12-08, his words for user 110).
-LATE_MOVE_INTRO = ("oh also add this extension, it'll make tracking ur workouts easier. tap the card below to add it",)
+LATE_MOVE_INTRO = ("Oh also add this extension, it'll make tracking your workouts easier. Tap the card below to add it",)
 # Founder (2026-09-24): the browser link (PR #113) is offered ONLY when they push back on
 # installing — never up front. The framing is a confident ask; the model holds the link.
-EXTENSION_REMINDER = "heads up, the card needs that imessage extension (like gamepigeon, one tap to add)"
+EXTENSION_REMINDER = "Heads up, the card needs that iMessage extension (like gamepigeon, one tap to add)"
 # The tour is HIDDEN (founder 2026-10-09: the setup thread was too long on a phone). After
 # the first card, ONE line offers it; the coach explains in TOUR's words only if they ask
 # (context_line hands it over). At setup a second line says what happens next, because
 # "So what now" ×2 is what the founder's own run ended on.
-TOUR_OFFER = "lmk if the layout's confusing or u want me to walk u through it"
-SETUP_NEXT_TRAINING = "nothing to do rn — when ur heading to the gym just say so and this card's ready"
-SETUP_NEXT = SETUP_NEXT_TRAINING + ". til then, text me what u eat"
+TOUR_OFFER = "Let me know if the layout's confusing or you want me to walk you through it"
+SETUP_NEXT_TRAINING = "Nothing to do right now — when you're heading to the gym just say so and this card's ready"
+SETUP_NEXT = SETUP_NEXT_TRAINING + ". Til then, text me what you eat"
 BREAKDOWN = (TOUR_OFFER,)                       # after a first card at gym time
 BREAKDOWN_SETUP = (TOUR_OFFER, SETUP_NEXT)      # after the setup card, at home
 TOUR = (
-    "each block is an exercise, each row is a set, weight × reps",
-    "tap a row when u finish the set. number off? tap it, fix it, save. + set adds one, swap changes the exercise",
-    "slide the bar at the bottom when ur done and i log the whole thing. that's how next week's "
-    "numbers come from what u actually lifted, not guesses",
+    "Each block is an exercise, each row is a set, weight × reps",
+    "Tap a row when you finish the set. Number off? Tap it, fix it, save. + set adds one, swap changes the exercise",
+    "Slide the bar at the bottom when you're done and I log the whole thing. That's how next week's "
+    "numbers come from what you actually lifted, not guesses",
 )
-ASK_TRAINED = "before i build ur first card, what do u bench and squat for like 5?"
-ASK_NEW = ("before i build ur first card, got any number at all? heaviest u've benched or squatted, "
+ASK_TRAINED = "Before I build your first card, what do you bench and squat for like 5?"
+ASK_NEW = ("Before I build your first card, got any number at all? Heaviest you've benched or squatted, "
            "even just the bar. 'no clue' is fine too")
-REFUSED_LINE = "card didn't go through on my end. no stress, i'll text u the exercises when u lift"
+REFUSED_LINE = "Card didn't go through on my end. No stress, I'll text you the exercises when you lift"
 
 
 def _naive_utcnow() -> datetime:
@@ -117,6 +117,23 @@ def send_extension_intro_if_due(user_id: int, phone: str) -> list[str]:
     _stamp(user_id, "card_setup_at")
     logger.info("CARD_SETUP_EXTENSION_SENT user=%s lines=%d", user_id, len(lines))
     return lines
+
+
+def needs_add_on(user_id: int) -> bool:
+    """True while they have never opened a card and have not chosen the browser link: the card is an iMessage
+    add-on they have not added yet."""
+    u = _user(user_id)
+    if u is None or getattr(u, "card_opened_at", None):
+        return False
+    return not (getattr(u, "prefers_card_link", False) and config.CARD_LINK_FALLBACK_ENABLED)
+
+
+def mark_went_alone(user_id: int) -> None:
+    """A first card went out with nothing around it (config.FIRST_CARD_ALONE_ENABLED). The two-line add-on framing
+    and the layout line are once-ever texts keyed on these stamps; stamped here, neither arrives late with a second
+    card. A later card to someone who still has not opened one keeps its one-line reminder."""
+    _stamp(user_id, "card_setup_at")
+    _stamp(user_id, "card_explained_at")
 
 
 def send_breakdown_if_due(user_id: int, phone: str, *, setup: bool = False) -> list[str]:

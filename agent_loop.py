@@ -10,7 +10,7 @@ SINGLE_AGENT_LOOP_ENABLED, kept as a permanently-on lever.
 Context is UNIFIED — all memory categories rendered (not the per-agent slice), so
 a fact told in one domain is available in another (fixes failure 1). Safety
 constraints stay universal via render_categories(include_safety_universal=True).
-Model: claude-opus-5-5 (config.AGENT_LOOP_MODEL; was 4.8 until 2026-10-26), no sampling params, adaptive
+Model: claude-sonnet-5-6 (config.AGENT_LOOP_MODEL; Opus 5.5 until 2026-12-25, 4.8 until 2026-10-26), no sampling params, adaptive
 thinking + low effort held constant (Opus 4.8 rejects temperature/budget_tokens;
 switching thinking modes would break the messages cache — see INVESTIGATION §5).
 """
@@ -736,6 +736,13 @@ def build_loop_context(user, session) -> str:
         photos = render_recent_photos_block(getattr(user, "recent_photos", None))
         if photos:
             parts.append(photos)
+    try:
+        import photo_keep as _photo_keep
+        kept = _photo_keep.context_block(user, session) if config.READ_IMAGE_ENABLED else ""
+        if kept:
+            parts.append(kept)                       # the ones still held, which look_at_photo can show again
+    except Exception as e:  # noqa: BLE001 — context must never fail on this
+        logger.warning("KEPT_PHOTOS_BLOCK_FAILED user=%s err=%s", getattr(user, "id", None), e)
 
     # 3. Events, lifecycle-aware (memory-freshness Fix 1). Upcoming vs passed is a
     # FACT computed from the row's datetimes — the model must never infer it from a
@@ -1101,18 +1108,15 @@ def build_loop_context(user, session) -> str:
     if msgs:
         from reply_target import notes as _reply_notes
         from tapbacks import is_event_id as _is_event_id
+        import photo_notes as _photo_notes
         answers = _reply_notes(session, user.id, msgs)
-        _team_marked = __import__("trial").on("TEAM_TEXTS_AND_WATCH_STATUS_ENABLED", user)
 
         def _line(m):
             if m.direction == "out":
-                # A text the team typed by hand reads to them as yours: own it, but you didn't write it, so don't
-                # assume a reason or a log behind it that you can't see.
-                who = "Coach [typed by the team in your voice]" if (m.message_type == "admin" and _team_marked) else "Coach"
-                return f"{who}{f' [they reacted {m.tapback}]' if m.tapback else ''}: {m.body}"
+                return f"Coach{f' [they reacted {m.tapback}]' if m.tapback else ''}: {m.body}"
             # Their iMessages carry a ref the react/reply tools can target.
             tag = f" [m{m.id}]" if (m.channel == "imessage" and m.provider_sid and not _is_event_id(m.provider_sid)) else ""
-            return f"{user.name}{tag}{answers.get(m.id, '')}: {m.body}"
+            return f"{user.name}{tag}{answers.get(m.id, '')}: {_photo_notes.shown(m.body, m.image_note)}"
         window = "\n".join(_line(m) for m in msgs)
         parts.append(f"## RECENT CONVERSATION\n{window}")
 
@@ -1131,7 +1135,8 @@ def build_loop_context(user, session) -> str:
         def _prov(m):
             if m.source == "app":
                 return " (from their app)"
-            return " (portion guessed)" if m.confidence == "low" else ""
+            import meal_parts as _mp
+            return (" (portion guessed)" if m.confidence == "low" else "") + _mp.context_note(m)
         ml = "\n".join(
             f"[id {m.id}] {_t(m.eaten_at)} {m.description} — {m.calories or 0}cal/{m.protein_g or 0}g protein{_prov(m)}"
             for m in meals)
@@ -1523,7 +1528,7 @@ def build_loop_context(user, session) -> str:
 # Returned when the loop can't produce a clean reply but the turn's tool writes have
 # already persisted — a neutral ack beats raising into legacy (which would re-answer and
 # ignore the work done) or asking to resend (which would re-log). Rare with the raised cap.
-_LOOP_DEGRADE_REPLY = "got it."
+_LOOP_DEGRADE_REPLY = "Got it."
 
 
 def _join_text(content) -> str:
@@ -1909,7 +1914,7 @@ _DEAD_END_RE = re.compile(
 # The line it appends offers to estimate a MEAL. Simulated 2026-12-05: "so I can't get you a room … — give me the
 # size or send a pic and I'll log a solid estimate". It only belongs on a reply about a food's numbers.
 _FOOD_NUMBERS_RE = re.compile(r"\b(?:macros?|nutrition\w*|calories?|cals?|protein|carbs|labels?|numbers?)\b", re.I)
-_DEAD_END_FALLBACK = " — give me the size or send a pic and i'll log a solid estimate"
+_DEAD_END_FALLBACK = " — give me the size or send a pic and I'll log a solid estimate"
 
 
 def _dead_end_fallback(text: str, user_id: int) -> str:
@@ -2516,7 +2521,7 @@ def _apply_restatement_guard(user, text: str, combined_body: str, state: dict) -
                 if sid and react_to_message(user.id, sid, "like"):
                     state["reacted"] = True
                     return ""
-        return "got it"
+        return "Got it"
     except Exception as e:  # noqa: BLE001 — the guard must never cost a reply
         logger.warning("AGENT_LOOP_RESTATEMENT_GUARD_FAILED user=%s err=%s", user.id, e)
         return text
@@ -2569,12 +2574,15 @@ def reply_tools(user) -> list:
     if config.LOG_WORKOUT_TOOL_ENABLED:
         from agent_tools import LOG_WORKOUT_TOOL
         tools.append(LOG_WORKOUT_TOOL)
+    import meal_parts as _meal_parts
     if config.MANAGE_LOG_TOOL_ENABLED:
         from agent_tools import MANAGE_LOG_TOOL
-        tools.append(MANAGE_LOG_TOOL)
+        # theirs says how an amount is corrected, when their meals carry one (meal_parts.py)
+        tools.append(_meal_parts.manage_log_tool(user, MANAGE_LOG_TOOL))
     if config.LOG_MEAL_TOOL_ENABLED:
         from agent_tools import LOG_MEAL_TOOL
-        tools.append(LOG_MEAL_TOOL)
+        # the amount eaten and the numbers it is multiplied from, for the people that is on for
+        tools.append(_meal_parts.tool(user, LOG_MEAL_TOOL))
     if config.SET_FOOD_LOGGER_TOOL_ENABLED:
         from agent_tools import SET_FOOD_LOGGER_TOOL
         tools.append(SET_FOOD_LOGGER_TOOL)
@@ -2643,7 +2651,7 @@ def reply_tools(user) -> list:
         from agent_tools import SET_REMINDER_TOOL, CANCEL_REMINDER_TOOL, set_reminder_tool  # noqa: F401
         # set_reminder_tool() = SET_REMINDER_TOOL, plus the every_hours (water) affordance
         # when WATER_REMINDERS_ENABLED.
-        tools.extend([set_reminder_tool(), CANCEL_REMINDER_TOOL])
+        tools.extend([set_reminder_tool(user), CANCEL_REMINDER_TOOL])
         if config.UPDATE_REMINDER_TOOL_ENABLED:
             import ping_control as _ping_control
             if _ping_control.enabled():
@@ -2814,6 +2822,13 @@ def reply_tools(user) -> list:
         tools.extend(_day_one_tools.tools())              # set_plan: the plan, set together once they agree
         import charts as _charts_tools
         tools.extend(_charts_tools.tools())               # days side by side, or a change over time, as a picture
+        # The meal builds (trial.py): for the list everyone is sent (user None) each answers by its switch alone,
+        # so a build given to everyone is on the shared list, stored once, and not re-sent after each person's text.
+        import food_reference as _food_reference
+        tools = _food_reference.tools_for(user, tools)        # in the place of usda_food_lookup, where it is on
+        if config.READ_IMAGE_ENABLED:
+            import photo_keep as _photo_keep
+            tools.extend(_photo_keep.tools(user))             # look again at a photo they texted in the last hours
     except Exception as e:  # noqa: BLE001 — never cost a turn
         logger.warning("GOAL_TOOLS_FAILED user=%s err=%s", _uid, e)
     return tools
@@ -2872,6 +2887,15 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
                 context = f"{context}\n{_day_card}"
         except Exception as e:  # noqa: BLE001
             logger.warning("DAY_CARD_LINE_FAILED user=%s err=%s", user.id, e)
+        # The breakdown before any look-up or computer job (ask_breakdown.py): reply turns only, for the people
+        # it is on for.
+        try:
+            import ask_breakdown as _ask_breakdown
+            _ab = _ask_breakdown.context_block(user)
+            if _ab:
+                context = f"{context}\n\n{_ab}"
+        except Exception as e:  # noqa: BLE001
+            logger.warning("ASK_BREAKDOWN_BLOCK_FAILED user=%s err=%s", user.id, e)
         # Their own protein pick, two weeks on (adaptive_targets.protein_pick_note): reply turns only.
         if not continuation and (getattr(user, "onboarding_step", 0) or 0) >= 3:
             try:
@@ -2897,6 +2921,15 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
                 _sr = _sunday_review.for_reply_turn(user, session)
                 if _sr:
                     context += "\n\n" + _sr
+            except Exception:  # noqa: BLE001
+                pass
+            # A reminder is due within minutes and they are here (reminders.due_soon_line): the coach can say it in
+            # this reply and drop that one occurrence, instead of a second text right after its answer.
+            try:
+                import reminders as _reminders
+                _ds = _reminders.due_soon_line(user, session)
+                if _ds:
+                    context += "\n\n" + _ds
             except Exception:  # noqa: BLE001
                 pass
         # A continuation: the previous reply already went out AFTER this text was in the
@@ -2929,6 +2962,14 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         _rm = _repeat_meal_block(user, combined_body, session)
         if _rm:
             context += "\n\n" + _rm
+        # What they eat from (their bowl, their scoop), kept once known, for the people the portions build is on for.
+        try:
+            import meal_portions as _meal_portions_note
+            _pn = _meal_portions_note.note(user)
+            if _pn:
+                context += "\n\n" + _pn
+        except Exception as e:  # noqa: BLE001 — never cost a turn
+            logger.warning("MEAL_PORTIONS_NOTE_FAILED user=%s err=%s", user.id, e)
         # An explicit ask for a form video → the verified library clips for the moves named, as-is
         # (live 2026-10-28: "reference vids pls" → a broken search, wall angels was on file).
         _da = _demo_ask_block(user, combined_body, session)
@@ -2972,7 +3013,8 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
     # cache breakpoint so the voice prefix cache is unaffected.
     estimation = None
     if image_data and config.READ_IMAGE_ENABLED and config.MEAL_ESTIMATION_PROMPT_ENABLED:
-        estimation = _meal_estimation_prompt()
+        import meal_portions as _meal_portions
+        estimation = _meal_portions.estimation_prompt(user, _meal_estimation_prompt())   # the same text, for everyone the meal builds are off for
 
     # Phase E routing (label → history → dining → USDA → web → ask) rides EVERY
     # reactive turn: meals arrive mostly as text and there's no pre-classifier. It's
@@ -3121,6 +3163,9 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
         context = f"{context}\n\n{inbound_files.DATA_RULE}"
     from agent_tools import begin_turn, peek_turn_state
     begin_turn(user.id)  # react/reply_in_thread record into this; the caller pops it
+    if image_data and config.READ_IMAGE_ENABLED:
+        import photo_notes as _photo_notes_turn
+        _photo_notes_turn.hold(user.id, images)          # what they showed is written on their message after the reply
     # Source provenance for log_meal (photo vs text) — the turn knows, the tool doesn't.
     _st = peek_turn_state(user.id)
     # Where the turn's wall time goes (logged by app.py as AGENT_LOOP_TIMING once the
@@ -3612,6 +3657,9 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
             # A PDF read this turn leaves the same cross-turn note a photo does (the file
             # is gone next turn; the caption carries its "[file attached: name]" marker).
             _persist_recent_photo(user.id, image_data or (docs[0] if docs else None), combined_body, text)
+            if images and config.READ_IMAGE_ENABLED:
+                import photo_keep as _photo_keep
+                _photo_keep.keep(user, images, combined_body)   # a few hours, so a correction can look again
             from plain_voice import plain_voice as _plain_voice
             if config.LOWERCASE_REPLIES_ENABLED and not _plain_voice(user):
                 from voice_norm import lowercase_lead

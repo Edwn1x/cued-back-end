@@ -25,6 +25,7 @@ import logging
 from datetime import datetime, timezone
 
 import config
+from plain_voice import cap_first
 from workouts.templates import (day_template, day_label, normalize_template_key, BODYWEIGHT_EQUIPMENT,
                                 MACHINE_EQUIPMENT)
 
@@ -179,8 +180,8 @@ def scheme_for(level: str, goal: str) -> dict:
 
 def progression_for(level: str) -> dict:
     return {"rule": "double progression",
-            "text": ("hit every rep on every set → the weight goes up next time (the card already knows). "
-                     "miss reps → same weight, get the reps first"),
+            "text": ("Hit every rep on every set → the weight goes up next time (the card already knows). "
+                     "Miss reps → same weight, get the reps first"),
             "review_weeks": 4 if level == "beginner" else 6}
 
 
@@ -262,22 +263,22 @@ def rationale(prog: dict, user) -> list[str]:
     if split == "upper_lower":
         lines.append(f"{n} days → upper/lower: every muscle gets hit twice a week, which is the sweet spot for {n} days")
     elif split == "full_body" and n <= 3:
-        lines.append(f"{n} days → full body each time: as a {'beginner' if level == 'beginner' else 'lifter'} u grow fastest hitting everything {n}x a week, not splitting it thin")
+        lines.append(f"{n} days → full body each time: as a {'beginner' if level == 'beginner' else 'lifter'} you grow fastest hitting everything {n}x a week, not splitting it thin")
     elif split == "ppl":
         lines.append(f"{n} days → push / pull / legs: each day owns a pattern, so nothing's half-baked")
     elif split == "rotation":
         lines.append("5 days → push, pull, legs, then upper and lower: everything twice, one real rest day")
     else:
-        lines.append(f"ur own split ({day_label(split)}), kept as u run it")
+        lines.append(f"Your own split ({day_label(split)}), kept as you run it")
     if prog["equipment"] == "machines":
-        lines.append("all machines for now" + (" — nothing on the wrist til it's solid" if any("wrist" in c for c in prog["constraints"]) else " — u get strong on these first, the bar can wait"))
+        lines.append("All machines for now" + (" — nothing on the wrist til it's solid" if any("wrist" in c for c in prog["constraints"]) else " — you get strong on these first, the bar can wait"))
     elif prog["equipment"] == "bodyweight":
-        lines.append("bodyweight versions of everything — progress is reps, not plates")
+        lines.append("Bodyweight versions of everything — progress is reps, not plates")
     lines.append(f"{prog['scheme']['sets']} sets of {prog['scheme']['reps']}: {prog['scheme']['why']}")
     if prog.get("cardio"):
         c = prog["cardio"]
         lines.append(f"{c['minutes']} min {c['what']} at the end of {'/'.join(day_label(k) for k in c['on'])} days")
-    lines.append(f"first {prog['progression']['review_weeks']} weeks we run it as is, then we look at what moved")
+    lines.append(f"First {prog['progression']['review_weeks']} weeks we run it as is, then we look at what moved")
     return lines
 
 
@@ -298,19 +299,22 @@ def describe_week(prog: dict) -> str:
 def program_brief(user, prog: dict) -> list[str]:
     """The coach explaining the program: 2–3 bubbles, voice, ending on the one question
     they can answer in a word (the nights)."""
-    name = getattr(user, "name", None) or "u"
-    week = describe_week(prog)
-    b1 = f"ok {name.lower()}, here's ur program. {week}. {prog['rationale'][0]}"
+    name = getattr(user, "name", None) or "you"
+    week = cap_first(describe_week(prog))
+    # The sentences are written now, from what the program is: a saved program keeps the ones it was built with, and
+    # those saved before 2026-12-27 are in the old lowercase spelling.
+    why, moves = rationale(prog, user), progression_for(prog["level"])["text"]
+    b1 = f"Ok {name}, here's your program. {week}. {why[0]}"
     day_lines = []
     for key in dict.fromkeys(prog["cycle"]):      # each distinct day once (live 2026-10-28 user 86: push/pull/legs/push/pull)
         ex = prog["exercises"].get(key) or []
         if ex:
-            day_lines.append(f"{day_label(key)} = {', '.join(ex)}")
-    extra = [ln for ln in prog["rationale"][1:] if ln.startswith(("all machines", "bodyweight", "15 min", "10 min"))]
+            day_lines.append(f"{cap_first(day_label(key))} = {', '.join(ex)}")
+    extra = [ln for ln in why[1:] if ln.startswith(("All machines", "Bodyweight", "15 min", "10 min"))]
     b2 = ". ".join(day_lines + extra)
-    b3 = (f"how it moves: {prog['scheme']['sets']}x{prog['scheme']['reps']}. {prog['progression']['text']}. "
-          f"{prog['rationale'][-1]}. "
-          f"{'those days work, or wanna swap any?' if prog['days_source'] == 'default' else 'anything u want changed?'}")
+    b3 = (f"How it moves: {prog['scheme']['sets']}x{prog['scheme']['reps']}. {moves}. "
+          f"{why[-1]}. "
+          f"{'Those days work, or want to swap any?' if prog['days_source'] == 'default' else 'Anything you want changed?'}")
     return [b1, b2, b3]
 
 
@@ -655,7 +659,7 @@ def handle_days_reply(user_id: int, text: str) -> str | None:
         prog = apply_program(user_id, weekdays=[d for d in DAYS if d in new_days], source="days_reply")
         _confirm(user_id, prog)
         logger.info("PROGRAM_DAYS_SWAPPED user=%s days=%s", user_id, list(prog["days"]))
-        return f"locked: {describe_week(prog)}. " + _ping_line(prog)
+        return f"Locked: {describe_week(prog)}. " + _ping_line(prog)
     if YES_RE.match(body) and not days and yes_no_ok:
         from models import get_session as _gs
         s = _gs()
@@ -665,9 +669,9 @@ def handle_days_reply(user_id: int, text: str) -> str | None:
             s.close()
         _confirm(user_id, prog)
         logger.info("PROGRAM_DAYS_CONFIRMED user=%s days=%s", user_id, current)
-        return "locked in. " + _ping_line(prog)
+        return "Locked in. " + _ping_line(prog)
     if NO_RE.match(body) and not days and yes_no_ok:
-        return "which days then? just list em"
+        return "Which days then? Just list em"
     return None
 
 
@@ -692,10 +696,10 @@ def _ping_line(prog: dict) -> str:
     if groups and getattr(config, "PROGRAM_REMINDER_ENABLED", True):
         from workouts.start import _when
         if len(groups) == 1:
-            return f"i'll ping u those days at {_when(groups[0][1])}. say 'stop the gym reminders' if u don't want that"
+            return f"I'll ping you those days at {_when(groups[0][1])}. Say 'stop the gym reminders' if you don't want that"
         spoken = ", ".join(f"{'/'.join(days)} {_when(t)}" for days, t in groups)
-        return f"i'll ping u {spoken}. say 'stop the gym reminders' if u don't want that"
-    return "first card comes when u're heading in"
+        return f"I'll ping you {spoken}. Say 'stop the gym reminders' if you don't want that"
+    return "First card comes when you're heading in"
 
 
 def program_ping_groups(prog: dict) -> list[tuple[list[str], str]]:

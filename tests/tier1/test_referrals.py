@@ -151,7 +151,7 @@ def test_no_referral_question_in_the_text_thread(db, anthropic_stub, sms_capture
     anthropic_stub.reply_with(lambda kw: json.dumps({"existing_tools": "fitbit"}) if _is_extract(kw) else "yeah fitbit's solid")
     assert oa.handle_onboarding_reply(user, "i use a fitbit") is True
     bodies = _bodies(sms_capture)
-    assert bodies[0] == "yeah fitbit's solid" and bodies[1].startswith("ok so")
+    assert bodies[0] == "yeah fitbit's solid" and bodies[1].startswith("Ok so")
     assert not any("referral" in b.lower() for b in bodies)
     assert _row(db, user.id).onboarding_step == 3
 

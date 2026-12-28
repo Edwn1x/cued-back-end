@@ -10,6 +10,18 @@ logger = logging.getLogger(__name__)
 scheduler = BackgroundScheduler()
 
 
+class _QuietFastSweep(logging.Filter):
+    """The computer's sweep runs every few seconds, and the scheduler writes "Running job" and "executed
+    successfully" for every run: 24 lines a minute that say nothing (seen in production in its first minute,
+    2026-12-26). Those two lines are dropped for that one job. A run that fails or is skipped is still logged."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not (record.levelno <= logging.INFO and "fire_computer" in record.getMessage())
+
+
+logging.getLogger("apscheduler.executors.default").addFilter(_QuietFastSweep())
+
+
 def parse_time(time_str: str) -> tuple[int, int]:
     """Extract hour and minute from a time string, even if freeform."""
     import re

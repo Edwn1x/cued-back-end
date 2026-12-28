@@ -160,7 +160,7 @@ def test_revoked_google_row_gets_one_nudge_per_revoke(db, sms_capture):
 
     assert sweep(_now()) == 1
     b = _bodies(sms_capture)
-    assert b[0] == RECONNECT_LINE["google_health"].format(device="fitbit") and "/c/google_health/" in b[1]
+    assert b[0] == RECONNECT_LINE["google_health"].format(device="Fitbit") and "/c/google_health/" in b[1]
     assert _integ(u.id, "google_health").meta.get("reconnect_nudged_at")
     assert sweep(_now()) == 0 and len(sms_capture) == 2      # once per revoke
 
@@ -220,7 +220,7 @@ def test_offers_are_a_day_apart_and_follow_the_profile(db, sms_capture, monkeypa
     assert sweep(t0) == 1 and _bodies(sms_capture) == [OFFER_GCAL_ASK]
     assert sweep(t0 + timedelta(hours=23)) == 0
     assert sweep(t0 + timedelta(hours=25)) == 1 and _bodies(sms_capture)[-1] == OFFER_BCOURSES
-    assert sweep(t0 + timedelta(hours=50)) == 1 and _bodies(sms_capture)[-1] == OFFER_HEALTH_ASK.format(device="pixel watch")
+    assert sweep(t0 + timedelta(hours=50)) == 1 and _bodies(sms_capture)[-1] == OFFER_HEALTH_ASK.format(device="Pixel watch")
     assert sweep(t0 + timedelta(hours=75)) == 0, "every offer is once, ever"
     # no wearable named → no wearable offer; not a student → no bcourses offer
     sms_capture.clear()

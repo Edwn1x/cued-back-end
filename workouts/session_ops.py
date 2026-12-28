@@ -21,7 +21,7 @@ logger = logging.getLogger("cued.workouts")
 
 ABANDON_AFTER_H = 6
 UNTOUCHED_KEEP_DAYS = 7      # a card with no set logged stays open this long (UNOPENED_CARD_KEEPS_ENABLED)
-SWAPPED = "swapped it in."
+SWAPPED = "Swapped it in."
 
 
 def _utcnow():
@@ -426,12 +426,12 @@ def apply_text_update(user_id: int, text: str) -> str | None:
                 session.delete(r); n += 1
             session.commit()
             logger.info("WORKOUT_TEXT_SKIP user=%s session=%s exercise=%s removed=%s", user_id, ws_id, upd.exercise, n)
-            return "skipped it." if n else "nothing left to skip there."
+            return "Skipped it." if n else "Nothing left to skip there."
         if (upd.sets or 1) > 1:
             n = _apply_multi(session, ws, ws_id, upd)
             logger.info("WORKOUT_TEXT_MULTISET user=%s session=%s exercise=%s sets=%s w=%s r=%s",
                         user_id, ws_id, upd.exercise, n, upd.weight, upd.reps)
-            reply = f"logged {n} sets." if n else None
+            reply = f"Logged {n} sets." if n else None
             if reply is None:
                 return None
             session.close()

@@ -90,6 +90,18 @@ GOAL_NOT_LOST_ENABLED = os.getenv("GOAL_NOT_LOST_ENABLED", "false").lower() == "
 # week; yes is a review ending in next week's target, later comes back, no (or no answer) gets one line
 # and the week card. Needs GOAL_RECORD_ENABLED. Off = the sweep does nothing.
 SUNDAY_REVIEW_ENABLED = os.getenv("SUNDAY_REVIEW_ENABLED", "false").lower() == "true"
+# The sit-down is shown what the coach said it would come back to and has not yet, and closes what it
+# covers, so the same week is not reviewed twice (sunday_review.own_promises). Off = the block as before.
+SUNDAY_REVIEW_FOLDS_PROMISES_ENABLED = os.getenv("SUNDAY_REVIEW_FOLDS_PROMISES_ENABLED", "true").lower() == "true"
+# How a yes to the sit-down is run (sunday_review._yes_part): listen first with a few questions, then the coach's
+# read in one reply (the work they did, what stays, what the numbers mean, the number, one action, a short list of
+# everything agreed), a poll to confirm, and the review closed when they do. Off = "one question at a time…
+# propose it, and when they agree", which ran to nine questions and no ending on 2026-12-27.
+SUNDAY_REVIEW_LANDS_ENABLED = os.getenv("SUNDAY_REVIEW_LANDS_ENABLED", "true").lower() == "true"
+# While a sit-down is open the coach is shown each standing reminder with what happened after it over the last two
+# weeks (reminder_review.py), and asks about the one or two that look spent: keep, move or drop. It asks; it never
+# pauses or cancels one itself. Off, and not on the trial list (trial.py): the sit-down is as before.
+SUNDAY_REVIEW_REMINDERS_ENABLED = os.getenv("SUNDAY_REVIEW_REMINDERS_ENABLED", "false").lower() == "true"
 NIGHTLY_RECAP_SWEEP_MINUTES = int(os.getenv("NIGHTLY_RECAP_SWEEP_MINUTES", "10"))
 # Meals mid-setup (onboarding_meals.py, founder 2026-10-27): a meal text / any photo from a
 # user still in onboarding runs the normal agent loop (log_meal etc.), then code asks the
@@ -213,7 +225,8 @@ ALLOWED_ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "*").split(",
 # model. Same request surface as Sonnet 5 (rejects temperature/top_p/top_k and
 # manual budget_tokens; adaptive thinking supported). Env-overridable as the
 # rollback lever, matching the flag culture elsewhere in this file.
-COACH_MODEL = os.getenv("COACH_MODEL", "claude-opus-5-5")
+# 2026-12-25: Opus 5.5 → Sonnet 5.6 with AGENT_LOOP_MODEL below (the setup agent and the coaching summary ride this one).
+COACH_MODEL = os.getenv("COACH_MODEL", "claude-sonnet-5-6")
 # SMS conciseness is PROMPT-governed; this cap is truncation insurance, sized
 # for richer outputs (macro breakdowns, multi-part replies, future features) —
 # a hit cap means a reply cut mid-sentence, which is strictly worse than a long
@@ -287,7 +300,12 @@ COMPUTER_USER_IDS = frozenset(
     int(x) for x in os.getenv("COMPUTER_USER_IDS", "").replace(" ", "").split(",") if x.isdigit())
 COMPUTER_AGENT_ID = os.getenv("COMPUTER_AGENT_ID", "").strip()
 COMPUTER_ENVIRONMENT_ID = os.getenv("COMPUTER_ENVIRONMENT_ID", "").strip()
-COMPUTER_MODEL = os.getenv("COMPUTER_MODEL", "claude-opus-5-5")
+# The worker's model. Sonnet 5.6, was Opus 5.5: on 2026-12-26 three made-up jobs were run on both (a printable
+# schedule, a restaurant's nutrition calculator, gyms with day-pass prices); Sonnet's came back as good or better,
+# for $0.57 against $1.46. The worker is stored on Anthropic's side, so this default reaches jobs only when
+# `scripts/computer_setup.py --update` is run after the merge; until then jobs run on the stored worker and their
+# cost is filed under the model they really ran on (computer._record_cost).
+COMPUTER_MODEL = os.getenv("COMPUTER_MODEL", "claude-sonnet-5-6")
 COMPUTER_JOB_BUDGET_CENTS = int(os.getenv("COMPUTER_JOB_BUDGET_CENTS", "150"))     # hard cap per job, platform-enforced
 COMPUTER_MAX_JOBS_PER_DAY = int(os.getenv("COMPUTER_MAX_JOBS_PER_DAY", "5"))       # per person, rolling 24h
 COMPUTER_MAX_ACTIVE_PER_USER = int(os.getenv("COMPUTER_MAX_ACTIVE_PER_USER", "1"))
@@ -499,7 +517,17 @@ MEMORY_EXTRACTOR_MODEL = os.getenv("MEMORY_EXTRACTOR_MODEL", "claude-sonnet-5")
 # thinking replay across turns), $4/$20 vs $5/$25 and cache reads at $0.20/M vs $0.50/M.
 # Rollback = AGENT_LOOP_MODEL=claude-opus-4-8 in Railway (no code change). Gate was the
 # tier-2 anchors (heartbeat, daily rhythm, meal routing/estimation, voice, onboarding).
-AGENT_LOOP_MODEL = os.getenv("AGENT_LOOP_MODEL", "claude-opus-5-5")
+# 2026-12-25: Opus 5.5 → Sonnet 5.6 (released 12-21; $2/$10, half of Opus 5.5 on every line, same request surface:
+# 0 API errors and 0 refusals in ~750 live calls). Tested 12-24 at medium effort: the core release check passed 128 of
+# 129 moments (the one miss, a wording check, passed 3 of 3 on a rerun); 80 real reply turns replayed from the saved
+# context, judged blind against Opus 5.5 replayed the same way, came out even (12 to 11 and 15 to 8 of 28); the live
+# photo tests passed 23 of 23 on both. A reply turn cost 54% of Opus (Sonnet writes a little more) and took the same
+# time. Every job that reads this setting moves with it: replies, check-ins, reminders, second looks, the person page.
+# Checked live on Sonnet 5.6 on 12-25, on top of the shared tool list (#560): its live test passed 5 of 5 (the
+# message that withdraws or swaps a person's tools is accepted and reads the stored copy), and the keep-alive ping
+# (max_tokens=0, with and without diagnostics) read the stored copy and wrote nothing.
+# Rollback = AGENT_LOOP_MODEL=claude-opus-5-5 and COACH_MODEL=claude-opus-5-5 (no code change).
+AGENT_LOOP_MODEL = os.getenv("AGENT_LOOP_MODEL", "claude-sonnet-5-6")
 # How hard the coach thinks before a reply (output_config.effort: low | medium | high). At low it writes with no
 # thinking at all, and a text that carries a direct question plus something it could look up gets the question
 # answered and the rest ignored (2026-12-17, user 110: asked for dinner portions and named the restaurant; replayed
@@ -636,6 +664,10 @@ NO_WAIT_PHOTO_FLOOR_S = float(os.getenv("NO_WAIT_PHOTO_FLOOR_S", "12"))
 # on 120 bubble gaps over four days, bubbles landed 2.9s apart on average, 1.5s of it this pause (most bubbles are long
 # enough to draw the 1.75 cap) and a median 0.6s the send itself. Now 150 chars/s in [0.25, 0.75]: about 0.85s less per
 # extra bubble. Sends stay one after another, so the order they land in is unchanged.
+# The most bubbles one message goes out as (sms.bubble_cap). Was a fixed 3 until 2026-12-27, which folded every
+# part after the second into one long bubble without saying so. 8 is a ceiling for a broken reply, not a
+# style rule: the coach writes more than three parts about once in 600 replies.
+BUBBLE_CAP = int(os.getenv("BUBBLE_CAP", "8"))
 BUBBLE_PAUSE_MIN_S = float(os.getenv("BUBBLE_PAUSE_MIN_S", "0.25"))
 BUBBLE_PAUSE_MAX_S = float(os.getenv("BUBBLE_PAUSE_MAX_S", "0.75"))
 BUBBLE_PAUSE_CHARS_PER_S = float(os.getenv("BUBBLE_PAUSE_CHARS_PER_S", "150"))
@@ -953,6 +985,28 @@ REMINDER_QUIET_CHECKIN_ENABLED = os.getenv("REMINDER_QUIET_CHECKIN_ENABLED", "tr
 # chicken, broccoli, rice or potato" right after she had told the coach the food she packed for the day.
 REMINDER_SEES_THE_DAY_ENABLED = os.getenv("REMINDER_SEES_THE_DAY_ENABLED", "false").lower() == "true"
 REMINDER_QUIET_CHECKIN_EVERY_DAYS = float(os.getenv("REMINDER_QUIET_CHECKIN_EVERY_DAYS", "14"))
+# A reminder can follow something they do instead of a clock time (reminders.follow_logged). Production 2026-12-27
+# (user 110): "would you mind remind me of that intuitive eating after dessert of a meal". The only tool took a clock
+# time, so the coach guessed 1:30pm and 7:45pm every day, next to her 12:00 lunch and 7:00pm dinner reminders: five a
+# day. With this, set_reminder takes `after` (a meal or a workout, a delay, the time of day from which one counts) and
+# `time` becomes the time it goes on a day nothing is logged. The 60s sweep moves that day's one to the delay after
+# the meal or workout is logged. Off, and not on the trial list (trial.py): the tool has no `after`, and a row that
+# has one goes at its clock time.
+REMINDER_FOLLOWS_ENABLED = os.getenv("REMINDER_FOLLOWS_ENABLED", "false").lower() == "true"
+REMINDER_FOLLOW_DEFAULT_DELAY_MIN = int(os.getenv("REMINDER_FOLLOW_DEFAULT_DELAY_MIN", "30"))
+# With no `from` given: a meal or workout logged within this long before the fallback time is the one it follows.
+REMINDER_FOLLOW_WINDOW_MIN = int(os.getenv("REMINDER_FOLLOW_WINDOW_MIN", "180"))
+# On a reply turn the coach is told which reminder is due within this many minutes, so it can say it in the reply
+# and drop that one occurrence instead of a second text landing a few minutes later. Part of the build above.
+REMINDER_IN_REPLY_MIN = int(os.getenv("REMINDER_IN_REPLY_MIN", "20"))
+# One text per moment (reminders._companions): reminders for one person due within REMINDERS_ONE_TEXT_WINDOW_MIN of
+# each other go out as one text, written once from all of them, at the time of the first. And when the coach sets a
+# reminder within REMINDER_NEAR_MIN of one they already have, the tool result says which, when, and how many a day
+# that makes, so it can put the line on that one instead. Water rhythms and the program's gym ping are never folded
+# into another text. Off, and not on the trial list: every reminder goes alone, as before.
+REMINDERS_ONE_TEXT_ENABLED = os.getenv("REMINDERS_ONE_TEXT_ENABLED", "false").lower() == "true"
+REMINDERS_ONE_TEXT_WINDOW_MIN = int(os.getenv("REMINDERS_ONE_TEXT_WINDOW_MIN", "45"))
+REMINDER_NEAR_MIN = int(os.getenv("REMINDER_NEAR_MIN", "120"))
 # First text back after a long gap is a door, not an ack (founder 2026-11-04; live u33: 26 days
 # dark, 👍 to the water-ping check-in, coach answered with a bare tapback). When the latest inbound
 # is the first in REENGAGE_REPLY_GAP_DAYS+ days the reply context carries a cue: react AND one
@@ -977,6 +1031,12 @@ LOG_EVENT_REPEAT_WEEKS_MAX = int(os.getenv("LOG_EVENT_REPEAT_WEEKS_MAX", "16"))
 SAID_SESSION_SETTLE_ENABLED = os.getenv("SAID_SESSION_SETTLE_ENABLED", "true").lower() == "true"
 SAID_SESSION_SETTLE_MIN = int(os.getenv("SAID_SESSION_SETTLE_MIN", "90"))
 SAID_SESSION_SWEEP_MINUTES = int(os.getenv("SAID_SESSION_SWEEP_MINUTES", "15"))
+# What they said is READ before it becomes a session (workouts/said_sessions.read_said, one small-model call per
+# candidate, in the sweep and never on the reply path). The texts that reach the sweep were picked by keywords, and
+# of the 13 rows it had written by 2026-12-26 ten were not sessions: "Why squat racks", "Probably wont be working out
+# today", "i am looking around for a gym", a poll answer of "I'll run". Off = every candidate is written, as before.
+SAID_SESSION_READ_ENABLED = os.getenv("SAID_SESSION_READ_ENABLED", "true").lower() == "true"
+SAID_SESSION_READ_MODEL = os.getenv("SAID_SESSION_READ_MODEL", "claude-haiku-5-5")
 # Logger bridge (rewrite/logger-bridge): a user still logging food in another app.
 # Gates the OTHER FOOD LOGGER context block, the diary-screenshot rules, parity
 # lines and nightly graduation. Live 2026-09-19: user 32's MyNetDiary screenshot
@@ -1108,6 +1168,14 @@ RECEIPTS_ENABLED = os.getenv("RECEIPTS_ENABLED", "false").lower() == "true"
 # eat it") and written NOWHERE. Needs RECEIPTS_ENABLED for the PANTRY block.
 STOCK_PANTRY_TOOL_ENABLED = os.getenv("STOCK_PANTRY_TOOL_ENABLED", "true").lower() == "true"
 RECEIPT_CLASSIFIER_MODEL = os.getenv("RECEIPT_CLASSIFIER_MODEL", "claude-haiku-4-5-20251001")
+# What a photo showed stays in the thread (photo_notes.py): after a turn that read a photo, one line saying what was
+# in it is saved on their message, so a later turn reads "[image attached: one whole cooked chicken breast…]" where it
+# read "[image attached]". Production 2026-12-26 (user 51): asked three minutes later about the photo he had just
+# sent, the coach could no longer see it, guessed there was a newer one and asked him to resend.
+# One small-model call per photo turn, after the reply. Off = the marker alone, as before.
+PHOTO_NOTES_ENABLED = os.getenv("PHOTO_NOTES_ENABLED", "true").lower() == "true"
+PHOTO_NOTE_MODEL = os.getenv("PHOTO_NOTE_MODEL", "claude-haiku-5-5")
+PHOTO_NOTE_WINDOW_MINUTES = int(os.getenv("PHOTO_NOTE_WINDOW_MINUTES", "10"))
 RECEIPT_EXTRACTOR_MODEL = os.getenv("RECEIPT_EXTRACTOR_MODEL", "claude-sonnet-5")
 # A full week's grocery receipt itemizes to a long JSON list; the old 1500 cap
 # truncated it mid-string (stop=max_tokens) → unparseable JSON → the misleading
@@ -1739,6 +1807,13 @@ WATER_STICKER_SET = os.getenv("WATER_STICKER_SET", "sketch").strip().lower()
 # the water offer leaves the kickoff and arrives via its sweep (~30 min after the
 # conversation goes quiet) so only one code-answered question holds the floor.
 CARD_SETUP_ENABLED = os.getenv("CARD_SETUP_ENABLED", "false").lower() == "true"
+# The first card at workout time goes out by itself (founder 2026-12-27, user 133: eight texts and the card landed in
+# 20 seconds while he stood in the gym: the two add-on lines, a two-bubble note with a form video, the card, the
+# layout line, then the coach's own two bubbles saying the same numbers). With this on, nothing is texted before or
+# after a first card; the coach's reply is the only words, and its tool result says what the person has not been told
+# (first card, where the weights came from, that the card is an add-on one tap installs). Later cards are unchanged.
+# The at-home setup card and a blank card are unchanged too.
+FIRST_CARD_ALONE_ENABLED = os.getenv("FIRST_CARD_ALONE_ENABLED", "true").lower() == "true"
 # Setup sequence (setup_sequence.py, founder 2026-10-09): after the summary and the rundown,
 # the rest of setup goes out ONE step at a time — the connect offers (calendar, bcourses,
 # wearable) first, the first card LAST — each step when the previous one was answered or
@@ -2066,7 +2141,7 @@ IMESSAGE_HOLD_PROACTIVE_MAX_AGE_MIN = int(os.getenv("IMESSAGE_HOLD_PROACTIVE_MAX
 IMESSAGE_HOLD_NOTE_MIN_AGE_S = int(os.getenv("IMESSAGE_HOLD_NOTE_MIN_AGE_S", "120"))
 IMESSAGE_HOLD_NOTE = os.getenv(
     "IMESSAGE_HOLD_NOTE",
-    "heads up, my texts got stuck on my end for a bit. all good now, here's what i was gonna say",
+    "Heads up, my texts got stuck on my end for a bit. All good now, here's what I was going to say",
 )
 # Suppress a coach reply that is (normalized) identical to the last one sent to
 # the same user inside this window — the backstop for the buffer race that
@@ -2229,9 +2304,6 @@ GUESS_AS_OPTIONS_ENABLED = os.getenv("GUESS_AS_OPTIONS_ENABLED", "true").lower()
 # The summary writer keeps food numbers as foods eaten before, never as food on hand (app.py; a protein bar last
 # eaten abroad was suggested for someone's bag five mornings running).
 EATEN_BEFORE_NOT_ON_HAND_ENABLED = os.getenv("EATEN_BEFORE_NOT_ON_HAND_ENABLED", "true").lower() == "true"       # on for everyone (trial.ON_FOR_EVERYONE)
-# A text the team typed by hand is marked as such in the coach's view of the thread, and someone whose watch is
-# already connected reads as ready in the capability index (agent_loop, capability_index).
-TEAM_TEXTS_AND_WATCH_STATUS_ENABLED = os.getenv("TEAM_TEXTS_AND_WATCH_STATUS_ENABLED", "false").lower() == "true"
 # The background lesson writer on LESSONS_MODEL with the instruction that asks for the miss and the person's words,
 # shown the lessons already held, and yielding to a lesson archived this turn (lessons.py). Off: the writer as it was.
 LESSONS_FROM_CORRECTIONS_ENABLED = os.getenv("LESSONS_FROM_CORRECTIONS_ENABLED", "true").lower() == "true"       # on for everyone (trial.ON_FOR_EVERYONE)
@@ -2241,10 +2313,47 @@ LESSONS_FROM_CORRECTIONS_ENABLED = os.getenv("LESSONS_FROM_CORRECTIONS_ENABLED",
 # cheapest place for their protein or groceries (computer.COACHING_JOBS; founder 2026-12-24, "yeah i like these").
 # Off: the description everyone has had since 2026-12-14, which leads with study rooms and flights.
 COMPUTER_FOR_COACHING_ENABLED = os.getenv("COMPUTER_FOR_COACHING_ENABLED", "false").lower() == "true"
+# Before the coach looks anything up or sends its computer it breaks the ask down to the decision behind it and the
+# facts that decide it, and it sizes a computer job quick or full (ask_breakdown.py; founder 2026-12-26: "we first
+# break down each task. like going back to first principles"). Off: nothing is said and every job is one size.
+ASK_BREAKDOWN_ENABLED = os.getenv("ASK_BREAKDOWN_ENABLED", "false").lower() == "true"
 # Something they will copy or tap (a link, a code, an address, an email, a number) goes alone in its own text, on
 # every path (data_layout.COPYABLE, under the shape pointer every context ends on; founder 2026-12-24, "yeah do this
 # also"). Off: nothing is said about it, and a file link the computer's text forgot is added on a new line as before.
 COPYABLE_OWN_TEXT_ENABLED = os.getenv("COPYABLE_OWN_TEXT_ENABLED", "false").lower() == "true"
+
+# Better meal estimates (2026-12-26, founder: "go ahead and do 1-4"). Four builds, each off by default and asked
+# through trial.on (the founder's account first). Off: log_meal, the prompts and the tool results are what they were.
+# Measured by scripts/meal_truth.py (meals with known true numbers, run through the coach's real path).
+#
+# The coach gives each food's amount eaten and the numbers it has with the amount they are for, and code multiplies
+# (meal_parts.py). Of the calorie numbers changed after logging in the 30 days to 2026-12-26, a quarter were a clean
+# half, double or triple. A correction to the amount is one field, and the row keeps what its numbers are per.
+# Measured the same day: with the numbers stated in a text the coach already multiplies correctly (49 of 50 with
+# this off), so this is about corrections and a record of where a number came from, not a more accurate first log.
+#
+# What the four cost, measured the same day against the same turns with them off. Text meals and corrections: the
+# same price and the same time. A photo on gpt-6.2-sol: no slower (13.4 s against 15.6 s), 0.3 cent more, a little
+# closer. A photo on Opus 5.5: the same price and the same tokens call for call, and 1 to 2 seconds slower
+# (10 s to 12 s over 60 plates, 9.5 s to 10.2 s over 9), all of it inside the model calls and not explained.
+# Settle that before any of these is on for everyone. When one is, it rides the shared tool list
+# (agent_loop.reply_tools), so nobody's tools are sent as their own block.
+MEAL_AMOUNTS_ENABLED = os.getenv("MEAL_AMOUNTS_ENABLED", "false").lower() == "true"
+# A reference number held here (food_reference.py): USDA's tables in the repository, and the numbers the coach has
+# already read off a label or a maker's page, shared. One tool in place of usda_food_lookup, and after a log an
+# item on the coach's own estimate is compared with them. Items carry where their numbers came from only with
+# MEAL_AMOUNTS_ENABLED, so the comparison and the saving of look-ups need both.
+FOOD_REFERENCE_ENABLED = os.getenv("FOOD_REFERENCE_ENABLED", "false").lower() == "true"
+# Portions (meal_portions.py): after a log the amounts sized by eye are listed with the calories resting on each,
+# largest first, and one short block asks for the size of what they eat from every day to be kept once it is
+# known. Nothing is added to a photo turn (two added paragraphs cost thinking time and bought no accuracy).
+MEAL_PORTIONS_ENABLED = os.getenv("MEAL_PORTIONS_ENABLED", "false").lower() == "true"
+# A texted photo is kept MEAL_PHOTO_KEEP_HOURS so the coach can look at it again when they correct what it read
+# (photo_keep.py, tool look_at_photo). Off: the picture is gone when its turn ends, as before.
+MEAL_PHOTO_KEPT_ENABLED = os.getenv("MEAL_PHOTO_KEPT_ENABLED", "false").lower() == "true"
+MEAL_PHOTO_KEEP_HOURS = float(os.getenv("MEAL_PHOTO_KEEP_HOURS", "6"))
+MEAL_PHOTO_KEEP_MAX = int(os.getenv("MEAL_PHOTO_KEEP_MAX", "6"))                 # per person, newest kept
+MEAL_PHOTO_KEEP_MAX_EDGE = int(os.getenv("MEAL_PHOTO_KEEP_MAX_EDGE", "1568"))    # px, long edge, as stored
 
 # What the coach saw on each reply turn, kept TURN_CONTEXT_KEEP_DAYS (turn_context.py), so a real moment can be frozen
 # exactly for the release check. Read by nothing that talks to people.

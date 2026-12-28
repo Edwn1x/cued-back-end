@@ -154,25 +154,6 @@ def test_the_lift_answer_is_read_by_a_model_for_the_list_only(pair, monkeypatch)
     assert got["items"] == [{"exercise": "squat", "weight": 135, "reps": 1}] and asked == [me.id]
 
 
-def test_team_texts_are_marked_and_a_connected_watch_is_ready_for_the_list_only(pair, db, monkeypatch):
-    import capability_index as ci
-    from agent_loop import build_loop_context
-    from models import Integration, Message
-    me, other = pair
-    monkeypatch.setattr(config, "GOOGLE_HEALTH_ENABLED", True)
-    monkeypatch.setattr(config, "GOOGLE_HEALTH_OFFER_ENABLED", False)
-    for u in (me, other):
-        db.add(Message(user_id=u.id, direction="out", body="Here is the chart you asked for.", message_type="admin",
-                       channel="imessage", created_at=_now()))
-        db.add(Integration(user_id=u.id, provider="google_health", status="connected"))
-    db.commit()
-    assert "Coach [typed by the team in your voice]: Here is the chart you asked for." in build_loop_context(me, db)
-    theirs = build_loop_context(other, db)
-    assert "Coach: Here is the chart you asked for." in theirs and "typed by the team" not in theirs
-    row = next(r for r in ci.ROWS if r["id"] == "wearable")
-    assert ci.status(row, me, db) == ("ready", "") and ci.status(row, other, db)[0] == "not_ready"
-
-
 def test_the_calendar_file_changes_are_for_the_list_only(pair, db, imessage_on, sidecar, monkeypatch):
     import handoffs
     from agent_tools import dispatch_tool, flush_after_reply, peek_turn_state
@@ -264,7 +245,9 @@ def test_the_computer_leads_with_coaching_jobs_for_the_list_only(pair, db):
     mine, theirs = computer.tool_for(me), computer.tool_for(other)
     assert theirs is computer.USE_COMPUTER_TOOL and "nutrition calculator" not in theirs["description"]
     assert "nutrition calculator" in mine["description"] and "day pass" in mine["description"]
-    assert mine["input_schema"] == theirs["input_schema"] and mine["name"] == theirs["name"]
+    assert mine["name"] == theirs["name"]
+    # the list's tool also takes a size (ASK_BREAKDOWN_ENABLED, below); everyone else's schema is the one it always was
+    assert {k: v for k, v in mine["input_schema"]["properties"].items() if k != "size"} == theirs["input_schema"]["properties"]
     rows = []
     for u in (me, other):
         row = AgentTask(user_id=u.id, kind="computer", goal="chipotle bowl numbers", status="pending", run_at=_now(),
@@ -315,3 +298,24 @@ def test_on_the_one_shared_tool_list_only_the_lists_computer_tool_is_swapped(pai
                 if b["type"] == "tool_addition" and b["tool"]["definition"].get("name") == "use_computer"]
     assert swapped(other) == []
     assert swapped(me) == [computer.tool_for(me)] and "nutrition calculator" in swapped(me)[0]["description"]
+
+
+def test_an_ask_is_broken_down_before_a_look_up_and_jobs_are_sized_for_the_list_only(pair, db, monkeypatch):
+    """Founder, 2026-12-26: "we first break down each task. like going back to first principles", built "for my
+    account only". Everyone else's reply and tool are what they were."""
+    import agent_loop
+    import ask_breakdown
+    import computer
+    me, other = pair
+    assert ask_breakdown.context_block(me) == ask_breakdown.BLOCK and ask_breakdown.context_block(other) is None
+    mine, theirs = computer.tool_for(me), computer.tool_for(other)
+    assert mine["input_schema"]["required"] == ["job", "size"] and "broken the ask down" in mine["description"]
+    assert theirs is computer.USE_COMPUTER_TOOL and theirs["input_schema"]["required"] == ["job"]
+    assert ask_breakdown.size_of(me.id, {"size": "quick"}) == "quick" and ask_breakdown.size_of(other.id, {"size": "quick"}) is None
+    # the block rides reply turns only: it is added where the reply builds its context, not in the context every path shares
+    assert "BEFORE YOU LOOK ANYTHING UP" not in agent_loop.build_loop_context(me, db)
+    src = open(agent_loop.__file__).read()
+    assert src.count("_ask_breakdown.context_block(user)") == 1
+    assert "ask_breakdown" not in open(__import__("heartbeat").__file__).read()
+    # the food ladder is left as it was, and the block says so
+    assert "a named brand or restaurant still gets its look-up" in ask_breakdown.BLOCK

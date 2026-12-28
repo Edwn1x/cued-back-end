@@ -192,7 +192,7 @@ def test_plan_falls_back_to_the_generic_intro_and_never_runs_for_the_setup_card(
     anthropic_stub.reply_with(lambda kw: "nope")
     u = _user(db)
     _start(u.id)
-    assert sidecar_ok[0].startswith("push day. starting u at 135 on bench press") or sidecar_ok[0].startswith("push day.")
+    assert sidecar_ok[0].startswith("Push day. Starting you at 135 on bench press") or sidecar_ok[0].startswith("Push day.")
     calls_before = len(anthropic_stub.calls)
     from workouts.start import start_workout_session
     v = _user(db, phone="+15550009991")
@@ -201,4 +201,4 @@ def test_plan_falls_back_to_the_generic_intro_and_never_runs_for_the_setup_card(
     monkeypatch.setattr(config, "PRE_SESSION_PLAN_ENABLED", False)
     w = _user(db, phone="+15550009992")
     sidecar_ok.clear(); _start(w.id)
-    assert len(anthropic_stub.calls) == calls_before and sidecar_ok[0].startswith("push day.")
+    assert len(anthropic_stub.calls) == calls_before and sidecar_ok[0].startswith("Push day.")

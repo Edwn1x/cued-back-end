@@ -279,14 +279,27 @@ def _imessage_body(body: str) -> str:
     return "\n\n".join(parts) if parts else body
 
 
-BUBBLE_CAP = 3
+def bubble_cap() -> int:
+    """The most bubbles one message goes out as (config.BUBBLE_CAP). It was 3 until 2026-12-27: a text written in six
+    parts went out as two bubbles and one very long one, with nothing said about it. The founder: "this shouldve been
+    broken up into seperate messages". Over two weeks the coach wrote more than three parts in 1 reply of 611, so the
+    limit was not holding anything back; it only folded the few messages that were meant to be longer. What is left
+    is a ceiling for a broken reply: `---` also turns up inside a table's ruled line, and without any ceiling one
+    such reply is a dozen texts."""
+    try:
+        return max(1, int(getattr(config, "BUBBLE_CAP", 8)))
+    except (TypeError, ValueError):
+        return 8
 
 
-def split_bubbles(body: str, cap: int = BUBBLE_CAP) -> list[str]:
-    """Split a coach reply into bubbles on `---`; each is one send. Up to `cap`;
-    extras fold into the last (blank-line joined). Voice rewrite 2026-09-15."""
+def split_bubbles(body: str, cap: int | None = None) -> list[str]:
+    """Split a coach reply into bubbles on `---`; each is one send. Up to `cap` (bubble_cap() when not given);
+    extras fold into the last (blank-line joined), and that is logged: a fold is never silent."""
+    cap = bubble_cap() if cap is None else cap
     parts = [p.strip() for p in re.split(r"\s*---\s*", _breaks(body)) if p.strip()]
     if len(parts) > cap:
+        logger.warning("BUBBLES_FOLDED parts=%d cap=%d folded_chars=%d", len(parts), cap,
+                       len("\n\n".join(parts[cap - 1:])))
         parts = parts[:cap - 1] + ["\n\n".join(parts[cap - 1:])]
     return parts if parts else [body]
 
@@ -301,7 +314,7 @@ def bubble_delay(part: str) -> float:
 
 
 def split_message(body: str) -> list[str]:
-    """Back-compat alias — both channels split on `---` up to BUBBLE_CAP now."""
+    """Back-compat alias — both channels split on `---` up to bubble_cap() now."""
     return split_bubbles(body)
 
 
@@ -526,7 +539,7 @@ def _typing_stop(user_id):
         pass
 
 
-IMESSAGE_INVITE = "ps — i can text you on iMessage instead. tap this once and say hey: {link}"
+IMESSAGE_INVITE = "P.S. — I can text you on iMessage instead. Tap this once and say hey: {link}"
 
 
 def _with_imessage_invite(user_id: int, body: str) -> str:
@@ -538,10 +551,7 @@ def _with_imessage_invite(user_id: int, body: str) -> str:
         link = None
     if not link:
         return body
-    invite = IMESSAGE_INVITE.format(link=link)
-    from plain_voice import for_user_id as _voice_for
-    invite = _voice_for(user_id, invite)
-    return f"{body}\n\n{invite}"
+    return f"{body}\n\n{IMESSAGE_INVITE.format(link=link)}"
 
 
 _LAYOUT_TYPES = ("workout_summary_layout",)
@@ -572,22 +582,14 @@ def send_sms(phone: str, body: str, user_id: int = None, message_type: str = "fr
             logger.info("SEND_SUPPRESSED_OPTED_OUT user=%s type=%s", user_id, message_type)
             return None
 
-    # Plain English for the people who don't text in slang (plain_voice.py): the one funnel
-    # every outbound text takes — code templates and model replies alike — so "ur in" reaches
-    # a 67-year-old as "You're in". Idempotent; URLs and the --- separators are untouched.
-    # A designed layout (the workout summary's SMS text: a bold title, lowercase lines, two-space columns) is
-    # sent exactly as built; plain voice would capitalize each line and collapse the spacing.
+    # A text goes out as it was written. Nothing here re-spells or re-capitalises it: the texts the code writes are
+    # in standard English where they are written, and the model writes its own (2026-12-27; a re-spelling step
+    # stood here from 2026-11-09 and sent "on W Benjamin Holt" as "on With Benjamin Holt").
     # A text that reports data is drawn here, the same whoever wrote it (data_layout.py): a reply, a setup turn,
-    # a reminder, a follow-up. Before plain voice, which capitalises line starts.
+    # a reminder, a follow-up. A designed layout (the workout summary's SMS text) is sent exactly as built.
     if message_type not in _LAYOUT_TYPES:
         import data_layout as _data_layout
         body = _data_layout.at_the_door(body, user_id, message_type)
-    if user_id and message_type not in _LAYOUT_TYPES:
-        from plain_voice import for_user_id as _voice_for
-        plained = _voice_for(user_id, body)
-        if plained != body:
-            logger.info("SEND_PLAIN_VOICE user=%s type=%s before=%r", user_id, message_type, body[:60])
-            body = plained
 
     # Buffer-race backstop: if this is byte-for-byte the reply we just sent this
     # user, the second (duplicate) turn from a raced flush is producing it — drop

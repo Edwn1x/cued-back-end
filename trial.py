@@ -20,7 +20,6 @@ SWITCHES = (
     "EATEN_BEFORE_NOT_ON_HAND_ENABLED",         # 539  the summary keeps food numbers as "eaten before", not "on hand"
     "SUPERSEDE_STOPS_FIRST_CALL_ENABLED",       # 540  a newer text stops the first model call at once
     "LIFT_ANSWER_MODEL_READ_ENABLED",           # 541  the first-card lift answer is read by a model
-    "TEAM_TEXTS_AND_WATCH_STATUS_ENABLED",      # 542  team-typed texts are marked; a connected watch reads as ready
     "CHECKIN_READS_PERSON_ENABLED",             # 544  the check-in reads who it is texting
     "TOOL_RULES_ON_TOOLS_ENABLED",              # 544  eleven tool rules leave the voice file
     "CALENDAR_CONNECT_OFFER_ENABLED",           # 545  calendar file wording and name, and the one-time connect offer
@@ -30,8 +29,25 @@ SWITCHES = (
     "COMPUTER_FOR_COACHING_ENABLED",            # the computer's tool leads with the jobs that serve the coaching
     "COPYABLE_OWN_TEXT_ENABLED",                # a link, a code or an address goes alone in its own text
     "INBOUND_PDF_ENABLED",                      #      a PDF texted in is read as a document (inbound_files.py)
+    "SUNDAY_REVIEW_REMINDERS_ENABLED",          #      (2026-12-27) the sit-down looks at their standing reminders
+    # 2026-12-26, the same way.
+    "ASK_BREAKDOWN_ENABLED",                    #      an ask is broken down before any look-up; computer jobs are sized
+    # 2026-12-27, the same way.
+    "REMINDER_FOLLOWS_ENABLED",                 #      a reminder can follow a logged meal or workout, not only a clock
+    "REMINDERS_ONE_TEXT_ENABLED",               #      reminders due close together go out as one text
+    # 2026-12-26, better meal estimates, the same way: merged off, on for the list.
+    "MEAL_AMOUNTS_ENABLED",                     #      amount eaten and the numbers it is multiplied from; code multiplies
+    "FOOD_REFERENCE_ENABLED",                   #      USDA's tables and saved look-ups, held here; compared after a log
+    "MEAL_PORTIONS_ENABLED",                    #      guessed amounts by what rests on them; cooking fat; their own dishes
+    "MEAL_PHOTO_KEPT_ENABLED",                  #      a texted photo is kept a few hours and can be looked at again
 )
 
+
+# The suite was written before these builds and pins what the coach is sent without them, so tests/conftest.py
+# leaves them off; their own tests (tests/tier1/test_meal_builds.py) and the live runs switch them on.
+SUITE_PREDATES = (
+    "MEAL_AMOUNTS_ENABLED", "FOOD_REFERENCE_ENABLED", "MEAL_PORTIONS_ENABLED", "MEAL_PHOTO_KEPT_ENABLED",
+)
 
 # Builds from that merge that have since gone on for everyone (their default in config.py is on). They stay in
 # SWITCHES so the questions code asks keep working; the list no longer makes a difference for them.

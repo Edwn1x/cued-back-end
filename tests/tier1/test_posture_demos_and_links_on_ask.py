@@ -92,10 +92,10 @@ def test_first_fire_carries_the_clips_once_then_never_again(db, sms_capture, ant
     assert fire_due(now=at + timedelta(seconds=30)) == 1
     out = _out(db, u.id)
     assert out[-2][0] == "reminder" and out[-2][1].startswith("posture break:")
-    assert out[-1][0] == "reminder" and out[-1][1].startswith("how-to clips, about a minute each:")
+    assert out[-1][0] == "reminder" and out[-1][1].startswith("How-to clips, about a minute each:\nChin tucks\n")
     body = out[-1][1]
-    assert body.count("youtu.be") == 3 and "chin tucks\nhttps://youtu.be/oO9Zernkbxg" in body
-    assert "doorway chest stretch\nhttps://youtu.be/dlQX1pswPwA" in body and "lean back over chair\nhttps://youtu.be/7BQSJxR1i60" in body
+    assert body.count("youtu.be") == 3 and "Chin tucks\nhttps://youtu.be/oO9Zernkbxg" in body
+    assert "Doorway chest stretch\nhttps://youtu.be/dlQX1pswPwA" in body and "Lean back over chair\nhttps://youtu.be/7BQSJxR1i60" in body
     db.expire_all()
     assert db.get(User, u.id).seen_exercise_demos == {"chin_tuck": True, "doorway_pec_stretch": True, "seated_thoracic_extension": True}
     # the 8pm fire: the line again, no clips

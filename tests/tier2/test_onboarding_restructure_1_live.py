@@ -83,7 +83,7 @@ def test_vague_sleep_answer_gets_the_stated_guess_and_no_question(db, sms_captur
         bubble = sent[0]
         assert re.search(r"\b11\b", bubble) and re.search(r"\b2\b", bubble), bubble
         assert not SLEEP_Q_RE.search(bubble), bubble
-        assert any(b.startswith("ok so") and "(my guess, fix it anytime)" in b for b in sent), sent
+        assert any(b.startswith("Ok so") and "(my guess, fix it anytime)" in b for b in sent), sent
 
 
 def test_first_reply_states_the_berkeley_assumption(db, sms_capture):

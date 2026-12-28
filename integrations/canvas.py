@@ -44,12 +44,12 @@ INLINE_TIMEOUT_S = 8              # the paste reply waits this long, then goes a
 PER_PAGE = 100
 MAX_PAGES = 10
 
-REPLY_OK = "got it. i can see ur bcourses now, {n} things due on the board"
-REPLY_EMPTY = "got it. i can see ur bcourses now, nothing due on it yet tho"
-REPLY_ASYNC = "got it. i can see ur bcourses now, pulling ur due dates in"
-REPLY_BAD_TOKEN = ("that token didn't work, make sure u copied the whole thing "
+REPLY_OK = "Got it. I can see your bCourses now, {n} things due on the board"
+REPLY_EMPTY = "Got it. I can see your bCourses now, nothing due on it yet though"
+REPLY_ASYNC = "Got it. I can see your bCourses now, pulling your due dates in"
+REPLY_BAD_TOKEN = ("That token didn't work, make sure you copied the whole thing "
                    "(it starts with a number and a ~)")
-REPLY_TRY_LATER = "couldn't reach bcourses just now, try pasting it again in a bit"
+REPLY_TRY_LATER = "Couldn't reach bCourses just now, try pasting it again in a bit"
 REDACTED = "[bcourses token]"
 
 _DONE_KEYS = ("submitted", "graded", "excused")

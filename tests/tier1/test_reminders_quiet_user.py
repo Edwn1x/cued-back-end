@@ -70,7 +70,7 @@ def test_a_quiet_user_gets_asked_once_then_the_pings_keep_going(db, sent, caplog
     rid = create_reminder(u.id, "go run", "19:30", days="tue,thu", source="onboarding")["id"]
     _due(db, rid)
     assert _fire_one(rid, _now()) is True
-    assert sent == [("been a min. still want the 'go run' reminders? 👍 and they stay, say stop and they're gone", QUIET_CHECKIN_TYPE)]
+    assert sent == [("Been a min. Still want the 'go run' reminders? 👍 and they stay, say stop and they're gone", QUIET_CHECKIN_TYPE)]
     assert "REMINDER_QUIET_CHECKIN" in caplog.text
     row = _row(db, rid)
     assert row.active and row.fire_at > _now()                       # re-armed like a send
@@ -94,7 +94,7 @@ def test_water_pings_ask_too_and_reask_after_two_more_silent_weeks(db, sent):
     _record_checkin(db, u.id, "been a min. still want the water pings? …", days_ago=15)   # asked 15 days ago
     _due(db, water)
     assert _fire_one(water, _now()) is True
-    assert sent[-1] == ("been a min. still want the water pings? 👍 and they stay, say stop and they're gone", QUIET_CHECKIN_TYPE)
+    assert sent[-1] == ("Been a min. Still want the water pings? 👍 and they stay, say stop and they're gone", QUIET_CHECKIN_TYPE)
     _record_checkin(db, u.id, sent[-1][0])
     _due(db, water)
     assert _fire_one(water, _now()) is True and sent[-1][1] == WATER_REMINDER_TYPE     # pings continue
@@ -124,7 +124,7 @@ def test_one_offs_fresh_accounts_and_the_flag(db, sent, monkeypatch):
     _inbound(db, x.id, days_ago=6)
     xid = create_reminder(x.id, "gym", "18:00", days="mon,tue,wed,thu,fri,sat,sun", source="program")["id"]
     _due(db, xid)
-    assert _fire_one(xid, _now()) is True and sent[-1] == ("been a min. still want the gym pings? 👍 and they stay, say stop and they're gone", QUIET_CHECKIN_TYPE)
+    assert _fire_one(xid, _now()) is True and sent[-1] == ("Been a min. Still want the gym pings? 👍 and they stay, say stop and they're gone", QUIET_CHECKIN_TYPE)
     monkeypatch.setattr(config, "REMINDER_QUIET_CHECKIN_ENABLED", False)
     y = make_user(db, user_timezone="America/Los_Angeles", phone="+15550005004")
     _inbound(db, y.id, days_ago=6)

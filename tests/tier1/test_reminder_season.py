@@ -163,7 +163,7 @@ def test_a_one_off_is_never_held_and_switched_off_nothing_changes(db, anthropic_
     u = _student(db)
     one = _reminder(db, u, "call mom", days=None)
     anthropic_stub.push("HOLD: whatever")
-    assert reminders._fire_one(one.id, _now()) is True and sms_capture[-1][1] == "reminder: call mom"
+    assert reminders._fire_one(one.id, _now()) is True and sms_capture[-1][1] == "Reminder: call mom"
     monkeypatch.setattr(config, "REMINDER_SEASON_HOLD_ENABLED", False)
     r = _reminder(db, u, "go study")
     anthropic_stub.push("Study time.")

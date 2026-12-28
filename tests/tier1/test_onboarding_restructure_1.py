@@ -248,7 +248,7 @@ def test_vague_sleep_answer_pins_an_estimate_the_reply_states_and_stops_asking(d
     row = _row(db, user.id)
     assert (row.wake_time, row.sleep_time, row.sleep_estimated) == ("11:00", "02:00", True)
     assert done is True
-    summary = [b for b in _bodies(sms_capture) if b.startswith("ok so")][0]
+    summary = [b for b in _bodies(sms_capture) if b.startswith("Ok so")][0]
     assert "up around 11am down around 2am (my guess, fix it anytime)" in summary, summary
     bodies = _bodies(sms_capture)
     assert bodies[0] == "ima guess up around 11am and down by 2am, fix it anytime" and bodies[1] is summary, \
@@ -299,9 +299,9 @@ def test_big_ask_is_plain_groups_the_gym_bits_and_never_asks_sleep(db, anthropic
     anthropic_stub.reply_with(lambda kw: "{}" if _is_extract(kw) else (seen.setdefault("i", kw["messages"][0]["content"]) and "ok"))
     oa._build_big_ask_message(user, "yeah i have one", oa._build_system_prompt(user), missing)
     ins = seen["i"]
-    assert "about the gym: " in ins and "what split u run and which days u hit what" in ins
-    assert "anything that hurts or u gotta work around" in ins
-    assert "and separately: roughly how many steps u get in a day" in ins
+    assert "about the gym: " in ins and "what split you run and which days you hit what" in ins
+    assert "anything that hurts or you have to work around" in ins
+    assert "and separately: roughly how many steps you get in a day" in ins
     assert "when u crash" not in ins and "wake" not in ins.lower(), "sleep is its own question"
     assert "steps are not a gym question" in ins
 
@@ -312,7 +312,7 @@ def test_bundle_uses_the_plain_phrasings(db, anthropic_stub):
     seen = {}
     anthropic_stub.reply_with(lambda kw: "{}" if _is_extract(kw) else (seen.setdefault("i", kw["messages"][0]["content"]) and "ok"))
     oa._bundle_gap_questions([("current_split", "x — y"), ("wake_sleep", "x — y")], user, "ok", oa._build_system_prompt(user))
-    assert "what split u run and which days u hit what and roughly when ur up and when u sleep" in seen["i"]
+    assert "what split you run and which days you hit what and roughly when you're up and when you sleep" in seen["i"]
 
 
 # ── 4 + 5. the prompt and the voice ───────────────────────────────────────────

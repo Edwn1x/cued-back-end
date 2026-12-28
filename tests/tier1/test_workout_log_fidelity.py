@@ -101,7 +101,7 @@ def test_multi_set_text_logs_three_sets_not_one(db, workout_env):
     from workouts.session_ops import apply_text_update
     user = make_user(db, preferred_channel="imessage", **FOUNDER)
     sid = _open_legs(db, user)
-    assert apply_text_update(user.id, "did squats with 135 for 3 sets 7 reps each") == "logged 3 sets."
+    assert apply_text_update(user.id, "Did squats with 135 for 3 sets 7 reps each") == "Logged 3 sets."
     done = [r for r in _squat_sets(db, sid) if r[0]]
     assert len(done) == 3 and all(r[1] == 135 and r[2] == 7 and r[3] == "text" for r in done)
 
@@ -121,7 +121,7 @@ def test_multi_set_supersedes_an_earlier_bad_terse_squat(db, workout_env):
         apply_set_update(s, ws, first, done=True, actual_weight=135, actual_reps=3, source="text")
     finally:
         s.close()
-    assert apply_text_update(user.id, "squats 135 for 3 sets 7 reps") == "logged 3 sets."
+    assert apply_text_update(user.id, "Squats 135 for 3 sets 7 reps") == "Logged 3 sets."
     done = [r for r in _squat_sets(db, sid) if r[0]]
     assert len(done) == 3 and all(r[2] == 7 for r in done), done   # the 135×3 is gone
 
@@ -158,7 +158,7 @@ def test_pipeline_logs_a_clean_multiset_and_skips_the_model(db, workout_env, cli
                "chat_guid": "x", "service": "iMessage", "line_phone": "+1628", "timestamp": "2026-09-15T05:00:00.000Z", "attachments": []}
     client.post("/internal/inbound", data=_j.dumps(payload), headers={"X-Internal-Secret": "s"}, content_type="application/json")
     t = PENDING_TIMERS.pop(user.phone, None); assert t is not None; t.fire()
-    assert "logged 3 sets." in workout_env.sent
+    assert "Logged 3 sets." in workout_env.sent
 
 
 def test_voice_rule_tells_the_coach_to_log_working_sets_it_knows():
