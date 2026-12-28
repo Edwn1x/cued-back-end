@@ -719,6 +719,11 @@ def test_the_story_card_of_a_hang_session_leads_with_the_hang_pr_in_seconds(db, 
     assert rows["dead hang"] == [("10 s", False), ("12 s", True)]
     assert rows["weighted pull up"] == [("+35×5 ×4", False)]
     assert {b["label"]: b["gold"] for b in f["balls"]} == {"weighted pull up": None, "dead hang": 1}
+    # the styles that show each lift by its best set say a hang in seconds and added weight with its plus sign
+    assert {r["label"]: (r["top"], r["pr"]) for r in f["rows"]} == {"weighted pull up": ("+35×5", False),
+                                                                   "dead hang": ("12 s", True)}
+    assert [(r["label"], r["top"], r["pr"]) for r in f["ranked"]] == [("weighted pull up", "+35×5", False),
+                                                                      ("dead hang", "12 s", True)]
     assert f["volume"] == 0 and f["comparison"] == ""          # added weight is not pounds lifted
     for style in sc.STYLES:
         data, mime = sc.render(style, summ, label="pull day")
