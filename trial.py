@@ -60,6 +60,10 @@ ON_FOR_EVERYONE = (
     "GUESS_AS_OPTIONS_ENABLED",                 # likely answers offered as a poll's options
     "SUPERSEDE_STOPS_FIRST_CALL_ENABLED",       # a newer text stops the reply in progress at once
     "WHAT_THEY_TRAIN_ENABLED",                  # what they train and where, in their words; the form's answer shown as the form's
+    # 2026-12-28, founder 12-27: "do these for everyone".
+    "REMINDER_FOLLOWS_ENABLED",                 # a reminder can follow a logged meal or workout, not only a clock
+    "REMINDERS_ONE_TEXT_ENABLED",               # reminders due close together go out as one text
+    "SUNDAY_REVIEW_REMINDERS_ENABLED",          # the sit-down looks at their standing reminders
 )
 
 
