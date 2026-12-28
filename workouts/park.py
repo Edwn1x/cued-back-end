@@ -145,7 +145,7 @@ def _clock(t: time) -> str:
 
 
 def park(user_id: int, *, template_key: str | None, no_anchors: bool = False, exercises: list | None = None,
-         reason: str = "") -> None:
+         reason: str = "", title: str | None = None) -> None:
     from models import get_session, User
     from sqlalchemy.orm.attributes import flag_modified
     session = get_session()
@@ -156,6 +156,8 @@ def park(user_id: int, *, template_key: str | None, no_anchors: bool = False, ex
         merged = dict(u.lift_anchors or {}) if isinstance(u.lift_anchors, dict) else {}
         merged[_KEY] = {"key": template_key, "no_anchors": bool(no_anchors), "exercises": exercises,
                         "at": _now_utc().isoformat(), "reason": reason}
+        if title:
+            merged[_KEY]["title"] = title              # the name the coach gave the card waits with it
         u.lift_anchors = merged
         flag_modified(u, "lift_anchors")
         session.commit()
@@ -223,7 +225,7 @@ def release_parked_card(user_id: int, text: str | None) -> dict | None:
     pop(user_id)
     from workouts.start import start_workout_session
     r = start_workout_session(user_id, entry.get("key") or None, no_anchors=bool(entry.get("no_anchors")),
-                              one_off=entry.get("exercises"))
+                              one_off=entry.get("exercises"), title=entry.get("title"))
     logger.info("WORKOUT_CARD_RELEASED user=%s session=%s key=%s trigger=%r", user_id, r.get("session_id"),
                 r.get("template_key"), (text or "")[:60])
     return r

@@ -26,6 +26,7 @@ class ExerciseTemplate:
     detail: str = ""     # shown small under the name ("20 mm edge"); display only
     distance_m: float = 0.0
     given: bool = False  # the coach passed these numbers for this session: they are the plan, history does not move them
+    rest: int = 0        # seconds the coach planned between sets of it (workouts/kinds.clean_rest); 0 = none planned
 
 
 def _ex(slug, label, sets, reps, weight, step):
@@ -282,6 +283,37 @@ def day_label(key: str | None) -> str:
     return key.replace("_", " ")
 
 
+# ─── what a session is called ────────────────────────────────────────────────
+#
+# A session is filed under a day (its template_key), and until 2026-12-28 that day was also its name everywhere: a
+# run built on "legs" and a hangboard session built on "pull" were legs and pull on the bubble, in the summary and on
+# the picture they share. The coach can now give a card a title; these three are the only place that rule lives.
+
+MAX_TITLE = 24
+
+
+def clean_title(raw) -> str | None:
+    """A card's title as the coach passed it: one line, at most MAX_TITLE characters. Anything else (empty, longer,
+    not text) is no title, and the card carries its day's name. Never cut to fit: half a name is worse than the day."""
+    if not isinstance(raw, str):
+        return None
+    t = " ".join(raw.split())
+    return t if 0 < len(t) <= MAX_TITLE else None
+
+
+def title_of(session) -> str | None:
+    """The title on a session, or None. Takes a WorkoutSession, or a dict that describes one (the card state's
+    `session`, a summary)."""
+    raw = session.get("title") if isinstance(session, dict) else getattr(session, "title", None)
+    return clean_title(raw)
+
+
+def session_name(session) -> str:
+    """What a session is called wherever its name is read: the title the coach gave its card, else its day."""
+    key = session.get("template_key") if isinstance(session, dict) else getattr(session, "template_key", None)
+    return title_of(session) or day_label(key)
+
+
 _PART_WORD_RE = re.compile(r"[a-z]+")
 # Day separators, strongest first. The strongest one present that yields ≥2 pieces
 # wins, so "chest/bis, back/tris, legs" splits on commas (slash joins parts) while
@@ -366,9 +398,10 @@ def _custom_template(entry) -> ExerciseTemplate | None:
         return None
     label = str(entry.get("label") or slug.replace("_", " ")).strip()
     kind = entry.get("kind")
+    from workouts import kinds as _kinds
+    rest = _kinds.clean_rest(entry.get("rest")) or 0        # the rest saved with the row, when the coach planned one
     if kind in ("added", "hold", "dist", "reps", "load"):
         # A row saved with its kind (the coach's save_routine with `exercises`). A hold or an interval has no reps.
-        from workouts import kinds as _kinds
         try:
             seconds = int(entry.get("seconds") or 0)
             dist = float(entry.get("distance_m") or 0)
@@ -379,10 +412,11 @@ def _custom_template(entry) -> ExerciseTemplate | None:
             return None
         return ExerciseTemplate(slug, label, sets, 0 if timed else reps, weight, 0.0 if kind != "load" else step, 0,
                                 kind=kind, seconds=seconds if timed else 0,
-                                detail=_kinds.clean_detail(entry.get("detail"))[:_kinds.MAX_DETAIL], distance_m=dist)
+                                detail=_kinds.clean_detail(entry.get("detail"))[:_kinds.MAX_DETAIL], distance_m=dist,
+                                rest=rest)
     if sets <= 0 or reps <= 0:
         return None
-    return ExerciseTemplate(slug, label, sets, reps, weight, step, rep_step)
+    return ExerciseTemplate(slug, label, sets, reps, weight, step, rep_step, rest=rest)
 
 
 _SEC_SUFFIX = " (sec)"
@@ -406,11 +440,11 @@ def for_person(tmpl: ExerciseTemplate, user) -> ExerciseTemplate:
             return replace(tmpl, kind="hold", distance_m=0.0)
         return tmpl
     if tmpl.kind is None:
-        return tmpl
+        return replace(tmpl, rest=0) if tmpl.rest else tmpl
     if _kinds.timed(tmpl.kind):
         return replace(tmpl, label=(tmpl.label + _SEC_SUFFIX)[:60], reps=tmpl.seconds, default_weight=0.0, plate_step=0.0,
-                       rep_step=10, kind=None, seconds=0, detail="", distance_m=0.0, given=False)
-    return replace(tmpl, kind=None, detail="", given=False)
+                       rep_step=10, kind=None, seconds=0, detail="", distance_m=0.0, given=False, rest=0)
+    return replace(tmpl, kind=None, detail="", given=False, rest=0)
 
 
 def _library_bodyweight(slug: str) -> bool:

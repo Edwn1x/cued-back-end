@@ -901,7 +901,8 @@ def _training_gap_signal(user, session) -> str | None:
             .order_by(WorkoutSession.date.desc()).first())
     card_line = ""
     if card and card.date:
-        card_line = (f" A {card.template_key.replace('_', ' ')} session card was sent "
+        from workouts.templates import title_of
+        card_line = (f" A {title_of(card) or card.template_key.replace('_', ' ')} session card was sent "
                      f"{(now - card.date).days} days ago and never finished.")
     setup = (user.equipment or "").replace("_", " ").strip()
     setup_line = f" Their setup: {setup}." if setup else ""

@@ -629,6 +629,10 @@ class WorkoutSession(Base):
     # a new card, sets kept) | replaced (new card, nothing logged) | stale (6h sweep).
     # Read by session_ops.recent_close_brief so the coach can say WHY a session ended.
     closed_via = Column(String(12))
+    # The name the coach gave this card when the day's name does not say what the session is ("hangboard" on a pull
+    # day). Empty: the session is called by its day, as every session was before 2026-12-28
+    # (workouts.templates.session_name is the one place that decides).
+    title = Column(String(30))
 
     sets = relationship("SetLog", back_populates="session", order_by="SetLog.id",
                         cascade="all, delete-orphan")
@@ -660,6 +664,9 @@ class SetLog(Base):
     actual_seconds = Column(Integer)
     planned_distance_m = Column(Float)
     actual_distance_m = Column(Float)
+    # The rest the coach planned between sets of this exercise, in seconds: the same value on each of its sets, empty
+    # when none was planned. The card counts it down (workouts.kinds.rest_of reads it for an exercise).
+    rest_seconds = Column(Integer)
 
     session = relationship("WorkoutSession", back_populates="sets")
 

@@ -11,6 +11,7 @@ What "done" means here (the spec's list):
 """
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -82,6 +83,11 @@ def test_with_the_switch_off_every_tool_is_the_one_it_was_and_the_list_for_every
             assert _tool(tools, "add_card_exercise") is agent_tools.ADD_CARD_EXERCISE_TOOL
             assert _tool(tools, "edit_card_exercise") is agent_tools.EDIT_CARD_EXERCISE_TOOL
             assert _tool(tools, "swap_card_exercise") is agent_tools.SWAP_CARD_EXERCISE_TOOL
+            # a card's title and a planned rest (2026-12-28) are the coach's side too: not a word of either in a
+            # tool that someone the switch is off for is sent
+            for n in CARD_TOOLS:
+                said = json.dumps(_tool(tools, n))
+                assert not any(w in said for w in ('"title"', '"rest"', "`title`", "`rest`")), n
         assert card_layout.tools(u) == [] and card_layout.handle_set_card_layout(u.id, {"their_words": "x y"}) == "error: not available"
     # the coach switch without row kinds is nothing: there is no row for it to describe
     monkeypatch.setattr(config, "CARD_ROW_KINDS_ENABLED", False)
@@ -113,7 +119,7 @@ def test_each_card_tool_takes_the_kind_where_its_rows_are(db, coach_on, monkeypa
     u = make_user(db, onboarding_step=3, preferred_channel="imessage")
     tools = reply_tools(u)
     row = _tool(tools, "start_workout_session")["input_schema"]["properties"]["exercises"]["items"]["properties"]
-    assert {"name", "sets", "reps", "weight", "kind", "seconds", "detail"} == set(row)
+    assert {"name", "sets", "reps", "weight", "kind", "seconds", "detail", "rest"} == set(row)
     assert row["kind"]["enum"] == ["load", "reps", "added", "hold"] and "never their body weight" in row["kind"]["description"]
     for n in ("add_card_exercise", "swap_card_exercise", "edit_card_exercise"):
         assert {"kind", "seconds", "detail"} <= set(_tool(tools, n)["input_schema"]["properties"])

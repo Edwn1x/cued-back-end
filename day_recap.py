@@ -142,7 +142,9 @@ def facts(session, user, now: datetime | None = None, bounds: tuple[datetime, da
             label = r.exercise_label or r.exercise
             if label not in names:
                 names.append(label)
-        out["training"].append(f"{(ws.template_key or 'a').replace('_', ' ')} session on the card, {len(rows)} sets done: "
+        from workouts.templates import title_of
+        called = title_of(ws) or (ws.template_key or 'a').replace('_', ' ')     # the name on its card, else its day
+        out["training"].append(f"{called} session on the card, {len(rows)} sets done: "
                                + ", ".join(names[:EXERCISES]))
     for w in (session.query(Workout).filter(Workout.user_id == user.id, Workout.deleted_at.is_(None),
                                             Workout.completed.is_(True), Workout.date >= d0, Workout.date < d1)

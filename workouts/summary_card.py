@@ -17,7 +17,7 @@ from __future__ import annotations
 import io
 
 from stat_card_image import (BG, CELL, CHIP, FG, MUTED, OUT_W, SS, TONE, TRACK, W_PT, _fit, _font, _p, _text, _width)
-from workouts.templates import day_label
+from workouts.templates import session_name
 
 PAD = 16
 ROW_H = 22
@@ -55,7 +55,7 @@ def row_text(ex: dict) -> str:
 
 
 def _title(s: dict) -> str:
-    return f"{day_label(s['template_key']) or 'Workout'} · {s['weekday']}".strip(" ·")
+    return f"{session_name(s) or 'Workout'} · {s['weekday']}".strip(" ·")
 
 
 def _foot(s: dict) -> list[tuple[str, str]]:

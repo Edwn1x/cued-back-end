@@ -148,6 +148,7 @@ def session_facts(session_id: int) -> dict | None:
         return {
             "session_id": ws.id, "user_id": ws.user_id, "name": user.name if user else "",
             "key": ws.template_key, "status": ws.status, "minutes": s["minutes"], "volume_lb": s["volume_lb"],
+            **({"title": s["title"]} if s.get("title") else {}),      # the name the coach gave the card, if any
             "prs": s["prs"], "sets_done": s["sets_done"], "sets_planned": s["sets_planned"],
             "n_done_sessions": n_done, "first": n_done <= 1 and ws.status == "done",
             "exercises": exercises, "readiness": readiness,
@@ -179,7 +180,10 @@ def _readiness(user, session) -> dict:
 
 def facts_text(f: dict, *, for_plan: bool = False) -> str:
     lines = [f"## SESSION {'PLAN' if for_plan else 'FACTS'} (code-assembled — every number here is real)",
-             f"- day: {f['key']} · level: {f['level']} · goal: {f['goal'] or 'n/a'} · equipment: {f['equipment'] or 'gym'}"
+             f"- day: {f['key']}"
+             # the name on their card, when the coach gave it one: what they see, so what the session is called
+             + (f" · the card is named \"{f['title']}\", call the session that" if f.get("title") else "")
+             + f" · level: {f['level']} · goal: {f['goal'] or 'n/a'} · equipment: {f['equipment'] or 'gym'}"
              + (f" · injuries: {f['injuries'][:80]}" if f['injuries'] else "")]
     if not for_plan:
         lines.append(f"- done: {f['sets_done']}/{f['sets_planned']} sets · {f['minutes']} min · {f['volume_lb']:,} lb"

@@ -79,6 +79,33 @@ def detail_of(rows) -> str:
     return next((d for d in (clean_detail(getattr(r, "detail", None)) for r in rows or []) if d), "")
 
 
+MIN_REST, MAX_REST = 5, 600
+
+
+def clean_rest(value) -> int | None:
+    """A rest between sets as the coach passed it: a whole number of seconds from MIN_REST to MAX_REST. Anything else
+    is no planned rest (never an error: a card is not held back over its rest)."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return None
+    if v != v or v != int(v) or not (MIN_REST <= v <= MAX_REST):
+        return None
+    return int(v)
+
+
+def rest_of(rows) -> int | None:
+    """The rest planned between sets of an exercise, from its rows; None when none was."""
+    return next((r for r in (clean_rest(getattr(x, "rest_seconds", None)) for x in rows or []) if r), None)
+
+
+def rest_text(seconds) -> str:
+    """A planned rest as the coach is shown it: 'rest 180 s'."""
+    return f"rest {int(seconds)} s"
+
+
 def timed(kind: str | None) -> bool:
     """The set's number is a time, not a rep count."""
     return kind in ("hold", "dist")

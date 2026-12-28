@@ -121,12 +121,14 @@ def _when(workout_time) -> str:
 
 def intro_line(ws_state_exercises: list, key: str, *, first: bool = False, estimated: bool = False,
                setup: bool = False, workout_time=None, replan_from: str | None = None, bubbles: bool = False,
-               one_off: bool = False) -> str:
+               one_off: bool = False, title: str | None = None) -> str:
     """The one text before the card. `first` = their first card ever: there is no
     "usual" yet, so say where the numbers came from and point at the edit affordance.
     `estimated` = nothing known about their lifts, the loads are from their stats.
     `setup` = the onboarding setup step: they're at home, not at the gym — the card is
-    to open now (install the extension, check the numbers) so they're set for later."""
+    to open now (install the extension, check the numbers) so they're set for later.
+    `title` = the name the coach gave this card: the text calls the session that, in place of the day."""
+    called = title or f"{day_label(key)} day"
     lead = ws_state_exercises[0] if ws_state_exercises else None
     loaded = bool(lead and lead["sets"] and (lead["sets"][0].get("planned_weight") or 0)
                   and lead.get("kind") in (None, "load"))      # "starting you at 35 on pull-ups" is not what +35 means
@@ -143,12 +145,12 @@ def intro_line(ws_state_exercises: list, key: str, *, first: bool = False, estim
         if loaded:
             w = float(lead["sets"][0]["planned_weight"])
             src = ("weights are my best guess from your stats" if estimated else "weights are off what you told me")
-            return (f"Here's your first card, {day_label(key)} day. Starting you at {_fmt(w)} on {lead['label']} — {src}. "
+            return (f"Here's your first card, {called}. Starting you at {_fmt(w)} on {lead['label']} — {src}. "
                     f"Tap it now{later} (just open it — the sets are for when you lift). Fix any number that's off, I'll remember.")
-        return f"Here's your first card, {day_label(key)} day. Tap it now{later} (just open it — the sets are for when you lift)."
+        return f"Here's your first card, {called}. Tap it now{later} (just open it — the sets are for when you lift)."
     # A one-off plan (their own list for today) is not a day of their split. Production 2026-12-07 (user 110): she
     # listed hip thrusts, lunges and hip machines and the text opened "Upper day."
-    day = "Today's session" if one_off else f"{cap_first(day_label(key))} day"
+    day = cap_first(title) if title else ("Today's session" if one_off else f"{cap_first(day_label(key))} day")
     if first and loaded:
         w = float(lead["sets"][0]["planned_weight"])
         if bubbles:
@@ -334,7 +336,11 @@ def one_off_templates(rows: list[dict], user=None) -> list:
     For someone row kinds are on for (pass `user`), a row may say what a set of it is: `kind` (workouts/kinds.py),
     with `seconds` for a hold, `distance_m` for an interval and a `detail` shown under the name. Those numbers are
     the plan as passed. A row whose kind or numbers are not allowed is planned the way a row always was; the tool
-    that takes the list checks it first and says what is allowed."""
+    that takes the list checks it first and says what is allowed.
+
+    For someone the coach's side of the card is on for, a row of any kind may carry `rest`: the seconds the coach
+    planned between its sets (row_rest). One code cannot take is no rest, never an error."""
+    from dataclasses import replace
     from workouts.templates import ExerciseTemplate, slug_for_name, their_label, _all_templates
     import re as _re
     known = {}
@@ -365,12 +371,23 @@ def one_off_templates(rows: list[dict], user=None) -> list:
             weight = base.default_weight if base else 0.0
         step = base.plate_step if base else (5.0 if weight else 0.0)
         rep_step = base.rep_step if base else (2 if not weight else 0)
+        rest = row_rest(r, user)
         kinded = _kinded_row(r, user, name, slug, their_label(name, slug)[:60], sets)
         if kinded is not None:
-            out.append(kinded)
+            out.append(replace(kinded, rest=rest) if rest else kinded)
             continue
-        out.append(ExerciseTemplate(slug, their_label(name, slug)[:60], sets, reps, weight, step, rep_step))
+        out.append(ExerciseTemplate(slug, their_label(name, slug)[:60], sets, reps, weight, step, rep_step, rest=rest))
     return out
+
+
+def row_rest(r: dict, user) -> int:
+    """The rest a row of the coach's list plans between its sets, in seconds; 0 when it plans none, when the number
+    is not one code takes (a whole number, 5 to 600), or when the coach's side of the card is not on for them: the
+    field is only in the tools of people it is on for, and it is not read for anyone else."""
+    import card_layout
+    from workouts import kinds
+    rest = kinds.clean_rest(r.get("rest")) if isinstance(r, dict) else None
+    return rest if rest and card_layout.coach(user) else 0
 
 
 def _list_lifts(rows, user) -> list[str]:
@@ -477,7 +494,7 @@ def _kinded_row(r: dict, user, name: str, slug: str, label: str, sets: int):
 
 def start_workout_session(user_id: int, template_key: str | None = None, *, no_anchors: bool = False,
                           setup: bool = False, one_off: list[dict] | None = None,
-                          replan_from: str | None = None, by_code: bool = False) -> dict:
+                          replan_from: str | None = None, by_code: bool = False, title: str | None = None) -> dict:
     """→ {"session_id", "template_key", "surface": "card"|"messages"|"refused", "sets", "first", "setup"}.
     Raises ValueError on an unknown template, and NeedsAnchors (a ValueError) on a trained
     user's first loaded card when nothing is known about their lifts — unless `no_anchors`
@@ -490,23 +507,36 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
     `setup` = the onboarding setup step (workouts/card_setup.py): 'tap it now' intro, no
     per-exercise fallback. `replan_from` = the day key of an untouched setup card being
     re-planned in place after they reported today's session (replan_setup_card): the intro
-    says so, and the extension line / tour offer don't repeat."""
+    says so, and the extension line / tour offer don't repeat.
+    `title` = the name the coach gave this card ("hangboard" on a pull day), for someone the coach's side of the card
+    is on for: the session is called that wherever its name is read (workouts.templates.session_name). One that is
+    not a short single line is no title; the session is still filed under its day."""
+    from workouts.templates import clean_title, session_name
+    title = clean_title(title)
     if one_off is None and no_anchors and not setup:
         # "no clue, just start me light" after the first-card ask, and the coach calls this again with no list:
         # the card that was waiting is the list it wrote before the ask (calibrate.pending_rows), not the day's
-        # default lifts. Only while that ask is pending, and only for the day it was asked about.
-        from workouts.calibrate import peek_pending_card, pending_rows
+        # default lifts. Only while that ask is pending, and only for the day it was asked about. The name it gave
+        # that card waited with it.
+        from workouts.calibrate import peek_pending_card, pending_rows, pending_title
         waiting = peek_pending_card(user_id)
         if waiting and (not template_key or normalize_template_key(template_key) == waiting):
             held = pending_rows(user_id, waiting)
+            held_title = pending_title(user_id, waiting) if title is None else None
             if held:
                 template_key, one_off = waiting, held
+            if held_title:
+                template_key, title = waiting, held_title
     blank = one_off is not None and len(one_off) == 0      # an empty list = a card they fill in themselves
     session = get_session()
     try:
         user = session.get(User, user_id)
         if not user:
             raise ValueError("user not found")
+        if title:
+            import card_layout
+            if not card_layout.coach(user):       # the field is only in the tools of people it is on for
+                title = None
         open_id = active_session_id(user_id)
         reuse_from = None
         if open_id:
@@ -523,7 +553,7 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
                 # (reset_workout_session) or keep logging, so a re-card can't drop real work.
                 n = session.query(SetLog.id).filter(SetLog.session_id == open_id, SetLog.done.is_(True)).count()
                 raise ValueError(
-                    f"a {day_label(old.template_key)} session (#{open_id}) is already open with {n} "
+                    f"a {session_name(old)} session (#{open_id}) is already open with {n} "
                     f"logged set{'s' if n != 1 else ''} — don't drop it: confirm with them, then "
                     f"reset_workout_session finalizes it (summary sends) so a fresh card can go out, "
                     f"or they keep logging into this one")
@@ -562,7 +592,8 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
             # list. Everyone else's waiting card is the day's name, as it always was.
             from workouts import kinds as _kinds
             kept = [r for r in (one_off or []) if isinstance(r, dict)] if _kinds.enabled(user) else []
-            set_pending_card(user_id, key, setup=setup, rows=kept or None)   # the answer (set_lift_anchors) sends this day's card in code
+            # the answer (set_lift_anchors) sends this day's card in code, under the name it was given
+            set_pending_card(user_id, key, setup=setup, rows=kept or None, title=title)
             raise NeedsAnchors(_anchor_ask_text(user, _list_lifts(kept, user)))
         if reuse_from:
             old = session.get(WorkoutSession, reuse_from)
@@ -609,7 +640,7 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
         logger.info("WORKOUT_SESSION_ONE_OFF user=%s key=%s exercises=%s", user_id, key, [t.slug for t in adhoc])
     from workouts.calibrate import pop_pending_card
     pop_pending_card(user_id)                   # a card is going out; any parked ask is moot
-    ws = build_session(user, key, exercises=[] if blank else (adhoc or None))
+    ws = build_session(user, key, exercises=[] if blank else (adhoc or None), title=title)
     session = get_session()
     try:
         row = session.get(WorkoutSession, ws.id)
@@ -647,14 +678,14 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
         if alone:
             intro = None
         elif blank:
-            intro = f"Here's a blank {day_label(key)} card. Add each lift as you go"
+            intro = f"Here's a blank {title or day_label(key)} card. Add each lift as you go"
         elif not setup:
             from workouts.review import pre_session_plan
             intro = pre_session_plan(ws.id, first=first, estimated=estimated)
         if not alone:
             send_sms(phone, intro or intro_line(state["exercises"], key, first=first, estimated=estimated,
                                                 setup=setup, workout_time=workout_time, replan_from=replan_from,
-                                                one_off=bool(adhoc)),
+                                                one_off=bool(adhoc), title=title),
                      user_id=user_id, message_type="workout_intro")
         try:
             send_workout_card(ws.id, reuse_from=reuse_from)
@@ -687,7 +718,7 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
             # per-exercise texts carry their own first line.
             _send_exercise_messages(user_id, phone, ws.id, state,
                                     intro=(alone or _resolve_channel(user_id) != "imessage"),
-                                    first=first, estimated=estimated, one_off=bool(adhoc))
+                                    first=first, estimated=estimated, one_off=bool(adhoc), title=title)
     logger.info("WORKOUT_SESSION_STARTED user=%s session=%s template=%s surface=%s sets=%s first=%s estimated=%s setup=%s reuse_from=%s plan_text=%s alone=%s",
                 user_id, ws.id, key, surface, state["set_count"], first, estimated, setup, reuse_from, bool(intro),
                 went_alone)
@@ -702,7 +733,8 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
             # The coach's own plan text (workouts/review.pre_session_plan) went out with this card —
             # the tool result tells the model so it adds nothing (live 2026-10-22, user 40: the plan
             # said leg press 175, the model's extra line said 165).
-            "plan_text": bool(intro) and not blank, "card": card_numbers(state)}
+            "plan_text": bool(intro) and not blank, "card": card_numbers(state),
+            **({"title": title} if title else {})}          # the name the card went out under, when it has one
 
 
 def planned_untouched_session(user_id: int) -> tuple[int, str] | None:
@@ -765,11 +797,12 @@ def card_numbers(state: dict) -> list[str]:
 
 
 def _send_exercise_messages(user_id: int, phone: str, session_id: int, state: dict, *, intro: bool,
-                            first: bool = False, estimated: bool = False, one_off: bool = False) -> None:
+                            first: bool = False, estimated: bool = False, one_off: bool = False,
+                            title: str | None = None) -> None:
     """Phase 5: one message per exercise; its provider id lands on that exercise's sets."""
     if intro:
         send_sms(phone, intro_line(state["exercises"], state["session"]["template_key"], first=first, estimated=estimated,
-                                   bubbles=True, one_off=one_off)
+                                   bubbles=True, one_off=one_off, title=title)
                  + " 👍 an exercise when it's done as planned.",
                  user_id=user_id, message_type="workout_intro")
     for ex in state["exercises"]:

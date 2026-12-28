@@ -214,15 +214,22 @@ def build_state(session, ws: WorkoutSession) -> dict:
         if on:
             ex["kind"] = kinds.of(rows_of[ex["slug"]])
             ex["detail"] = kinds.detail_of(rows_of[ex["slug"]])
+            rest = kinds.rest_of(rows_of[ex["slug"]])
+            if rest:
+                ex["rest_seconds"] = rest            # the rest the coach planned between its sets; no key when none
     when = ws.date or ws.started_at or _utcnow()
     # The weekday is THEIR weekday: ws.date is naive UTC, so a card built Sunday 6:31pm PT
     # read "· mon" (live 2026-10-18, user 40).
     from timefmt import to_local
     weekday = (to_local(when, owner) if owner else when).strftime("%a").lower()
+    # The name the coach gave this card, for someone row kinds are on for. No key when the card is called by its day.
+    from workouts.templates import title_of
+    named = title_of(ws) if on else None
     state = {
         "session": {"id": ws.id, "template_key": ws.template_key, "status": ws.status,
                     "weekday": weekday, "started_at": ws.started_at.isoformat() if ws.started_at else None,
-                    "finished_at": ws.finished_at.isoformat() if ws.finished_at else None},
+                    "finished_at": ws.finished_at.isoformat() if ws.finished_at else None,
+                    **({"title": named} if named else {})},
         "exercises": [exercises[k] for k in order],
         "bodyweight": bool(order) and all(exercises[k]["bodyweight"] for k in order),
         "volume_lb": volume, "done_count": done_count, "set_count": len(sets),
@@ -492,10 +499,12 @@ def card_api_add_set():
         if not rows:
             return jsonify({"ok": False, "error": "unknown exercise in this session"}), 404
         last = rows[-1]
+        from workouts import kinds
         session.add(SetLog(session_id=ws.id, exercise=ex, exercise_label=last.exercise_label,
                            set_index=(last.set_index or 0) + 1, planned_weight=last.planned_weight,
                            planned_reps=last.planned_reps, done=False, kind=last.kind, detail=last.detail,
-                           planned_seconds=last.planned_seconds, planned_distance_m=last.planned_distance_m))
+                           planned_seconds=last.planned_seconds, planned_distance_m=last.planned_distance_m,
+                           rest_seconds=kinds.rest_of(rows)))       # one more set of it: the same rest before it
         session.commit()
         logger.info("CARD_ADD_SET user=%s session=%s exercise=%s", ws.user_id, ws.id, ex)
         return jsonify({"ok": True, **build_state(session, ws)})
@@ -643,19 +652,21 @@ def _own_for_kind(name: str, slug: str, label: str, spec: dict | None, owner) ->
     return own_name_for_kind(name, slug, kind, owner) or (slug, label)
 
 
-def _new_rows(session, ws, slug: str, label: str, n_sets: int, plan: dict) -> None:
+def _new_rows(session, ws, slug: str, label: str, n_sets: int, plan: dict, rest: int | None = None) -> None:
     for i in range(n_sets):
         session.add(SetLog(session_id=ws.id, exercise=slug, exercise_label=label, set_index=i,
                            planned_weight=plan.get("weight"), planned_reps=plan.get("reps"), done=False,
                            kind=plan.get("kind"), detail=plan.get("detail"), planned_seconds=plan.get("seconds"),
-                           planned_distance_m=plan.get("distance_m")))
+                           planned_distance_m=plan.get("distance_m"), rest_seconds=rest or None))
 
 
 def add_exercise(session, ws, name: str, n_sets: int | None = None, w_in: float | None = None,
-                 r_in: int | None = None, *, spec: dict | None = None) -> dict:
+                 r_in: int | None = None, *, spec: dict | None = None, rest: int | None = None) -> dict:
     """Add an exercise to an open session: the card's own add, shared with the coach's add_card_exercise tool.
     {"ok": True, "slug", "label", "sets", "weight", "reps", "kind", "seconds", "distance_m", "detail"} or
-    {"ok": False, "status", "error"}. `spec`: the kind of row asked for (parse_kind_input)."""
+    {"ok": False, "status", "error"}. `spec`: the kind of row asked for (parse_kind_input). `rest`: the seconds the
+    coach planned between its sets, already checked (workouts.kinds.clean_rest). Only the coach's tool passes one:
+    a lift the person adds on the card has no planned rest."""
     n_sets = n_sets or 3
     if ws.status in ("done", "abandoned", "deleted"):
         return {"ok": False, "status": 409, "error": "session closed"}
@@ -678,13 +689,13 @@ def add_exercise(session, ws, name: str, n_sets: int | None = None, w_in: float 
         plan = {"weight": weight, "reps": reps, "kind": "load" if (spec or {}).get("kind") == "load" else None}
     else:
         label = plan["label"]
-    _new_rows(session, ws, slug, label, n_sets, plan)
+    _new_rows(session, ws, slug, label, n_sets, plan, rest)
     session.commit()
     logger.info("CARD_ADD_EXERCISE user=%s session=%s exercise=%s sets=%s kind=%s", ws.user_id, ws.id, slug, n_sets,
                 plan.get("kind"))
     return {"ok": True, "slug": slug, "label": label, "sets": n_sets, "weight": plan.get("weight"),
             "reps": plan.get("reps"), "kind": plan.get("kind"), "seconds": plan.get("seconds"),
-            "distance_m": plan.get("distance_m"), "detail": plan.get("detail")}
+            "distance_m": plan.get("distance_m"), "detail": plan.get("detail"), **({"rest": rest} if rest else {})}
 
 
 @card_bp.route("/card/api/exercise", methods=["POST"])
@@ -743,10 +754,12 @@ def card_api_swap_exercise(slug):
         session.close()
 
 
-def swap_exercise(session, ws, slug: str, name: str, n_in=None, w_in=None, r_in=None, *, spec: dict | None = None) -> dict:
+def swap_exercise(session, ws, slug: str, name: str, n_in=None, w_in=None, r_in=None, *, spec: dict | None = None,
+                  rest: int | None = None) -> dict:
     """Swap the REMAINING (undone) sets of `slug` in `ws` for `name` — the card's swap button and
     the coach's swap_card_exercise tool both land here. Done sets stay. → {"ok": True, "removed",
-    "added", "slug", "label", "weight", "reps"} or {"ok": False, "error", "status"}. Commits."""
+    "added", "slug", "label", "weight", "reps"} or {"ok": False, "error", "status"}. Commits. `rest`: as in
+    add_exercise, the coach's alone; the new lift does not take the old one's."""
     if ws.status in ("done", "abandoned", "deleted"):
         return {"ok": False, "error": "session closed", "status": 409}
     rows = session.query(SetLog).filter(SetLog.session_id == ws.id, SetLog.exercise == slug).order_by(SetLog.id).all()
@@ -773,13 +786,14 @@ def swap_exercise(session, ws, slug: str, name: str, n_in=None, w_in=None, r_in=
         label = plan["label"]
     for r in undone:
         session.delete(r)
-    _new_rows(session, ws, new_slug, label, n_sets, plan)
+    _new_rows(session, ws, new_slug, label, n_sets, plan, rest)
     session.commit()
     logger.info("CARD_SWAP_EXERCISE user=%s session=%s %s→%s sets=%s kept_done=%s kind=%s",
                 ws.user_id, ws.id, slug, new_slug, n_sets, len(rows) - len(undone), plan.get("kind"))
     return {"ok": True, "removed": len(undone), "added": n_sets, "slug": new_slug, "label": label,
             "weight": plan.get("weight"), "reps": plan.get("reps"), "kind": plan.get("kind"),
-            "seconds": plan.get("seconds"), "distance_m": plan.get("distance_m"), "detail": plan.get("detail")}
+            "seconds": plan.get("seconds"), "distance_m": plan.get("distance_m"), "detail": plan.get("detail"),
+            **({"rest": rest} if rest else {})}
 
 
 @card_bp.route("/card/api/exercise/<slug>", methods=["DELETE"])

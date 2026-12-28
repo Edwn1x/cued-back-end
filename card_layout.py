@@ -251,8 +251,13 @@ def row_fields(user=None) -> dict:
         "detail": {"type": "string", "description": (
             f"A few words shown small under the name, at most {kinds.MAX_DETAIL} characters: what it is done on, or "
             "which side ('20 mm edge', '90°, each side', 'left'). Use the same words each time for the same setup: "
-            "a hold's best is kept per detail, so a 20 mm edge is never compared with a bar. Rest times and cues go "
-            "in your text, not here.")},
+            "a hold's best is kept per detail, so a 20 mm edge is never compared with a bar. Cues go in your text, "
+            "not here.")},
+        "rest": {"type": "integer", "description": (
+            "Seconds to rest between sets of this row, 5 to 600. Their card counts it down after each set"
+            + (", and with their hold timer on, timed holds run one after another with this rest between them"
+               if kinds.intervals(user) else "")
+            + ". Leave it out when you plan no rest.")},
     }
     if dist:
         fields["distance_m"] = {"type": "number", "description":
@@ -266,14 +271,15 @@ _NOTES = {
     "start_workout_session": (
         " Not every row is a weight and reps. A row of `exercises` can say what a set of it is with `kind` ({rows}), "
         "so someone who climbs, does gymnastics or trains with their own body gets a card that counts what they "
-        "actually do. One session can mix kinds. `template_key` is the name on top of the card: for a list like "
-        "this, pass the day it is closest to (pull for pull-ups and hangs), or the card carries the name of the "
-        "next day of their split."),
+        "actually do. One session can mix kinds. `template_key` is the day the session counts as, whatever the card "
+        "is named: for a list like this, pass the day it is closest to (pull for pull-ups and hangs). Left out, it "
+        "counts as the next day of their split. That day is also the name on top of the card unless you pass `title`."),
     "add_card_exercise": " `kind` says what a set of it is when that is not a weight and reps ({rows}).",
     "swap_card_exercise": " `kind` says what a set of the new one is when that is not a weight and reps ({rows}).",
     "edit_card_exercise": (
         " On a row that is not a weight and reps: `seconds` is the plan for a hold's sets not yet done, `detail` the "
-        "few words under its name, and `kind` changes what a set of it is (only while none of its sets is done)."),
+        "few words under its name, and `kind` changes what a set of it is (only while none of its sets is done). On "
+        "any row, `rest` changes the rest between its sets (0 takes it off)."),
     "save_routine": (
         " (3) A day you have settled with them whose rows are not all a weight and reps (a climber's pull and hang "
         "day, a calisthenics day) → pass `day` and `exercises`, each row with its `kind`. It replaces that day on "
@@ -281,6 +287,15 @@ _NOTES = {
     "log_workout": " A timed hold on their open card is logged with `seconds` (how long they held), never as reps.",
 }
 _TOP_LEVEL = ("add_card_exercise", "swap_card_exercise", "edit_card_exercise")
+
+
+def title_field() -> dict:
+    """`title` on start_workout_session: the name the coach gives a card (workouts.templates.clean_title)."""
+    from workouts.templates import MAX_TITLE
+    return {"type": "string", "description": (
+        f"A short name on top of this card, at most {MAX_TITLE} characters, when the day's name does not say what "
+        "the session is ('hangboard' on a pull day, 'track intervals' on a legs day). They see it on the card, in "
+        "its summary and on the picture they can share. Leave it out and the card carries the day's name.")}
 
 
 def card_tool(user, classic: dict) -> dict:
@@ -302,6 +317,7 @@ def card_tool(user, classic: dict) -> dict:
         props.update(fields)
     elif name == "start_workout_session":
         props["exercises"]["items"]["properties"].update(fields)
+        props["title"] = title_field()
     elif name == "log_workout":
         props["exercises"]["items"]["properties"]["seconds"] = {
             "type": "integer", "description": "a timed hold on their open card: how long they held, in seconds"}

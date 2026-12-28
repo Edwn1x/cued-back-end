@@ -455,6 +455,8 @@ def save_day_rows(user_id: int, day: str, rows: list[dict], *, source: str) -> d
                 if kinds.timed(t.kind) and not t.seconds:
                     return {"error": f"{t.label}: a saved hold needs seconds (1 to {kinds.MAX_HOLD_S}), and a saved "
                                      "interval its target time"}
+            if t.rest:
+                row["rest"] = t.rest         # the rest the coach planned between its sets: on every card of this day
             saved.append(row)
         merged = dict(user.custom_templates or {})
         merged[key] = saved
@@ -468,7 +470,8 @@ def save_day_rows(user_id: int, day: str, rows: list[dict], *, source: str) -> d
         flag_modified(user, "custom_templates")
         session.commit()
         said = [f"{t.label} " + kinds.plan_text(t.kind, t.sets, t.default_weight, t.reps, t.seconds, t.distance_m)
-                + (f" ({t.detail})" if t.detail else "") for t in valid[key]]
+                + (f" ({t.detail})" if t.detail else "") + (f", {kinds.rest_text(t.rest)}" if t.rest else "")
+                for t in valid[key]]
         logger.info("ROUTINE_DAY_SAVED user=%s source=%s day=%s rows=%s", user_id, source, key, len(saved))
         return {"day": key, "rows": said}
     finally:

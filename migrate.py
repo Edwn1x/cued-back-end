@@ -317,6 +317,10 @@ MIGRATIONS = [
     "ALTER TABLE set_logs ADD COLUMN actual_seconds INTEGER",
     "ALTER TABLE set_logs ADD COLUMN planned_distance_m DOUBLE PRECISION",
     "ALTER TABLE set_logs ADD COLUMN actual_distance_m DOUBLE PRECISION",
+    # 2026-12-28: a name the coach gives a card, and the rest it plans between sets of an exercise. Both empty on
+    # every existing row: a session is called by its day and no rest is counted, as before.
+    "ALTER TABLE workout_sessions ADD COLUMN title VARCHAR(30)",
+    "ALTER TABLE set_logs ADD COLUMN rest_seconds INTEGER",
     # RSF line / location / receipts series (2026-09-14), §1.1: shared tables.
     """CREATE TABLE IF NOT EXISTS signals (
         id SERIAL PRIMARY KEY,

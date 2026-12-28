@@ -147,18 +147,19 @@ def next_targets(session, user_id: int, tmpl, user=None) -> tuple[float, int, st
     return tmpl.default_weight, tmpl.reps, "template"
 
 
-def build_session(user, template_key: str, *, now=None, exercises=None) -> WorkoutSession:
+def build_session(user, template_key: str, *, now=None, exercises=None, title: str | None = None) -> WorkoutSession:
     """`exercises` (list[ExerciseTemplate]) = a ONE-OFF plan for this session — used
     instead of the day's template and never saved as the user's routine (a night at a
     friend's apartment gym, a deload, a time-boxed session). An EMPTY list is a blank card: they add the lifts
-    themselves. None = the day's own template."""
+    themselves. None = the day's own template. `title` = the name the coach gave this card, already cleaned
+    (workouts.templates.clean_title); None = it is called by its day."""
     key = normalize_template_key(template_key)
     if not key:
         raise ValueError(f"unknown template {template_key!r}")
     now = now or _utcnow()
     session = get_session()
     try:
-        ws = WorkoutSession(user_id=user.id, date=now, template_key=key, status="planned")
+        ws = WorkoutSession(user_id=user.id, date=now, template_key=key, status="planned", title=title or None)
         session.add(ws)
         session.flush()
         sources: dict[str, str] = {}
@@ -172,7 +173,7 @@ def build_session(user, template_key: str, *, now=None, exercises=None) -> Worko
                 session.add(SetLog(session_id=ws.id, exercise=tmpl.slug, exercise_label=tmpl.label,
                                    set_index=i, planned_weight=p["weight"], planned_reps=p["reps"], done=False,
                                    kind=p["kind"], detail=p["detail"], planned_seconds=p["seconds"],
-                                   planned_distance_m=p["distance_m"]))
+                                   planned_distance_m=p["distance_m"], rest_seconds=tmpl.rest or None))
         logger.info("PLAN_BUILT user=%s session=%s key=%s sources=%s", user.id, ws.id, key,
                     ",".join(f"{k}:{v}" for k, v in sources.items()))
         session.commit()

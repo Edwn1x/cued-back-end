@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 from models import get_session, SetLog, WorkoutSession
 from workouts.prs import check_pr
-from workouts.templates import day_label
+from workouts.templates import session_name, title_of
 from plain_voice import cap_first
 
 
@@ -107,7 +107,11 @@ def summarize(session, ws: WorkoutSession) -> dict:
     owner = session.get(User, ws.user_id)
     when = ws.date or start
     weekday = (to_local(when, owner) if (when and owner) else when).strftime("%a").lower() if when else ""
+    named = title_of(ws)
     return {"template_key": ws.template_key, "weekday": weekday, "exercises": exercises,
+            # The name the coach gave the card, when it gave one: every reader of this summary calls the session by
+            # it (workouts.templates.session_name). No key when the session is called by its day.
+            **({"title": named} if named else {}),
             "minutes": minutes, "lines": lines, "volume_lb": volume, "pr_count": len(prs),
             "prs": [p.message for p in prs], "sets_done": len(done), "sets_planned": len(sets),
             # The numbers behind `prs`, for the share card's "last time was 185 × 3." (workouts/share_card.py).
@@ -125,7 +129,7 @@ def format_summary(s: dict) -> str:
         …
         9,240 lb total · 1 PR
     """
-    head = f"{day_label(s['template_key'])} · {s['weekday']}" + (f" · {s['minutes']} min" if s["minutes"] else "")
+    head = f"{session_name(s)} · {s['weekday']}" + (f" · {s['minutes']} min" if s["minutes"] else "")
     prs = f"{s['pr_count']} PR" + ("s" if s["pr_count"] != 1 else "")
     if s["volume_lb"]:
         tail = f"{s['volume_lb']:,} lb total · {prs}"

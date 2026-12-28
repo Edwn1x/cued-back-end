@@ -556,11 +556,33 @@ def _kind_rows_error(user_id: int, rows) -> str | None:
 
 
 def _row_said(r: dict) -> str:
-    """A row a card tool wrote, as its card reads it: '3 sets of 10 s (20 mm edge)'."""
+    """A row a card tool wrote, as its card reads it: '3 sets of 10 s (20 mm edge)', with the rest planned between
+    its sets when there is one."""
     from workouts import kinds
     one = kinds.plan_text(r.get("kind"), r.get("sets") or r.get("added") or 0, r.get("weight"), r.get("reps"),
                           r.get("seconds"), r.get("distance_m"))
-    return one + (f" ({r['detail']})" if r.get("detail") else "")
+    return one + (f" ({r['detail']})" if r.get("detail") else "") + _rest_note(r)
+
+
+def _rest_note(r: dict) -> str:
+    from workouts import kinds
+    return f", {kinds.rest_text(r['rest'])}" if r.get("rest") else ""
+
+
+def _rest_said(user_id: int, tool_input: dict) -> tuple[int | None, bool]:
+    """What a coach's card tool said about the rest between an exercise's sets: (seconds, False); (None, True) when
+    it said 0, which takes a planned rest off; (None, False) when it said nothing, a number code does not take (a
+    whole number, 5 to 600), or the field is not on for this person (card_layout.coach)."""
+    import card_layout
+    from workouts import kinds
+    raw = (tool_input or {}).get("rest")
+    if raw in (None, "") or not card_layout.coach(user_id):
+        return None, False
+    try:
+        off = not isinstance(raw, bool) and float(raw) == 0
+    except (TypeError, ValueError):
+        off = False
+    return kinds.clean_rest(raw), off
 
 
 def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=None) -> str:
@@ -608,8 +630,9 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
             reason = None
         if reason:
             key = (tool_input.get("template_key") or "").strip() or None
+            from workouts.templates import clean_title
             park.park(user_id, template_key=key, no_anchors=bool(tool_input.get("no_anchors")),
-                      exercises=one_off, reason=reason)
+                      exercises=one_off, reason=reason, title=clean_title(tool_input.get("title")))
             return (f"NOT sent — {reason}. The card is parked and goes out BY ITSELF when they say they're "
                     f"heading out / at the gym / about to start, or if they ask for it. Reply with ONE short line "
                     f"that nods at the plan (no exercise list, no weights, don't say a card is coming) — e.g. "
@@ -617,7 +640,7 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
     try:
         r = start_workout_session(user_id, (tool_input.get("template_key") or "").strip() or None,
                                   no_anchors=bool(tool_input.get("no_anchors")),
-                                  one_off=one_off, setup=held_setup)
+                                  one_off=one_off, setup=held_setup, title=tool_input.get("title"))
     except ValueError as e:
         return f"error: {e}"
     except Exception as e:  # noqa: BLE001 — a send failure must not crash the turn
@@ -635,9 +658,12 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
     elif r.get("first"):
         first = (" First card: the intro already told them the weights are a guess from their stats they can edit."
                  if r.get("estimated") else " First card: the intro already said the weights are from what they told you.")
+    # The name the card went out under, when the coach gave it one: said back, so what it calls the session in its
+    # reply is what they see on the card.
+    named = f' The card is named "{r["title"]}".' if r.get("title") else ""
     if r.get("blank"):
         return (f"ok: a BLANK {r['template_key']} card (session #{r['session_id']}) went out: nothing on it, they add each "
-                f"lift as they go. NOT saved as their routine. If they had named a different day, call this again with "
+                f"lift as they go.{named} NOT saved as their routine. If they had named a different day, call this again with "
                 f"that template_key. Otherwise reply with exactly [silent].")
     if r.get("one_off"):
         rows = ""
@@ -647,15 +673,17 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
             # Rows that are not a weight and reps: what the card shows for each, so a line about it matches. Read
             # from the card that went out, not from this call's list: with no_anchors=true and no list, the card is
             # the list that was waiting on the lift question.
-            if _s.query(SetLog.id).filter(SetLog.session_id == r["session_id"], SetLog.kind.isnot(None)).first():
+            # The same for a list that plans a rest between sets: the card counts it, so the coach is shown it.
+            if _s.query(SetLog.id).filter(SetLog.session_id == r["session_id"],
+                                          SetLog.kind.isnot(None) | SetLog.rest_seconds.isnot(None)).first():
                 from workouts.session_ops import card_lines
                 rows = f" The card shows: {card_lines(_s, r['session_id'])}."
         finally:
             _s.close()
         return (f"ok: {r['template_key']} session #{r['session_id']} sent as a {how} ({r['sets']} sets) from your "
-                f"one-off list — NOT saved as their routine (their usual {r['template_key']} day is untouched).{rows}"
+                f"one-off list — NOT saved as their routine (their usual {r['template_key']} day is untouched).{named}{rows}"
                 f"{first}{silent}")
-    base = f"ok: {r['template_key']} session #{r['session_id']} sent as a {how} ({r['sets']} sets).{first}"
+    base = f"ok: {r['template_key']} session #{r['session_id']} sent as a {how} ({r['sets']} sets).{named}{first}"
     card = ", ".join(r.get("card") or [])
     if r.get("plan_text") and getattr(config, "CARD_PLAN_TEXT_SILENT_ENABLED", True):
         # The coach's own pre-session plan (weights + reasons, in their voice) already went out
@@ -804,7 +832,10 @@ def handle_edit_card_exercise(user_id: int, tool_input: dict, *, message_id=None
     spec, bad = _kind_spec(user_id, tool_input)          # seconds, detail, kind: for the people a row's kind is on for
     if bad:
         return bad
-    if not (remove or weight is not None or reps is not None or sets is not None or spec):
+    rest, rest_off = _rest_said(user_id, tool_input)     # the rest between its sets, or 0 to take it off: the same people
+    resting = rest is not None or rest_off
+    only_rest = resting and not (remove or weight is not None or reps is not None or sets is not None or spec)
+    if not (remove or weight is not None or reps is not None or sets is not None or spec or resting):
         return "error: nothing to change: give weight, reps, sets, or remove: true"
     sid = active_session_id(user_id)
     if not sid:
@@ -832,6 +863,8 @@ def handle_edit_card_exercise(user_id: int, tool_input: dict, *, message_id=None
             session.commit()
             kept = len(mine) - len(left)
             out = f"ok: took {label} off their card" + (f" ({kept} done set{'s' if kept != 1 else ''} kept in the log)" if kept else "")
+        elif only_rest:
+            out = None                                   # the rest alone: said below, no number on the row moves
         elif spec or _row_has_kind(mine):
             out = _edit_kind_row(session, sid, mine, left, label, weight, reps, sets, spec or {})
             if out.startswith("error"):
@@ -851,7 +884,8 @@ def handle_edit_card_exercise(user_id: int, tool_input: dict, *, message_id=None
                         session.add(SetLog(session_id=sid, exercise=slug, exercise_label=base.exercise_label,
                                            set_index=(mine[-1].set_index or 0) + 1 + i,
                                            planned_weight=weight if weight is not None else base.planned_weight,
-                                           planned_reps=reps if reps is not None else base.planned_reps, done=False))
+                                           planned_reps=reps if reps is not None else base.planned_reps, done=False,
+                                           rest_seconds=base.rest_seconds))
                 elif sets < len(mine):
                     drop = len(mine) - sets
                     for r in list(reversed(left))[:drop]:
@@ -863,8 +897,15 @@ def handle_edit_card_exercise(user_id: int, tool_input: dict, *, message_id=None
             if reps is not None:
                 changed.append(f"{reps} reps")
             out = f"ok: {label} on their card is now {', '.join(changed)} for the sets not done yet"
+        if resting and not remove:
+            # The rest is the exercise's: every set of it carries the same one, the sets this call added too.
+            for r in session.query(SetLog).filter(SetLog.session_id == sid, SetLog.exercise == slug).all():
+                r.rest_seconds = rest
+            session.commit()
+            said = f"{rest} s rest between sets" if rest else "no planned rest"
+            out = f"ok: {label} on their card now has {said}" if out is None else f"{out}, and {said}"
         logger.info("CARD_EDIT_BY_COACH user=%s session=%s exercise=%s input=%s", user_id, sid, slug,
-                    {k: tool_input.get(k) for k in ("weight", "reps", "sets", "remove")})
+                    {k: tool_input.get(k) for k in ("weight", "reps", "sets", "remove", "rest")})
     finally:
         session.close()
     from workouts import card as _card
@@ -940,7 +981,7 @@ def _edit_kind_row(session, sid: int, mine: list, left: list, label: str, weight
                                    set_index=(mine[-1].set_index or 0) + 1 + i, kind=base.kind, detail=base.detail,
                                    planned_weight=base.planned_weight, planned_reps=base.planned_reps,
                                    planned_seconds=base.planned_seconds, planned_distance_m=base.planned_distance_m,
-                                   done=False))
+                                   done=False, rest_seconds=base.rest_seconds))
         elif sets < len(mine):
             for r in list(reversed(left))[:len(mine) - sets]:
                 session.delete(r)
@@ -982,7 +1023,7 @@ def handle_add_card_exercise(user_id: int, tool_input: dict, *, message_id=None)
         ws = session.get(WorkoutSession, sid)
         sets = _num("sets", int)
         r = add_exercise(session, ws, name, max(1, min(sets, 10)) if sets else None, _num("weight", float),
-                         _num("reps", int), spec=spec)
+                         _num("reps", int), spec=spec, rest=_rest_said(user_id, tool_input)[0])
     finally:
         session.close()
     if not r["ok"]:
@@ -998,7 +1039,7 @@ def handle_add_card_exercise(user_id: int, tool_input: dict, *, message_id=None)
                 "Say it in a few words; no new card, no restart.")
     w = r["weight"]
     load = f"{w:g} lb" if w else "bodyweight"
-    return (f"ok: added {r['label']} to their open card ({r['sets']}×{r['reps']} @ {load}); the card updates in place. "
+    return (f"ok: added {r['label']} to their open card ({r['sets']}×{r['reps']} @ {load}{_rest_note(r)}); the card updates in place. "
             "Say it in a few words; no new card, no restart.")
 
 
@@ -1044,7 +1085,8 @@ def handle_swap_card_exercise(user_id: int, tool_input: dict, *, message_id=None
             names = ", ".join(lbl for _, lbl in on_card)
             return f"error: '{ex}' isn't on the card. on the card: {names}"
         old_label = dict(on_card)[slug]
-        r = swap_exercise(session, ws, slug, to, _num("sets", int), _num("weight", float), _num("reps", int), spec=spec)
+        r = swap_exercise(session, ws, slug, to, _num("sets", int), _num("weight", float), _num("reps", int), spec=spec,
+                          rest=_rest_said(user_id, tool_input)[0])
         if not r["ok"]:
             if r["status"] == 409 and "already" in r["error"]:
                 return f"error: {to} is already on the card — log to it instead"
@@ -1060,7 +1102,7 @@ def handle_swap_card_exercise(user_id: int, tool_input: dict, *, message_id=None
                 f"done sets kept, the card updates in place — no new card, no summary.")
     w = r["weight"]
     load = f"{w:g} lb" if w else "bodyweight"
-    return (f"ok: swapped {old_label} → {r['label']} on their open card ({r['added']}×{r['reps']} @ {load}); "
+    return (f"ok: swapped {old_label} → {r['label']} on their open card ({r['added']}×{r['reps']} @ {load}{_rest_note(r)}); "
             f"done sets kept, the card updates in place — no new card, no summary.")
 
 
@@ -1073,7 +1115,7 @@ def handle_reset_workout_session(user_id: int, tool_input: dict, *, message_id=N
         return f"error: couldn't reset the session ({e})"
     if r["status"] == "none":
         return "ok: no active session to clear — you're free to start_workout_session for a fresh card."
-    key = r.get("template_key") or "workout"
+    key = r.get("title") or r.get("template_key") or "workout"       # the name on its card, when the coach gave it one
     if r["status"] == "finalized":
         n = r["sets_logged"]
         if r.get("summary_sent", True):
@@ -1144,9 +1186,10 @@ def handle_set_lift_anchors(user_id: int, tool_input: dict, *, message_id=None) 
     # The answer to a first-card ask: code sends the parked day's card right here.
     # Live 2026-09-23 (3/3): told "call start_workout_session now", the model replied
     # "got it" and never did.
-    from workouts.calibrate import pop_pending_card, peek_pending_card, peek_pending_setup, pending_rows
+    from workouts.calibrate import pop_pending_card, peek_pending_card, peek_pending_setup, pending_rows, pending_title
     setup = peek_pending_setup(user_id)      # read BEFORE pop clears the marker
     rows = pending_rows(user_id)             # the list you wrote for the waiting card, if one was kept: also before
+    named = pending_title(user_id)           # and the name you gave that card
     # peek, not pop's return: the setup step's question never lapses (calibrate.peek_pending_card), so numbers given
     # the next afternoon still send the card. pop alone returns nothing once the question is a few hours old.
     pending = peek_pending_card(user_id)
@@ -1157,13 +1200,16 @@ def handle_set_lift_anchors(user_id: int, tool_input: dict, *, message_id=None) 
             # setup= carries the onboarding mode through (live 2026-10-05, user 48: dropped
             # here, the at-home setup card went out as a LIVE session — "start the card,
             # tap each set as u go" to someone on his couch).
-            sr = start_workout_session(user_id, pending, setup=setup, **({"one_off": rows} if rows else {}))
+            sr = start_workout_session(user_id, pending, setup=setup, **({"one_off": rows} if rows else {}),
+                                       **({"title": named} if named else {}))
             how = "card" if sr["surface"] == "card" else "one message per exercise"
             logger.info("LIFT_ANCHORS_SENT_PENDING_CARD user=%s key=%s session=%s setup=%s", user_id, pending, sr["session_id"], setup)
             base = (f"ok: saved {saved}{rej}. Their {sr['template_key']} session #{sr['session_id']} already went out "
                     f"as a {how} ({sr['sets']} sets) starting from these numbers.")
             if rows:
                 base += " It is the list you wrote before asking, not their saved day."
+            if sr.get("title"):
+                base += f' The card is named "{sr["title"]}".'
             if sr.get("alone"):
                 base += _first_card_alone_note(sr)
                 shown = ", ".join(sr.get("card") or [])
@@ -1422,7 +1468,8 @@ def _log_into_open_session(user_id: int, exercises: list, notes: str | None, *, 
                                         set_index=len([x for x in rows if x.exercise == slug]) + i, kind=timed_row.kind,
                                         detail=timed_row.detail, planned_weight=timed_row.planned_weight,
                                         planned_seconds=timed_row.planned_seconds,
-                                        planned_distance_m=timed_row.planned_distance_m)
+                                        planned_distance_m=timed_row.planned_distance_m,
+                                        rest_seconds=timed_row.rest_seconds)
                         session.add(target); session.flush()
                         rows.append(target)
                     try:
@@ -1443,7 +1490,8 @@ def _log_into_open_session(user_id: int, exercises: list, notes: str | None, *, 
                     like = next((x for x in rows if x.exercise == slug), None)     # an extra set is the row's own kind
                     new = SetLog(session_id=ws_id, exercise=slug, exercise_label=labels.get(slug, name or slug),
                                  set_index=len([x for x in rows if x.exercise == slug]) + i, planned_weight=load, planned_reps=r,
-                                 kind=like.kind if like is not None else None, detail=like.detail if like is not None else None)
+                                 kind=like.kind if like is not None else None, detail=like.detail if like is not None else None,
+                                 rest_seconds=like.rest_seconds if like is not None else None)
                     session.add(new); session.flush()
                     rows.append(new)
                     apply_set_update(session, ws, new, done=True, actual_weight=load, actual_reps=r, source="text")

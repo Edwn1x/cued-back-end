@@ -633,11 +633,13 @@ _PENDING_KEY = "_pending_card"
 PENDING_CARD_TTL_S = 3 * 3600
 
 
-def set_pending_card(user_id: int, template_key: str, *, setup: bool = False, rows: list | None = None) -> None:
+def set_pending_card(user_id: int, template_key: str, *, setup: bool = False, rows: list | None = None,
+                     title: str | None = None) -> None:
     """Park the day whose card the ask's answer will send. `setup` = the ask came from
     the onboarding setup step (workouts/card_setup.py), so the card goes out in setup
     mode (framing + 'tap it now' intro + tour). `rows` = the list the coach wrote for this
-    card (see pending_rows): kept, so the answer sends that list and not the day's defaults."""
+    card (see pending_rows): kept, so the answer sends that list and not the day's defaults.
+    `title` = the name the coach gave the card (see pending_title): kept with it."""
     from models import get_session, User
     from sqlalchemy.orm.attributes import flag_modified
     session = get_session()
@@ -649,6 +651,8 @@ def set_pending_card(user_id: int, template_key: str, *, setup: bool = False, ro
         merged[_PENDING_KEY] = {"key": template_key, "at": _utcnow().isoformat(), "setup": bool(setup)}
         if rows:
             merged[_PENDING_KEY]["rows"] = [dict(r) for r in rows if isinstance(r, dict)]
+        if title:
+            merged[_PENDING_KEY]["title"] = title
         u.lift_anchors = merged
         flag_modified(u, "lift_anchors")
         session.commit()
@@ -726,6 +730,25 @@ def pending_rows(user_id: int, key: str | None = None) -> list | None:
     return [dict(r) for r in entry["rows"] if isinstance(r, dict)] or None
 
 
+def pending_title(user_id: int, key: str | None = None) -> str | None:
+    """The name the coach gave the card that is waiting on the first-card ask, while that ask is pending (the same
+    rule as pending_rows), else None. `key` = only if the waiting card is this day. Whoever sends the waiting card
+    passes it on, so the card that goes out is the one that was written: its list and its name."""
+    from models import get_session, User
+    from workouts.templates import clean_title
+    session = get_session()
+    try:
+        u = session.get(User, user_id)
+        entry = (u.lift_anchors or {}).get(_PENDING_KEY) if u and isinstance(u.lift_anchors, dict) else None
+    finally:
+        session.close()
+    if not isinstance(entry, dict) or not entry.get("key"):
+        return None
+    if not (entry.get("setup") or _entry_is_fresh(entry)) or (key and str(entry["key"]) != key):
+        return None
+    return clean_title(entry.get("title"))
+
+
 def peek_pending_setup(user_id: int) -> bool:
     """True when the pending ask was parked by the onboarding setup step."""
     from models import get_session, User
@@ -799,6 +822,9 @@ def handle_pending_card_reply(user_id: int, text: str) -> bool:
     # the one it always was.
     rows = pending_rows(user_id, key)
     listed = {"one_off": rows} if rows else {}
+    named = pending_title(user_id, key)            # and the name it gave that card, when it gave one
+    if named:
+        listed["title"] = named
     from workouts.start import start_workout_session, send_defaults_note
     # "leg press 150, never done anything with a bar" — the preference lands BEFORE the
     # card is built, so the card is the machine day.
