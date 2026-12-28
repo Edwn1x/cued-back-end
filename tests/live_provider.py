@@ -86,10 +86,11 @@ def _seconds(text) -> float | None:
 def patient_wait(headers, attempt: int, jitter=None) -> float:
     """How long a live run waits before asking OpenAI again. The bridge waits at most five seconds, right for a
     person waiting on a reply. A test can wait, and has to: the key's allowance is per minute and shared with every
-    other chat's run and the founder's number, and OpenAI counts a refused request against it, so asking again
-    every few seconds keeps the allowance spent (first default-OpenAI run, 2026-12-28: 224 refusals in 29 tests and
-    4 turns handed to Claude). So: as long as OpenAI says, never less than a doubling pause, a little apart from the
-    other chats, and at most a minute."""
+    other chat's run and the founder's number, and a refused request can count against it too (OpenAI's rate-limit
+    guide: "Each unsuccessful request can count toward your per-minute limit"), so asking again every few seconds
+    can keep the allowance spent. First default-OpenAI run, 2026-12-28, with other chats on the key: 224 refusals
+    in 29 tests and 4 turns handed to Claude. So: as long as OpenAI says, never less than a doubling pause, a little
+    apart from the other chats, and at most a minute."""
     import random
     said = None
     try:
