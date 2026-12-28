@@ -9,7 +9,7 @@ from __future__ import annotations
 import io
 
 import pytest
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 
 from workouts import share_card as sc
 
@@ -200,6 +200,35 @@ def test_the_album_without_a_picture_has_cueds_own_cover_and_no_clear_version():
     data, mime = sc.render("album", PR_DAY, transparent=True)      # asked for anyway: the album as it is
     assert mime == "image/jpeg" and _open(data).mode == "RGB"
     assert _open(sc.render("album", PR_DAY, photo=b"not a picture")[0]).size == (1080, 1920)
+
+
+def test_the_album_has_three_facts_under_the_lifts_and_no_comparison_line():
+    """Founder 2026-12-28, pointing at the recap's minutes, sets and lifts and then at the album's bubble: "i feel
+    like we can add this right here as well and take off the giraffes comment, not all of the cards need to have
+    a little comment like that"."""
+    f = sc.fields(PLAIN_DAY, label="push day")
+    assert sc._facts(f) == [("48", "minutes"), ("13", "sets"), ("4", "lifts")]
+    assert sc._facts(sc.fields(PR_DAY)) == [("48", "minutes"), ("8,040 lb", "moved"), ("13", "sets")]
+    assert sc._facts(sc.fields(PR_DAY), unit_in_label=True)[1] == ("8,040", "lb moved")     # the album's column is narrow
+    assert sc._facts(sc.fields(BODYWEIGHT)) == [("20", "minutes"), ("2", "lifts")]          # "6 sets" is the number
+    # No comparison: with another comparison line the album is the same picture, and the receipt is not.
+    other = sc.fields(PLAIN_DAY, label="push day", avoid=(f["comparison_key"],))["comparison"]
+    assert f["comparison"] and other and other != f["comparison"]
+    draw = lambda style, **kw: sc.render(style, PLAIN_DAY, label="push day", **kw)[0]
+    assert draw("album") == draw("album", avoid=(f["comparison_key"],))
+    assert draw("receipt") != draw("receipt", avoid=(f["comparison_key"],))
+    # The facts sit between the lifts and the brand row, and the minutes are said there and nowhere else.
+    longer = sc.render("album", {**PLAIN_DAY, "minutes": 51}, label="push day")[0]
+    moved = ImageChops.difference(_open(draw("album")).convert("L"), _open(longer).convert("L"))
+    x0, y0, x1, y1 = moved.point(lambda v: 255 if v > 60 else 0).getbbox()
+    lifts_end = sc._album_top(f) + sc.ALBUM_W + 30 + sc.ALBUM_ROW * len(f["rows"])
+    assert lifts_end + sc.ALBUM_FACTS_GAP - 8 <= y0 and y1 <= sc.FLOOR - 90 - 30
+    assert sc.ALBUM_L - 4 <= x0 and x1 <= sc.ALBUM_L + sc.ALBUM_W / 3
+    # With the most rows a card has, the facts still end above the brand row's line.
+    many = sc.fields({**PR_DAY, "exercises": PR_DAY["exercises"] * 2})
+    assert len(many["rows"]) + 1 == sc.MAX_ROWS and many["more"] == 4
+    end = sc._album_top(many) + sc.ALBUM_W + 30 + sc.ALBUM_ROW * sc.MAX_ROWS + sc.ALBUM_FACTS_GAP + sc._album_facts_h()
+    assert sc._album_top(many) >= sc.SAFE_TOP and end <= sc.FLOOR - 90 - 40
 
 
 def test_the_lifts_are_ranked_by_their_best_set_for_the_recap():
