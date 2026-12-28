@@ -119,6 +119,23 @@ def send_extension_intro_if_due(user_id: int, phone: str) -> list[str]:
     return lines
 
 
+def needs_add_on(user_id: int) -> bool:
+    """True while they have never opened a card and have not chosen the browser link: the card is an iMessage
+    add-on they have not added yet."""
+    u = _user(user_id)
+    if u is None or getattr(u, "card_opened_at", None):
+        return False
+    return not (getattr(u, "prefers_card_link", False) and config.CARD_LINK_FALLBACK_ENABLED)
+
+
+def mark_went_alone(user_id: int) -> None:
+    """A first card went out with nothing around it (config.FIRST_CARD_ALONE_ENABLED). The two-line add-on framing
+    and the layout line are once-ever texts keyed on these stamps; stamped here, neither arrives late with a second
+    card. A later card to someone who still has not opened one keeps its one-line reminder."""
+    _stamp(user_id, "card_setup_at")
+    _stamp(user_id, "card_explained_at")
+
+
 def send_breakdown_if_due(user_id: int, phone: str, *, setup: bool = False) -> list[str]:
     """After the first card lands: the one-line tour OFFER, once ever (+ what's next at setup)."""
     if not enabled():

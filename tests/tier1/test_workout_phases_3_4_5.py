@@ -36,6 +36,10 @@ def imessage_on(monkeypatch):
     monkeypatch.setattr(config, "IMESSAGE_CHANNEL_ENABLED", True)
     monkeypatch.setattr(config, "SIDECAR_URL", "http://sidecar.test:8080")
     monkeypatch.setattr(config, "INTERNAL_SHARED_SECRET", SECRET)
+    # The tests on this fixture (here and in the files that import it) pin a card's note, its order and the
+    # stay-silent result, and most use a brand-new person to do it. A first card going out by itself is its own
+    # behaviour, pinned in test_first_card_goes_out_alone.py; here the card keeps its note.
+    monkeypatch.setattr(config, "FIRST_CARD_ALONE_ENABLED", False, raising=False)
 
 
 @pytest.fixture

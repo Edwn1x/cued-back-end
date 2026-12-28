@@ -428,6 +428,7 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
             if defaults_noted_today:
                 logger.info("DEFAULTS_NOTE_ALREADY_TODAY user=%s key=%s earlier_session=%s", user_id, key, earlier[0])
         phone, workout_time = user.phone, user.workout_time
+        had_card = bool(getattr(user, "card_setup_at", None))    # a card has gone out to them before
     finally:
         session.close()
 
@@ -458,29 +459,43 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
 
     surface = "messages"
     intro = None                                # the coach's plan text, when one went out (iMessage only)
+    alone = went_alone = needs_add_on = False   # a first card that went out with nothing around it
     if _resolve_channel(user_id) == "imessage":
         from workouts.card import send_workout_card
         from workouts import card_setup
         from photon_cards import CardError
+        # A first card at workout time goes out by itself: no add-on lines, no note, no layout line. What the
+        # person has not been told goes to the coach in the tool result instead (alone / needs_add_on below).
+        # Only a card that arrives as a new bubble and is the first one they have ever been sent: a card edited
+        # in place (reuse_from) needs its line, or nothing new appears in the thread at all.
+        alone = bool(first and not had_card and not setup and not blank and not replan_from and not reuse_from
+                     and getattr(config, "FIRST_CARD_ALONE_ENABLED", False))
+        needs_add_on = card_setup.needs_add_on(user_id) if alone else False
         # Extension framing (once in full, then a one-liner) until the card has ever been opened.
-        if not replan_from:
+        if not replan_from and not alone:
             card_setup.send_extension_intro_if_due(user_id, phone)
-        if blank:
+        if alone:
+            intro = None
+        elif blank:
             intro = f"here's a blank {day_label(key)} card. add each lift as u go"
         elif not setup:
             from workouts.review import pre_session_plan
             intro = pre_session_plan(ws.id, first=first, estimated=estimated)
-        send_sms(phone, intro or intro_line(state["exercises"], key, first=first, estimated=estimated,
-                                            setup=setup, workout_time=workout_time, replan_from=replan_from,
-                                            one_off=bool(adhoc)),
-                 user_id=user_id, message_type="workout_intro")
+        if not alone:
+            send_sms(phone, intro or intro_line(state["exercises"], key, first=first, estimated=estimated,
+                                                setup=setup, workout_time=workout_time, replan_from=replan_from,
+                                                one_off=bool(adhoc)),
+                     user_id=user_id, message_type="workout_intro")
         try:
             send_workout_card(ws.id, reuse_from=reuse_from)
             surface = "card"
         except CardError as e:
             logger.warning("WORKOUT_CARD_REFUSED user=%s session=%s err=%s — %s", user_id, ws.id, e,
                            "setup: one line, no exercise texts" if setup else "per-exercise messages instead")
-        if surface == "card" and not replan_from:
+        if surface == "card" and alone:
+            card_setup.mark_went_alone(user_id)
+            went_alone = True
+        elif surface == "card" and not replan_from:
             card_setup.send_breakdown_if_due(user_id, phone, setup=setup)   # the tour offer, once ever
     if surface == "messages" and blank:
         # Refused (their phone, the line): with no lifts there is nothing to send one by one.
@@ -498,12 +513,19 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
             card_setup.setup_card_refused(user_id, phone, ws.id)
             surface = "refused"
         else:
-            _send_exercise_messages(user_id, phone, ws.id, state, intro=(_resolve_channel(user_id) != "imessage"),
+            # `alone` and the card was refused: the note that normally goes ahead of it was skipped, so the
+            # per-exercise texts carry their own first line.
+            _send_exercise_messages(user_id, phone, ws.id, state,
+                                    intro=(alone or _resolve_channel(user_id) != "imessage"),
                                     first=first, estimated=estimated, one_off=bool(adhoc))
-    logger.info("WORKOUT_SESSION_STARTED user=%s session=%s template=%s surface=%s sets=%s first=%s estimated=%s setup=%s reuse_from=%s plan_text=%s",
-                user_id, ws.id, key, surface, state["set_count"], first, estimated, setup, reuse_from, bool(intro))
+    logger.info("WORKOUT_SESSION_STARTED user=%s session=%s template=%s surface=%s sets=%s first=%s estimated=%s setup=%s reuse_from=%s plan_text=%s alone=%s",
+                user_id, ws.id, key, surface, state["set_count"], first, estimated, setup, reuse_from, bool(intro),
+                went_alone)
     return {"session_id": ws.id, "template_key": key, "surface": surface, "sets": state["set_count"],
             "first": first, "estimated": estimated, "setup": setup, "used_default": used_default,
+            # A first card that went out by itself (FIRST_CARD_ALONE_ENABLED): nothing was texted around it.
+            # needs_add_on: they have never opened a card, so the add-on is not on their phone yet.
+            "alone": went_alone, "needs_add_on": bool(went_alone and needs_add_on),
             "defaults_noted_today": defaults_noted_today and not adhoc,
             "one_off": bool(adhoc), "blank": blank, "has_routine": has_routine(_user_row(user_id)),
             "novice": is_novice(_user_row(user_id)),
