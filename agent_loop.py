@@ -959,6 +959,15 @@ def build_loop_context(user, session) -> str:
         card_line = None
     if card_line:
         parts.append(card_line)
+    # A first-card question is waiting on their answer and the card will go out by itself (FIRST_CARD_ALONE_ENABLED):
+    # the answer is the coach's to read, so it is told what was asked and what sends the card.
+    try:
+        from workouts.card_setup import pending_ask_line as _pending_ask_line
+        pending_ask = _pending_ask_line(user)
+    except Exception:  # noqa: BLE001
+        pending_ask = None
+    if pending_ask:
+        parts.append(pending_ask)
     # Mid-workout right now (founder, 2026-10-19): coach the session, never the clock.
     try:
         from workouts.session_ops import session_in_progress

@@ -490,8 +490,11 @@ def _first_card_alone_note(r: dict) -> str:
     add_on = (" They have never opened a card: it is an iMessage add-on that is not on their phone yet, and one tap "
               "on the card adds it (nothing goes on their home screen, they never leave Messages)."
               if r.get("needs_add_on") else "")
+    when = (" It is planned for their next session and not started: there is nothing to do on it until they lift, "
+            "and when they say they are heading in, this is the card they use." if r.get("setup")
+            else " Keep it short, they are about to lift.")
     return (" This is their first card, and it went out by itself: nothing was texted before it or after it, so "
-            f"your reply is the only words they get with it. Keep it short, they are about to lift. The weights are "
+            f"your reply is the only words they get with it.{when} The weights are "
             f"{src}; they can change any number on the card, and what they log is what next time is built from."
             f"{add_on}")
 
@@ -503,9 +506,20 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
         return "error: exercises must be a list of {name, sets, reps, weight}"
     # An empty list is an answer, not a missing one: a blank card. Production 2026-12-20 (user 51) asked for a blank
     # upper card, the coach passed exercises=[], and the app's default pull day went out.
+    # "No clue" to the setup step's lift question (workouts/card_setup.pending_ask_line): the held card goes out as
+    # the setup card it was asked for, planned and not started, and is never parked for later.
+    held = held_setup = False
+    try:
+        from workouts.card_setup import first_card_goes_alone
+        from workouts.calibrate import peek_pending_card, peek_pending_setup
+        held = bool(first_card_goes_alone(user_id) and peek_pending_card(user_id))
+        held_setup = bool(held and tool_input.get("no_anchors") and one_off is None and peek_pending_setup(user_id))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("HELD_FIRST_CARD_CHECK_FAILED user=%s err=%s", user_id, e)
     # Going, not mentioning going (founder 2026-10-22): a statement hours before their usual
-    # start parks the card instead of sending it; an ask / arrival line always sends.
-    if config.CARD_EARLY_SEND_GATE_ENABLED and message_id:
+    # start parks the card instead of sending it; an ask / arrival line always sends. A card held on the first-card
+    # question was already asked for, so answering the question sends it.
+    if config.CARD_EARLY_SEND_GATE_ENABLED and message_id and not held:
         try:
             from workouts import park
             from models import get_session, User
@@ -536,7 +550,7 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
     try:
         r = start_workout_session(user_id, (tool_input.get("template_key") or "").strip() or None,
                                   no_anchors=bool(tool_input.get("no_anchors")),
-                                  one_off=one_off)
+                                  one_off=one_off, setup=held_setup)
     except ValueError as e:
         return f"error: {e}"
     except Exception as e:  # noqa: BLE001 — a send failure must not crash the turn
@@ -946,9 +960,12 @@ def handle_set_lift_anchors(user_id: int, tool_input: dict, *, message_id=None) 
     # The answer to a first-card ask: code sends the parked day's card right here.
     # Live 2026-09-23 (3/3): told "call start_workout_session now", the model replied
     # "got it" and never did.
-    from workouts.calibrate import pop_pending_card, peek_pending_setup
+    from workouts.calibrate import pop_pending_card, peek_pending_card, peek_pending_setup
     setup = peek_pending_setup(user_id)      # read BEFORE pop clears the marker
-    pending = pop_pending_card(user_id)
+    # peek, not pop's return: the setup step's question never lapses (calibrate.peek_pending_card), so numbers given
+    # the next afternoon still send the card. pop alone returns nothing once the question is a few hours old.
+    pending = peek_pending_card(user_id)
+    pop_pending_card(user_id)
     if pending:
         from workouts.start import start_workout_session
         try:

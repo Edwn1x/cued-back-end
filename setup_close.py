@@ -172,6 +172,26 @@ SEND_CARD_SETUP_TOOL = {
 }
 
 
+# The same step when a first card goes out by itself (config.FIRST_CARD_ALONE_ENABLED): no extension line, no tour
+# offer, nothing from code around the card. The coach's own line is all that goes with it.
+SEND_CARD_SETUP_ALONE_TOOL = {
+    "name": "send_card_setup",
+    "description": (
+        "Send the workout card's setup step, once ever: their first card, to open at home before they next lift. "
+        "It goes out right after your reply, by itself: nothing else is texted with it, so your reply is the only "
+        "words they get. The card is an iMessage add-on (one tap on the card adds it, like GamePigeon; nothing goes "
+        "on their home screen and they never leave Messages), and it is planned for their next session, not "
+        "started. When nothing is known about what they lift, a question about that goes out instead and the card "
+        "follows their answer; the result says which. Use it when tracking workouts is what they came for, when "
+        "they ask how logging a workout works, or when they are about to train for the first time and have never "
+        "seen the card. If they are heading to the gym right now, start_workout_session is the one to use: it "
+        "sends a live card. iMessage only; the result tells you when it cannot go, and then you describe logging "
+        "by text instead."
+    ),
+    "input_schema": {"type": "object", "properties": {}},
+}
+
+
 def card_setup_possible(user) -> str | None:
     """None when the step can go, else why not (for the tool result)."""
     if not (getattr(config, "CARD_SETUP_ENABLED", False) and getattr(config, "START_WORKOUT_TOOL_ENABLED", False)):
@@ -207,6 +227,20 @@ def handle_send_card_setup(user_id: int, tool_input: dict, *, message_id=None) -
     st = _TURN_STATE.setdefault(user_id, {"reacted": False, "reply_to": None})
     st["card_setup_after_reply"] = True
     logger.info("CARD_SETUP_QUEUED_BY_COACH user=%s", user_id)
+    try:
+        from workouts.card_setup import first_card_goes_alone
+        alone = first_card_goes_alone(user_id)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("CARD_SETUP_ALONE_CHECK_FAILED user=%s err=%s", user_id, e)
+        alone = False
+    if alone:
+        from workouts.start import first_card_would_ask
+        from workouts.card_setup import ask_text
+        if first_card_would_ask(user_id):
+            return (f"ok: nothing is known about what they lift, so this question goes out right after your reply: "
+                    f"\"{ask_text(user)}\" Their card follows their answer. Do not ask it yourself.")
+        return ("ok: their first card goes out right after your reply, by itself: nothing else is texted with it, so "
+                "your reply is the only words they get.")
     return ("ok: the card setup step goes out right after your reply (the extension line, their first card, the "
             "offer to walk them through it). One short line from you; do not describe the card.")
 
@@ -217,7 +251,7 @@ def flush_card_setup(user_id: int, turn: dict) -> str | None:
         return None
     try:
         from workouts.card_setup import run_onboarding_setup
-        result = run_onboarding_setup(user_id)
+        result = run_onboarding_setup(user_id, by_coach=True)
         logger.info("CARD_SETUP_BY_COACH user=%s result=%s", user_id, result)
         return result
     except Exception as e:  # noqa: BLE001
@@ -232,7 +266,10 @@ def tools(user) -> list[dict]:
     if (getattr(user, "onboarding_step", 0) or 0) < 3:
         return [FINISH_SETUP_TOOL]
     try:
-        return [SEND_CARD_SETUP_TOOL] if card_setup_possible(user) is None else []
+        if card_setup_possible(user) is not None:
+            return []
+        return [SEND_CARD_SETUP_ALONE_TOOL if getattr(config, "FIRST_CARD_ALONE_ENABLED", False)
+                else SEND_CARD_SETUP_TOOL]
     except Exception as e:  # noqa: BLE001
         logger.warning("SETUP_CLOSE_TOOLS_FAILED user=%s err=%s", getattr(user, "id", None), e)
         return []
