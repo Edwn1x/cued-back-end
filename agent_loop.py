@@ -2965,6 +2965,17 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
                     context += "\n\n" + _ds
             except Exception:  # noqa: BLE001
                 pass
+        # Words in a text of theirs that can mean an injury, a condition, an allergy or a diet (safety_mentions.py):
+        # code only spotted them, so the coach is shown the text and decides what to keep. Reply turns only, in
+        # the part of the turn that is not cached. The ids are marked shown once the first model call is back.
+        try:
+            import safety_mentions as _safety_mentions
+            _sm, _sm_ids = _safety_mentions.for_reply_turn(user)
+            if _sm:
+                context += "\n\n" + _sm
+        except Exception as e:  # noqa: BLE001 - never cost a turn
+            _sm_ids = []
+            logger.warning("SAFETY_MENTIONS_BLOCK_FAILED user=%s err=%s", user.id, e)
         # A continuation: the previous reply already went out AFTER this text was in the
         # thread (live 2026-10-10 02:35: "it's late. go sleep" to a 58s-old "look at the
         # time rn", right after the rundown). The model is told, and may stay silent.
@@ -3342,6 +3353,11 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
             _t_gate = time.perf_counter()
             turn_gate.pass_()
             _st["timing"]["gate_ms"] = round((time.perf_counter() - _t_gate) * 1000)
+
+        if i == 0 and _sm_ids:
+            # The coach has read the texts code flagged (safety_mentions.py), on a turn that is going ahead: a turn a
+            # newer text stopped was raised out of just above and shows them again.
+            _safety_mentions.mark_shown(user.id, _sm_ids)
 
         stop = getattr(resp, "stop_reason", None)
         block_types = [getattr(b, "type", None) for b in resp.content]

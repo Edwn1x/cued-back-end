@@ -12,39 +12,41 @@ from __future__ import annotations
 
 # ─── Safety floor (Rule 3: deterministic, no LLM in the path) ────────────────
 
-def test_safety_allergy_is_captured_by_regex_prepass(db):
-    """An allergy reaches User.restrictions via the regex pre-pass, no LLM."""
+def _waiting(user_id):
+    """The texts code flagged for the coach's next reply turn (safety_mentions.py)."""
+    from models import get_session, User
+    s = get_session()
+    try:
+        return list(s.get(User, user_id).safety_mentions or [])
+    finally:
+        s.close()
+
+
+def test_safety_allergy_is_held_for_the_coach_by_the_prepass(db):
+    """An allergy the word list spots is kept for the coach's next turn, with no LLM in the path of keeping it.
+    Code no longer writes the matched fragment to User.restrictions itself (a match is not a meaning: see
+    tests/tier1/test_safety_mentions.py, which also pins the old writes with the switch off)."""
     from tests.factories import make_user
     from memory import apply_safety_signals_task
-    from models import get_session, User
 
     user = make_user(db)
     apply_safety_signals_task(user.id, "hey just fyi i'm allergic to peanuts")
 
-    s = get_session()
-    try:
-        fresh = s.query(User).get(user.id)
-        assert "peanut" in (fresh.restrictions or "").lower()
-    finally:
-        s.close()
+    held = _waiting(user.id)
+    assert len(held) == 1 and "allergic to peanuts" in held[0]["text"]
+    assert any("peanut" in m.lower() for m in held[0]["matched"])
 
 
-def test_safety_injury_is_captured_as_safety_constraint(db):
-    """An injury lands in the JSON profile as a safety:true constraint, no LLM."""
+def test_safety_injury_is_held_for_the_coach_by_the_prepass(db):
+    """An injury the word list spots is kept for the coach's next turn, no LLM."""
     from tests.factories import make_user
     from memory import apply_safety_signals_task
-    from models import get_session, User
 
     user = make_user(db)
     apply_safety_signals_task(user.id, "my shoulder's killing me today")
 
-    s = get_session()
-    try:
-        fresh = s.query(User).get(user.id)
-        constraints = (fresh.user_profile_memory or {}).get("constraints", [])
-        assert any(e.get("safety") for e in constraints), constraints
-    finally:
-        s.close()
+    held = _waiting(user.id)
+    assert len(held) == 1 and "shoulder" in held[0]["text"]
 
 
 def test_safety_constraint_renders_for_every_agent(db):
@@ -89,18 +91,13 @@ def test_goodnight_suppresses_further_outbound_and_sets_quiet_hours(db, driver):
 
 def test_goodnight_still_captures_a_safety_fact(db, driver):
     """The documented fix: safety pre-pass runs at the top of the webhook, so an
-    injury reported alongside a goodnight is NOT dropped by the early return."""
+    injury reported alongside a goodnight is NOT dropped by the early return. The goodnight is answered by code
+    and no coach turn runs, so the text is still waiting for the coach's next turn."""
     from tests.factories import make_user
-    from models import get_session, User
 
     user = make_user(db)
     driver.send(user, "night, my knee is killing me")
 
-    s = get_session()
-    try:
-        fresh = s.query(User).get(user.id)
-        constraints = (fresh.user_profile_memory or {}).get("constraints", [])
-        assert any(e.get("safety") for e in constraints), \
-            "injury dropped on the goodnight early-return path"
-    finally:
-        s.close()
+    held = _waiting(user.id)
+    assert len(held) == 1 and "knee is killing me" in held[0]["text"], \
+        "injury dropped on the goodnight early-return path"

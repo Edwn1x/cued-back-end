@@ -141,6 +141,10 @@ class User(Base):
     # when the lineup of all five went, and the local day of the last card nobody asked for.
     # {"style": "sticker", "recent": ["giraffe", "car"], "lineup_at": iso, "unasked_on": "2026-12-27"}
     share_card = Column(JSON, default=None)
+    # Texts whose words can mean an injury, a condition, an allergy or a diet, waiting for the coach's next reply
+    # turn to read them and decide what to keep (safety_mentions.py). A few entries at most.
+    # [{"id": "ab12cd34", "at": iso, "msg": 123, "text": "their text", "matched": ["shoulder's killing me"]}]
+    safety_mentions = Column(JSON, default=None)
     # Weather location (weather.py): per-user override for the morning-brief weather line
     # and the get_weather answer. Null → Berkeley default (config.WEATHER_DEFAULT_*). Set
     # via set_weather_location when the user says where they are ("I'm in LA this week").

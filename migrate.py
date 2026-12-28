@@ -800,6 +800,8 @@ MIGRATIONS = [
     "ALTER TABLE pantry ADD COLUMN IF NOT EXISTS keeps_days INTEGER",
     # The share card: their picked style, their last comparisons, when the lineup went (workouts/share_send.py, 2026-12-27).
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS share_card JSON",
+    # Texts with a safety word in them, waiting for the coach's next reply turn (safety_mentions.py, 2026-12-28).
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS safety_mentions JSON",
     # Reply time on the admin console (turn_latency.py, 2026-12-13): the TURN_LATENCY log
     # line, kept — Railway log retention can't answer "how fast do we reply, per person".
     """CREATE TABLE IF NOT EXISTS turn_latencies (
