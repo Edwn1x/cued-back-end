@@ -388,6 +388,7 @@ def test_under_18_a_talk_without_weighins_stays_locked(db, on):
     _weigh(db, u, 1, 150)
     assert pace.handle_pace_talk(u.id, {**TALK, "who_knows": "my dad knows"}).startswith("ok: the talk is on record")
     _said(db, u, "yes lets do it")
+    assert "one step left" not in pace.context_block(_row(db, u.id), db, NOW)       # the weigh-ins are still missing
     out = pace.handle_set_pace(u.id, {"level": "hard", "their_words": "yes lets do it"})
     assert out.startswith("error: the hard pace is still locked")
     assert "they have 1 weigh-in day across 0 days in the last 28; it takes at least 6 across two weeks" in out
@@ -433,10 +434,18 @@ def test_under_18_talk_weighins_and_a_yes_after_open_it_for_six_weeks(db, on, at
     import macro_calculator as mc
     import pace
     u, t = _teen_ready(db, weighins=True)
+    assert "LOCKED. It is the hardest pace" in pace.context_block(_row(db, u.id), db, NOW)
     assert pace.handle_pace_talk(u.id, {**TALK, "who_knows": "my dad knows"}).startswith("ok")
+    block = pace.context_block(_row(db, u.id), db, NOW)             # the talk is on file: the block says what is left
+    assert "LOCKED, with one step left. The sit-down is on record (Wed Jan 20)" in block
+    assert 'that it ends Wed Mar 3, and they told you who knows ("my dad knows"). Their weigh-ins are enough.' in block
+    assert "Nothing from them has arrived since: ask for it plainly" in block and "set it in THIS reply" not in block
     _said(db, u, "ok yes. lets do it")
+    block = pace.context_block(_row(db, u.id), db, NOW)
+    assert "They have texted since. If that text is their yes to the hard pace, set it in THIS reply" in block
     out = pace.handle_set_pace(u.id, {"level": "hard", "their_words": "yes lets do it"})
     assert out.startswith("ok: their pace is hard, until Wed Mar 3 (42 days)")
+    assert "one step left" not in pace.context_block(_row(db, u.id), db, NOW)
     u = _row(db, u.id)
     hard = pace.lowest("hard", True, 150, t["tdee"])
     assert pace.current(u, NOW) == {"level": "hard", "agreed": True, "until": date(2027, 3, 3), "ended": False,

@@ -561,6 +561,38 @@ def _pace_lines(user, session, p: dict, st: dict, g: dict, now: datetime, wb: di
     return out
 
 
+def _talk_ready(user, session, st: dict, teen: bool, now: datetime) -> str | None:
+    """The hard pace's line once the sit-down is on record and only their yes is left. None before that. Whether a
+    later text of theirs IS a yes is the coach's to read; code says only that one has arrived."""
+    talk = st.get("talk") if isinstance(st.get("talk"), dict) else None
+    if not talk or talk.get("used"):
+        return None
+    try:
+        at = datetime.fromisoformat(str(talk["at"]))
+    except (KeyError, TypeError, ValueError):
+        return None
+    covered = talk.get("covered") or {}
+    if (now - at > timedelta(days=int(config.PACE_TALK_GOOD_DAYS)) or not all(covered.get(k) for k in COVERED)
+            or (teen and (not talk.get("who_knows") or not weighins(user, session, now)["ok"]))):
+        return None
+    from models import Message
+    later = (session.query(Message.id).filter(Message.user_id == user.id, Message.direction == "in",
+                                              Message.id > int(talk.get("after_msg") or 0)).first())
+    end = _date(covered.get("end_date"))
+    out = (f"LOCKED, with one step left. The sit-down is on record ({_day(_today(user, at), _today(user, now))}): "
+           "you went through what the goal needs, what this pace costs, what would make you slow it down"
+           + (f", that it ends {_day(end, _today(user, now))}" if end else "")
+           + (f", and they told you who knows (\"{talk['who_knows']}\")" if talk.get("who_knows") else "")
+           + (". Their weigh-ins are enough" if teen else "") + ". What is left is their own yes, in a message after "
+           "that talk. ")
+    if later:
+        return out + ("They have texted since. If that text is their yes to the hard pace, set it in THIS reply: "
+                      "set_pace with level hard and their words quoted, then the number with set_targets, and tell "
+                      "them the number and the end date. They did what was asked: don't go back on it now. If it is "
+                      "not a yes, ask for it.")
+    return out + "Nothing from them has arrived since: ask for it plainly if you have not, and leave it with them."
+
+
 def _who_can(user, session, level: str, teen: bool, st: dict, cur: dict, g: dict, now: datetime) -> str:
     today = _today(user, now)
     if cur["agreed"] and cur["level"] == level:
@@ -571,6 +603,9 @@ def _who_can(user, session, level: str, teen: bool, st: dict, cur: dict, g: dict
         return ("Open when they have a dated goal and ask to go faster: set_pace takes it with their ask quoted in "
                 "their_words.")
     until = hard_until(teen, today, g["by"])
+    ready = _talk_ready(user, session, st, teen, now)
+    if ready:
+        return ready
     box = (f"It would run until {_day(until, today)} at the latest ({config.PACE_HARD_WEEKS_UNDER_18 if teen else config.PACE_HARD_WEEKS_ADULT} "
            "weeks, never past the goal's date), then it is firm again unless you sit down again.")
     if not teen:
