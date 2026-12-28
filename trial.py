@@ -42,6 +42,7 @@ SWITCHES = (
     "MEAL_PHOTO_KEPT_ENABLED",                  #      a texted photo is kept a few hours and can be looked at again
     # 2026-12-27, the same way.
     "SHARE_CARD_ENABLED",                       #      a finished workout as a picture for an Instagram story
+    "PLAN_FROM_FACTS_ENABLED",                  #      the plan step hands the coach facts, not a number (day_one.py)
 )
 
 
@@ -52,6 +53,7 @@ SWITCHES = (
 SUITE_PREDATES = (
     "MEAL_AMOUNTS_ENABLED", "FOOD_REFERENCE_ENABLED", "MEAL_PORTIONS_ENABLED", "MEAL_PHOTO_KEPT_ENABLED",
     "SHARE_CARD_ENABLED",
+    "PLAN_FROM_FACTS_ENABLED",                  # the suite's plan-step tests pin the number code proposed
 )
 
 # Builds from that merge that have since gone on for everyone (their default in config.py is on). They stay in

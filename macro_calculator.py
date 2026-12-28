@@ -449,6 +449,8 @@ def calculate_targets(user, session=None) -> dict:
     eff_steps = _effective_avg_steps(user, session)
     level = activity_level_index(eff_steps, days_count)
     adult_bmi = weight_kg / (height_cm / 100.0) ** 2
+    # What the maintenance figure rests on, for a reader that has to say how sure it is (day_one's plan facts).
+    basis = {"steps": int(eff_steps) if eff_steps else None, "training_days": days_count, "teen": age <= TEEN_MAX_AGE}
     if age <= TEEN_MAX_AGE:
         # Teen: the EER IS the maintenance number. `bmr` reports the sedentary
         # (PA=1.0) requirement — the closest analog for the log line and the
@@ -473,6 +475,7 @@ def calculate_targets(user, session=None) -> dict:
             tdee = ceiling
         else:
             tdee = tdee_iom
+        basis.update(tdee_adult=adult_tdee, tdee_teen=tdee_iom, capped=tdee != tdee_iom)
         multiplier = None
     elif days_count >= TEN_HAAF_MIN_DAYS and not _untrained(user) and adult_bmi < OBESE_BMI:
         # Ten Haaf was fit on lean athletes and charges 11.9 kcal per kg of TOTAL weight
@@ -575,6 +578,7 @@ def calculate_targets(user, session=None) -> dict:
         "goal_limits": g["limits"],
         "activity_level": level,
         "reference_weight_lbs": round(ref_lbs, 1),
+        "basis": basis,
     }
 
 

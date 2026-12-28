@@ -2373,6 +2373,12 @@ CHECKIN_CONTEXT_SAVE_ENABLED = os.getenv("CHECKIN_CONTEXT_SAVE_ENABLED", "true")
 # point to take with a grain of salt; the coach watches (no short/over); after READY_FULL_DAYS full days (or a week with
 # READY_MIN_FULL) it proposes a plan built from what they eat, they talk it over, and set_plan sets it when they agree.
 FIRST_PLAN_ENABLED = os.getenv("FIRST_PLAN_ENABLED", "false").lower() == "true"
+# The plan from facts (day_one.py; founder 2026-12-27): in that step the coach is handed what the formula says they
+# burn and what it rests on, what their goal needs, and each day seen with what code can tell about it (the setup day,
+# barely logged, typed in later, a public holiday), in place of a number averaged from whatever was logged. It asks
+# them how a normal week goes, may set habits first and leave the number for a normal week, and set_plan takes a
+# number inside the rules that already exist (day_one.allowed). Off: the step as before. On for the trial list.
+PLAN_FROM_FACTS_ENABLED = os.getenv("PLAN_FROM_FACTS_ENABLED", "false").lower() == "true"
 
 # Easy numbers to remember (macro_calculator.easy_calories / easy_protein): computed targets round calories to the
 # nearest 100 and protein up to the next 10. A number they picked themselves is never rounded.

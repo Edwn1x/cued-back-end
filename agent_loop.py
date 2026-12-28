@@ -2828,7 +2828,7 @@ def reply_tools(user) -> list:
         import calendar_not_theirs as _calendar_not_theirs_tools
         tools.extend(_calendar_not_theirs_tools.tools())  # calendar entries they say are not theirs, in their words
         import day_one as _day_one_tools
-        tools.extend(_day_one_tools.tools())              # set_plan: the plan, set together once they agree
+        tools.extend(_day_one_tools.tools(user))          # set_plan: the plan, set together once they agree
         import charts as _charts_tools
         tools.extend(_charts_tools.tools())               # days side by side, or a change over time, as a picture
         from workouts import share_send as _share_send_tools
