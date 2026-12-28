@@ -25,13 +25,20 @@ class PR:
     @property
     def message(self) -> str:
         """The site's exact line: `190 × 4 is a PR 🎉 last time was 185 × 3.`"""
-        me = f"{_fmt(self.weight)} × {self.reps} is a PR 🎉"
+        return self.said()
+
+    def said(self, unit: str = "lb") -> str:
+        """The same line with the weights in the reader's unit (workouts/units.py): pounds unless told."""
+        me = f"{_fmt(self.weight, unit)} × {self.reps} is a PR 🎉"
         if self.prev_weight is None:
             return f"{me} first time logged."
-        return f"{me} last time was {_fmt(self.prev_weight)} × {self.prev_reps}."
+        return f"{me} last time was {_fmt(self.prev_weight, unit)} × {self.prev_reps}."
 
 
-def _fmt(w: float) -> str:
+def _fmt(w: float, unit: str = "lb") -> str:
+    if unit != "lb":
+        from workouts import units
+        w = units.show(w, unit)
     return f"{w:g}"
 
 
@@ -77,9 +84,11 @@ def prior_kind_sets(session, user_id: int, exercise: str, kind: str, *, exclude_
     return [kinds.values(r) for r in q.all() if kinds.did(r)]
 
 
-def check_kind_pr(session, user_id: int, exercise: str, rows: list, *, exclude_session_id=None) -> KindPR | None:
+def check_kind_pr(session, user_id: int, exercise: str, rows: list, *, exclude_session_id=None,
+                  unit: str = "lb") -> KindPR | None:
     """The best PR among one exercise's done sets of a session (in the order they were done), or None. A longer
-    hang is a PR as much as a heavier bench: '12 s is a PR 🎉 last time was 9 s.'"""
+    hang is a PR as much as a heavier bench: '12 s is a PR 🎉 last time was 9 s.' `unit`: what its words are
+    written in (workouts/units.py); the judging is on what is stored."""
     from workouts import kinds
     kind = kinds.of(rows)
     if kind not in ("added", "hold", "dist"):
@@ -99,8 +108,9 @@ def check_kind_pr(session, user_id: int, exercise: str, rows: list, *, exclude_s
     if not best:
         return None
     v, prev, at = best
-    said = lambda x: kinds.text(kind, x["weight"], x["reps"], x["seconds"], x["distance_m"], spaced=True)  # noqa: E731
-    return KindPR(exercise, kinds.pr_message(kind, v, prev), said(v), prev_text=said(prev), at=at)
+    said = lambda x: kinds.text(kind, x["weight"], x["reps"], x["seconds"], x["distance_m"], spaced=True,  # noqa: E731
+                                unit=unit)
+    return KindPR(exercise, kinds.pr_message(kind, v, prev, unit), said(v), prev_text=said(prev), at=at)
 
 
 def check_pr(session, user_id: int, exercise: str, weight: float, reps: int, *, exclude_session_id=None) -> PR | None:

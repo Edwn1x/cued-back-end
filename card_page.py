@@ -130,12 +130,14 @@ def _edited(s: SetLog, kind: str | None) -> bool:
                 and (float(s.actual_weight) != float(s.planned_weight or 0) or int(s.actual_reps) != int(s.planned_reps or 0)))
 
 
-def pr_for_set(prior: list[tuple[float, int]], session_best_before: tuple | None, weight: float, reps: int):
+def pr_for_set(prior: list[tuple[float, int]], session_best_before: tuple | None, weight: float, reps: int,
+               unit: str = "lb"):
     """The badge/message rule: a set earns a PR when it beats PREVIOUS sessions
     (Epley e1RM, or more reps at the same weight) AND is a new best for TODAY
     (strictly heavier, or same weight and more reps, than every earlier done set
     of the exercise). Equal repeats — 185×5 three times — badge once, not thrice.
-    Returns the message or None."""
+    Returns the message or None. Everything is judged in pounds; `unit` is only what
+    the message is written in (workouts/units.py)."""
     from workouts.prs import epley_1rm, PR
     if not prior or not weight or not reps:
         return None
@@ -143,22 +145,29 @@ def pr_for_set(prior: list[tuple[float, int]], session_best_before: tuple | None
         return None
     best = max(prior, key=lambda p: epley_1rm(*p))
     if epley_1rm(weight, reps) > epley_1rm(*best) + 1e-9:
-        return PR("", weight, reps, best[0], best[1], "e1rm").message
+        return PR("", weight, reps, best[0], best[1], "e1rm").said(unit)
     same = [p for p in prior if p[0] == weight]
     if same:
         br = max(same, key=lambda p: p[1])
         if reps > br[1]:
-            return PR("", weight, reps, br[0], br[1], "reps_at_weight").message
+            return PR("", weight, reps, br[0], br[1], "reps_at_weight").said(unit)
     return None
 
 
-def build_state(session, ws: WorkoutSession) -> dict:
-    from workouts import kinds
+def build_state(session, ws: WorkoutSession, *, pounds: bool = False) -> dict:
+    """`pounds`: the state in pounds whatever their card reads, with nothing about units in it. For code that hands
+    the card's numbers to the coach (workouts/start.py), whose tools and words are in pounds."""
+    from workouts import kinds, units
     sets = session.query(SetLog).filter(SetLog.session_id == ws.id).order_by(SetLog.id).all()
     owner = session.get(User, ws.user_id)
     # Row kinds are on for them: the page is also sent each row's kind and detail, the seconds and metres of a set,
     # and the pieces on top of the card. Off: the state is what it always was, key for key.
     on = bool(owner) and kinds.enabled(owner)
+    # The card in pounds or kilograms (workouts/units.py). On for them: the state says which (`unit`), every weight
+    # and every line written here is in it, and `volume` is the total in it. Pounds stay what is stored and judged,
+    # and `volume_lb` stays pounds. Off: none of it, and with pounds chosen every number is what it always was.
+    units_on = bool(owner) and units.enabled(owner) and not pounds
+    unit = units.of(owner) if units_on else "lb"
     exercises, order, rows_of = {}, [], {}
     for s in sets:
         if s.exercise not in exercises:
@@ -170,7 +179,7 @@ def build_state(session, ws: WorkoutSession) -> dict:
     prior_kind = _prior_kind_sets(session, ws.user_id, ws.id, kind_slugs) if kind_slugs else {}
     best_so_far: dict = {}
     today_before: dict = {}
-    volume, done_count = 0, 0
+    volume, done_count, shown_volume = 0, 0, 0
     for s in sets:
         kind = kinds.stored(s)
         # Edited whenever the actuals differ from planned — regardless of done state, so
@@ -184,7 +193,8 @@ def build_state(session, ws: WorkoutSession) -> dict:
             if s.done and s.actual_weight and s.actual_reps:
                 w, r = float(s.actual_weight), int(s.actual_reps)
                 volume += int(round(w * r))
-                pr = pr_for_set(prior.get(s.exercise, []), best_so_far.get(s.exercise), w, r)
+                shown_volume += units.moved(w, r, unit)
+                pr = pr_for_set(prior.get(s.exercise, []), best_so_far.get(s.exercise), w, r, unit)
                 if best_so_far.get(s.exercise) is None or (w, r) > best_so_far[s.exercise]:
                     best_so_far[s.exercise] = (w, r)
         elif kinds.did(s):
@@ -193,18 +203,18 @@ def build_state(session, ws: WorkoutSession) -> dict:
             v = kinds.values(s)
             earlier = today_before.setdefault(s.exercise, [])
             prev = kinds.beaten(kind, v, prior_kind.get((s.exercise, kind), []), earlier)
-            pr = kinds.pr_message(kind, v, prev) if prev else None
+            pr = kinds.pr_message(kind, v, prev, unit) if prev else None
             earlier.append(v)
         row = {
             "id": s.id, "index": s.set_index,
-            "planned_weight": s.planned_weight, "planned_reps": s.planned_reps,
-            "actual_weight": s.actual_weight, "actual_reps": s.actual_reps,
+            "planned_weight": units.show(s.planned_weight, unit), "planned_reps": s.planned_reps,
+            "actual_weight": units.show(s.actual_weight, unit), "actual_reps": s.actual_reps,
             "done": bool(s.done), "edited": edited, "source": s.source, "pr": pr,
         }
         if on:
             row.update(planned_seconds=s.planned_seconds, actual_seconds=s.actual_seconds,
                        planned_distance_m=s.planned_distance_m, actual_distance_m=s.actual_distance_m,
-                       text=_row_text(s))
+                       text=_row_text(s, unit))
         exercises[s.exercise]["sets"].append(row)
     # Reps-only contract for the site card: an exercise is bodyweight when no set
     # carries a planned load; the session is bodyweight when every exercise is. The
@@ -228,22 +238,24 @@ def build_state(session, ws: WorkoutSession) -> dict:
         "volume_lb": volume, "done_count": done_count, "set_count": len(sets),
         "updated_at": _utcnow().isoformat(),
     }
+    if units_on:
+        state.update(unit=unit, volume=shown_volume)
     if on:
-        state.update(_card_pieces(session, owner, ws))
+        state.update(_card_pieces(session, owner, ws, unit))
     return state
 
 
-def _row_text(s: SetLog) -> str:
+def _row_text(s: SetLog, unit: str = "lb") -> str:
     """The row as the card reads, written by code: what a page that does not know the row's kind can still show."""
-    from workouts import kinds
+    from workouts import kinds, units
     if kinds.stored(s) in (None, "load"):
         w = s.actual_weight if s.actual_weight is not None else s.planned_weight
         r = s.actual_reps if s.actual_reps is not None else s.planned_reps
-        return f"{_fmt(w)} × {r if r is not None else ''}"
-    return kinds.set_text(s, spaced=True)
+        return f"{_fmt(units.show(w, unit))} × {r if r is not None else ''}"
+    return kinds.set_text(s, spaced=True, unit=unit)
 
 
-def _card_pieces(session, owner, ws: WorkoutSession) -> dict:
+def _card_pieces(session, owner, ws: WorkoutSession, unit: str = "lb") -> dict:
     """What sits on the card beside the rows, for someone row kinds are on for: the kinds their own '+ exercise' may
     add, their goal on top, and what the coach put there for them (card_layout.py). A piece with nothing to show is
     left out. A failure here never costs them the card."""
@@ -254,7 +266,7 @@ def _card_pieces(session, owner, ws: WorkoutSession) -> dict:
         goal = card_layout.goal_line(owner)
         if goal:
             out["goal"] = goal
-        marks = card_layout.benchmarks(session, owner, exclude_session_id=None)
+        marks = card_layout.benchmarks(session, owner, exclude_session_id=None, unit=unit)
         if marks:
             out["benchmarks"] = marks
         if card_layout.timer(owner):
@@ -323,9 +335,10 @@ def card_api_session():
 
 def apply_set_update(session, ws: WorkoutSession, set_row: SetLog, *, done: bool | None,
                      actual_weight=None, actual_reps=None, source: str, actual_seconds=None,
-                     actual_distance_m=None) -> dict | None:
+                     actual_distance_m=None, unit: str = "lb") -> dict | None:
     """The one write path for a set (card tap/edit now; text + tapback in Phase 4).
-    Returns the PR (message) if this update made one, else None."""
+    Returns the PR (message) if this update made one, else None. `actual_weight` is pounds, always; `unit` is
+    only what the PR message is written in, for a card that reads kilograms (workouts/units.py)."""
     from workouts import kinds
     now = _utcnow()
     if actual_weight is not None:
@@ -378,7 +391,7 @@ def apply_set_update(session, ws: WorkoutSession, set_row: SetLog, *, done: bool
                    if kinds.did(x) and x.done_at and set_row.done_at and x.done_at <= set_row.done_at]
         v = kinds.values(set_row)
         prev = kinds.beaten(kind, v, prior, earlier)
-        return kinds.pr_message(kind, v, prev) if prev else None
+        return kinds.pr_message(kind, v, prev, unit) if prev else None
     if kind == "reps":
         return None
     if set_row.done and set_row.actual_weight and set_row.actual_reps:
@@ -389,7 +402,7 @@ def apply_set_update(session, ws: WorkoutSession, set_row: SetLog, *, done: bool
                                                 SetLog.done.is_(True), SetLog.id != set_row.id).all()
                    if x.actual_weight and x.actual_reps and x.done_at and set_row.done_at and x.done_at <= set_row.done_at]
         best_before = max(earlier) if earlier else None
-        return pr_for_set(prior, best_before, w, r)
+        return pr_for_set(prior, best_before, w, r, unit)
     return None
 
 
@@ -415,9 +428,14 @@ def card_api_set(set_id):
         timed = _timed_input(d, row)
         if isinstance(timed, str):
             return jsonify({"ok": False, "error": timed}), 400
+        # A weight typed on a card that reads kilograms is kilograms: pounds from here on. The number the row
+        # already showed comes back as the pounds it stood for, so saving it changes nothing.
+        from workouts import units
+        unit = units.of_id(session, ws.user_id)
+        aw = units.store(aw, unit, like=(row.actual_weight, row.planned_weight))
         was_planned = ws.status in ("planned", None)
         pr = apply_set_update(session, ws, row, done=d.get("done"), actual_weight=aw, actual_reps=ar, source="card",
-                              **timed)
+                              unit=unit, **timed)
         logger.info("CARD_SET user=%s session=%s set=%s done=%s w=%s r=%s pr=%s",
                     ws.user_id, ws.id, row.id, row.done, row.actual_weight, row.actual_reps, bool(pr))
         state = build_state(session, ws)
@@ -544,6 +562,13 @@ def resolve_exercise_name(name: str, present: set, *, equipment: str | None = No
     if hinted and (hinted not in present or not qualified):
         return hinted, their_label(name, hinted)[:60]
     return free_slug, name
+
+
+def _typed_weight(session, ws: WorkoutSession, weight):
+    """A weight typed into the card's own forms, as pounds: their card may read kilograms (workouts/units.py). The
+    coach's tools call add_exercise and swap_exercise themselves and pass pounds, as they always have."""
+    from workouts import units
+    return units.store(weight, units.of_id(session, ws.user_id))
 
 
 def _parse_exercise_input(d: dict):
@@ -707,6 +732,7 @@ def card_api_add_exercise():
         ws = _load(session, ids)
         if not ws:
             return jsonify({"ok": False, "error": "not found"}), 404
+        w_in = _typed_weight(session, ws, w_in)
         r = add_exercise(session, ws, name, n_sets, w_in, r_in, spec=spec)
         if not r["ok"]:
             return jsonify({"ok": False, "error": r["error"]}), r["status"]
@@ -735,6 +761,7 @@ def card_api_swap_exercise(slug):
         ws = _load(session, ids)
         if not ws:
             return jsonify({"ok": False, "error": "not found"}), 404
+        w_in = _typed_weight(session, ws, w_in)
         r = swap_exercise(session, ws, slug, name, n_in, w_in, r_in, spec=spec)
         if not r["ok"]:
             return jsonify({"ok": False, "error": r["error"]}), r["status"]
@@ -806,6 +833,32 @@ def card_api_remove_exercise(slug):
         session.commit()
         logger.info("CARD_REMOVE_EXERCISE user=%s session=%s exercise=%s removed=%s", ws.user_id, ws.id, slug, removed)
         return jsonify({"ok": True, "removed": removed, **build_state(session, ws)})
+    finally:
+        session.close()
+
+
+@card_bp.route("/card/api/unit", methods=["POST"])
+def card_api_unit():
+    """Their card in pounds or kilograms: {"unit": "kg"} or {"unit": "lb"} (workouts/units.py). It is a choice about
+    the person, not about this session, so a finished card takes it too. Answers like every other route: the state,
+    now in that unit."""
+    ids = _auth()
+    if not ids:
+        return jsonify({"ok": False, "error": "unauthorized"}), 401
+    from workouts import units
+    d = request.get_json(silent=True) or {}
+    unit = str(d.get("unit") or "").strip().lower()
+    session = get_session()
+    try:
+        ws = _load(session, ids)
+        owner = session.get(User, ws.user_id) if ws else None
+        if not ws or owner is None or not units.enabled(owner):
+            return jsonify({"ok": False, "error": "not found"}), 404
+        if unit not in units.UNITS:
+            return jsonify({"ok": False, "error": "unit is lb or kg"}), 400
+        units.save(session, owner, unit)
+        logger.info("CARD_UNIT user=%s session=%s unit=%s", ws.user_id, ws.id, unit)
+        return jsonify({"ok": True, **build_state(session, ws)})
     finally:
         session.close()
 

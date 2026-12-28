@@ -111,7 +111,10 @@ def values(row, *, planned: bool = False) -> dict:
 
 # ─── how a set reads ─────────────────────────────────────────────────────────
 
-def _g(v) -> str:
+def _g(v, unit: str = "lb") -> str:
+    if unit != "lb":                     # a weight on file is pounds; their card may read kilograms (workouts/units.py)
+        from workouts import units
+        v = units.show(v or 0, unit)
     return f"{float(v or 0):g}"
 
 
@@ -134,24 +137,25 @@ def distance(metres) -> str:
 
 
 def text(kind: str | None, weight=None, reps=None, seconds=None, distance_m=None, *, spaced: bool = False,
-         detail=None) -> str:
-    """One set as the card, the summary and the PR line write it. `spaced`: '185 × 5' (the card) or '185×5'."""
+         detail=None, unit: str = "lb") -> str:
+    """One set as the card, the summary and the PR line write it. `spaced`: '185 × 5' (the card) or '185×5'.
+    `weight` is pounds; `unit` is what the reader's card is in (workouts/units.py), pounds unless told."""
     x = " × " if spaced else "×"
     if kind == "hold":
         s = f"{int(seconds or 0)} s"
-        return f"+{_g(weight)} · {s}" if (weight or 0) else s
+        return f"+{_g(weight, unit)} · {s}" if (weight or 0) else s
     if kind == "dist":
         return f"{distance(distance_m)} in {clock(seconds)}" if (seconds or 0) else distance(distance_m)
     if kind == "added":
-        return f"+{_g(weight)}{x}{int(reps or 0)}" if (weight or 0) else f"{int(reps or 0)}"
+        return f"+{_g(weight, unit)}{x}{int(reps or 0)}" if (weight or 0) else f"{int(reps or 0)}"
     if kind == "reps" or (kind is None and not (weight or 0)):
         return f"{int(reps or 0)}"          # a row that predates kinds reads as reps alone when it carried no weight
-    return f"{_g(weight)}{x}{int(reps or 0)}"
+    return f"{_g(weight, unit)}{x}{int(reps or 0)}"
 
 
-def set_text(row, *, planned: bool = False, spaced: bool = False) -> str:
+def set_text(row, *, planned: bool = False, spaced: bool = False, unit: str = "lb") -> str:
     v = values(row, planned=planned)
-    return text(stored(row), v["weight"], v["reps"], v["seconds"], v["distance_m"], spaced=spaced)
+    return text(stored(row), v["weight"], v["reps"], v["seconds"], v["distance_m"], spaced=spaced, unit=unit)
 
 
 def folded(texts: list[str]) -> str:
@@ -254,9 +258,11 @@ def beaten(kind: str | None, new: dict, prior: list[dict], earlier_today: list[d
     return max(won, key=lambda p: rank(kind, p)) if won else None
 
 
-def pr_message(kind: str | None, new: dict, prev: dict) -> str:
+def pr_message(kind: str | None, new: dict, prev: dict, unit: str = "lb") -> str:
     """The card's line, in the shape it always had: '12 s is a PR 🎉 last time was 9 s.'"""
-    me = text(kind, new.get("weight"), new.get("reps"), new.get("seconds"), new.get("distance_m"), spaced=True)
+    me = text(kind, new.get("weight"), new.get("reps"), new.get("seconds"), new.get("distance_m"), spaced=True,
+              unit=unit)
     was = (clock(prev.get("seconds")) if kind == "dist"
-           else text(kind, prev.get("weight"), prev.get("reps"), prev.get("seconds"), prev.get("distance_m"), spaced=True))
+           else text(kind, prev.get("weight"), prev.get("reps"), prev.get("seconds"), prev.get("distance_m"),
+                     spaced=True, unit=unit))
     return f"{me} is a PR 🎉 last time was {was}."

@@ -619,7 +619,9 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
             row.started_at = _utcnow()
         session.commit()
         from card_page import build_state
-        state = build_state(session, row)
+        # In pounds whatever their card reads (workouts/units.py): these numbers go into the coach's tool result
+        # and into lines written in the coach's voice, and the coach's numbers are pounds.
+        state = build_state(session, row, pounds=True)
     finally:
         session.close()
 

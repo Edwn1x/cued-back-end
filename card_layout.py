@@ -91,25 +91,28 @@ def timer(user) -> bool:
     return kinds.intervals(user) and get(user).get("timer") is True
 
 
-def benchmarks(session, user, *, exclude_session_id=None) -> list[dict]:
-    """[{"label", "best"}] for the exercises picked for their card, in the order picked. One they have not logged a
-    set of yet has no best and is left out until they do. An exercise picked before they ever logged it is found by
-    its name once they have ("Weighted Pull-Ups" is the row their card calls "weighted pull up")."""
+def benchmarks(session, user, *, exclude_session_id=None, unit: str = "lb") -> list[dict]:
+    """[{"slug", "label", "best"}] for the exercises picked for their card, in the order picked. One they have not
+    logged a set of yet has no best and is left out until they do. An exercise picked before they ever logged it is
+    found by its name once they have ("Weighted Pull-Ups" is the row their card calls "weighted pull up"). `slug` is
+    the row it is on their card, so the page can put a best beside its exercise; `unit` is what the best is written
+    in (workouts/units.py)."""
     from workouts import benchmarks as _b
     out, logged = [], None
     for item in (get(user).get("benchmarks") or [])[:MAX_BENCHMARKS]:
         slug = (item or {}).get("slug") if isinstance(item, dict) else None
         if not slug:
             continue
-        b = _b.for_exercise(session, user.id, slug, exclude_session_id=exclude_session_id)
+        b = _b.for_exercise(session, user.id, slug, exclude_session_id=exclude_session_id, unit=unit)
         if b is None:
             if logged is None:
                 logged = logged_exercises(session, user.id)
             want = {_norm(item.get("label")), _norm(slug)}
             other = next((s for s, label in logged if s != slug and {_norm(label), _norm(s)} & want), None)
-            b = _b.for_exercise(session, user.id, other, exclude_session_id=exclude_session_id) if other else None
+            b = (_b.for_exercise(session, user.id, other, exclude_session_id=exclude_session_id, unit=unit)
+                 if other else None)
         if b:
-            out.append({"label": b["label"], "best": b["best"]})
+            out.append({"slug": b["slug"], "label": b["label"], "best": b["best"]})
     return out
 
 

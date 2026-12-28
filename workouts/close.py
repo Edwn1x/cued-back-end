@@ -19,7 +19,9 @@ def session_summary_text(session_id: int) -> str | None:
         ws = session.get(WorkoutSession, session_id)
         if not ws:
             return None
-        s = summarize(session, ws)
+        # In the unit their card reads (workouts/units.py): pounds for everyone who has not chosen kilograms.
+        from workouts import units
+        s = summarize(session, ws, unit=units.of_id(session, ws.user_id))
     finally:
         session.close()
     if s["sets_done"] == 0:
@@ -66,7 +68,8 @@ def _send_summary_card(session_id: int, user_id: int, phone: str, text: str) -> 
     session = get_session()
     try:
         ws = session.get(WorkoutSession, session_id)
-        s = summarize(session, ws)
+        from workouts import units
+        s = summarize(session, ws, unit=units.of_id(session, ws.user_id))
     finally:
         session.close()
     try:

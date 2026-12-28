@@ -61,7 +61,9 @@ def _title(s: dict) -> str:
 def _foot(s: dict) -> list[tuple[str, str]]:
     out = []
     if s.get("volume_lb"):
-        out.append((f"{s['volume_lb']:,}", "lb lifted"))
+        from workouts import units
+        n, unit = units.total(s)               # kilograms for a summary built for someone whose card reads them
+        out.append((f"{n:,}", f"{unit} lifted"))
     out.append((str(s["sets_done"]), "sets"))
     if s.get("pr_count"):
         out.append((str(s["pr_count"]), "PR" + ("s" if s["pr_count"] != 1 else "")))

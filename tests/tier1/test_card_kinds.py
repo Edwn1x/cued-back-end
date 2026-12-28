@@ -465,7 +465,9 @@ def test_benchmarks_are_computed_from_their_sets_and_show_once_there_is_one(db, 
     _tap(client, tok, _ex(st, "dead_hang")["sets"][1]["id"], done=True, actual_seconds=14)
     st = _state(client, tok)
     # found under the name his card gives the row, however the coach spelled it before he had logged one
-    assert st["benchmarks"] == [{"label": "weighted pull up", "best": "+45 × 5"}, {"label": "dead hang", "best": "14 s"}]
+    # each best names the row it is on their card (`slug`), so the page can put it beside its exercise
+    assert st["benchmarks"] == [{"slug": "weighted_pull_up", "label": "weighted pull up", "best": "+45 × 5"},
+                                {"slug": "dead_hang", "label": "dead hang", "best": "14 s"}]
     db.expire_all()
     from models import User
     saved = db.get(User, climber.id).features_introduced["card_layout"]
@@ -481,7 +483,7 @@ def test_benchmarks_are_computed_from_their_sets_and_show_once_there_is_one(db, 
     ws2, tok2 = _session(climber, [{"name": "dead hang", "kind": "hold", "seconds": 6, "sets": 2, "detail": "15 mm edge"}])
     st = _state(client, tok2)
     _tap(client, tok2, _ex(st, "dead_hang")["sets"][0]["id"], done=True)
-    assert {"label": "dead hang", "best": "6 s"} in _state(client, tok2)["benchmarks"]
+    assert {"slug": "dead_hang", "label": "dead hang", "best": "6 s"} in _state(client, tok2)["benchmarks"]
 
 
 def test_the_timer_needs_the_intervals_switch(db, client, climber, monkeypatch):
