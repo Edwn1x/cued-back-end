@@ -131,17 +131,44 @@ def _climber(db, *, open_card=False, done_hangs=0):
     return u, ws
 
 
+BY_CODE: list = []      # per turn: the code step that answered before the coach, or None
+
+
 def _turn(db, user_id, text):
+    """One text as app.process_buffered_message runs it for someone past setup: the code steps that can answer before
+    the coach (the held first card, a parked card, a texted set on an open card), then the coach's loop. A turn the
+    code answered returns "" and is named in BY_CODE: calling the loop directly would show a reply production
+    never sends."""
     from agent_loop import run_agent_loop
     from models import Message, User, get_session
+    from workouts.calibrate import handle_pending_card_reply, maybe_capture_equipment_preference
+    from workouts.park import release_parked_card
+    from workouts.session_ops import apply_text_update
     m = Message(user_id=user_id, direction="in", body=text, message_type="freeform", created_at=_now())
     db.add(m)
     db.commit()
+    by = None
+    maybe_capture_equipment_preference(user_id, text, source="turn")
+    if handle_pending_card_reply(user_id, text):
+        by = "the held first card"
+    elif release_parked_card(user_id, text):
+        by = "a parked card"
+    else:
+        line = apply_text_update(user_id, text)
+        if line is not None:
+            by = f"a texted set: {line!r}"
+    BY_CODE.append(by)
+    if by:
+        return ""
     s = get_session()
     try:
-        return run_agent_loop(s.get(User, user_id), text, "freeform", message_id=m.id)
+        reply = run_agent_loop(s.get(User, user_id), text, "freeform", message_id=m.id)
     finally:
         s.close()
+    if reply and reply.strip() and reply.strip() != "[silent]":
+        db.add(Message(user_id=user_id, direction="out", body=reply, message_type="freeform", created_at=_now()))
+        db.commit()
+    return reply
 
 
 def _rows(db, user_id):
@@ -158,7 +185,8 @@ def _calls(live, name):
 
 def _show(tag, live, reply):
     tools = [(n, i, out if os.getenv("CUED_LIVE_FULL") else out[:140]) for n, i, out in live["seen"] if n not in ("react_to_message",)]
-    print(f"\n[{tag}] tools={json.dumps(tools, ensure_ascii=False)}\n[{tag}] phone={live['box']}\n[{tag}] reply={reply!r}")
+    print(f"\n[{tag}] answered by code first: {BY_CODE[-1] if BY_CODE else None}"
+          f"\n[{tag}] tools={json.dumps(tools, ensure_ascii=False)}\n[{tag}] phone={live['box']}\n[{tag}] reply={reply!r}")
 
 
 @pytest.mark.parametrize("run", [1, 2, 3])
@@ -242,3 +270,83 @@ def test_a_lifter_it_is_on_for_still_gets_an_ordinary_card(db, live, run):
     assert rows and {r.kind for r in rows} <= {None, "reps"}, [(r.exercise, r.kind) for r in rows]
     assert not any("kind" in json.dumps(i) for i, _ in starts), f"a kind on an ordinary push day: {starts}"
     assert not _calls(live, "set_card_layout")
+
+
+# ─── a first card with one loaded lift on it: the lift question, then the card ──────────────────────────────────────
+#
+# Someone like him who trains where there are weights. A list with a barbell row on it is a first lifting card, so the
+# card waits while the coach asks what they row. The card that then goes out has to be the list (hangs and all), not
+# the default pull day. Since the 2026-12-27 night ship the answer is the coach's to read (code steps aside for a
+# first card that goes out alone), so this is two real turns in production's order.
+
+AT_A_GYM = {**CLIMBER, "equipment": "full_gym"}
+MIXED = HANG_DAY + [{"name": "barbell row", "sets": 3, "reps": 8}]
+DEFAULT_PULL_DAY = {"deadlift", "lat_pulldown", "face_pull", "barbell_curl"}      # what the day's name alone sends
+
+
+def _climber_at_a_gym(db):
+    from models import Message
+    from tests.factories import make_user
+    import what_they_train
+    u = make_user(db, **AT_A_GYM)
+    what_they_train.save(u.id, their_words=WORDS, what="rock climbing, 4-5 times a week, usually 2 hour sessions",
+                         lifting_program=False, experienced=True)
+    db.add(Message(user_id=u.id, direction="in", body=WORDS, message_type="freeform", created_at=_now() - timedelta(days=4)))
+    db.commit()
+    return u
+
+
+def _the_list_went_out(db, live, u):
+    ws, rows = _rows(db, u.id)
+    names = {r.exercise for r in rows}
+    assert ws is not None and any(kind == "card" for kind, _ in live["box"]), f"no card went out: {live['seen']}"
+    assert any(r.kind == "hold" and r.planned_seconds for r in rows), f"no hang on the card: {sorted(names)}"
+    assert any("row" in n for n in names), f"the row is gone: {sorted(names)}"
+    assert not (names & DEFAULT_PULL_DAY), f"the default pull day went out in place of the list: {sorted(names)}"
+    return rows
+
+
+@pytest.mark.parametrize("run", [1, 2])
+@pytest.mark.parametrize("answer", ["no clue honestly, never really done rows", "i can row like 95 for 8"])
+def test_the_list_that_waited_on_the_lift_question_is_the_card_the_coach_sends(db, live, run, answer):
+    """The list and the question are set down as the coach's tool leaves them; the answer is read by the real model."""
+    from agent_tools import dispatch_tool
+    from models import Message
+    from workouts.calibrate import pending_rows
+    u = _climber_at_a_gym(db)
+    db.add(Message(user_id=u.id, direction="in", body="at the gym now. can you send me pull-ups, hangs and some barbell rows",
+                   message_type="freeform", created_at=_now() - timedelta(minutes=2)))
+    db.commit()
+    ask = dispatch_tool("start_workout_session", {"template_key": "pull", "exercises": MIXED}, u.id)
+    assert ask.startswith("error: first card") and pending_rows(u.id), ask
+    db.add(Message(user_id=u.id, direction="out", body="Got you. Before I send it: what weight do you use for barbell rows?",
+                   message_type="freeform", created_at=_now() - timedelta(minutes=1)))
+    db.commit()
+    del live["seen"][:], live["box"][:]
+    reply = _turn(db, u.id, answer)
+    _show(f"HELD LIST {answer[:12]!r} run {run}", live, reply)
+    assert BY_CODE[-1] is None, "code answered a first card that goes out alone"
+    rows = _the_list_went_out(db, live, u)
+    if "95" in answer:
+        assert any("row" in r.exercise and r.planned_weight == 95 for r in rows), [(r.exercise, r.planned_weight) for r in rows]
+    # the card went out by itself, so the coach's reply is the only words with it
+    assert reply and reply.strip() and "[silent]" not in reply, repr(reply)
+
+
+@pytest.mark.parametrize("run", [1, 2])
+def test_both_turns_by_the_coach_a_mixed_first_card_arrives_as_the_list(db, live, run):
+    u = _climber_at_a_gym(db)
+    first = _turn(db, u.id, "im at the gym now. can you send me a short session: weighted pull-ups, dead hangs on the "
+                           "20mm edge, and a few sets of barbell rows")
+    _show(f"MIXED turn 1 run {run}", live, first)
+    asked = any(out.startswith("error: first card") for _, out in _calls(live, "start_workout_session"))
+    sent = any(kind == "card" for kind, _ in live["box"])
+    print(f"[MIXED run {run}] lift question asked={asked} card sent in turn 1={sent}")
+    assert asked or sent, f"neither a card nor the lift question: {live['seen']}"
+    if asked and not sent:
+        assert "bench" not in (first or "").lower() and "squat" not in (first or "").lower(), f"asked a climber: {first!r}"
+        second = _turn(db, u.id, "honestly no idea, ive never done them")
+        _show(f"MIXED turn 2 run {run}", live, second)
+        assert BY_CODE[-1] is None
+        assert second and second.strip() and "[silent]" not in second, repr(second)
+    _the_list_went_out(db, live, u)
