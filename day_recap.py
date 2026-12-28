@@ -61,7 +61,9 @@ def _exercise_bits(exercises) -> list[str]:
         if not isinstance(e, dict) or not e.get("name"):
             continue
         bit = _one_line(e["name"], 40)
-        if e.get("duration_min"):
+        if e.get("text") and e.get("kind"):
+            bit += f" {_one_line(e['text'], 40)}"       # a hold or added-weight row, as its card wrote it ("10 s ×6")
+        elif e.get("duration_min"):
             bit += f" {int(e['duration_min'])} min"
         elif e.get("sets") and e.get("reps"):
             bit += f" {e['sets']}x{e['reps']}" + (f" at {e['weight']:g} lb" if isinstance(e.get("weight"), (int, float)) and e["weight"] else "")
@@ -134,13 +136,15 @@ def facts(session, user, now: datetime | None = None, bounds: tuple[datetime, da
     for ws in (session.query(WorkoutSession)
                .filter(WorkoutSession.user_id == user.id, WorkoutSession.status == "done",
                        WorkoutSession.finished_at >= d0, WorkoutSession.finished_at < d1).order_by(WorkoutSession.id).all()):
-        rows = session.query(SetLog).filter(SetLog.session_id == ws.id, SetLog.done.is_(True)).order_by(SetLog.id).all()
+        rows = session.query(SetLog).filter(SetLog.session_id == ws.id, SetLog.done.is_(True), SetLog.warmup.isnot(True)).order_by(SetLog.id).all()
         names = []
         for r in rows:
             label = r.exercise_label or r.exercise
             if label not in names:
                 names.append(label)
-        out["training"].append(f"{(ws.template_key or 'a').replace('_', ' ')} session on the card, {len(rows)} sets done: "
+        from workouts.templates import title_of
+        called = title_of(ws) or (ws.template_key or 'a').replace('_', ' ')     # the name on its card, else its day
+        out["training"].append(f"{called} session on the card, {len(rows)} sets done: "
                                + ", ".join(names[:EXERCISES]))
     for w in (session.query(Workout).filter(Workout.user_id == user.id, Workout.deleted_at.is_(None),
                                             Workout.completed.is_(True), Workout.date >= d0, Workout.date < d1)

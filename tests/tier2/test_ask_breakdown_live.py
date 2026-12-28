@@ -10,8 +10,8 @@ off (what everyone is sent) and once with it on. For each it prints what the coa
 computer job with its size and brief) and what it said, and writes the lot to ASK_BREAKDOWN_OUT when that is set. The computer
 itself is never started: the job row is all this reads.
 
-    pytest --run-tier2 -s tests/tier2/test_ask_breakdown_live.py
-    CUED_LIVE_PROVIDER=openai AGENT_LOOP_EFFORT=medium pytest --run-tier2 -s tests/tier2/test_ask_breakdown_live.py
+    pytest --run-tier2 -s tests/tier2/test_ask_breakdown_live.py      (answered by OpenAI at medium effort, as any live run is)
+    CUED_LIVE_PROVIDER=claude pytest --run-tier2 -s tests/tier2/test_ask_breakdown_live.py      (on Claude, on purpose)
 """
 from __future__ import annotations
 

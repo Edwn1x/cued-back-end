@@ -118,18 +118,30 @@ def comparison(total_lb: float, *, avoid=(), seed=None) -> tuple[str, str] | Non
     return key, f"that's more than {one if k == 1 else f'{_WORDS[k]} {many}'}."
 
 
+# Rows that are not a weight × reps (workouts/kinds.py): added weight on a bodyweight move, a timed hold, an interval.
+# The summary writes each of their sets out ("+45×5", "10 s") and says its PR in its own units, and this card shows
+# those words. An exercise without `kind` is read exactly as it always was.
+_OWN_UNITS = ("added", "hold", "dist")
+
+
 def _best_pr(s: dict) -> dict | None:
-    """The PR that leads: the heaviest one, then the most reps. `pr_details` (slug -> previous best) is optional."""
+    """The PR that leads: the heaviest lift, then the most reps. With no lift PR, the first PR of another kind (a
+    longer hang, more added weight), in its own words. `pr_details` (slug -> previous best) is optional."""
     before = {d.get("slug"): d for d in (s.get("pr_details") or [])}
-    best = None
+    best, other = None, None
     for ex in s.get("exercises") or []:
+        if ex.get("kind") in _OWN_UNITS:
+            d = before.get(ex.get("slug")) or {}
+            if ex.get("pr") and d.get("text") and other is None:
+                other = {"label": ex["label"], "text": d["text"], "prev_text": d.get("prev_text") or ""}
+            continue
         loaded = [(w, r) for w, r in ex.get("sets") or [] if w]
         if not ex.get("pr") or not loaded:
             continue
         w, r = max(loaded)
         if best is None or (w, r) > (best["weight"], best["reps"]):
             best = {"label": ex["label"], "weight": w, "reps": r, "before": before.get(ex.get("slug"))}
-    return best
+    return best or other
 
 
 def headline(s: dict, session: str = "workout") -> dict:
@@ -138,6 +150,11 @@ def headline(s: dict, session: str = "workout") -> dict:
     A new PR leads. With no PR the total weight moved leads. A session with no load at all (bodyweight) leads with
     its sets. {"kind", "value", "label", "sub"}."""
     pr = _best_pr(s)
+    if pr and pr.get("text"):            # a PR in its own units: "12 s", "+45 × 5"
+        lift = pr["label"].strip().lower()
+        return {"kind": "pr", "value": pr["text"], "lift": lift,
+                "label": f"new {lift} pr." if len(lift) <= 16 else "new pr.",
+                "sub": f"last time was {pr['prev_text']}." if pr.get("prev_text") else ""}
     if pr:
         lift = pr["label"].strip().lower()
         b = pr.get("before") or {}
@@ -145,13 +162,27 @@ def headline(s: dict, session: str = "workout") -> dict:
         return {"kind": "pr", "value": f"{_w(pr['weight'])} × {pr['reps']}", "lift": lift,
                 "label": f"new {lift} pr." if len(lift) <= 16 else "new pr.", "sub": sub}
     if s.get("volume_lb"):
-        return {"kind": "volume", "value": f"{int(s['volume_lb']):,} lb", "lift": "", "label": f"{session}.", "sub": ""}
+        n, unit = _total(s)
+        return {"kind": "volume", "value": f"{n:,} {unit}", "lift": "", "label": f"{session}.", "sub": ""}
     n = int(s.get("sets_done") or 0)
     return {"kind": "sets", "value": f"{n} set{'' if n == 1 else 's'}", "lift": "", "label": f"{session}.", "sub": ""}
 
 
+def _total(s: dict) -> tuple[int, str]:
+    """The total as its owner reads it: kilograms when the summary was built for someone whose card is in them
+    (workouts/units.py), else the pounds it always was."""
+    from workouts import units
+    n, unit = units.total(s)
+    return int(n), unit
+
+
 def _segments(ex: dict) -> list[tuple[str, bool]]:
     """One lift's sets as (text, is the PR set) pieces: '185×5', '190×4' marked, or '35×12 ×3' when all are the same."""
+    if ex.get("kind") in _OWN_UNITS and ex.get("texts"):
+        texts = list(ex["texts"])
+        if len(texts) > 1 and len(set(texts)) == 1:
+            return [(f"{texts[0]} ×{len(texts)}", False)]
+        return [(t, i == ex.get("pr_at")) for i, t in enumerate(texts)]
     sets = ex.get("sets") or []
     one = lambda w, r: f"{_w(w)}×{r}" if w else f"{r} reps"
     if len(sets) > 1 and len(set(sets)) == 1:
@@ -166,7 +197,21 @@ def _top(ex: dict) -> tuple[float, int]:
     return max(sets) if sets else (0.0, 0)
 
 
+def _best_at(ex: dict) -> int:
+    """Which set of a row in its own units is its best: the PR set when there is one, else the one its kind ranks
+    highest (the longest hang, the fastest interval, the most added weight)."""
+    sets, secs = ex.get("sets") or [], ex.get("seconds") or []
+    if ex.get("pr") and ex.get("pr_at") is not None and ex["pr_at"] < len(sets):
+        return ex["pr_at"]
+    from workouts import kinds
+    return max(range(len(sets)), default=0, key=lambda i: kinds.rank(
+        ex["kind"], {"weight": sets[i][0], "reps": sets[i][1], "seconds": secs[i] if i < len(secs) else 0}))
+
+
 def _top_words(ex: dict) -> str:
+    texts = ex.get("texts") or []
+    if ex.get("kind") in _OWN_UNITS and texts:
+        return texts[min(_best_at(ex), len(texts) - 1)]      # "12 s", "+45×5": never a hang read as "0 reps"
     w, r = _top(ex)
     return f"{_w(w)}×{r}" if w else f"{r} reps"
 
@@ -189,17 +234,22 @@ def fields(s: dict, *, label: str | None = None, when: str = "", avoid=(), sessi
     for ex in shown:
         sets = ex["sets"]
         loaded = [x for x in sets if x[0]]
+        own = ex.get("kind") in _OWN_UNITS
         rows.append({"label": ex["label"].strip().lower(), "segments": _segments(ex), "top": _top_words(ex),
-                     "pr": bool(ex.get("pr")) and bool(loaded)})
-        balls.append({"label": ex["label"].strip().lower(), "count": len(sets),
-                      "gold": sets.index(max(loaded)) if ex.get("pr") and loaded else None})
+                     "pr": bool(ex.get("pr")) and (bool(loaded) or own)})
+        gold = sets.index(max(loaded)) if ex.get("pr") and loaded else None
+        if own:
+            gold = ex.get("pr_at") if ex.get("pr") else None
+        balls.append({"label": ex["label"].strip().lower(), "count": len(sets), "gold": gold})
     # Every lift of the session by its best set, heaviest first (lifts that tie stay in the order they were done).
-    ranked = [{"label": ex["label"].strip().lower(), "top": _top_words(ex), "pr": bool(ex.get("pr")) and _top(ex)[0] > 0}
+    ranked = [{"label": ex["label"].strip().lower(), "top": _top_words(ex),
+               "pr": bool(ex.get("pr")) and (_top(ex)[0] > 0 or ex.get("kind") in _OWN_UNITS)}
               for ex in sorted(exercises, key=_top, reverse=True)[:MAX_ROWS]]
     volume = int(s.get("volume_lb") or 0)
-    cmp_ = comparison(volume, avoid=avoid) if volume else None
+    cmp_ = comparison(volume, avoid=avoid) if volume else None      # the comparison is always picked from pounds
+    shown, unit = _total(s) if volume else (0, "lb")
     return {"session": session, "when": when or (s.get("weekday") or ""), "minutes": int(s.get("minutes") or 0),
-            "sets": int(s.get("sets_done") or 0), "lifts": len(exercises), "volume": volume,
+            "sets": int(s.get("sets_done") or 0), "lifts": len(exercises), "volume": shown, "unit": unit,
             "pr_count": int(s.get("pr_count") or 0), "headline": headline(s, session),
             "comparison": cmp_[1] if cmp_ else "", "comparison_key": cmp_[0] if cmp_ else None,
             "rows": rows, "balls": balls, "more": more, "ranked": ranked, "session_no": session_no, "week": week}
@@ -349,7 +399,8 @@ def _facts(f: dict, *, unit_in_label: bool = False) -> list[tuple[str, str]]:
     h = f["headline"]
     cells = [(str(f["minutes"]), "minutes")] if f["minutes"] else []
     if f["volume"] and h["kind"] != "volume":
-        cells.append((f"{f['volume']:,}", "lb moved") if unit_in_label else (f"{f['volume']:,} lb", "moved"))
+        unit = f.get("unit", "lb")
+        cells.append((f"{f['volume']:,}", f"{unit} moved") if unit_in_label else (f"{f['volume']:,} {unit}", "moved"))
     if h["kind"] != "sets":
         cells.append((str(f["sets"]), "sets"))
     if h["kind"] != "pr" and f["lifts"]:
@@ -415,7 +466,7 @@ def _number(f: dict) -> _Layer:
     y = 1150
     L.rule(LEFT, RIGHT, y, WHITE, width=3)
     time = f"{f['minutes']} min" if f["minutes"] else f"{f['sets']} sets"
-    third = (("moved", f"{f['volume']:,} lb") if h["kind"] == "pr" and f["volume"] else ("sets", str(f["sets"])))
+    third = (("moved", f"{f['volume']:,} {f.get('unit', 'lb')}") if h["kind"] == "pr" and f["volume"] else ("sets", str(f["sets"])))
     cells = [(f["session"], "session"), (time, "time" if f["minutes"] else "sets"), (third[1], third[0])]
     if not f["minutes"] and third[0] == "sets":
         cells = cells[:2]
@@ -447,7 +498,7 @@ def _photo(f: dict) -> _Layer:
         y -= 96 + 44
     cells = [(str(f["minutes"]), "minutes")] if f["minutes"] else []
     if f["volume"] and h["kind"] != "volume":
-        cells.append((f"{f['volume']:,}", "lb moved"))
+        cells.append((f"{f['volume']:,}", f"{f.get('unit', 'lb')} moved"))
     cells.append((str(f["sets"]), "sets"))
     if h["kind"] == "volume" and f["lifts"]:
         cells.append((str(f["lifts"]), "lifts"))
@@ -472,7 +523,7 @@ def _sticker(f: dict) -> _Layer:
     y = _brand_row(L, f, extra=extra) - 40
     line = f["comparison"]
     if line and h["kind"] != "volume":
-        line = f"{f['volume']:,} lb moved. {line}"
+        line = f"{f['volume']:,} {f.get('unit', 'lb')} moved. {line}"
     if line:
         L.bubble(LEFT, y - 96, line, WHITE, INK)
         y -= 96 + 44
@@ -507,7 +558,7 @@ def _pass(f: dict) -> tuple[_Layer, Image.Image | None]:
     y_label = top + 110 + 86
     y_big = y_label + 30 + _cap(big)
     grid = [("split", f["session"]), ("time", f"{f['minutes']} min" if f["minutes"] else "—"),
-            ("moved", f"{f['volume']:,} lb" if f["volume"] else "—"), ("sets", str(f["sets"]))]
+            ("moved", f"{f['volume']:,} {f.get('unit', 'lb')}" if f["volume"] else "—"), ("sets", str(f["sets"]))]
     y_grid = y_big + 62
     y_bubble = y_grid + 2 * 122 + 14
     y_perf = (y_bubble + 96 + 44) if f["comparison"] else (y_bubble + 6)

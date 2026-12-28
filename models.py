@@ -141,6 +141,10 @@ class User(Base):
     # when the lineup of all five went, and the local day of the last card nobody asked for.
     # {"style": "sticker", "recent": ["giraffe", "car"], "lineup_at": iso, "unasked_on": "2026-12-27"}
     share_card = Column(JSON, default=None)
+    # Texts whose words can mean an injury, a condition, an allergy or a diet, waiting for the coach's next reply
+    # turn to read them and decide what to keep (safety_mentions.py). A few entries at most.
+    # [{"id": "ab12cd34", "at": iso, "msg": 123, "text": "their text", "matched": ["shoulder's killing me"]}]
+    safety_mentions = Column(JSON, default=None)
     # Weather location (weather.py): per-user override for the morning-brief weather line
     # and the get_weather answer. Null → Berkeley default (config.WEATHER_DEFAULT_*). Set
     # via set_weather_location when the user says where they are ("I'm in LA this week").
@@ -629,6 +633,10 @@ class WorkoutSession(Base):
     # a new card, sets kept) | replaced (new card, nothing logged) | stale (6h sweep).
     # Read by session_ops.recent_close_brief so the coach can say WHY a session ended.
     closed_via = Column(String(12))
+    # The name the coach gave this card when the day's name does not say what the session is ("hangboard" on a pull
+    # day). Empty: the session is called by its day, as every session was before 2026-12-28
+    # (workouts.templates.session_name is the one place that decides).
+    title = Column(String(30))
 
     sets = relationship("SetLog", back_populates="session", order_by="SetLog.id",
                         cascade="all, delete-orphan")
@@ -650,6 +658,23 @@ class SetLog(Base):
     done_at = Column(DateTime)
     source = Column(String(10))                        # card | text | tapback | coach
     provider_message_ref = Column(String(120))         # per-exercise message id (tapback path)
+    # What a set of this row is (workouts/kinds.py): load | reps | added | hold | dist. Empty on every row written
+    # before 2026-12-27 and on anyone the build is off for: those read as they always did (weight x reps, or reps
+    # alone when nothing was planned with a weight). weight and reps keep their meaning; a hold's time and an
+    # interval's time are seconds, an interval's distance is metres.
+    kind = Column(String(8))
+    detail = Column(String(40))                        # shown small under the name ("20 mm edge"); display only
+    planned_seconds = Column(Integer)
+    actual_seconds = Column(Integer)
+    planned_distance_m = Column(Float)
+    actual_distance_m = Column(Float)
+    # The rest the coach planned between sets of this exercise, in seconds: the same value on each of its sets, empty
+    # when none was planned. The card counts it down (workouts.kinds.rest_of reads it for an exercise).
+    rest_seconds = Column(Integer)
+    # A warm-up set (workouts/warmups.py): on the card before the working sets, ticked like any set, and left out of
+    # everything that measures the work (PRs, totals, set counts, last time, what the next card plans). Empty on
+    # every row written before 2026-12-28 and on anyone the build is off for: a working set, as every set was.
+    warmup = Column(Boolean)
 
     session = relationship("WorkoutSession", back_populates="sets")
 

@@ -96,6 +96,9 @@ def evaluate(user, session, now: datetime | None = None) -> dict:
             "trend_delta_lbs": None, "est_expenditure": None, "trend_now": None}
     if not old:
         return dict(base, reason="no target set yet")
+    import hand_texts
+    if (hand_texts.held(user) or {}).get("calories"):
+        return dict(base, reason=f"set by hand on purpose, leaving {old}")
 
     # ── intake completeness gate ──
     days = intake_by_local_day(session, user, start, now)
@@ -128,6 +131,15 @@ def evaluate(user, session, now: datetime | None = None) -> dict:
     # ── expenditure estimate ──
     est = int(round(mean_intake - (delta_lbs * KCAL_PER_LB) / days_between))
     base["est_expenditure"] = est
+
+    # A pace agreed with them (pace.py) owns the number: it moves by set_targets, with them, inside the pace's range.
+    # The cycle still measures (the estimate above is what the pace's arithmetic rests on) and leaves the number be.
+    try:
+        import pace as _pace
+        if _pace.on(user) and _pace.current(user, now)["agreed"]:
+            return dict(base, reason=f"a pace is agreed with them — the number moves with them, leaving {old}")
+    except Exception as _e:  # noqa: BLE001
+        logger.warning("PACE_CYCLE_GUARD_FAILED user=%s err=%s", getattr(user, "id", None), _e)
 
     # ── current maintenance (what the goal rule was applied to) ──
     # A maintenance they reported from their own tracking (users.reported_maintenance,

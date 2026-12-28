@@ -225,8 +225,7 @@ ALLOWED_ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "*").split(",
 # model. Same request surface as Sonnet 5 (rejects temperature/top_p/top_k and
 # manual budget_tokens; adaptive thinking supported). Env-overridable as the
 # rollback lever, matching the flag culture elsewhere in this file.
-# 2026-12-25: Opus 5.5 → Sonnet 5.6 with AGENT_LOOP_MODEL below (the setup agent and the coaching summary ride this one).
-COACH_MODEL = os.getenv("COACH_MODEL", "claude-sonnet-5-6")
+COACH_MODEL = os.getenv("COACH_MODEL", "claude-opus-5-5")
 # SMS conciseness is PROMPT-governed; this cap is truncation insurance, sized
 # for richer outputs (macro breakdowns, multi-part replies, future features) —
 # a hit cap means a reply cut mid-sentence, which is strictly worse than a long
@@ -341,6 +340,11 @@ MEMORY_TYPED_DUP_SWEEP_ENABLED = os.getenv("MEMORY_TYPED_DUP_SWEEP_ENABLED", "tr
 # the category cap (the live cause of grocery/food evictions). Ship-on + instrumented
 # (every closure logs at WARNING); the flag is the rollback lever.
 MEMORY_SAFETY_SUPERSESSION_ENABLED = os.getenv("MEMORY_SAFETY_SUPERSESSION_ENABLED", "true").lower() == "true"
+# A word in a text that can mean an injury, a condition, an allergy or a diet is no longer saved by code as a
+# permanent safety note, a restriction or a diet (a joke about a dessert "giving me diabetes" became a medical
+# note; "hurt my macros" an injury). The match is kept for the coach's next reply turn, and the coach saves what
+# the person actually said about themselves (safety_mentions.py). A bug fix, on for everyone; off is the way back.
+SAFETY_MENTIONS_TO_COACH_ENABLED = os.getenv("SAFETY_MENTIONS_TO_COACH_ENABLED", "true").lower() == "true"
 
 # memory-update-recall — the `remember` tool recalled stated facts WORSE than legacy
 # extraction (parity eval 40% vs 47%) because updates duplicated instead of replacing,
@@ -517,17 +521,12 @@ MEMORY_EXTRACTOR_MODEL = os.getenv("MEMORY_EXTRACTOR_MODEL", "claude-sonnet-5")
 # thinking replay across turns), $4/$20 vs $5/$25 and cache reads at $0.20/M vs $0.50/M.
 # Rollback = AGENT_LOOP_MODEL=claude-opus-4-8 in Railway (no code change). Gate was the
 # tier-2 anchors (heartbeat, daily rhythm, meal routing/estimation, voice, onboarding).
-# 2026-12-25: Opus 5.5 → Sonnet 5.6 (released 12-21; $2/$10, half of Opus 5.5 on every line, same request surface:
-# 0 API errors and 0 refusals in ~750 live calls). Tested 12-24 at medium effort: the core release check passed 128 of
-# 129 moments (the one miss, a wording check, passed 3 of 3 on a rerun); 80 real reply turns replayed from the saved
-# context, judged blind against Opus 5.5 replayed the same way, came out even (12 to 11 and 15 to 8 of 28); the live
-# photo tests passed 23 of 23 on both. A reply turn cost 54% of Opus (Sonnet writes a little more) and took the same
-# time. Every job that reads this setting moves with it: replies, check-ins, reminders, second looks, the person page.
-# Checked live on Sonnet 5.6 on 12-25, on top of the shared tool list (#560): its live test passed 5 of 5 (the
-# message that withdraws or swaps a person's tools is accepted and reads the stored copy), and the keep-alive ping
-# (max_tokens=0, with and without diagnostics) read the stored copy and wrote nothing.
-# Rollback = AGENT_LOOP_MODEL=claude-opus-5-5 and COACH_MODEL=claude-opus-5-5 (no code change).
-AGENT_LOOP_MODEL = os.getenv("AGENT_LOOP_MODEL", "claude-sonnet-5-6")
+# Sonnet 5.6 for replies is tested (2026-12-24, PR #565: about half the cost, same speed, release check 128 of 129)
+# and NOT approved. It went out by mistake in the 2026-12-27 1:11am ship and was undone nine minutes later, before
+# anyone was answered on it. Founder, 2026-12-27: "i didnt approve this switch yet". Railway also pins
+# AGENT_LOOP_MODEL and COACH_MODEL to claude-opus-5-5 since 1:19am that night: when the switch is approved, those two variables
+# have to be removed as well, or this default changes nothing. The computer's own model is COMPUTER_MODEL, below.
+AGENT_LOOP_MODEL = os.getenv("AGENT_LOOP_MODEL", "claude-opus-5-5")
 # How hard the coach thinks before a reply (output_config.effort: low | medium | high). At low it writes with no
 # thinking at all, and a text that carries a direct question plus something it could look up gets the question
 # answered and the rest ignored (2026-12-17, user 110: asked for dinner portions and named the restaurant; replayed
@@ -1444,6 +1443,11 @@ CHARTS_ENABLED = os.getenv("CHARTS_ENABLED", "true").lower() == "true"
 # The coach can put its own wrong words right inside iMessage's 15 minutes (own_texts.py); 14 leaves time for the call.
 TEXT_EDIT_ENABLED = os.getenv("TEXT_EDIT_ENABLED", "true").lower() == "true"
 TEXT_EDIT_WINDOW_MIN = int(os.getenv("TEXT_EDIT_WINDOW_MIN", "14"))
+# A text typed by hand on the admin page stands, and a number set by hand holds (hand_texts.py): the coach is shown
+# which of its recent texts are settled and goes along with them, the target tool can set a number one of them
+# names, and the nightly adjust and the plan step leave a hand-set number alone. Founder 2026-12-27: "it needs to
+# go along with the texts im sending". Off: a hand-typed text is one more line in the thread, as before.
+HAND_TEXTS_STAND_ENABLED = os.getenv("HAND_TEXTS_STAND_ENABLED", "true").lower() == "true"
 # A text sent with confetti or fireworks, for a real moment; at most one per this many days for a person.
 TEXT_EFFECTS_ENABLED = os.getenv("TEXT_EFFECTS_ENABLED", "true").lower() == "true"
 EFFECT_GAP_DAYS = int(os.getenv("EFFECT_GAP_DAYS", "7"))
@@ -2272,6 +2276,33 @@ CHECKIN_READS_PERSON_ENABLED = os.getenv("CHECKIN_READS_PERSON_ENABLED", "true")
 # On for everyone since the 2026-12-24 batch (founder: "turn on these"). TOOL_RULES_ON_TOOLS_ENABLED=false puts it back.
 TOOL_RULES_ON_TOOLS_ENABLED = os.getenv("TOOL_RULES_ON_TOOLS_ENABLED", "true").lower() == "true"
 
+# ── The flexible workout card (workouts/kinds.py, card_layout.py) ──────────────────────────────────────────────
+# Founder, 2026-12-27: "the normal traditional workout logging cards are for people who weight train, however, he
+# climbs, and then theres people who mostly run ... we want to make this adaptable and flexible to different goals
+# and workouts, and the coach should be able to make changes to the ui to fit their needs". The coach describes the
+# card, code draws it. Three switches, one per step that can go to everyone by itself, each off by default and asked
+# through trial.on (the founder's account first). With all three off nobody's card, summary or totals change.
+#   CARD_ROW_KINDS_ENABLED     a row has a kind (weight x reps, reps, added weight, a timed hold); the card, the
+#                              summary and PRs read it; the goal line on top of the card. Code only.
+#   CARD_COACH_LAYOUT_ENABLED  the coach's card tools take the kind, and set_card_layout picks what the card shows
+#                              (goal line, benchmarks, timer). Tool text: going on for everyone is a batch item.
+#   CARD_INTERVALS_ENABLED     distance-and-time rows (400 m in 1:32) and the hold timer.
+CARD_ROW_KINDS_ENABLED = os.getenv("CARD_ROW_KINDS_ENABLED", "false").lower() == "true"
+CARD_COACH_LAYOUT_ENABLED = os.getenv("CARD_COACH_LAYOUT_ENABLED", "false").lower() == "true"
+CARD_INTERVALS_ENABLED = os.getenv("CARD_INTERVALS_ENABLED", "false").lower() == "true"
+# Founder, 2026-12-28, on warm-up tags: "can we actually add these". A set can be a warm-up: ticked like any set and
+# left out of PRs, totals, set counts, last time and what the next card plans (workouts/warmups.py). The card can
+# add a ramp of them to a lift, and with the coach's switch on the coach can plan them. Off by default, the trial
+# list first; it needs CARD_ROW_KINDS_ENABLED for the card's side.
+CARD_WARMUPS_ENABLED = os.getenv("CARD_WARMUPS_ENABLED", "false").lower() == "true"
+
+# The card in kilograms (workouts/units.py). Founder, 2026-12-27: "can we add some sort of way to switch between lb
+# system and kg system". A person picks lb or kg on their own card; pounds stay what is stored and what the coach's
+# tools take and give, and the card, its PR lines and bests, the bubble, the summary and the story card show the
+# weights in their unit. Off by default and asked through trial.on (the founder's account first), on its own: it does
+# not need row kinds. Off, or with nothing chosen, nobody's card or summary changes. Code only.
+CARD_UNITS_ENABLED = os.getenv("CARD_UNITS_ENABLED", "false").lower() == "true"
+
 # The trial list: the founder's own account (user 51) gets every build that is merged and not yet on for everyone,
 # whatever its switch says. Founder, 2026-12-22, on these three: first "only turn them on for me", then "lets just
 # turn on all the switches for everyone as well? how bad could that be?"; an audit of the 14 current pages that
@@ -2373,6 +2404,51 @@ CHECKIN_CONTEXT_SAVE_ENABLED = os.getenv("CHECKIN_CONTEXT_SAVE_ENABLED", "true")
 # point to take with a grain of salt; the coach watches (no short/over); after READY_FULL_DAYS full days (or a week with
 # READY_MIN_FULL) it proposes a plan built from what they eat, they talk it over, and set_plan sets it when they agree.
 FIRST_PLAN_ENABLED = os.getenv("FIRST_PLAN_ENABLED", "false").lower() == "true"
+# The plan from facts (day_one.py; founder 2026-12-27): in that step the coach is handed what the formula says they
+# burn and what it rests on, what their goal needs, and each day seen with what code can tell about it (the setup day,
+# barely logged, typed in later, a public holiday), in place of a number averaged from whatever was logged. It asks
+# them how a normal week goes, may set habits first and leave the number for a normal week, and set_plan takes a
+# number inside the rules that already exist (day_one.allowed). Off: the step as before. On for the trial list.
+PLAN_FROM_FACTS_ENABLED = os.getenv("PLAN_FROM_FACTS_ENABLED", "false").lower() == "true"
+
+# The pace, set with the person (pace.py; founder 2026-12-28). A goal weight and its date are saved when they state
+# them; code works back to what that needs a week and a day; the coach prescribes one of three paces and says what it
+# costs; the range set_targets and set_plan take follows the pace; with a pace agreed the coach names the days that
+# missed the number; and code steps a pace down when the scale or the lifts say it is too much. Off: everything as
+# before. On for the trial list.
+PACE_WITH_PERSON_ENABLED = os.getenv("PACE_WITH_PERSON_ENABLED", "false").lower() == "true"
+# The paces: the most the weekly average weigh-in may fall, in percent of bodyweight a week. Change them here.
+PACE_ADULT = {"steady": 0.5, "firm": 0.75, "hard": 1.0}
+# Under 18, each pace is also held to a share of what they burn, and the stricter of the two wins. Steady has no
+# percent of its own: it is the rule the formula already uses for someone under 18 (10% under their burn). Firm is
+# the toned-down push (0.6 since 2026-12-28: at 0.5 it sat within 50 calories of steady for an active teen); hard is the most an under-18 ever gets (never the adult 1%) and is locked behind the sit-down.
+PACE_UNDER_18 = {"firm": 0.6, "hard": 0.75}
+PACE_UNDER_18_MAX_UNDER_BURN = {"steady": 0.10, "firm": 0.15, "hard": 0.20}
+# The floor under a pace is the person's own (founder 2026-12-28: someone who burns 1,300 at rest is not set to 900):
+# a share of their resting burn by the plain resting equation (pace.resting). 18 and over: steady and firm never go
+# under resting burn; an agreed, time-boxed hard pace may go to 90% of it. Under 18: never under resting burn on any
+# pace. And nothing goes under the backstop, because the resting figure is itself an estimate and a wrong height or
+# weight on file would otherwise give a silly floor. With the switch off, macro_calculator.CALORIE_FLOOR is as before.
+PACE_FLOOR_SHARE_OF_RESTING = {"steady": 1.0, "firm": 1.0, "hard": 0.90}
+PACE_FLOOR_SHARE_OF_RESTING_UNDER_18 = {"steady": 1.0, "firm": 1.0, "hard": 1.0}
+PACE_FLOOR_BACKSTOP = 1200
+# A logged day this close under their floor is not called too little: a day's log is itself an estimate, and a number
+# that sits on the floor would otherwise have every day a few calories under it flagged.
+PACE_FLOOR_DAY_SLACK = 50
+# How long a hard pace runs before it is firm again (never past the goal's date).
+PACE_HARD_WEEKS_ADULT = 12
+PACE_HARD_WEEKS_UNDER_18 = 6
+# Under 18, the hard pace needs weigh-ins on file first: this many different days, at least this far apart end to
+# end, inside this many days. Six across two weeks is about every other morning.
+PACE_UNLOCK_MIN_WEIGHINS = 6
+PACE_UNLOCK_MIN_SPAN_DAYS = 13
+PACE_UNLOCK_WEIGHIN_WINDOW_DAYS = 28
+# A recorded sit-down opens the hard pace for this many days; after that its numbers are stale and it is had again.
+PACE_TALK_GOOD_DAYS = 14
+# With a pace agreed, a day this far over the number (as a share of it, and never less than 100 cal) is a miss.
+PACE_MISS_MARGIN = 0.10
+# A burn measured from their logs and weigh-ins is kept within this share of the estimate before it.
+PACE_MEASURED_BURN_MAX_OFF = 0.15
 
 # Easy numbers to remember (macro_calculator.easy_calories / easy_protein): computed targets round calories to the
 # nearest 100 and protein up to the next 10. A number they picked themselves is never rounded.

@@ -10,7 +10,7 @@ SINGLE_AGENT_LOOP_ENABLED, kept as a permanently-on lever.
 Context is UNIFIED — all memory categories rendered (not the per-agent slice), so
 a fact told in one domain is available in another (fixes failure 1). Safety
 constraints stay universal via render_categories(include_safety_universal=True).
-Model: claude-sonnet-5-6 (config.AGENT_LOOP_MODEL; Opus 5.5 until 2026-12-25, 4.8 until 2026-10-26), no sampling params, adaptive
+Model: claude-opus-5-5 (config.AGENT_LOOP_MODEL; was 4.8 until 2026-10-26), no sampling params, adaptive
 thinking + low effort held constant (Opus 4.8 rejects temperature/budget_tokens;
 switching thinking modes would break the messages cache — see INVESTIGATION §5).
 """
@@ -1129,6 +1129,16 @@ def build_loop_context(user, session) -> str:
         window = "\n".join(_line(m) for m in msgs)
         parts.append(f"## RECENT CONVERSATION\n{window}")
 
+    # 6a. Which of those texts are settled, and a number that was set on purpose (hand_texts.py). A text typed on the
+    # admin page reads 'Coach:' above like any other; without this the coach took two of them back in one evening.
+    try:
+        import hand_texts as _hand_texts
+        _ht = _hand_texts.block(user, session)
+        if _ht:
+            parts.append(_ht)
+    except Exception as e:  # noqa: BLE001 — never break a turn over this
+        logger.warning("HAND_TEXTS_CONTEXT_FAILED user=%s err=%s", user.id, e)
+
     # 7. Today's logged meals (ACTIVE only) — with short IDs + macros. This is the
     # "read" for read-before-write: the model sees what's already logged and decides
     # log vs skip vs a legitimate second serving, instead of a deterministic dedup
@@ -1239,6 +1249,16 @@ def build_loop_context(user, session) -> str:
             parts.append(_d1)
     except Exception as _e:  # noqa: BLE001 — a fact must never break the context
         logger.warning("DAY_ONE_BLOCK_FAILED user=%s err=%s", user.id, _e)
+
+    # 7a0b. Their goal weight, its date and the pace agreed with them: what the date needs, what each pace means,
+    # and, once a pace is agreed, the days that missed the number (pace.py; PACE_WITH_PERSON_ENABLED).
+    try:
+        import pace as _pace_block
+        _pb = _pace_block.context_block(user, session)
+        if _pb:
+            parts.append(_pb)
+    except Exception as _e:  # noqa: BLE001 — a fact must never break the context
+        logger.warning("PACE_BLOCK_FAILED user=%s err=%s", user.id, _e)
 
     # 7a1. The plan beside what they actually eat, their floors, and what to do when the two stay apart
     # (off_plan.py). Right under the totals, because the totals are what drove "you're 63g short" every day.
@@ -2450,16 +2470,23 @@ def _card_number_guard(user, text: str) -> str:
             return text
         s = get_session()
         try:
-            rows = (s.query(SetLog.planned_weight, SetLog.planned_reps, SetLog.exercise_label, SetLog.exercise)
+            rows = (s.query(SetLog.planned_weight, SetLog.planned_reps, SetLog.exercise_label, SetLog.exercise,
+                            SetLog.kind, SetLog.planned_seconds, SetLog.planned_distance_m, SetLog.detail)
                     .filter(SetLog.session_id == sid).all())
         finally:
             s.close()
         allowed, labels = set(), set()
-        for w, r, label, slug in rows:
+        for w, r, label, slug, kind, secs, dist, detail in rows:
             if w:
                 allowed.add(int(round(float(w))))
             if r:
                 allowed.add(int(r))
+            if kind:
+                # A row with a kind of its own (workouts/kinds.py) shows more than a weight and reps: a hold's
+                # seconds, an interval's distance and time, and the figures in the words under its name ("20 mm
+                # edge"). Those are the card's numbers too, so a line that says them is not a conflict.
+                from workouts import kinds as _kinds
+                allowed |= _figures(_kinds.text(kind, w, r, secs, dist) + " " + (detail or ""))
             for name in (label, slug):
                 if name:
                     labels.add(name.lower().replace("_", " ").strip())
@@ -2580,9 +2607,10 @@ def reply_tools(user) -> list:
     if config.REMEMBER_TOOL_ENABLED:
         import person_facts as _person_facts
         tools.append(_person_facts.remember_tool())      # REMEMBER_TOOL itself unless unconfirmed facts are on
+    import card_layout as _card_layout                   # a card row can say its kind, for the people that is on for
     if config.LOG_WORKOUT_TOOL_ENABLED:
         from agent_tools import LOG_WORKOUT_TOOL
-        tools.append(LOG_WORKOUT_TOOL)
+        tools.append(_card_layout.card_tool(user, LOG_WORKOUT_TOOL))
     import meal_parts as _meal_parts
     if config.MANAGE_LOG_TOOL_ENABLED:
         from agent_tools import MANAGE_LOG_TOOL
@@ -2620,7 +2648,8 @@ def reply_tools(user) -> list:
     if config.START_WORKOUT_TOOL_ENABLED:
         from agent_tools import (START_WORKOUT_SESSION_TOOL, SAVE_ROUTINE_TOOL, SET_LIFT_ANCHORS_TOOL,
                                   RECONSTRUCT_ROUTINE_TOOL)
-        tools.extend([START_WORKOUT_SESSION_TOOL, SAVE_ROUTINE_TOOL, SET_LIFT_ANCHORS_TOOL,
+        tools.extend([_card_layout.card_tool(user, START_WORKOUT_SESSION_TOOL),
+                      _card_layout.card_tool(user, SAVE_ROUTINE_TOOL), SET_LIFT_ANCHORS_TOOL,
                       RECONSTRUCT_ROUTINE_TOOL])
         if getattr(config, "PROGRAM_BUILDER_ENABLED", True):
             from agent_tools import ADJUST_PROGRAM_TOOL
@@ -2630,7 +2659,8 @@ def reply_tools(user) -> list:
             tools.append(RESET_WORKOUT_SESSION_TOOL)
         if config.SWAP_CARD_EXERCISE_TOOL_ENABLED:
             from agent_tools import SWAP_CARD_EXERCISE_TOOL, ADD_CARD_EXERCISE_TOOL, EDIT_CARD_EXERCISE_TOOL
-            tools.extend([SWAP_CARD_EXERCISE_TOOL, ADD_CARD_EXERCISE_TOOL, EDIT_CARD_EXERCISE_TOOL])
+            tools.extend([_card_layout.card_tool(user, t) for t in
+                          (SWAP_CARD_EXERCISE_TOOL, ADD_CARD_EXERCISE_TOOL, EDIT_CARD_EXERCISE_TOOL)])
         if config.CARD_LINK_FALLBACK_ENABLED:
             from agent_tools import SET_CARD_DELIVERY_TOOL
             tools.append(SET_CARD_DELIVERY_TOOL)
@@ -2828,11 +2858,15 @@ def reply_tools(user) -> list:
         import calendar_not_theirs as _calendar_not_theirs_tools
         tools.extend(_calendar_not_theirs_tools.tools())  # calendar entries they say are not theirs, in their words
         import day_one as _day_one_tools
-        tools.extend(_day_one_tools.tools())              # set_plan: the plan, set together once they agree
+        tools.extend(_day_one_tools.tools(user))          # set_plan: the plan, set together once they agree
+        import pace as _pace_tools
+        tools.extend(_pace_tools.tools(user))             # set_pace, pace_talk: the goal's date and the pace agreed
         import charts as _charts_tools
         tools.extend(_charts_tools.tools())               # days side by side, or a change over time, as a picture
         from workouts import share_send as _share_send_tools
         tools.extend(_share_send_tools.tools(user))       # a finished workout as a picture for their story
+        if config.START_WORKOUT_TOOL_ENABLED:
+            tools.extend(_card_layout.tools(user))            # set_card_layout: what sits on their card beside the rows
         # The meal builds (trial.py): for the list everyone is sent (user None) each answers by its switch alone,
         # so a build given to everyone is on the shared list, stored once, and not re-sent after each person's text.
         import food_reference as _food_reference
@@ -2943,6 +2977,17 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
                     context += "\n\n" + _ds
             except Exception:  # noqa: BLE001
                 pass
+        # Words in a text of theirs that can mean an injury, a condition, an allergy or a diet (safety_mentions.py):
+        # code only spotted them, so the coach is shown the text and decides what to keep. Reply turns only, in
+        # the part of the turn that is not cached. The ids are marked shown once the first model call is back.
+        try:
+            import safety_mentions as _safety_mentions
+            _sm, _sm_ids = _safety_mentions.for_reply_turn(user)
+            if _sm:
+                context += "\n\n" + _sm
+        except Exception as e:  # noqa: BLE001 - never cost a turn
+            _sm_ids = []
+            logger.warning("SAFETY_MENTIONS_BLOCK_FAILED user=%s err=%s", user.id, e)
         # A continuation: the previous reply already went out AFTER this text was in the
         # thread (live 2026-10-10 02:35: "it's late. go sleep" to a 58s-old "look at the
         # time rn", right after the rundown). The model is told, and may stay silent.
@@ -3320,6 +3365,11 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
             _t_gate = time.perf_counter()
             turn_gate.pass_()
             _st["timing"]["gate_ms"] = round((time.perf_counter() - _t_gate) * 1000)
+
+        if i == 0 and _sm_ids:
+            # The coach has read the texts code flagged (safety_mentions.py), on a turn that is going ahead: a turn a
+            # newer text stopped was raised out of just above and shows them again.
+            _safety_mentions.mark_shown(user.id, _sm_ids)
 
         stop = getattr(resp, "stop_reason", None)
         block_types = [getattr(b, "type", None) for b in resp.content]

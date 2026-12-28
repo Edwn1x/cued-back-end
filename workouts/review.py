@@ -63,7 +63,7 @@ def exercise_history(session, user_id: int, slug: str, *, exclude_session_id=Non
     """Last `limit` sessions with done sets of this exercise: [{date, sets: [(w, r)], best}]."""
     q = (session.query(WorkoutSession.id, WorkoutSession.date, WorkoutSession.finished_at)
          .join(SetLog, SetLog.session_id == WorkoutSession.id)
-         .filter(WorkoutSession.user_id == user_id, SetLog.exercise == slug, SetLog.done.is_(True),
+         .filter(WorkoutSession.user_id == user_id, SetLog.exercise == slug, SetLog.done.is_(True), SetLog.warmup.isnot(True),
                  WorkoutSession.status != "deleted"))
     if exclude_session_id:
         q = q.filter(WorkoutSession.id != exclude_session_id)
@@ -71,7 +71,7 @@ def exercise_history(session, user_id: int, slug: str, *, exclude_session_id=Non
     out = []
     for sid, date, finished_at in rows:
         sets = [(float(s.actual_weight or 0), int(s.actual_reps or 0)) for s in
-                session.query(SetLog).filter(SetLog.session_id == sid, SetLog.exercise == slug, SetLog.done.is_(True))
+                session.query(SetLog).filter(SetLog.session_id == sid, SetLog.exercise == slug, SetLog.done.is_(True), SetLog.warmup.isnot(True))
                 .order_by(SetLog.set_index).all() if s.actual_reps]
         if sets:
             out.append({"date": (finished_at or date).strftime("%b %-d"), "sets": sets, "best": max(sets)})
@@ -91,8 +91,18 @@ def session_facts(session_id: int) -> dict | None:
         user = session.get(User, ws.user_id)
         s = summarize(session, ws)
         rows = session.query(SetLog).filter(SetLog.session_id == ws.id).order_by(SetLog.id).all()
-        order, by_ex = [], {}
+        from workouts import kinds, benchmarks
+        order, by_ex, other = [], {}, {}
         for r in rows:
+            if kinds.stored(r) in ("added", "hold", "dist"):
+                # Not a weight and a rep count (workouts/kinds.py): its plan and what they did are kept as the row
+                # reads, and it is never given a next-time number by the step rule.
+                o = other.setdefault(r.exercise, {"slug": r.exercise, "label": r.exercise_label or r.exercise,
+                                                  "kind": r.kind, "detail": kinds.clean_detail(r.detail), "rows": []})
+                o["rows"].append(r)
+                if r.exercise not in order:
+                    order.append(r.exercise)
+                continue
             if r.exercise not in by_ex:
                 by_ex[r.exercise] = {"slug": r.exercise, "label": r.exercise_label or r.exercise, "planned": [], "done": [], "sources": set()}
                 order.append(r.exercise)
@@ -103,6 +113,21 @@ def session_facts(session_id: int) -> dict | None:
                 e["sources"].add(r.source or "")
         exercises = []
         for slug in order:
+            if slug in other:
+                o = other[slug]
+                did = [x for x in o["rows"] if kinds.did(x)]
+                before = benchmarks.sessions(session, ws.user_id, slug, exclude_session_id=ws.id)
+                exercises.append({
+                    "slug": slug, "label": o["label"], "kind": o["kind"], "detail": o["detail"],
+                    "plan_text": kinds.set_text(o["rows"][0], planned=True), "sets_planned": len(o["rows"]),
+                    "done_texts": [kinds.set_text(x) for x in did], "skipped": not did,
+                    "before": [f"{b['date']}: best {b['best']}" for b in before], "is_new": not before,
+                    # the keys a loaded lift carries, empty, so nothing that reads them moves this row
+                    "planned_weight": 0.0, "planned_reps": 0, "done": [], "best": None, "hit_all": False,
+                    "missed_reps": False, "jumped": False, "history": [],
+                    "sources": sorted({x.source for x in did if x.source}),
+                })
+                continue
             e = by_ex[slug]
             planned_w = max((w for w, _ in e["planned"]), default=0.0)
             planned_r = max((r for _, r in e["planned"]), default=0)
@@ -123,6 +148,7 @@ def session_facts(session_id: int) -> dict | None:
         return {
             "session_id": ws.id, "user_id": ws.user_id, "name": user.name if user else "",
             "key": ws.template_key, "status": ws.status, "minutes": s["minutes"], "volume_lb": s["volume_lb"],
+            **({"title": s["title"]} if s.get("title") else {}),      # the name the coach gave the card, if any
             "prs": s["prs"], "sets_done": s["sets_done"], "sets_planned": s["sets_planned"],
             "n_done_sessions": n_done, "first": n_done <= 1 and ws.status == "done",
             "exercises": exercises, "readiness": readiness,
@@ -154,7 +180,10 @@ def _readiness(user, session) -> dict:
 
 def facts_text(f: dict, *, for_plan: bool = False) -> str:
     lines = [f"## SESSION {'PLAN' if for_plan else 'FACTS'} (code-assembled — every number here is real)",
-             f"- day: {f['key']} · level: {f['level']} · goal: {f['goal'] or 'n/a'} · equipment: {f['equipment'] or 'gym'}"
+             f"- day: {f['key']}"
+             # the name on their card, when the coach gave it one: what they see, so what the session is called
+             + (f" · the card is named \"{f['title']}\", call the session that" if f.get("title") else "")
+             + f" · level: {f['level']} · goal: {f['goal'] or 'n/a'} · equipment: {f['equipment'] or 'gym'}"
              + (f" · injuries: {f['injuries'][:80]}" if f['injuries'] else "")]
     if not for_plan:
         lines.append(f"- done: {f['sets_done']}/{f['sets_planned']} sets · {f['minutes']} min · {f['volume_lb']:,} lb"
@@ -162,6 +191,18 @@ def facts_text(f: dict, *, for_plan: bool = False) -> str:
         if f["prs"]:
             lines.append("- PRs: " + "; ".join(f["prs"]))
     for e in f["exercises"]:
+        if e.get("kind"):
+            name = e["label"] + (f" ({e['detail']})" if e.get("detail") else "")
+            plan = f"{e['sets_planned']} × {e['plan_text']}"
+            before = "; ".join(e["before"][:3]) or ("never done it" if for_plan else "first time")
+            tail = (f" · {'history' if for_plan else 'before'}: {before}" + (" · NEW TO THEM" if e["is_new"] else "")
+                    + " · repeats what they did until you change the number")
+            if for_plan:
+                lines.append(f"- {name}: plan {plan}{tail}")
+            else:
+                did = " · ".join(e["done_texts"]) or "skipped"
+                lines.append(f"- {name}: plan {plan} → did {did}" + (" [skipped]" if e["skipped"] else "") + tail)
+            continue
         plan = f"{_fmt(e['planned_weight'])}×{e['planned_reps']}×{e['sets_planned']}" if e["planned_weight"] else f"{e['planned_reps']}×{e['sets_planned']}"
         if for_plan:
             src = ", ".join(e["sources"]) if e["sources"] else ""
@@ -294,7 +335,7 @@ def _bound_decisions(f: dict, nxt: dict) -> dict:
     out = {}
     for slug, v in (nxt or {}).items():
         e = by_slug.get(slug)
-        if not e or not isinstance(v, dict):
+        if not e or not isinstance(v, dict) or e.get("kind"):     # a hold or added weight moves on the coach's word
             continue
         try:
             w = float(v.get("weight")) if v.get("weight") is not None else None

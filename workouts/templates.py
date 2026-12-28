@@ -20,6 +20,14 @@ class ExerciseTemplate:
     default_weight: float
     plate_step: float    # 5 upper / 10 lower
     rep_step: int = 0    # bodyweight progression: +reps when every planned rep was hit
+    # What a set of it is (workouts/kinds.py). None: the row there always was, weight x reps or reps alone.
+    kind: str | None = None
+    seconds: int = 0     # a hold's length, or an interval's target time
+    detail: str = ""     # shown small under the name ("20 mm edge"); display only
+    distance_m: float = 0.0
+    given: bool = False  # the coach passed these numbers for this session: they are the plan, history does not move them
+    rest: int = 0        # seconds the coach planned between sets of it (workouts/kinds.clean_rest); 0 = none planned
+    warmup: int = 0      # warm-up sets the coach planned before its working sets (workouts/warmups.py); 0 = none
 
 
 def _ex(slug, label, sets, reps, weight, step):
@@ -276,6 +284,37 @@ def day_label(key: str | None) -> str:
     return key.replace("_", " ")
 
 
+# ─── what a session is called ────────────────────────────────────────────────
+#
+# A session is filed under a day (its template_key), and until 2026-12-28 that day was also its name everywhere: a
+# run built on "legs" and a hangboard session built on "pull" were legs and pull on the bubble, in the summary and on
+# the picture they share. The coach can now give a card a title; these three are the only place that rule lives.
+
+MAX_TITLE = 24
+
+
+def clean_title(raw) -> str | None:
+    """A card's title as the coach passed it: one line, at most MAX_TITLE characters. Anything else (empty, longer,
+    not text) is no title, and the card carries its day's name. Never cut to fit: half a name is worse than the day."""
+    if not isinstance(raw, str):
+        return None
+    t = " ".join(raw.split())
+    return t if 0 < len(t) <= MAX_TITLE else None
+
+
+def title_of(session) -> str | None:
+    """The title on a session, or None. Takes a WorkoutSession, or a dict that describes one (the card state's
+    `session`, a summary)."""
+    raw = session.get("title") if isinstance(session, dict) else getattr(session, "title", None)
+    return clean_title(raw)
+
+
+def session_name(session) -> str:
+    """What a session is called wherever its name is read: the title the coach gave its card, else its day."""
+    key = session.get("template_key") if isinstance(session, dict) else getattr(session, "template_key", None)
+    return title_of(session) or day_label(key)
+
+
 _PART_WORD_RE = re.compile(r"[a-z]+")
 # Day separators, strongest first. The strongest one present that yields ≥2 pieces
 # wins, so "chest/bis, back/tris, legs" splits on commas (slash joins parts) while
@@ -358,10 +397,89 @@ def _custom_template(entry) -> ExerciseTemplate | None:
         rep_step = int(entry.get("rep_step") or 0)
     except (TypeError, ValueError):
         return None
+    label = str(entry.get("label") or slug.replace("_", " ")).strip()
+    kind = entry.get("kind")
+    from workouts import kinds as _kinds
+    rest = _kinds.clean_rest(entry.get("rest")) or 0        # the rest saved with the row, when the coach planned one
+    from workouts.warmups import clean_count
+    warm = clean_count(entry.get("warmup")) or 0            # and the warm-ups saved with it
+    if kind in ("added", "hold", "dist", "reps", "load"):
+        # A row saved with its kind (the coach's save_routine with `exercises`). A hold or an interval has no reps.
+        try:
+            seconds = int(entry.get("seconds") or 0)
+            dist = float(entry.get("distance_m") or 0)
+        except (TypeError, ValueError):
+            return None
+        timed = _kinds.timed(kind)
+        if sets <= 0 or (timed and seconds <= 0) or (not timed and reps <= 0) or (kind == "dist" and dist <= 0):
+            return None
+        return ExerciseTemplate(slug, label, sets, 0 if timed else reps, weight, 0.0 if kind != "load" else step, 0,
+                                kind=kind, seconds=seconds if timed else 0,
+                                detail=_kinds.clean_detail(entry.get("detail"))[:_kinds.MAX_DETAIL], distance_m=dist,
+                                rest=rest, warmup=warm if kind == "load" else 0)
     if sets <= 0 or reps <= 0:
         return None
-    label = str(entry.get("label") or slug.replace("_", " ")).strip()
-    return ExerciseTemplate(slug, label, sets, reps, weight, step, rep_step)
+    return ExerciseTemplate(slug, label, sets, reps, weight, step, rep_step, rest=rest, warmup=warm)
+
+
+_SEC_SUFFIX = " (sec)"
+
+
+def for_person(tmpl: ExerciseTemplate, user) -> ExerciseTemplate:
+    """The template as this person's card takes it. With row kinds on for them, a hold written the old way (seconds
+    in the reps column and "(sec)" in the name: the library's planks and wall sits, a pasted routine's timed lines)
+    is a hold row with a plain name, and a bodyweight move the library knows (a push-up, a pull-up) is a reps row.
+    A row the library does not know, planned with no weight, stays the row it always was: a weight and reps, the
+    weight theirs to type on the card. For everyone else a template is what it was; one that was saved with a kind
+    is written the old way, so nothing they are sent changes."""
+    from dataclasses import replace
+    from workouts import kinds as _kinds
+    if _kinds.enabled(user):
+        if tmpl.kind is None and not tmpl.default_weight and tmpl.label.endswith(_SEC_SUFFIX):
+            return replace(tmpl, label=tmpl.label[:-len(_SEC_SUFFIX)], kind="hold", seconds=tmpl.reps, reps=0, rep_step=0)
+        if tmpl.kind is None and not tmpl.default_weight and tmpl.rep_step and _library_bodyweight(tmpl.slug):
+            return replace(tmpl, kind="reps")
+        if tmpl.kind == "dist" and not _kinds.intervals(user):
+            return replace(tmpl, kind="hold", distance_m=0.0)
+        return tmpl
+    if tmpl.kind is None:
+        return replace(tmpl, rest=0) if tmpl.rest else tmpl
+    if _kinds.timed(tmpl.kind):
+        return replace(tmpl, label=(tmpl.label + _SEC_SUFFIX)[:60], reps=tmpl.seconds, default_weight=0.0, plate_step=0.0,
+                       rep_step=10, kind=None, seconds=0, detail="", distance_m=0.0, given=False, rest=0)
+    return replace(tmpl, kind=None, detail="", given=False, rest=0)
+
+
+def _library_bodyweight(slug: str) -> bool:
+    """The library has this move as one done with their own body: no weight, progressed in reps."""
+    lib = template_for_slug(slug)
+    return lib is not None and not lib.default_weight and bool(lib.rep_step)
+
+
+def own_name_for_kind(name: str, slug: str, kind: str | None, user) -> tuple[str, str] | None:
+    """(slug, label) from the name itself when the library lift a hint mapped it to is another kind of row, else
+    None. A weighted dip (added weight) is not the library's chair dip (reps), and a timed wall squat is not the
+    barbell squat: the same lift is the same kind of row. Asked only where a kind was named."""
+    if not kind:
+        return None
+    lib = template_for_slug(slug)
+    if lib is None:
+        return None
+    lib_kind = for_person(lib, user).kind or "load"
+    if lib_kind == kind:
+        return None
+    clean = re.sub(r"\s+", " ", (name or "").strip().lower())[:60]
+    own = re.sub(r"[^a-z0-9]+", "_", clean).strip("_")[:40].strip("_")
+    return (own, clean) if own and own != slug else None
+
+
+def template_for_slug(slug: str) -> ExerciseTemplate | None:
+    """The library's template for a slug (any of the libraries), or None for a lift the library does not have."""
+    for exs in _all_templates():
+        for e in exs:
+            if e.slug == slug:
+                return e
+    return None
 
 
 def custom_templates_for(user) -> dict[str, list[ExerciseTemplate]]:

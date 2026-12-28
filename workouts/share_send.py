@@ -85,6 +85,13 @@ def day_words(template_key: str | None) -> str:
     return f"{_ONE_OF.get(label, label)} day"
 
 
+def session_words(s: dict) -> str:
+    """What the card calls the session: the title the coach gave it ("hangboard"), else its day in words."""
+    from workouts.templates import title_of
+    named = title_of(s)
+    return named.lower() if named else day_words(s.get("template_key"))
+
+
 def marker(style: str, *, theirs: bool = False, clear: bool = False) -> str:
     """The body of a card's Message row: what the coach reads in the thread, and what a tapback is read back from."""
     more = ", clear background" if clear else (", on their picture" if theirs else "")
@@ -142,7 +149,8 @@ def _load(*, session_id: int | None = None, user_id: int | None = None, now: dat
         user = session.get(User, ws.user_id)
         if user is None or not user.phone or getattr(user, "archived_at", None):
             return None
-        s = summarize(session, ws)
+        from workouts import units
+        s = summarize(session, ws, unit=units.of(user))     # the story card reads the unit their card does
         if not s.get("sets_done"):
             return None
         state = dict(user.share_card) if isinstance(user.share_card, dict) else {}
@@ -153,7 +161,7 @@ def _load(*, session_id: int | None = None, user_id: int | None = None, now: dat
         n_done = (session.query(WorkoutSession.id)
                   .filter(WorkoutSession.user_id == user.id, WorkoutSession.status == "done").count())
         when = ws.finished_at or ws.date
-        about = {"label": day_words(s.get("template_key")),
+        about = {"label": session_words(s),
                  "when": to_local(when, user).strftime("%a · %b %-d").lower() if when else "",
                  "avoid": tuple(recent), "session_no": n_done or None, "week": _week(user, session)}
         job = _Job(user_id=user.id, phone=user.phone, session_id=ws.id, s=s, about=about, state=state,

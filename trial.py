@@ -42,6 +42,16 @@ SWITCHES = (
     "MEAL_PHOTO_KEPT_ENABLED",                  #      a texted photo is kept a few hours and can be looked at again
     # 2026-12-27, the same way.
     "SHARE_CARD_ENABLED",                       #      a finished workout as a picture for an Instagram story
+    # 2026-12-27, the flexible workout card, the same way: merged off, on for the list.
+    "CARD_ROW_KINDS_ENABLED",                   #      a card row has a kind (added weight, a timed hold); the goal line
+    "CARD_COACH_LAYOUT_ENABLED",                #      the coach's card tools take the kind; set_card_layout
+    "CARD_INTERVALS_ENABLED",                   #      distance-and-time rows and the hold timer
+    # 2026-12-28, the same way.
+    "CARD_WARMUPS_ENABLED",                     #      a set can be a warm-up, left out of PRs, totals and progression
+    "CARD_UNITS_ENABLED",                       #      a person can have their card in kilograms (workouts/units.py)
+    "PLAN_FROM_FACTS_ENABLED",                  #      the plan step hands the coach facts, not a number (day_one.py)
+    # 2026-12-28, the same way.
+    "PACE_WITH_PERSON_ENABLED",                 #      a goal weight and date, three paces, held to it (pace.py)
 )
 
 
@@ -52,6 +62,12 @@ SWITCHES = (
 SUITE_PREDATES = (
     "MEAL_AMOUNTS_ENABLED", "FOOD_REFERENCE_ENABLED", "MEAL_PORTIONS_ENABLED", "MEAL_PHOTO_KEPT_ENABLED",
     "SHARE_CARD_ENABLED",
+    # The same for the flexible card: its tests (tests/tier1/test_card_kinds.py and beside it) switch it on.
+    "CARD_ROW_KINDS_ENABLED", "CARD_COACH_LAYOUT_ENABLED", "CARD_INTERVALS_ENABLED", "CARD_WARMUPS_ENABLED",
+    # The same for the card in kilograms (tests/tier1/test_card_units.py).
+    "CARD_UNITS_ENABLED",
+    "PLAN_FROM_FACTS_ENABLED",                  # the suite's plan-step tests pin the number code proposed
+    "PACE_WITH_PERSON_ENABLED",                 # the suite pins the range set_targets takes, under-18s included
 )
 
 # Builds from that merge that have since gone on for everyone (their default in config.py is on). They stay in

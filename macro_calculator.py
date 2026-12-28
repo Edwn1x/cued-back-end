@@ -449,6 +449,8 @@ def calculate_targets(user, session=None) -> dict:
     eff_steps = _effective_avg_steps(user, session)
     level = activity_level_index(eff_steps, days_count)
     adult_bmi = weight_kg / (height_cm / 100.0) ** 2
+    # What the maintenance figure rests on, for a reader that has to say how sure it is (day_one's plan facts).
+    basis = {"steps": int(eff_steps) if eff_steps else None, "training_days": days_count, "teen": age <= TEEN_MAX_AGE}
     if age <= TEEN_MAX_AGE:
         # Teen: the EER IS the maintenance number. `bmr` reports the sedentary
         # (PA=1.0) requirement — the closest analog for the log line and the
@@ -473,6 +475,7 @@ def calculate_targets(user, session=None) -> dict:
             tdee = ceiling
         else:
             tdee = tdee_iom
+        basis.update(tdee_adult=adult_tdee, tdee_teen=tdee_iom, capped=tdee != tdee_iom)
         multiplier = None
     elif days_count >= TEN_HAAF_MIN_DAYS and not _untrained(user) and adult_bmi < OBESE_BMI:
         # Ten Haaf was fit on lean athletes and charges 11.9 kcal per kg of TOTAL weight
@@ -575,6 +578,7 @@ def calculate_targets(user, session=None) -> dict:
         "goal_limits": g["limits"],
         "activity_level": level,
         "reference_weight_lbs": round(ref_lbs, 1),
+        "basis": basis,
     }
 
 
@@ -734,6 +738,29 @@ def override_bounds(computed: int) -> tuple[int, int]:
     return lo, hi
 
 
+def calorie_pick_bounds(user, computed: dict, session=None) -> tuple[int, int, int, dict | None]:
+    """(lo, hi, centre, pace) for a calorie number set for this person. THE one function both set_targets
+    (apply_target_override) and the plan step (day_one.allowed) ask.
+
+    Today's rule: TARGET_OVERRIDE_PCT either side of the centre, which is the formula's number for their goal, or the
+    goal rule applied to the maintenance number they brought. Then the pace agreed with them moves the bottom
+    (pace.calorie_range; PACE_WITH_PERSON_ENABLED). With that switch off, or for someone it leaves alone, this is
+    override_bounds(centre) and pace is None."""
+    centre = int(computed["calories"])
+    stored = getattr(user, "reported_maintenance", None)
+    if stored:
+        centre = max(apply_goal(int(stored), getattr(user, "goal", None) or "", **goal_profile(user))["calories"],
+                     CALORIE_FLOOR)
+    lo, hi = override_bounds(centre)
+    info = None
+    try:
+        import pace as _pace
+        lo, hi, info = _pace.calorie_range(user, computed, lo, hi, session=session)
+    except Exception as e:  # noqa: BLE001 — a pace must never break a set
+        logger.warning("PACE_BOUNDS_FAILED user=%s err=%s", getattr(user, "id", None), e)
+    return int(lo), int(hi), centre, info
+
+
 # A maintenance number the user brings from months of their own tracking (an app's
 # TDEE, a coach's number) is better evidence than an equation — but only within
 # reason. It's accepted when it sits within this share of OUR maintenance estimate;
@@ -822,11 +849,7 @@ def apply_target_override(user_id: int, *, calories=None, protein=None, note: st
                 maint_result = {"accepted": False, "reported": maintenance, "reason": "not a number"}
         # The calorie band's centre: their (accepted, stored) maintenance through the
         # goal rule, else the computed calories.
-        basis_cal = computed["calories"]
-        stored_m = getattr(user, "reported_maintenance", None)
-        if stored_m:
-            basis_cal = max(apply_goal(int(stored_m), user.goal or "", **goal_profile(user))["calories"],
-                            CALORIE_FLOOR)
+        cal_lo, cal_hi, basis_cal, cal_pace = calorie_pick_bounds(user, computed, session=session)
         if maint_result is not None:
             maint_result["basis_calories"] = basis_cal
         for field, asked in (("calories", calories), ("protein", protein)):
@@ -838,10 +861,15 @@ def apply_target_override(user_id: int, *, calories=None, protein=None, note: st
                 rejected[field] = {"asked": asked, "reason": "not a number"}
                 continue
             centre = basis_cal if field == "calories" else computed[field]
-            lo, hi = override_bounds(centre)
+            lo, hi = (cal_lo, cal_hi) if field == "calories" else override_bounds(centre)
             by_person = field == "protein" and fit_person()
             if by_person:
                 lo, hi = protein_pick_bounds(user, computed)
+            # A number set by hand, or one a hand-typed text named, is inside the range whatever the formula says.
+            import hand_texts
+            lo, hi, from_text = hand_texts.widen(user, session, field, asked, lo, hi)
+            if from_text:
+                hand_texts.record(user, **{field: asked}, source="text")
             if lo <= asked <= hi:
                 accepted[field] = asked
             else:
@@ -850,6 +878,8 @@ def apply_target_override(user_id: int, *, calories=None, protein=None, note: st
                     rejected[field].update(by="person", cutting=(computed.get("goal_pct") or 0) < 0)
                 if field == "calories" and centre != computed[field]:
                     rejected[field]["basis"] = centre
+                if field == "calories" and cal_pace:
+                    rejected[field]["pace"] = cal_pace
         if accepted:
             if "calories" in accepted:
                 user.calorie_target = accepted["calories"]
