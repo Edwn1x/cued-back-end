@@ -49,6 +49,9 @@ SWITCHES = (
     # 2026-12-28, the same way.
     "CARD_WARMUPS_ENABLED",                     #      a set can be a warm-up, left out of PRs, totals and progression
     "CARD_UNITS_ENABLED",                       #      a person can have their card in kilograms (workouts/units.py)
+    "PLAN_FROM_FACTS_ENABLED",                  #      the plan step hands the coach facts, not a number (day_one.py)
+    # 2026-12-28, the same way.
+    "PACE_WITH_PERSON_ENABLED",                 #      a goal weight and date, three paces, held to it (pace.py)
 )
 
 
@@ -63,6 +66,8 @@ SUITE_PREDATES = (
     "CARD_ROW_KINDS_ENABLED", "CARD_COACH_LAYOUT_ENABLED", "CARD_INTERVALS_ENABLED", "CARD_WARMUPS_ENABLED",
     # The same for the card in kilograms (tests/tier1/test_card_units.py).
     "CARD_UNITS_ENABLED",
+    "PLAN_FROM_FACTS_ENABLED",                  # the suite's plan-step tests pin the number code proposed
+    "PACE_WITH_PERSON_ENABLED",                 # the suite pins the range set_targets takes, under-18s included
 )
 
 # Builds from that merge that have since gone on for everyone (their default in config.py is on). They stay in
