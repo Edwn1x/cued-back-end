@@ -33,7 +33,7 @@ GOAL = ("Move my body weight around easier for rock climbing: freely do weighted
         "arm lock-offs")
 WORDS = ("I climb around 4-5 times a week usually 2 hour sessions. I'm able to do around 20 pull ups at max reps, "
          "and can do a max weighted pull up of around +60 lbs")
-CLIMBER = dict(name="Tristan", onboarding_step=3, preferred_channel="imessage", equipment="bodyweight", experience="none",
+CLIMBER = dict(name="Rowan", onboarding_step=3, preferred_channel="imessage", equipment="bodyweight", experience="none",
                current_split="none", height_ft=5, height_in=10, weight_lbs=155, age=20, gender="male",
                goal="strength", user_timezone="America/Los_Angeles", wake_time="08:00", sleep_time="00:00",
                goal_record={"destination": GOAL, "by": "2027-05-14", "status": "active",

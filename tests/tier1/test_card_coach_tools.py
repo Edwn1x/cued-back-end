@@ -17,7 +17,7 @@ import pytest
 
 import config
 from tests.factories import make_user
-from tests.tier1.test_card_kinds import HANG_DAY, TRISTAN_GOAL, _auth, _ex, _session, _state, _tap, climber, kinds_on  # noqa: F401
+from tests.tier1.test_card_kinds import HANG_DAY, CLIMBER_GOAL, _auth, _ex, _session, _state, _tap, climber, kinds_on  # noqa: F401
 
 CARD_TOOLS = ("log_workout", "start_workout_session", "save_routine", "swap_card_exercise", "add_card_exercise",
               "edit_card_exercise")
@@ -160,8 +160,8 @@ def test_a_first_card_of_hangs_asks_for_no_lift_numbers_and_calls_nothing_a_gues
     from agent_tools import dispatch_tool
     monkeypatch.setattr(config, "FIRST_CARD_ALONE_ENABLED", True, raising=False)
     # the same person at a gym with weights: a first lifting card would ask what they lift; this one has no lift on it
-    u = make_user(db, name="Tristan", onboarding_step=3, experience="intermediate", equipment="full_gym", current_split="none",
-                  preferred_channel="imessage", goal_record={"destination": TRISTAN_GOAL, "status": "active"})
+    u = make_user(db, name="Rowan", onboarding_step=3, experience="intermediate", equipment="full_gym", current_split="none",
+                  preferred_channel="imessage", goal_record={"destination": CLIMBER_GOAL, "status": "active"})
     out = dispatch_tool("start_workout_session", {"exercises": HANG_DAY[:3]}, u.id)
     assert out.startswith("ok: "), out
     assert "guess" not in out and "first card and nothing is known" not in out
