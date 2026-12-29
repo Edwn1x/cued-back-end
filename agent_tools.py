@@ -421,11 +421,9 @@ START_WORKOUT_SESSION_TOOL = {
         "day like chest_biceps / back_triceps / legs_shoulders / chest / arms); otherwise omit it "
         "and code picks the next day of their split. "
         "The weights on a FIRST card are calibrated by code from what they've told you they lift "
-        "(set_lift_anchors) or, failing that, from their sex / bodyweight / experience. On anyone's "
-        "first card with no lifts on file the result is 'error: first card…' telling you what to ask "
-        "(their working numbers if they train; ANY number, even the empty bar, if they're new) — ask "
-        "it in one line, then set_lift_anchors with the answer and the card sends itself; if they don't "
-        "know or say start light, call this again with no_anchors=true. "
+        "(set_lift_anchors). On anyone's first card with no lifts on file the card goes out with 0 on "
+        "every lift as a placeholder for them to fill in (the result says so); what they put in is what "
+        "the next card builds from. "
         "After 'ok', the result says what went out with the card: when it went by itself, your reply is the only "
         "words with it; when code's text already went with it, reply with exactly [silent]. Never a per-set prompt "
         "or a second intro. On 'error' tell them plainly. "
@@ -490,6 +488,9 @@ def _first_card_alone_note(r: dict) -> str:
            else "set from what they told you they lift")
     if r.get("no_lifts"):
         src = "the ones in your list"            # no row is a loaded lift: nothing was guessed or calibrated
+    elif r.get("placeholders"):
+        src = ("0 on every lift, as placeholders: nothing is known about what they lift, so they put in what they "
+               "use as they go (the weight on each set)")
     add_on = (" They have never opened a card: it is an iMessage add-on that is not on their phone yet, and one tap "
               "on the card adds it (nothing goes on their home screen, they never leave Messages)."
               if r.get("needs_add_on") else "")

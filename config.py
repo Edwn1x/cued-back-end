@@ -2333,6 +2333,10 @@ CARD_UNITS_ENABLED = os.getenv("CARD_UNITS_ENABLED", "true").lower() == "true"
 # Cards code sends with no coach reply around them (the setup sweep, a re-planned setup card) keep their line.
 # Off = the texts as before.
 CARD_WORDS_FROM_COACH_ENABLED = os.getenv("CARD_WORDS_FROM_COACH_ENABLED", "true").lower() == "true"
+# A first card with nothing known about what they lift goes out with 0 on the loaded lifts for them to fill in, instead
+# of the coach asking what they bench first (workouts/start.first_card_zeros). Founder 2026-12-28: "what if we just give
+# them the either an empty card or cards with exercises and zeros for place holders".
+FIRST_CARD_ZEROS_ENABLED = os.getenv("FIRST_CARD_ZEROS_ENABLED", "true").lower() == "true"
 
 # The trial list: the founder's own account (user 51) gets every build that is merged and not yet on for everyone,
 # whatever its switch says. Founder, 2026-12-22, on these three: first "only turn them on for me", then "lets just
