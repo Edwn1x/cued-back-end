@@ -949,3 +949,107 @@ def test_a_step_down_reaches_the_row_when_the_person_was_loaded_by_another_sessi
     assert "THE PACE WAS STEPPED DOWN from hard to firm" in block and "Their pace: firm" in block
     assert _row(db, u.id).features_introduced["pace"]["level"] == "firm"
     assert pace.current(person, NOW)["level"] == "firm"              # and the caller's copy reads the same
+
+
+# ── The numbers hold for the day (2026-12-28) ─────────────────────────────────────────────────────────────────────
+# Live, a teen's morning weigh-in in the sit-down moved the measured burn 3,340 to 3,360 between the number the coach
+# quoted and the range the tools took (2,780 to 2,800), and the coach had to correct itself in 5 of 5 runs.
+
+def _numbers(db, u, now):
+    import macro_calculator as mc
+    import pace
+    u = _row(db, u.id)
+    p = pace.person(u, db, None, now)
+    return {"weight": p["weight"], "burn": p["burn"], "resting": round(p["resting"]),
+            "lowest": {lv: pace.lowest_for(lv, p) for lv in pace.LEVELS},
+            "range": mc.calorie_pick_bounds(u, mc.calculate_targets(u), session=db)[:2]}
+
+
+def test_a_weighin_mid_conversation_moves_no_number_until_tomorrow(db, on, at):
+    from models import WeightLog
+    import pace
+    u, _ = _teen_ready(db, weighins=False)
+    for i in range(1, 14):
+        _eat(db, u, TODAY - timedelta(days=i), 3000)
+    for d in (14, 12, 10, 8, 6, 4, 2, 1):
+        _weigh(db, u, d, 151.0 - (14 - d) * 0.1)
+    before = _numbers(db, u, NOW)
+    assert before["burn"] and "measured" in pace.person(_row(db, u.id), db, None, NOW)["burn_from"]
+    # the morning's weigh-in, logged in the sit-down the way log_weight does it: a reading, and the form's weight
+    row = _row(db, u.id)
+    db.add(WeightLog(user_id=row.id, weight_lbs=148.0, weighed_at=NOW - timedelta(minutes=2)))
+    row.weight_lbs = 148.0
+    db.commit()
+    assert _numbers(db, u, NOW) == before
+    assert _numbers(db, u, NOW + timedelta(hours=3)) == before          # still today in Los Angeles
+    tomorrow = NOW + timedelta(days=1)
+    at(tomorrow)
+    after = _numbers(db, u, tomorrow)
+    assert after["weight"] < before["weight"] and after["burn"] != before["burn"]
+
+
+def test_the_first_weighin_ever_holds_for_the_rest_of_its_day(db, on):
+    from models import WeightLog
+    import pace
+    u, _ = _adult(db)
+    _goal(u, 180)
+    _weigh(db, u, 0, 199.0)                                              # this morning, their first
+    first = _numbers(db, u, NOW)
+    assert first["weight"] == 199.0
+    row = _row(db, u.id)
+    db.add(WeightLog(user_id=row.id, weight_lbs=196.0, weighed_at=NOW - timedelta(minutes=1)))
+    row.weight_lbs = 196.0
+    db.commit()
+    # the pace's numbers hold; set_targets' own range with no pace agreed is the formula's, as before, and moves
+    held = lambda n: {k: v for k, v in n.items() if k != "range"}
+    assert held(_numbers(db, u, NOW)) == held(first)
+
+
+def test_held_lowest_keeps_the_talks_hard_number_only_close_fresh_and_above_the_floor():
+    import pace
+    p = {"teen": True, "weight": 150.0, "burn": 3350, "resting": 1680.0, "computed": {"calories": 3000}}
+    live = pace.lowest_for("hard", p)
+    talk = lambda n, days=1: {"talk": {"at": (NOW - timedelta(days=days)).isoformat(), "numbers": {"hard": n}}}
+    assert pace.held_lowest("hard", p, {}, NOW) == live
+    assert pace.held_lowest("hard", p, talk(live - 20), NOW) == live - 20                   # the number they heard
+    assert pace.held_lowest("hard", p, talk(live - pace.STEP_SLACK), NOW) == live - pace.STEP_SLACK
+    assert pace.held_lowest("hard", p, talk(live - pace.STEP_SLACK - 10), NOW) == live      # moved too far: today's
+    assert pace.held_lowest("hard", p, talk(live + 20), NOW) == live                        # today's is lower: today's
+    assert pace.held_lowest("hard", p, talk(live - 20, days=15), NOW) == live              # a stale talk
+    assert pace.held_lowest("firm", p, talk(live - 20), NOW) == pace.lowest_for("firm", p)  # the talk is about hard
+    q = {**p, "burn": 2000, "resting": 1700.0}                          # held at the floor, never under it
+    floor = pace.floor_for("hard", True, 1700.0)
+    assert pace.held_lowest("hard", q, talk(floor - 20), NOW) == pace.lowest_for("hard", q) == floor
+
+
+def test_a_yes_the_day_after_the_talk_gets_the_number_gone_through(db, on, at):
+    import macro_calculator as mc
+    import pace
+    u, t = _teen_ready(db, weighins=True)
+    assert pace.handle_pace_talk(u.id, {**TALK, "who_knows": "my dad knows"}).startswith("ok")
+    row = _row(db, u.id)
+    st = dict(row.features_introduced["pace"])
+    live = pace.lowest_for("hard", pace.person(row, db, None, NOW))
+    assert st["talk"]["numbers"] == {"hard": live}
+    # overnight a weigh-in moved the burn: today's hard number is 20 over the one they heard yesterday
+    st["talk"] = {**st["talk"], "numbers": {"hard": live - 20}}
+    row.features_introduced = {**row.features_introduced, "pace": st}
+    db.commit()
+    _said(db, u, "ok yes. lets do it")
+    out = pace.handle_set_pace(u.id, {"level": "hard", "their_words": "yes lets do it"})
+    assert out.startswith("ok: their pace is hard") and f"takes {live - 20:,} to" in out
+    u = _row(db, u.id)
+    assert mc.calorie_pick_bounds(u, t)[0] == live - 20
+    assert mc.apply_target_override(u.id, calories=live - 20)["accepted"] == {"calories": live - 20}
+    assert f"eating no lower than {live - 20:,} a day" in pace.context_block(_row(db, u.id), db, NOW)
+
+
+def test_evaluate_reads_only_the_weighins_up_to_its_now(db):
+    import adaptive_targets
+    u, t = _adult(db)
+    _fortnight(db, u, 2300, 200.0, 198.0)
+    u = _row(db, u.id)
+    before = adaptive_targets.evaluate(u, db, NOW - timedelta(hours=1))
+    _weigh(db, u, 0, 190.0, NOW + timedelta(hours=4))                    # weighed after that instant
+    again = adaptive_targets.evaluate(_row(db, u.id), db, NOW - timedelta(hours=1))
+    assert again["weighins"] == before["weighins"] and again["est_expenditure"] == before["est_expenditure"]
