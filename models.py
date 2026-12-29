@@ -33,6 +33,25 @@ def experience_line(value) -> str | None:
     return line + "."
 
 
+
+def _places_on(user) -> bool:
+    """training_places.py: the places they train stand in for the Equipment and Gym lines (founder first)."""
+    try:
+        import training_places
+        return training_places.on(user)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _places_lines(user) -> list:
+    if not _places_on(user):
+        return []
+    try:
+        import training_places
+        return training_places.summary_lines(user)
+    except Exception:  # noqa: BLE001
+        return []
+
 class User(Base):
     __tablename__ = "users"
 
@@ -338,7 +357,7 @@ class User(Base):
             (experience_line(self.experience) if __import__("trial").on("WHAT_THEY_TRAIN_ENABLED", self)
              else (f"Experience: {self.experience}" if self.experience else None)),
             f"Has worked with a coach before: {self.prior_coaching}" if self.prior_coaching else None,
-            f"Equipment: {self.equipment}" if self.equipment else None,
+            (None if _places_on(self) else (f"Equipment: {self.equipment}" if self.equipment else None)),
             f"Injuries/limitations: {self.injuries}" if self.injuries else None,
             f"Activity level outside gym: {self.activity_level}" if self.activity_level else None,
             f"Diet: {self.diet}" if self.diet else None,
@@ -357,7 +376,8 @@ class User(Base):
             f"Wearable: {self.wearable}" if self.wearable else None,
             f"Motivation: {self.motivation}" if self.motivation else None,
             f"Food context (actual foods/restaurants they use): {self.food_context}" if self.food_context else None,
-            f"Gym: {self.which_gym}" if self.which_gym else None,
+            (None if _places_on(self) else (f"Gym: {self.which_gym}" if self.which_gym else None)),
+            *(_places_lines(self)),
             f"Meal plan: {self.meal_plan_status}" if self.meal_plan_status else None,
             f"Year: {self.year}" if self.year else None,
             f"Coaching branch: {self.coaching_branch}" if self.coaching_branch else None,
@@ -637,6 +657,9 @@ class WorkoutSession(Base):
     # day). Empty: the session is called by its day, as every session was before 2026-12-28
     # (workouts.templates.session_name is the one place that decides).
     title = Column(String(30))
+    # Where this session happens (training_places.py, 2026-12-28): a name from their list of places, or a few words for
+    # a one-off place. Empty: their usual place, as every session was before. The latest one is where they are.
+    place = Column(String(60))
 
     sets = relationship("SetLog", back_populates="session", order_by="SetLog.id",
                         cascade="all, delete-orphan")

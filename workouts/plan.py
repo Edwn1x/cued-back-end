@@ -149,7 +149,8 @@ def next_targets(session, user_id: int, tmpl, user=None) -> tuple[float, int, st
     return tmpl.default_weight, tmpl.reps, "template"
 
 
-def build_session(user, template_key: str, *, now=None, exercises=None, title: str | None = None) -> WorkoutSession:
+def build_session(user, template_key: str, *, now=None, exercises=None, title: str | None = None,
+                  place: str | None = None) -> WorkoutSession:
     """`exercises` (list[ExerciseTemplate]) = a ONE-OFF plan for this session — used
     instead of the day's template and never saved as the user's routine (a night at a
     friend's apartment gym, a deload, a time-boxed session). An EMPTY list is a blank card: they add the lifts
@@ -161,12 +162,18 @@ def build_session(user, template_key: str, *, now=None, exercises=None, title: s
     now = now or _utcnow()
     session = get_session()
     try:
-        ws = WorkoutSession(user_id=user.id, date=now, template_key=key, status="planned", title=title or None)
+        ws = WorkoutSession(user_id=user.id, date=now, template_key=key, status="planned", title=title or None,
+                            place=place or None)
         session.add(ws)
         session.flush()
         sources: dict[str, str] = {}
         from workouts.templates import for_person
-        for tmpl in (exercises if exercises is not None else day_template(user, key)):
+        if exercises is None:
+            # A card for a place on their list takes that place's equipment (training_places.py).
+            import training_places
+            day_user = training_places.for_card(user, place) if place else user
+            exercises = day_template(day_user, key)
+        for tmpl in exercises:
             tmpl = for_person(tmpl, user)        # a hold or an added-weight row, for those row kinds are on for
             tmpl = _as_they_do_it(session, user.id, tmpl)
             p = next_plan(session, user.id, tmpl, user=user)

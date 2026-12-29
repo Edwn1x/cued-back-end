@@ -239,11 +239,23 @@ def audience_skip_reason(user, session) -> str | None:
             return "away"                # home for break, travelling (where.py): not near the campus gym
     except Exception:  # noqa: BLE001
         pass
+    try:
+        import training_places
+        if training_places.on(user):
+            # Where they are is their latest card's place (or their first place): the beats are for the RSF only.
+            where = training_places.now_place(user)
+            if where and not training_places.is_rsf(where):
+                return f"place={where}"
+            where_skip = True
+        else:
+            where_skip = False
+    except Exception:  # noqa: BLE001
+        where_skip = False
     equipment = (getattr(user, "equipment", None) or "").strip().lower()
-    if equipment in ("home_gym", "bodyweight"):
+    if not where_skip and equipment in ("home_gym", "bodyweight"):
         return f"equipment={equipment}"
     gym = (getattr(user, "which_gym", None) or "").strip().lower()
-    if gym and gym != "rsf":
+    if not where_skip and gym and gym != "rsf":
         return f"gym={gym}"
     # Another campus on file (the form's `school` column, live since 2026-11-14): the RSF
     # meter is Berkeley's. 2026-12-04 07:25 PT user 104 (Harvey Mudd) and 09:25 user 106

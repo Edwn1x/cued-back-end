@@ -2648,7 +2648,8 @@ def reply_tools(user) -> list:
     if config.START_WORKOUT_TOOL_ENABLED:
         from agent_tools import (START_WORKOUT_SESSION_TOOL, SAVE_ROUTINE_TOOL, SET_LIFT_ANCHORS_TOOL,
                                   RECONSTRUCT_ROUTINE_TOOL)
-        tools.extend([_card_layout.card_tool(user, START_WORKOUT_SESSION_TOOL),
+        import training_places as _places_start
+        tools.extend([_places_start.start_tool(user, _card_layout.card_tool(user, START_WORKOUT_SESSION_TOOL)),
                       _card_layout.card_tool(user, SAVE_ROUTINE_TOOL), SET_LIFT_ANCHORS_TOOL,
                       RECONSTRUCT_ROUTINE_TOOL])
         if getattr(config, "PROGRAM_BUILDER_ENABLED", True):
@@ -2867,6 +2868,8 @@ def reply_tools(user) -> list:
         tools.extend(_share_send_tools.tools(user))       # a finished workout as a picture for their story
         if config.START_WORKOUT_TOOL_ENABLED:
             tools.extend(_card_layout.tools(user))            # set_card_layout: what sits on their card beside the rows
+        import training_places as _training_places
+        tools.extend(_training_places.tools(user))            # save_place: the places they train (founder first)
         # The meal builds (trial.py): for the list everyone is sent (user None) each answers by its switch alone,
         # so a build given to everyone is on the shared list, stored once, and not re-sent after each person's text.
         import food_reference as _food_reference

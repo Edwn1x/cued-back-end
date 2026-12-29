@@ -666,10 +666,28 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
                     f"heading out / at the gym / about to start, or if they ask for it. Reply with ONE short line "
                     f"that nods at the plan (no exercise list, no weights, don't say a card is coming) — e.g. "
                     f"\"bet, see u at the gym tonight\". Don't call this again this turn.")
+    if tool_input.get("place") and one_off is None:
+        # A place with less than their usual equipment needs the coach's list (workouts.start._needs_list_for).
+        try:
+            import training_places
+            from workouts.start import _needs_list_for
+            from models import get_session as _get_session, User as _User
+            _ps = _get_session()
+            try:
+                _pu = _ps.get(_User, user_id)
+                if _pu is not None and training_places.on(_pu):
+                    _needs_list_for(_pu, training_places._clean(tool_input["place"], training_places.NAME_MAX), None)
+            finally:
+                _ps.close()
+        except ValueError as e:
+            return f"error: nothing sent. {e}"
+        except Exception as e:  # noqa: BLE001 — the check never stops a card by accident
+            logger.warning("CARD_PLACE_CHECK_FAILED user=%s err=%s", user_id, e)
     try:
         r = start_workout_session(user_id, (tool_input.get("template_key") or "").strip() or None,
                                   no_anchors=bool(tool_input.get("no_anchors")),
-                                  one_off=one_off, setup=held_setup, title=tool_input.get("title"))
+                                  one_off=one_off, setup=held_setup, title=tool_input.get("title"),
+                                  place=tool_input.get("place"))
     except ValueError as e:
         return f"error: {e}"
     except Exception as e:  # noqa: BLE001 — a send failure must not crash the turn
@@ -690,6 +708,8 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
     # The name the card went out under, when the coach gave it one: said back, so what it calls the session in its
     # reply is what they see on the card.
     named = f' The card is named "{r["title"]}".' if r.get("title") else ""
+    if r.get("place"):
+        named += f' It is for {r["place"]}.'
     if r.get("blank"):
         after = (" It went out by itself, with nothing texted around it: your reply is the only words they get with it."
                  if alone else " Otherwise reply with exactly [silent].")
@@ -8736,6 +8756,7 @@ _HANDLERS = {
     "set_coaching_scope": lambda user_id, tool_input, **kw: __import__("coaching_scope").handle_set_coaching_scope(user_id, tool_input, **kw),
     "set_what_they_train": lambda user_id, tool_input, **kw: __import__("what_they_train").handle_set_what_they_train(user_id, tool_input, **kw),
     "set_card_layout": lambda user_id, tool_input, **kw: __import__("card_layout").handle_set_card_layout(user_id, tool_input, **kw),
+    "save_place": lambda user_id, tool_input, **kw: __import__("training_places").handle_save_place(user_id, tool_input, **kw),
     "mark_calendar_entry": lambda user_id, tool_input, **kw: __import__("calendar_not_theirs").handle_mark(user_id, tool_input, **kw),
     "set_plan": lambda user_id, tool_input, **kw: __import__("day_one").handle_set_plan(user_id, tool_input, **kw),
     "set_pace": lambda user_id, tool_input, **kw: __import__("pace").handle_set_pace(user_id, tool_input, **kw),

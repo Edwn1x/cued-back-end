@@ -320,6 +320,7 @@ MIGRATIONS = [
     # 2026-12-28: a name the coach gives a card, and the rest it plans between sets of an exercise. Both empty on
     # every existing row: a session is called by its day and no rest is counted, as before.
     "ALTER TABLE workout_sessions ADD COLUMN title VARCHAR(30)",
+    "ALTER TABLE workout_sessions ADD COLUMN place VARCHAR(60)",
     "ALTER TABLE set_logs ADD COLUMN rest_seconds INTEGER",
     # 2026-12-28: a warm-up set. Empty on every existing row: a working set, as before.
     "ALTER TABLE set_logs ADD COLUMN warmup BOOLEAN",
