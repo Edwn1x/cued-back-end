@@ -65,7 +65,7 @@ def _offset_seconds(s) -> int | None:
 
 # ─── the pull ────────────────────────────────────────────────────────────────
 
-def _upsert_day(session, user_id: int, day: str, **fields) -> None:
+def _upsert_day(session, user_id: int, day: str, *, detail: dict | None = None, **fields) -> None:
     row = (session.query(WearableDay)
            .filter(WearableDay.user_id == user_id, WearableDay.provider == SOURCE,
                    WearableDay.day == day).one_or_none())
@@ -75,7 +75,87 @@ def _upsert_day(session, user_id: int, day: str, **fields) -> None:
     for k, v in fields.items():
         if v is not None:
             setattr(row, k, v)
+    if detail:
+        row.detail = {**(row.detail or {}), **detail}      # a new dict, so the JSON column sees the change
     row.synced_at = _utcnow()
+
+
+# ─── everything else the watch sends (WEARABLE_FULL_ENABLED; wearable_full.py reads it) ─────────────────────────
+
+def _full_on(user_id: int) -> bool:
+    try:
+        import trial
+        return trial.on("WEARABLE_FULL_ENABLED", user_id)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+# (detail key, reader). Each is asked for on its own and a failure leaves the others and the daily row in place.
+_FULL_READERS = (
+    ("hrv", "get_hrv_detail_by_day"),
+    ("breathing", "get_breathing_by_day"),
+    ("breathing_by_stage", "get_breathing_by_stage"),
+    ("spo2", "get_oxygen_by_day"),
+    ("skin_temp", "get_skin_temp_by_day"),
+    ("vo2", "get_vo2_by_day"),
+    ("hr_zones", "get_hr_zones_by_day"),
+    ("workouts", "get_workouts_by_day"),
+    ("body_fat", "get_body_fat_by_day"),
+)
+
+
+def _local_end_day(s: dict, tz) -> str | None:
+    iv = s.get("interval") or {}
+    end_utc = _parse_ts(iv.get("endTime"))
+    if not end_utc:
+        return None
+    off = _offset_seconds(iv.get("endUtcOffset"))
+    local_end = (end_utc + timedelta(seconds=off)) if off is not None else \
+        end_utc.replace(tzinfo=timezone.utc).astimezone(tz).replace(tzinfo=None)
+    return local_end.date().isoformat()
+
+
+def _full_detail(token: str, start: date, end: date, window: list[str], sleep_sessions: list[dict],
+                 main_sleep: dict, tz, user_id: int) -> dict[str, dict]:
+    """{day: detail} for every day of the window. Lists (naps, workouts) are set for every day the read covered, so a
+    nap or a walk the watch later drops does not stay behind."""
+    out: dict[str, dict] = {d: {} for d in window}
+    for d in window:
+        sl = main_sleep.get(d)
+        if sl and sl.get("_mins"):
+            det = gh.sleep_detail(sl)
+            if (sl.get("metadata") or {}).get("nap"):
+                det["nap"] = True                      # no main sleep ended that day; this nap stands in for it
+            out[d]["sleep"] = det
+        out[d]["naps"] = []
+    for s in sleep_sessions:
+        if not (s.get("metadata") or {}).get("nap"):
+            continue
+        d = _local_end_day(s, tz)
+        chosen = main_sleep.get(d) or {}
+        if d not in out or (chosen.get("interval") or {}).get("startTime") == (s.get("interval") or {}).get("startTime"):
+            continue                                   # the nap that stands in for the night is not a nap besides
+        iv = s.get("interval") or {}
+        out[d]["naps"].append({"start": iv.get("startTime"), "end": iv.get("endTime"),
+                               "asleep": int(((s.get("summary") or {}).get("minutesAsleep")) or 0)})
+    try:
+        for d, v in gh.get_day_rollups(token, start, end).items():
+            if d in out:
+                out[d].update(v)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("GOOGLE_HEALTH_FULL_READ_FAILED user=%s what=rollups err=%s", user_id, str(e)[:160])
+    for key, fn in _FULL_READERS:
+        try:
+            got = getattr(gh, fn)(token, start, end)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("GOOGLE_HEALTH_FULL_READ_FAILED user=%s what=%s err=%s", user_id, key, str(e)[:160])
+            continue
+        for d in window:
+            if d in got:
+                out[d][key] = got[d]
+            elif key == "workouts":
+                out[d][key] = []
+    return out
 
 
 def _record_weight(session, user, sample: dict) -> bool:
@@ -160,11 +240,15 @@ def sync_user(user_id: int, *, days: int | None = None) -> dict:
         tz = _tz(user)
         integ = base.get_integration(session, user_id, SOURCE)
         first = not bool((integ.meta or {}).get("first_sync_done")) if integ else True
+        full_backfilled = bool((integ.meta or {}).get("full_backfill_done")) if integ else False
     finally:
         session.close()
+    full = _full_on(user_id)
 
     if days is None:
         days = config.GOOGLE_HEALTH_BACKFILL_DAYS if first else config.GOOGLE_HEALTH_SYNC_DAYS
+        if full and not full_backfilled:
+            days = max(days, config.WEARABLE_FULL_BACKFILL_DAYS)    # the first full read reaches back for the nights
     days = max(1, int(days or 1))
     end = _local_today(tz)
     start = end - timedelta(days=days - 1)
@@ -191,6 +275,7 @@ def sync_user(user_id: int, *, days: int | None = None) -> dict:
         return {"error": str(e)[:120]}
 
     main_sleep = _main_sleep_by_day(sleep_sessions, tz)
+    detail = _full_detail(token, start, end, window, sleep_sessions, main_sleep, tz, user_id) if full else {}
 
     days_written = new_weights = 0
     session = get_session()
@@ -221,8 +306,8 @@ def sync_user(user_id: int, *, days: int | None = None) -> dict:
                 period = int(summ.get("minutesInSleepPeriod") or 0) or (asleep + int(summ.get("minutesAwake") or 0))
                 if period > 0:
                     fields["sleep_efficiency"] = min(100, int(round(100 * asleep / period)))
-            if fields:
-                _upsert_day(session, user_id, d, **fields)
+            if fields or any(v not in (None, [], {}) for v in (detail.get(d) or {}).values()):
+                _upsert_day(session, user_id, d, detail=detail.get(d), **fields)
                 days_written += 1
         for sample in weights:
             if _record_weight(session, user, sample):
@@ -232,7 +317,8 @@ def sync_user(user_id: int, *, days: int | None = None) -> dict:
         session.close()
 
     base.note_sync_success(user_id, SOURCE, first_sync_done=True,
-                           last_window=[start.isoformat(), end.isoformat()])
+                           last_window=[start.isoformat(), end.isoformat()],
+                           **({"full_backfill_done": True} if full else {}))
     logger.info("GOOGLE_HEALTH_SYNC user=%s window=%s..%s days=%s new_weights=%s", user_id, start, end,
                 days_written, new_weights)
     return {"days": days_written, "new_weights": new_weights, "window": [start.isoformat(), end.isoformat()]}
@@ -342,6 +428,12 @@ def wearable_context(user, session) -> str:
     integ = base.get_integration(session, user.id, SOURCE)
     if integ is None or integ.status not in ("connected", "error"):
         return ""
+    if _full_on(user.id):
+        try:
+            import wearable_full
+            return wearable_full.context(user, session, integ)
+        except Exception as e:  # noqa: BLE001 — the short block below still goes in
+            logger.warning("WEARABLE_FULL_CONTEXT_FAILED user=%s err=%s", user.id, e)
     tz = _tz(user)
     today = _local_today(tz)
     since = (today - timedelta(days=7)).isoformat()

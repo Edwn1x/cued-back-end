@@ -46,7 +46,8 @@ SCOPE = ("https://www.googleapis.com/auth/googlehealth.activity_and_fitness.read
          "https://www.googleapis.com/auth/googlehealth.sleep.readonly")
 ALL_SOURCES = "users/me/dataSourceFamilies/all-sources"
 WEARABLES = "users/me/dataSourceFamilies/google-wearables"
-ROLLUP_MAX_DAYS = {"total-calories": 14}      # the documented 14-day cap; others 90
+ROLLUP_MAX_DAYS = {"total-calories": 14, "heart-rate": 14, "active-minutes": 14,   # the documented 14-day caps;
+                   "calories-in-heart-rate-zone": 14}                             # others 90
 
 
 def _timeout() -> int:
@@ -281,11 +282,304 @@ def get_hrv_by_day(access_token: str, start: date, end: date) -> dict[str, float
 
 def get_sleep_sessions(access_token: str, start: date) -> list[dict]:
     """Reconciled sleep sessions ending on/after `start` (civil). Each: {interval:{startTime,
-    endTime,startUtcOffset,endUtcOffset}, type: MAIN_SLEEP|NAP, summary:{minutesAsleep,…}}."""
-    body = _get(access_token, "/users/me/dataTypes/sleep/dataPoints:reconcile",
-                params={"dataSourceFamily": WEARABLES,
-                        "filter": f'sleep.interval.civil_end_time >= "{start.isoformat()}"'})
-    return [dp.get("sleep") | {"name": dp.get("name")} for dp in (body.get("dataPoints") or []) if dp.get("sleep")]
+    endTime,startUtcOffset,endUtcOffset}, type: STAGES|CLASSIC, metadata:{mainSleep|nap}, summary:{minutesAsleep,…}}.
+    A page holds at most 25 sessions (the sleep guide), so a long window with naps goes on to the next page."""
+    pts = _list_all(access_token, "/users/me/dataTypes/sleep/dataPoints:reconcile",
+                    {"dataSourceFamily": WEARABLES,
+                     "filter": f'sleep.interval.civil_end_time >= "{start.isoformat()}"'})
+    return [dp.get("sleep") | {"name": dp.get("name")} for dp in pts if dp.get("sleep")]
+
+
+AWAKE_STRETCH_MIN = 5          # an awake stage this long or longer is a stretch the coach is told about
+
+
+def _mins_between(a: str | None, b: str | None) -> int:
+    try:
+        sa = datetime.fromisoformat(a.replace("Z", "+00:00"))
+        sb = datetime.fromisoformat(b.replace("Z", "+00:00"))
+        return max(0, int(round((sb - sa).total_seconds() / 60)))
+    except (AttributeError, TypeError, ValueError):
+        return 0
+
+
+def sleep_detail(s: dict) -> dict:
+    """Everything one reconciled sleep session says, as plain numbers, from the record the sleep call already
+    returns (no extra call). Live shape (2026-12-29): summary.{minutesInSleepPeriod,
+    minutesAsleep, minutesAwake, minutesToFallAsleep, minutesAfterWakeUp, stagesSummary[{type, minutes, count}]},
+    stages[{startTime, endTime, type: AWAKE|LIGHT|DEEP|REM}], shortAwakenings[{startTime, endTime, type}].
+    A CLASSIC night (no stages) has ASLEEP / RESTLESS / AWAKE in stagesSummary instead; those go through as named.
+    Times stay RFC3339 UTC; the reader turns them into the person's clock."""
+    summ = s.get("summary") or {}
+    out: dict = {"tracked": s.get("type")}
+    for key, field in (("in_bed", "minutesInSleepPeriod"), ("asleep", "minutesAsleep"), ("awake", "minutesAwake"),
+                       ("to_fall_asleep", "minutesToFallAsleep"), ("after_wake", "minutesAfterWakeUp")):
+        n = _num(summ.get(field), int)
+        if n is not None:
+            out[key] = n
+    stages: dict = {}
+    for st in summ.get("stagesSummary") or []:          # it can arrive twice over (spec, 2026-09-24): keep one per type
+        t = str(st.get("type") or "").lower()
+        if t and t not in stages:
+            stages[t] = {"min": _num(st.get("minutes"), int) or 0, "count": _num(st.get("count"), int) or 0}
+    if stages:
+        out["stages"] = stages
+    stretches = [[st.get("startTime"), st.get("endTime"), _mins_between(st.get("startTime"), st.get("endTime"))]
+                 for st in (s.get("stages") or []) if st.get("type") == "AWAKE"]
+    stretches = [x for x in stretches if x[2] >= AWAKE_STRETCH_MIN]
+    if stretches:
+        out["awake_stretches"] = stretches
+    first = {}
+    for st in s.get("stages") or []:
+        t = st.get("type")
+        if t in ("DEEP", "REM") and t.lower() not in first:
+            first[t.lower()] = _mins_between((s.get("interval") or {}).get("startTime"), st.get("startTime"))
+    if first:
+        out["first_after"] = first                       # minutes from lying down to the first deep / REM stage
+    short = s.get("shortAwakenings")
+    if isinstance(short, list):
+        out["short_wakes"] = len(short)
+    return out
+
+
+# ── everything else the API gives under the three scopes (wearable_full.py) ─────────────────────────────────────
+# Shapes below were read off a live account (Fitbit Air) on 2026-12-29, not only the reference pages.
+# Each reader returns {local date: plain numbers}; a type the device does not record comes back empty, not an error.
+
+def _secs(v) -> int | None:
+    """'3600s' → 3600."""
+    try:
+        return int(float(str(v).rstrip("s")))
+    except (TypeError, ValueError):
+        return None
+
+
+def _in_window(d: str | None, start: date, end: date) -> bool:
+    return bool(d) and start.isoformat() <= d <= end.isoformat()
+
+
+def daily_points(access_token: str, data_type: str, key: str, start: date, end: date) -> dict[str, dict]:
+    """A once-a-day type (daily-respiratory-rate, daily-oxygen-saturation, …) as {date: its payload}."""
+    field = data_type.replace("-", "_")
+    pts = _list_all(access_token, f"/users/me/dataTypes/{data_type}/dataPoints",
+                    {"filter": f'{field}.date >= "{start.isoformat()}"'})
+    out = {}
+    for dp in pts:
+        v = dp.get(key) or {}
+        d = _date_of(v.get("date"))
+        if _in_window(d, start, end):
+            out[d] = v
+    return out
+
+
+def _r1(v):
+    n = _num(v)
+    return round(n, 1) if n is not None else None
+
+
+def get_hrv_detail_by_day(access_token: str, start: date, end: date) -> dict[str, dict]:
+    """The nightly HRV record whole: the average (what hrv_rmssd keeps), deep-sleep HRV, the heart rate outside REM."""
+    out = {}
+    for d, v in daily_points(access_token, "daily-heart-rate-variability", "dailyHeartRateVariability", start, end).items():
+        row = {"avg": _r1(v.get("averageHeartRateVariabilityMilliseconds")),
+               "deep": _r1(v.get("deepSleepRootMeanSquareOfSuccessiveDifferencesMilliseconds")),
+               "non_rem_hr": _num(v.get("nonRemHeartRateBeatsPerMinute"), int),
+               "entropy": _r1(v.get("entropy"))}
+        out[d] = {k: x for k, x in row.items() if x is not None}
+    return out
+
+
+def get_breathing_by_day(access_token: str, start: date, end: date) -> dict[str, float]:
+    out = {}
+    for d, v in daily_points(access_token, "daily-respiratory-rate", "dailyRespiratoryRate", start, end).items():
+        n = _r1(v.get("breathsPerMinute"))
+        if n:
+            out[d] = n
+    return out
+
+
+def get_breathing_by_stage(access_token: str, start: date, end: date) -> dict[str, dict]:
+    """Breaths a minute in each sleep stage, keyed by the morning the sleep ended."""
+    since = datetime(start.year, start.month, start.day, tzinfo=timezone.utc) - timedelta(days=1)
+    pts = _list_all(access_token, "/users/me/dataTypes/respiratory-rate-sleep-summary/dataPoints",
+                    {"filter": f'respiratory_rate_sleep_summary.sample_time.physical_time >= "{since.strftime("%Y-%m-%dT%H:%M:%SZ")}"'})
+    out = {}
+    for dp in pts:
+        v = dp.get("respiratoryRateSleepSummary") or {}
+        d = _date_of(((v.get("sampleTime") or {}).get("civilTime") or {}).get("date"))
+        if not _in_window(d, start, end):
+            continue
+        row = {}
+        for stage, k in (("deep", "deepSleepStats"), ("light", "lightSleepStats"), ("rem", "remSleepStats"),
+                         ("all", "fullSleepStats")):
+            n = _r1((v.get(k) or {}).get("breathsPerMinute"))
+            if n:
+                row[stage] = n
+        if row:
+            out[d] = row
+    return out
+
+
+def get_oxygen_by_day(access_token: str, start: date, end: date) -> dict[str, dict]:
+    out = {}
+    for d, v in daily_points(access_token, "daily-oxygen-saturation", "dailyOxygenSaturation", start, end).items():
+        row = {"avg": _r1(v.get("averagePercentage")), "low": _r1(v.get("lowerBoundPercentage")),
+               "high": _r1(v.get("upperBoundPercentage"))}
+        row = {k: x for k, x in row.items() if x is not None}
+        if row.get("avg"):
+            out[d] = row
+    return out
+
+
+def get_skin_temp_by_day(access_token: str, start: date, end: date) -> dict[str, dict]:
+    """The night's skin temperature against the person's own baseline, in °C (what the Fitbit app shows as +/-)."""
+    out = {}
+    for d, v in daily_points(access_token, "daily-sleep-temperature-derivations", "dailySleepTemperatureDerivations",
+                             start, end).items():
+        night, base = _num(v.get("nightlyTemperatureCelsius")), _num(v.get("baselineTemperatureCelsius"))
+        if night is None or base is None:
+            continue
+        row = {"vs_usual": round(night - base, 2)}
+        sd = _num(v.get("relativeNightlyStddev30dCelsius"))
+        if sd is not None:
+            row["usual_spread"] = round(sd, 2)
+        out[d] = row
+    return out
+
+
+def get_vo2_by_day(access_token: str, start: date, end: date) -> dict[str, dict]:
+    out = {}
+    for d, v in daily_points(access_token, "daily-vo2-max", "dailyVo2Max", start, end).items():
+        n = _r1(v.get("vo2Max"))
+        if n:
+            out[d] = {"vo2max": n, **({"level": v["cardioFitnessLevel"]} if v.get("cardioFitnessLevel") else {})}
+    return out
+
+
+def get_hr_zones_by_day(access_token: str, start: date, end: date) -> dict[str, list]:
+    """Their heart-rate zones as the watch sets them: [[light, low bpm, high bpm], [moderate, …], …]."""
+    out = {}
+    for d, v in daily_points(access_token, "daily-heart-rate-zones", "dailyHeartRateZones", start, end).items():
+        zones = [[str(z.get("heartRateZoneType") or "").lower(), _num(z.get("minBeatsPerMinute"), int),
+                  _num(z.get("maxBeatsPerMinute"), int)] for z in v.get("heartRateZones") or []]
+        if zones:
+            out[d] = zones
+    return out
+
+
+def _rollup_by_day(access_token, data_type, start, end, pick) -> dict:
+    out = {}
+    for p in daily_rollup(access_token, data_type, start, end):
+        d = _date_of(p.get("civilStartTime"))
+        v = pick(p)
+        if d and v not in (None, {}, []):
+            out[d] = v
+    return out
+
+
+def get_day_rollups(access_token: str, start: date, end: date) -> dict[str, dict]:
+    """Every daily total the API rolls up, as {date: {name: value}}: distance, floors, climb, active minutes by level,
+    sitting time, active calories, the day's heart rate low / average / high, time in each heart-rate zone, and Active
+    Zone Minutes by zone. Each type is asked for on its own, so one the device does not record (floors on a Fitbit
+    Air) or one that fails leaves the rest in place."""
+    def lvl(p):
+        rows = (p.get("activeMinutes") or {}).get("activeMinutesRollupByActivityLevel") or []
+        return {str(r.get("activityLevel")).lower(): _num(r.get("activeMinutesSum"), int) or 0 for r in rows}
+
+    def zones(p):
+        rows = (p.get("timeInHeartRateZone") or {}).get("timeInHeartRateZones") or []
+        return {str(r.get("heartRateZone")).lower(): (_secs(r.get("duration")) or 0) // 60 for r in rows}
+
+    def hr(p):
+        v = p.get("heartRate") or {}
+        row = {"low": _num(v.get("beatsPerMinuteMin"), int), "avg": _num(v.get("beatsPerMinuteAvg"), int),
+               "high": _num(v.get("beatsPerMinuteMax"), int)}
+        return {k: x for k, x in row.items() if x is not None}
+
+    def azm(p):
+        v = p.get("activeZoneMinutes") or {}
+        return {"fat_burn": _num(v.get("sumInFatBurnHeartZone"), int) or 0,
+                "cardio": _num(v.get("sumInCardioHeartZone"), int) or 0,
+                "peak": _num(v.get("sumInPeakHeartZone"), int) or 0} if v else None
+
+    def mm_km(p, key, field):
+        n = _num((p.get(key) or {}).get(field))
+        return round(n / 1_000_000, 2) if n else None
+
+    picks = {
+        "distance_km": ("distance", lambda p: mm_km(p, "distance", "millimetersSum")),
+        "floors": ("floors", lambda p: _num((p.get("floors") or {}).get("countSum"), int)),
+        "climb_m": ("altitude", lambda p: (lambda n: round(n / 1000) if n else None)(
+            _num((p.get("altitude") or {}).get("gainMillimetersSum")))),
+        "active_min": ("active-minutes", lvl),
+        "sitting_min": ("sedentary-period", lambda p: (lambda s: s // 60 if s else None)(
+            _secs((p.get("sedentaryPeriod") or {}).get("durationSum")))),
+        "active_cal": ("active-energy-burned", lambda p: _num((p.get("activeEnergyBurned") or {}).get("kcalSum"), int)),
+        "hr": ("heart-rate", hr),
+        "hr_zone_min": ("time-in-heart-rate-zone", zones),
+        "azm": ("active-zone-minutes", azm),
+    }
+    out: dict[str, dict] = {}
+    for name, (data_type, pick) in picks.items():
+        try:
+            for d, v in _rollup_by_day(access_token, data_type, start, end, pick).items():
+                out.setdefault(d, {})[name] = v
+        except HealthAPIError as e:
+            if e.status == 401:
+                raise
+            logger.info("GOOGLE_HEALTH_ROLLUP_SKIPPED type=%s status=%s", data_type, e.status)
+    return out
+
+
+def get_workouts_by_day(access_token: str, start: date, end: date) -> dict[str, list]:
+    """Sessions the watch recorded (a walk it noticed, a run they started), keyed by the local day they began.
+    Filter on civil_start_time: the end-time members are refused (400, live 2026-12-29)."""
+    pts = _list_all(access_token, "/users/me/dataTypes/exercise/dataPoints",
+                    {"filter": f'exercise.interval.civil_start_time >= "{start.isoformat()}"'})
+    out: dict[str, list] = {}
+    for dp in pts:
+        e = dp.get("exercise") or {}
+        iv = e.get("interval") or {}
+        st = iv.get("startTime")
+        off = _secs(iv.get("startUtcOffset"))
+        try:
+            local = datetime.fromisoformat(st.replace("Z", "+00:00")) + timedelta(seconds=off or 0)
+        except (AttributeError, TypeError, ValueError):
+            continue
+        d = local.date().isoformat()
+        if not _in_window(d, start, end):
+            continue
+        m = e.get("metricsSummary") or {}
+        z = m.get("heartRateZoneDurations") or {}
+        row = {"type": str(e.get("exerciseType") or "").lower(), "name": e.get("displayName"),
+               "start": st, "end": iv.get("endTime"),
+               "active_min": (lambda s: round(s / 60) if s else None)(_secs(e.get("activeDuration"))),
+               "cal": _num(m.get("caloriesKcal"), int),
+               "km": (lambda n: round(n / 1_000_000, 2) if n else None)(_num(m.get("distanceMillimeters"))),
+               "steps": _num(m.get("steps"), int),
+               "avg_hr": _num(m.get("averageHeartRateBeatsPerMinute"), int),
+               "azm": _num(m.get("activeZoneMinutes"), int),
+               "zones_min": {k.replace("Time", ""): (_secs(v) or 0) // 60 for k, v in z.items()
+                             if (_secs(v) or 0) >= 60} or None,
+               "pace_min_km": (lambda s: round(s * 1000 / 60, 1) if s else None)(_num(m.get("averagePaceSecondsPerMeter"))),
+               "elev_m": (lambda n: round(n / 1000) if n else None)(_num(m.get("elevationGainMillimeters")))}
+        out.setdefault(d, []).append({k: v for k, v in row.items() if v not in (None, "", {})})
+    for rows in out.values():
+        rows.sort(key=lambda r: r.get("start") or "")
+    return out
+
+
+def get_body_fat_by_day(access_token: str, start: date, end: date) -> dict[str, float]:
+    since = datetime(start.year, start.month, start.day, tzinfo=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    pts = _list_all(access_token, "/users/me/dataTypes/body-fat/dataPoints",
+                    {"filter": f'body_fat.sample_time.physical_time >= "{since}"'})
+    out = {}
+    for dp in pts:
+        v = dp.get("bodyFat") or {}
+        d = _date_of(((v.get("sampleTime") or {}).get("civilTime") or {}).get("date"))
+        n = _r1(v.get("percentage"))
+        if n and _in_window(d, start, end):
+            out[d] = n
+    return out
 
 
 def get_weight_samples(access_token: str, start: date) -> list[dict]:
