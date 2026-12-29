@@ -186,6 +186,13 @@ def coach_times_menu(user) -> bool:
     return bool(getattr(config, "SETUP_MENU_COACH_TIMED_ENABLED", False)) and coach_led(user)
 
 
+def menu_sweep_on() -> bool:
+    """Code sending the setup poll once the thread has been quiet (SETUP_MENU_SWEEP_ENABLED). Production 2026-12-28:
+    the poll landed right after someone's first meal photo. Founder, the same day, of the coach offering it instead
+    once setup is done and they have gone quiet: "yeah". Off: the coach offers what fits, from a check-in or a reply."""
+    return bool(getattr(config, "SETUP_MENU_SWEEP_ENABLED", False))
+
+
 def menu_owed(session, user, now: datetime | None = None) -> bool:
     """The menu is the next setup step for someone whose menu the coach times. Pure read."""
     try:
@@ -610,8 +617,14 @@ def sweep(now: datetime | None = None) -> int:
                 logger.info("SETUP_STEP_DEFERRED user=%s reason=briefing_owed", u.id)
                 continue
             step = next_step(session, u, now)
-            if step == "menu" and coach_times_menu(u) and not _thread_quiet(session, u.id, now):
-                continue                 # the coach's to send while they are talking; this is the died-down path
+            if step == "menu" and coach_times_menu(u):
+                if not menu_sweep_on():
+                    # The coach offers it now, from a check-in once they have gone quiet (heartbeat
+                    # _setup_offer_signal) or from a reply; code no longer sends the poll on its own. The food
+                    # poll behind it still goes when it is due.
+                    step = "intake" if _intake_due(session, u, now) else None
+                elif not _thread_quiet(session, u.id, now):
+                    continue             # the coach's to send while they are talking; this is the died-down path
             if step in ("connect", "water", "card", "menu", "intake"):
                 todo.append((u.id, step))
     finally:

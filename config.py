@@ -1836,6 +1836,13 @@ SETUP_STEP_WAITS_FOR_ANSWER = os.getenv("SETUP_STEP_WAITS_FOR_ANSWER", "true").l
 # Off = code sends it after the first reply that does not ask anything, as before.
 SETUP_MENU_COACH_TIMED_ENABLED = os.getenv("SETUP_MENU_COACH_TIMED_ENABLED", "true").lower() == "true"
 SETUP_MENU_QUIET_MINUTES = int(os.getenv("SETUP_MENU_QUIET_MINUTES", "30"))
+# Founder 2026-12-28: "a good time to send it is whether they finished set up and theyve got quiet, then you the ai can
+# follow up a casual suggestion/offer" and, of replacing code's own sends with that, "yeah". On: the check-in is shown
+# what setup they have not done yet once they have gone quiet (heartbeat._setup_offer_signal) and may offer one thing
+# in a line; the setup sweep no longer sends the poll by itself (SETUP_MENU_SWEEP_ENABLED off).
+SETUP_OFFER_IN_CHECKIN_ENABLED = os.getenv("SETUP_OFFER_IN_CHECKIN_ENABLED", "true").lower() == "true"
+SETUP_OFFER_DAYS = int(os.getenv("SETUP_OFFER_DAYS", "3"))
+SETUP_MENU_SWEEP_ENABLED = os.getenv("SETUP_MENU_SWEEP_ENABLED", "false").lower() == "true"
 # A tapback on the coach's message advances the setup sequence like a text would (live
 # 2026-10-13: 👍 on "connected…" → nothing until quiet hours ended).
 SETUP_ADVANCES_ON_REACTION = os.getenv("SETUP_ADVANCES_ON_REACTION", "true").lower() == "true"

@@ -752,6 +752,57 @@ def _calendar_now_signal(user, session, *, now=None) -> str | None:
             "knows their day would." + caution)
 
 
+_CARD_OFFER = ("the workout card: an iMessage extension they add once (one tap, like GamePigeon); it is where they log "
+               "their sets and weights, and it shows their progress over time")
+
+
+def _setup_offer_signal(user, session, *, now=None) -> str | None:
+    """What setup they have not done yet, once they have finished it and gone quiet (SETUP_OFFER_IN_CHECKIN). Founder
+    2026-12-28: "a good time to send it is whether they finished set up and theyve got quiet, then you the ai can follow
+    up a casual suggestion/offer", and of the card: "say stuff like add this imessage extension and that itll help track
+    progress". Code used to send the card and the setup poll on its own at a moment it picked; now the check-in sees
+    what is left and offers one thing when it fits. Facts and when; the words are the coach's. None when nothing is
+    left, outside the first SETUP_OFFER_DAYS after setup, or while the thread is still going."""
+    if not getattr(config, "SETUP_OFFER_IN_CHECKIN_ENABLED", False):
+        return None
+    if (user.onboarding_step or 0) < 3 or not getattr(user, "onboarding_completed_at", None):
+        return None
+    n = _ref(now).astimezone(timezone.utc).replace(tzinfo=None)
+    done_ago = n - user.onboarding_completed_at
+    if done_ago < timedelta(0) or done_ago > timedelta(days=int(getattr(config, "SETUP_OFFER_DAYS", 3))):
+        return None
+    import setup_sequence
+    if not setup_sequence._thread_quiet(session, user.id, n):
+        return None
+    from workouts.session_ops import active_session_id
+    if active_session_id(user.id) is not None:
+        return None
+    items = []
+    try:
+        import setup_close
+        if setup_close.card_setup_possible(user) is None:
+            items.append(_CARD_OFFER)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("SETUP_OFFER_CARD_CHECK_FAILED user=%s err=%s", user.id, e)
+    try:
+        if not setup_sequence._menu_sent(session, user):
+            items.extend(setup_sequence.menu_items(session, user))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("SETUP_OFFER_MENU_CHECK_FAILED user=%s err=%s", user.id, e)
+    if not items:
+        return None
+    hrs = done_ago.total_seconds() / 3600
+    when = f"{int(hrs * 60)} min" if hrs < 1 else (f"{hrs:.0f} hours" if hrs < 36 else f"{hrs / 24:.0f} days")
+    return ("## SETUP THEY HAVEN'T DONE YET (code-computed)\n"
+            f"They finished setup {when} ago and the conversation has gone quiet. Not done yet:\n"
+            + "\n".join(f"- {i}" for i in items)
+            + "\nNow is a good time for a casual offer of ONE of these, the one that fits what they came for: as a "
+            "text of its own, or as one line after whatever else you are texting them about. Say it the way a friend "
+            "would (\"btw add this imessage extension, it'll make tracking your workouts easy and you'll see your "
+            "progress\"). Offer it, don't send it: their yes comes back as a text and you send it then. If the "
+            "conversation shows you already offered one, leave that one.")
+
+
 def _search_available(user, session) -> bool:
     """Is web_search offered on this tick? Kill switch first; then the per-day
     budget — searched ticks (the model actually invoked search, i.e. spend) in the
@@ -2288,7 +2339,7 @@ def _proactive_context(user, session, *, state: dict | None = None) -> str:
 
     # Calendar assistant standing conditions (each flag-gated + fail-open inside; inert
     # without calendar data). Read-only on Events, weighed by the same decide().
-    for fn in (_calendar_now_signal, _deadline_radar_signal, _free_window_signal, _high_load_signal):
+    for fn in (_calendar_now_signal, _setup_offer_signal, _deadline_radar_signal, _free_window_signal, _high_load_signal):
         try:
             blk = fn(user, session)
         except Exception as e:  # noqa: BLE001

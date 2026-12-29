@@ -132,6 +132,7 @@ def test_the_coach_sends_it_and_it_goes_after_the_reply_once(db, sms_capture):
 
 
 def test_the_sweep_leaves_a_live_conversation_alone_and_sends_it_once_they_have_gone_quiet(db, sms_capture, monkeypatch):
+    monkeypatch.setattr(__import__("config"), "SETUP_MENU_SWEEP_ENABLED", True)   # pins the sweep itself (founder 2026-12-28 had the check-in offer instead)
     import heartbeat
     import setup_sequence as ss
     monkeypatch.setattr(heartbeat, "guardrail_reason", lambda u, session, now=None: None)
