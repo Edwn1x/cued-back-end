@@ -61,10 +61,14 @@ def ewma(points: list[tuple[datetime, float]], alpha: float = EWMA_ALPHA) -> lis
     return out
 
 
-def weight_series(session, user, since: datetime | None = None) -> list[tuple[datetime, float]]:
+def weight_series(session, user, since: datetime | None = None,
+                  until: datetime | None = None) -> list[tuple[datetime, float]]:
+    """(when, lbs) ascending, in [since, until)."""
     q = session.query(WeightLog).filter(WeightLog.user_id == user.id)
     if since is not None:
         q = q.filter(WeightLog.weighed_at >= since)
+    if until is not None:
+        q = q.filter(WeightLog.weighed_at < until)
     return [(w.weighed_at, float(w.weight_lbs)) for w in q.order_by(WeightLog.weighed_at.asc()).all()
             if w.weighed_at and w.weight_lbs]
 
@@ -110,7 +114,9 @@ def evaluate(user, session, now: datetime | None = None) -> dict:
     mean_intake = sum(r["kcal"] for r in counted.values()) / len(counted)
 
     # ── weight gate ──
-    pts = weight_series(session, user, since=start)
+    # Up to `now`, like the meals: evaluate(at an earlier instant) is what was known then (pace.py reads it as of the
+    # start of their day, so a weigh-in logged mid-conversation does not move a number the coach just gave).
+    pts = weight_series(session, user, since=start, until=now)
     base["weighins"] = len(pts)
     if len(pts) < MIN_WEIGHINS:
         return dict(base, reason=f"only {len(pts)} weigh-ins in the last {WINDOW_DAYS} days (need {MIN_WEIGHINS})")
@@ -120,7 +126,7 @@ def evaluate(user, session, now: datetime | None = None) -> dict:
 
     # Seed the trend with everything before the window so the first in-window
     # point isn't a raw reading; then read the trend at the window's ends.
-    all_pts = weight_series(session, user)
+    all_pts = weight_series(session, user, until=now)
     trend = ewma(all_pts)
     in_win = [(t, v) for t, v in trend if t >= start]
     t0, t1 = in_win[0], in_win[-1]

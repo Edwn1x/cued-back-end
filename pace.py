@@ -26,11 +26,18 @@ Code concludes nothing about what a text means. It checks that words the coach q
 State lives in users.features_introduced["pace"]:
   {"goal": {"weight": 170.0, "by": "2027-03-06", "at": iso},
    "level": "firm", "agreed_at": iso, "until": "2027-02-06" (hard only),
-   "talk": {"at": iso, "after_msg": 1234, "covered": {...}, "who_knows": "...", "used": bool},
+   "talk": {"at": iso, "after_msg": 1234, "covered": {...}, "who_knows": "...", "numbers": {"hard": 2780}, "used": bool},
    "stepped": {"at": iso, "from": "hard", "to": "firm", "why": "..."},
    "log": [{"at": iso, "level": "firm", "why": "..."}]}
 The floor under a pace is the person's own: a share of their resting burn (floor_for), never under a backstop.
 A number set by hand is not touched by any of this.
+
+The numbers hold for the day (2026-12-28). Weight, burn and resting burn are read as of the start of their local day
+(person()), so a weigh-in logged mid-conversation does not move a number the coach just gave: in the live runs a
+teen's 150.0 that morning moved the measured burn 3,340 to 3,360 between the coach's quote and the tool's range, and
+the hard number 2,780 to 2,800, so the coach had to correct itself in 5 of 5. They change overnight. And the hard
+number gone through in the sit-down is recorded with the talk; for the yes and the days after it, while the talk is
+fresh, the pace's lowest is that number if today's has risen by no more than STEP_SLACK (held_lowest()).
 """
 from __future__ import annotations
 
@@ -144,6 +151,27 @@ def lowest_for(level: str, p: dict) -> int:
     return low
 
 
+def held_lowest(level: str, p: dict, st: dict, now: datetime) -> int:
+    """lowest_for(), except on the hard pace while the sit-down is fresh: the number gone through in it holds for their
+    yes and after, so a yes the day after the talk gets the number they said yes to. Only when today's number has
+    risen by no more than STEP_SLACK since (a burn measured afresh moves it by tens); past that, or when today's is
+    lower, today's. Never under their floor."""
+    low = lowest_for(level, p)
+    talk = st.get("talk") if isinstance(st.get("talk"), dict) else None
+    said = ((talk or {}).get("numbers") or {}).get(level) if level == "hard" else None
+    if not said:
+        return low
+    try:
+        said = int(said)
+        if now - datetime.fromisoformat(str(talk["at"])) > timedelta(days=int(config.PACE_TALK_GOOD_DAYS)):
+            return low
+    except (KeyError, TypeError, ValueError):
+        return low
+    if said >= low or low - said > STEP_SLACK:
+        return low
+    return max(said, floor_for(level, p["teen"], p["resting"]))
+
+
 def work_back(weight: float, goal_weight: float, days_left: int, burn: float, number: int | None = None) -> dict:
     """From the goal and the date: pounds to go, weeks left, what that needs a week and a day, and where the number on
     file lands by the date. Arithmetic, never a promise."""
@@ -213,18 +241,62 @@ def _session_of(user, session=None):
         return None
 
 
-def weight(user, session) -> tuple[float | None, str]:
-    """Their weight for the arithmetic, and where it comes from: the trend of their weigh-ins, else their form."""
+def _day_start(user, now: datetime) -> datetime:
+    """The start of their local day (naive UTC): what the pace's numbers are worked out as of."""
+    from timefmt import local_day_bounds
+    return local_day_bounds(user, now=now)[0]
+
+
+def _weighins_as_of(user, session, as_of: datetime | None) -> list[tuple[datetime, float]]:
+    """Their weigh-ins before `as_of`; with none before it, the first one after (their first ever, logged today), so
+    later ones today still move nothing."""
+    import adaptive_targets as at
+    if as_of is None:
+        return at.weight_series(session, user)
+    pts = at.weight_series(session, user, until=as_of)
+    if not pts:
+        pts = at.weight_series(session, user, since=as_of)[:1]
+    return pts
+
+
+def weight(user, session, as_of: datetime | None = None) -> tuple[float | None, str]:
+    """Their weight for the arithmetic, and where it comes from: the trend of their weigh-ins (those before `as_of`,
+    the start of their day, when given), else their form."""
     try:
         if session is not None:
             import adaptive_targets as at
-            pts = at.weight_series(session, user)
+            pts = _weighins_as_of(user, session, as_of)
             if pts:
                 return float(at.ewma(pts)[-1][1]), ("the trend of their weigh-ins" if len(pts) >= 3 else "their last weigh-in")
     except Exception as e:  # noqa: BLE001
         logger.warning("PACE_WEIGHT_FAILED user=%s err=%s", getattr(user, "id", None), e)
     w = getattr(user, "weight_lbs", None)
     return (float(w), "their form") if w else (None, "")
+
+
+class _AsOf:
+    """The person with their form weight as it stood at the start of the day (log_weight overwrites weight_lbs), for
+    the formula's burn and the resting equation. Everything else is read from the person."""
+
+    def __init__(self, user, weight_lbs):
+        self.__dict__["_user"], self.__dict__["weight_lbs"] = user, weight_lbs
+
+    def __getattr__(self, name):
+        return getattr(self.__dict__["_user"], name)
+
+
+def _as_of_user(user, session, as_of: datetime | None):
+    """The person as of `as_of`: their last weigh-in before it stands in for weight_lbs. The person themself when
+    nothing differs (or nothing can be read)."""
+    if session is None or as_of is None:
+        return user
+    try:
+        pts = _weighins_as_of(user, session, as_of)
+        if pts and getattr(user, "weight_lbs", None) and round(float(user.weight_lbs), 1) != round(pts[-1][1], 1):
+            return _AsOf(user, round(float(pts[-1][1]), 1))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("PACE_AS_OF_FAILED user=%s err=%s", getattr(user, "id", None), e)
+    return user
 
 
 def resting(user) -> float | None:
@@ -273,13 +345,18 @@ def person(user, session=None, computed: dict | None = None, now: datetime | Non
     session = _session_of(user, session)
     now = now or _utcnow()
     computed = computed or mc.calculate_targets(user)
-    w, w_from = weight(user, session)
-    b, b_from = burn(user, session, computed, now)
+    # As of the start of their day: weight, burn and resting burn hold until tomorrow (the module's note). `computed`
+    # stays today's live one: it is what set_targets' own range is built from.
+    as_of = _day_start(user, now) if session is not None else None
+    day_user = _as_of_user(user, session, as_of)
+    day_computed = computed if day_user is user else mc.calculate_targets(day_user)
+    w, w_from = weight(user, session, as_of)
+    b, b_from = burn(user, session, day_computed, as_of or now)
     g = goal(user)
     losing = (g["weight"] < w) if (g["weight"] and w) else (computed.get("goal_pct") or 0) < 0
     return {"teen": bool((computed.get("basis") or {}).get("teen")), "weight": w, "weight_from": w_from,
             "burn": int(b), "burn_from": b_from, "losing": bool(losing), "computed": computed,
-            "resting": resting(user)}
+            "resting": resting(day_user)}
 
 
 def weighins(user, session, now: datetime | None = None) -> dict:
@@ -313,9 +390,10 @@ def calorie_range(user, computed: dict, lo: int, hi: int, session=None, now: dat
         p = person(user, session, computed, now)
         if not p["losing"] or not p["weight"]:
             return lo, hi, None
-        cur = current(user, now)
+        st = _state(user)
+        cur = current(user, now, st)
         level = cur["level"]
-        low = lowest_for(level, p)
+        low = held_lowest(level, p, st, now or _utcnow())
         floor = floor_for(level, p["teen"], p["resting"])
         if p["teen"]:
             new_lo = max(int(lo), low)
@@ -575,7 +653,7 @@ def _pace_lines(user, session, p: dict, st: dict, g: dict, now: datetime, wb: di
     out = []
     for level in LEVELS:
         rate = lb_per_week(level, teen, w, b)
-        low = lowest_for(level, p)
+        low = held_lowest(level, p, st, now)
         real = max((b - low) * 7.0 / KCAL_PER_LB, 0.0)        # the floor can hold a pace short of its cap
         line = (f"- {level}: the weekly average falls up to {rate / w * 100:.2g}% of their bodyweight a week "
                 f"(about {rate:.1f} lb), which means eating no lower than {low:,} a day, "
@@ -869,7 +947,7 @@ def context_block(user, session, now: datetime | None = None) -> str | None:
         if cur["until"]:
             line += f", until {_day(cur['until'], today)} ({(cur['until'] - today).days} days left)"
         line += f". For them set_targets takes {lo:,} to {hi:,} cal."
-        own = lowest_for(cur["level"], p) if p["losing"] else lo
+        own = held_lowest(cur["level"], p, st, now) if p["losing"] else lo
         if not p["teen"] and lo < own:
             line += (f" The pace's own lowest is {own:,}: prescribe at or above it. Under it, down to {lo:,}, is the "
                      "room they have always had for a number they pick themselves.")
@@ -883,7 +961,7 @@ def context_block(user, session, now: datetime | None = None) -> str | None:
             recent = now - datetime.fromisoformat(str(step["at"])) <= timedelta(hours=STEP_NOTICE_HOURS)
         except (KeyError, TypeError, ValueError):
             recent = False
-        up_to = max(lo, lowest_for(cur["level"], p)) if p["losing"] else lo
+        up_to = max(lo, held_lowest(cur["level"], p, st, now)) if p["losing"] else lo
         under = bool(number and number < up_to - STEP_SLACK)
         if stepped_now or recent or under:
             out.append(f"THE PACE WAS STEPPED DOWN from {step.get('from')} to {step.get('to')}: {step.get('why')}.")
@@ -1039,7 +1117,8 @@ def handle_pace_talk(user_id: int, tool_input: dict, *, message_id=None) -> str:
                 return ("error: who_knows has to be their own answer, quoted as they sent it. No text of theirs from "
                         "the last few days carries those words. If you have not asked yet, ask; if they answered, "
                         "quote the answer.")
-        talk = {"at": _iso(now), "after_msg": _last_inbound_id(session, user.id), "covered": covered}
+        talk = {"at": _iso(now), "after_msg": _last_inbound_id(session, user.id), "covered": covered,
+                "numbers": {"hard": lowest_for("hard", p)}}      # the number gone through; held_lowest keeps it
         if who:
             talk["who_knows"] = who
         st["talk"] = talk
