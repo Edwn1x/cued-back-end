@@ -906,7 +906,10 @@ class WearableDay(Base):
     sleep_minutes = Column(Integer)                    # main sleep, minutes asleep
     sleep_start = Column(DateTime)                     # naive UTC
     sleep_end = Column(DateTime)                       # naive UTC
-    sleep_efficiency = Column(Integer)                 # 0-100 (classic logs only; NULL for stages)
+    sleep_efficiency = Column(Integer)                 # 0-100, asleep / time in the sleep period
+    # Everything else the watch sends for the day (wearable_full.py): sleep stages and awake stretches, naps, breathing,
+    # oxygen, skin temperature, zone minutes, distance and the rest. Written only with WEARABLE_FULL_ENABLED on for them.
+    detail = Column(JSON)
     synced_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
 
 
