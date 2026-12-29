@@ -73,7 +73,7 @@ def test_a_long_lift_name_keeps_the_line_above_the_number_short():
 def test_about_is_only_said_within_ten_percent_of_a_whole_count():
     weights = {key: (lb, one, many) for key, lb, one, many in sc.COMPARISONS}
     words = {"a": 1, "an": 1, "the": 1, **{w: n for n, w in sc._WORDS.items()}}
-    for total in (360, 1_480, 2_700, 5_000, 8_040, 8_205, 12_600, 26_000, 91_000, 440_000):
+    for total in (310, 1_480, 2_700, 5_000, 8_040, 8_205, 12_600, 26_000, 91_000, 570_000):
         key, line = sc.comparison(total)
         assert line.startswith("that's about "), (total, line)
         count = words[line.removeprefix("that's about ").split()[0]]
@@ -103,8 +103,8 @@ def test_what_they_got_on_their_last_cards_is_not_used_again():
 
 
 def test_with_nothing_close_it_says_more_than():
-    assert sc.comparison(1_200) == ("grand_piano", "that's more than a grand piano.")   # 1.2 pianos, 3.4 gorillas
-    assert sc.comparison(43_100)[1] == "that's more than two t. rexes."
+    assert sc.comparison(360) == ("gorilla", "that's more than a gorilla.")             # 1.2 gorillas
+    assert sc.comparison(200_000)[1] == "that's more than two passenger jets."         # 2.2 jets, 0.7 whales
 
 
 def test_a_total_under_the_lightest_thing_gets_no_line():
@@ -284,3 +284,17 @@ def test_a_very_large_total_and_a_long_day_name_still_fit():
 def test_an_unknown_style_is_refused():
     with pytest.raises(ValueError):
         sc.render("poster", PR_DAY)
+
+
+def test_under_a_pr_the_comparison_names_the_total_where_the_card_does_not_show_it():
+    """Founder's card, 12-27: "that's about five cows." under "190 x 4" read as that set's weight. Where the total is not
+    printed beside it (the receipt, the sticker, the blue card under a set count) the line names it; where it is,
+    the line stays short."""
+    pr = sc.fields(PR_DAY)
+    assert pr["headline"]["kind"] != "volume"
+    assert pr["comparison_named"] == "8,040 lb moved. " + pr["comparison"]
+    assert pr["comparison"].startswith("that's ")
+    assert sc._facts(pr)[1] == ("8,040 lb", "moved")                  # the cards with facts print the total
+    plain = sc.fields(PLAIN_DAY)
+    if plain["headline"]["kind"] == "volume":
+        assert plain["comparison_named"] == plain["comparison"]       # under the total itself it stays short
