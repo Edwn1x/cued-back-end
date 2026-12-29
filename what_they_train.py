@@ -92,47 +92,87 @@ def _clean(value, limit: int) -> str:
     return " ".join(str(value or "").split())[:limit]
 
 
-def save(user_id: int, *, their_words: str, what=None, where=None, lifting_program=None, experienced=None) -> dict:
-    """Merge what they said into the fact. A field left out keeps what is on file."""
+# What their lifting is done with: the one column (users.equipment) that picks every workout card's lifts, the
+# program's days and the next workout on their page (workouts.templates.templates_for). The form sets it with one
+# tap; what they say after that is the coach's to read. Production 2026-12-29 (a simulated sign-up on the live path):
+# the form said a full gym, she then texted "mostly machines with a friend", the coach planned her leg press, leg curl,
+# chest press and seated row in words, and her page, her program and her first card all showed barbell squat, bench,
+# row, overhead press and RDL. The coach had no way to change the one thing all three read.
+EQUIPMENT_CHOICES = ("full_gym", "machines", "bodyweight")
+
+
+def _clean_equipment(value) -> str | None:
+    v = str(value or "").strip().lower()
+    return v if v in EQUIPMENT_CHOICES else None
+
+
+def save(user_id: int, *, their_words: str, what=None, where=None, lifting_program=None, experienced=None,
+         equipment=None) -> dict:
+    """Merge what they said into the fact. A field left out keeps what is on file. `equipment` is written to
+    users.equipment (not into the fact) and, when they have a program, the program is built again from it."""
     from models import get_session, User
     from sqlalchemy.orm.attributes import flag_modified
     words = _clean(their_words, MAX_WORDS)
     if len(words) < 2:
         return {"ok": False, "error": "their_words is what they said, verbatim and short"}
+    if equipment is not None and not _clean_equipment(equipment):
+        return {"ok": False, "error": "equipment is one of full_gym, machines, bodyweight"}
+    eq = _clean_equipment(equipment)
     what_c, where_c = _clean(what, MAX_WHAT), _clean(where, MAX_WHERE)
     given = {k: v for k, v in (("what", what_c or None), ("where", where_c or None),
                                ("lifting_program", lifting_program if isinstance(lifting_program, bool) else None),
                                ("experienced", experienced if isinstance(experienced, bool) else None))
              if v is not None}
-    if not given:
+    if not given and not eq:
         return {"ok": False, "error": "nothing to save: give what they train, where, or both"}
     session = get_session()
+    rebuild_days = None
     try:
         user = session.get(User, user_id)
         if not user:
             return {"ok": False, "error": "user not found"}
         feats = dict(user.features_introduced) if isinstance(user.features_introduced, dict) else {}
         before = dict(feats.get(KEY) or {})
-        if not (before.get("what") or before.get("where") or "what" in given or "where" in given):
+        if given and not (before.get("what") or before.get("where") or "what" in given or "where" in given):
             return {"ok": False, "error": "nothing is on file yet: give what they train or where, in their words"}
         if "what" in given and "lifting_program" not in given and not isinstance(before.get("lifting_program"), bool):
             return {"ok": False, "error": "with what they train, say lifting_program too: true when a weekly gym "
                                           "split with workout cards fits what they do or asked for, false when "
                                           "their training is something else"}
-        fact = {**before, **given, "words": words,
-                "at": datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0).isoformat()}
-        feats[KEY] = fact
-        user.features_introduced = feats
-        flag_modified(user, "features_introduced")
+        fact = before
+        if given:
+            fact = {**before, **given, "words": words,
+                    "at": datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0).isoformat()}
+            feats[KEY] = fact
+            user.features_introduced = feats
+            flag_modified(user, "features_introduced")
+        equipment_was = None
+        if eq:
+            from workouts.program import equipment_of
+            equipment_was = equipment_of(user)
+            if equipment_was != eq:
+                user.equipment = eq
+                given["equipment"] = eq
+                prog = user.program if isinstance(user.program, dict) else None
+                if prog and prog.get("days"):
+                    rebuild_days = [d for d in prog["days"]]
         session.commit()
         form_experience = (getattr(user, "experience", None) or "").strip().lower()
         hours_known = bool(fact.get("where")) and _hours_on_file(user, fact["where"])
     finally:
         session.close()
-    logger.info("WHAT_THEY_TRAIN user=%s set=%s what=%r where=%r lifting_program=%s experienced=%s", user_id,
-                sorted(given), fact.get("what"), fact.get("where"), fact.get("lifting_program"), fact.get("experienced"))
+    rebuilt = None
+    if rebuild_days:
+        try:
+            from workouts.program import apply_program
+            rebuilt = apply_program(user_id, weekdays=rebuild_days, source="equipment")
+        except Exception:  # noqa: BLE001
+            logger.exception("WHAT_THEY_TRAIN program rebuild failed user=%s", user_id)
+    logger.info("WHAT_THEY_TRAIN user=%s set=%s what=%r where=%r lifting_program=%s experienced=%s equipment=%s->%s "
+                "rebuilt=%s", user_id, sorted(given), fact.get("what"), fact.get("where"), fact.get("lifting_program"),
+                fact.get("experienced"), equipment_was, eq, bool(rebuilt))
     return {"ok": True, "fact": fact, "changed": sorted(given), "form_experience": form_experience,
-            "hours_known": hours_known}
+            "hours_known": hours_known, "equipment": eq, "equipment_was": equipment_was, "program": rebuilt}
 
 
 SET_WHAT_THEY_TRAIN_TOOL = {
@@ -154,7 +194,12 @@ SET_WHAT_THEY_TRAIN_TOOL = {
         "where: the place they named; leave it out until they name one. "
         "experienced: true or false, only from what they said about their own level; leave it out until they say. "
         "The sign-up form's experience answer is one tap on a general question, so it does not answer "
-        "this. Fields you leave out keep what is on file. This saves what they said; it does not change their "
+        "this. "
+        "equipment: what their lifting is done with, from what they said: full_gym (barbells, dumbbells and "
+        "machines), machines (machines and dumbbells, no barbell work) or bodyweight (no gym). Code picks every "
+        "workout card's lifts, their program and the next workout on their page from it, and the sign-up form set "
+        "it with one tap; give it when what they say tells you otherwise, and plan in your words with the same lifts. "
+        "Fields you leave out keep what is on file. This saves what they said; it does not change their "
         "goal, their targets or what they asked you to leave out."
     ),
     "input_schema": {
@@ -169,6 +214,9 @@ SET_WHAT_THEY_TRAIN_TOOL = {
                                                "split is planned."},
             "experienced": {"type": "boolean",
                             "description": "Their own account of their level at it. Leave out when they have not said."},
+            "equipment": {"type": "string", "enum": list(EQUIPMENT_CHOICES),
+                          "description": "What their lifting is done with. Every workout card, their program and "
+                                         "their page follow it. Leave out when what is on file fits."},
         },
         "required": ["their_words"],
     },
@@ -180,11 +228,22 @@ def handle_set_what_they_train(user_id: int, tool_input: dict, *, message_id=Non
         return "error: not available"
     ti = tool_input or {}
     r = save(user_id, their_words=ti.get("their_words"), what=ti.get("what"), where=ti.get("where"),
-             lifting_program=ti.get("lifting_program"), experienced=ti.get("experienced"))
+             lifting_program=ti.get("lifting_program"), experienced=ti.get("experienced"),
+             equipment=ti.get("equipment"))
     if not r.get("ok"):
         return f"error: {r.get('error')}; nothing saved"
     fact, changed = r["fact"], r["changed"]
+    if not changed:
+        return f"ok: nothing changed; equipment was already {r.get('equipment')}."
     out = ["ok: saved (" + ", ".join(changed) + "). It is in your context from the next turn."]
+    if "equipment" in changed:
+        line = f"Equipment is {r['equipment']} now (was {r['equipment_was']}): every card from here uses those lifts"
+        prog = r.get("program")
+        if prog and prog.get("exercises"):
+            from workouts.templates import day_label
+            days = "; ".join(f"{day_label(k)} = {', '.join(v)}" for k, v in prog["exercises"].items() if v)
+            line += f", and their program was built again: {days}"
+        out.append(line + ".")
     if "where" in changed and not r.get("hours_known"):
         out.append(f"Nothing is on file about {fact['where']}: {NOTHING_ON_FILE}.")
     if fact.get("lifting_program") is False and "lifting_program" in changed:

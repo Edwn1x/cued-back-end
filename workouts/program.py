@@ -178,6 +178,40 @@ def scheme_for(level: str, goal: str) -> dict:
     return {"sets": 4, "reps": "4-8", "why": "strength blocks on the compounds, volume on the rest"}
 
 
+_SCHEME_WHY = {
+    "beginner": "learning the movements: clean form, nothing to failure",
+    "intermediate": "the big lifts heavier for fewer reps, the rest lighter for more",
+    "advanced": "strength on the big lifts, volume on the rest",
+}
+
+
+def _span(values: list[int]) -> int | str:
+    lo, hi = min(values), max(values)
+    return lo if lo == hi else f"{lo}-{hi}"
+
+
+def scheme_of_rows(level: str, goal: str, days: dict[str, list]) -> dict:
+    """The sets and reps their cards carry, read from the day templates the cards are made from. Production
+    2026-12-29 (a simulated sign-up): the week text said "How it moves: 3x10-12" (scheme_for, a number by level that
+    no card ever used) while her first card was 3x5 squats and bench. The words now say what the cards hold; with no
+    rows to read (a day code cannot build) it is scheme_for as before."""
+    counted = [t for rows in days.values() for t in rows
+               if getattr(t, "sets", 0) and getattr(t, "reps", 0) and getattr(t, "kind", None) not in ("hold", "dist")
+               and not str(getattr(t, "label", "")).endswith("(sec)")]      # a hold's seconds are not reps
+    sets, reps = [t.sets for t in counted], [t.reps for t in counted]
+    if not counted:
+        return scheme_for(level, goal)
+    return {"sets": _span(sets), "reps": str(_span(reps)), "why": _SCHEME_WHY.get(level, _SCHEME_WHY["advanced"]),
+            "from": "rows"}
+
+
+def scheme_words(scheme: dict) -> str:
+    """'3 sets of 10 to 12', '2 to 3 sets of 5 to 8'."""
+    def w(v):
+        return str(v).replace("-", " to ")
+    return f"{w(scheme['sets'])} sets of {w(scheme['reps'])}"
+
+
 def progression_for(level: str) -> dict:
     return {"rule": "double progression",
             "text": ("Hit every rep on every set → the weight goes up next time (the card already knows). "
@@ -233,10 +267,11 @@ def build_program(user, *, weekdays: list[str] | None = None, respect_stated: bo
     days = weekdays or named_days(user) or DEFAULT_DAY_PATTERNS[max(1, min(7, n))]
     days = [d for d in DAYS if d in days]
     assigned = assign_days(cycle, days)
-    exercises = {}
+    exercises, rows = {}, {}
     for key in cycle:
         try:
-            exercises[key] = [t.label for t in day_template(user, key)]
+            rows[key] = day_template(user, key)
+            exercises[key] = [t.label for t in rows[key]]
         except KeyError:
             exercises[key] = []
     cardio = cardio_for(user, cycle)
@@ -247,7 +282,7 @@ def build_program(user, *, weekdays: list[str] | None = None, respect_stated: bo
         "days_per_week": n, "split": split, "cycle": cycle,
         "days": assigned, "times": times_for(user, days),
         "exercises": exercises,
-        "scheme": scheme_for(level, goal), "progression": progression_for(level),
+        "scheme": scheme_of_rows(level, goal, rows), "progression": progression_for(level),
         "cardio": cardio, "constraints": constraints_of(user),
         "days_source": "stated" if (weekdays or named_days(user)) else "default",
         "split_source": "user" if (respect_stated and _stated_cycle(user)) else "builder",
@@ -274,7 +309,7 @@ def rationale(prog: dict, user) -> list[str]:
         lines.append("All machines for now" + (" — nothing on the wrist til it's solid" if any("wrist" in c for c in prog["constraints"]) else " — you get strong on these first, the bar can wait"))
     elif prog["equipment"] == "bodyweight":
         lines.append("Bodyweight versions of everything — progress is reps, not plates")
-    lines.append(f"{prog['scheme']['sets']} sets of {prog['scheme']['reps']}: {prog['scheme']['why']}")
+    lines.append(f"{cap_first(scheme_words(prog['scheme']))}: {prog['scheme']['why']}")
     if prog.get("cardio"):
         c = prog["cardio"]
         lines.append(f"{c['minutes']} min {c['what']} at the end of {'/'.join(day_label(k) for k in c['on'])} days")
@@ -312,7 +347,7 @@ def program_brief(user, prog: dict) -> list[str]:
             day_lines.append(f"{cap_first(day_label(key))} = {', '.join(ex)}")
     extra = [ln for ln in why[1:] if ln.startswith(("All machines", "Bodyweight", "15 min", "10 min"))]
     b2 = ". ".join(day_lines + extra)
-    b3 = (f"How it moves: {prog['scheme']['sets']}x{prog['scheme']['reps']}. {moves}. "
+    b3 = (f"How it moves: {scheme_words(prog['scheme'])}. {moves}. "
           f"{why[-1]}. "
           f"{'Those days work, or want to swap any?' if prog['days_source'] == 'default' else 'Anything you want changed?'}")
     return [b1, b2, b3]

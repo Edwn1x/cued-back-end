@@ -36,7 +36,7 @@ def test_live_user_40_gets_upper_lower_on_machines_with_his_stairmaster():
     assert p["exercises"]["upper"] == ["chest press machine", "seated cable row", "shoulder press machine", "lat pulldown", "dumbbell curl", "tricep pushdown"]
     assert p["exercises"]["lower"] == ["leg press", "leg extension", "leg curl", "calf raise"]
     assert p["cardio"] == {"what": "stairmaster", "minutes": 15, "on": ["lower"]}
-    assert any("wrist" in c for c in p["constraints"]) and p["scheme"]["sets"] == 3 and p["scheme"]["reps"] == "10-12"
+    assert any("wrist" in c for c in p["constraints"]) and p["scheme"]["sets"] == "2-3" and p["scheme"]["reps"] == "10-15"
     assert "every muscle gets hit twice a week" in p["rationale"][0]
     assert any("nothing on the wrist" in r for r in p["rationale"])
 
@@ -83,7 +83,7 @@ def test_the_brief_reads_like_a_coach_and_ends_on_the_days_question():
     assert len(b) == 3
     assert b[0].startswith("Ok Jayden, here's your program. Mon upper · tue lower · thu upper · fri lower at 10:30pm.")
     assert "Upper = chest press machine" in b[1] and "Lower = leg press" in b[1] and "stairmaster" in b[1] and "wrist" in b[1]
-    assert b[2].startswith("How it moves: 3x10-12.") and "weight goes up next time" in b[2] and b[2].endswith("Those days work, or want to swap any?")
+    assert b[2].startswith("How it moves: 2 to 3 sets of 10 to 15.") and "weight goes up next time" in b[2] and b[2].endswith("Those days work, or want to swap any?")
     for bubble in b:
         assert bubble[:1].isupper(), bubble                       # voice: standard English, written that way here
         assert len(bubble) < 420
