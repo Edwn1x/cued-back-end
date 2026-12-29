@@ -1053,3 +1053,63 @@ def test_evaluate_reads_only_the_weighins_up_to_its_now(db):
     _weigh(db, u, 0, 190.0, NOW + timedelta(hours=4))                    # weighed after that instant
     again = adaptive_targets.evaluate(_row(db, u.id), db, NOW - timedelta(hours=1))
     assert again["weighins"] == before["weighins"] and again["est_expenditure"] == before["est_expenditure"]
+
+
+# ── A number set by hand stands (founder 2026-12-28: "hand-set number stands") ──────────────────────────────────────
+# Run on production's data with the switch forced on, a 16-year-old's founder-set 2,700 sat under the 3,170 the
+# under-18 ladder let set_targets take, and an adult's founder-set 1,200 under the floor the block calls "never a good
+# day". The pace now leaves such a number be: the goal math stays, the ladder, the floor's judgement and set_pace go.
+
+def _by_hand(db, user, calories: int):
+    import hand_texts
+    row = _row(db, user.id)
+    row.calorie_target, row.targets_source = calories, "user"
+    hand_texts.record(row, calories=calories, now=NOW)
+    db.commit()
+    return _row(db, user.id)
+
+
+def test_a_number_set_by_hand_keeps_its_range_and_gets_the_goal_math_only(db, on, monkeypatch):
+    import macro_calculator as mc
+    import pace
+    monkeypatch.setattr(config, "HAND_TEXTS_STAND_ENABLED", True, raising=False)
+    for make, number, goal_lbs in ((_teen, 2400, 141), (_adult, 1500, 180)):
+        u, t = make(db)
+        _goal(u, goal_lbs)
+        u = _by_hand(db, u, number)
+        assert pace.hand_set(u) == number
+        on_range = mc.calorie_pick_bounds(u, t, session=db)[:2]
+        monkeypatch.setattr(config, "PACE_WITH_PERSON_ENABLED", False)
+        off_range = mc.calorie_pick_bounds(_row(db, u.id), t, session=db)[:2]
+        monkeypatch.setattr(config, "PACE_WITH_PERSON_ENABLED", True)
+        assert on_range == off_range                                    # no ladder over it, under 18 included
+        block = pace.context_block(_row(db, u.id), db, NOW)
+        assert f"Their number, {number:,}, was set on purpose (A NUMBER SET ON PURPOSE) and the paces leave it be" in block
+        assert f"The number on file, {number:,}, gives about" in block   # the goal math stays
+        assert "never a good day" not in block and "The paces (measured" not in block
+        assert "set_targets takes" not in block and "Prescribe a pace" not in block
+        out = pace.handle_set_pace(u.id, {"level": "steady"})
+        assert out.startswith(f"error: their number, {number:,}, was set on purpose and stands")
+        assert not pace.current(_row(db, u.id), NOW)["agreed"]
+
+
+def test_a_number_set_by_hand_is_never_stepped_and_its_goal_can_still_be_saved(db, on, monkeypatch):
+    import pace
+    monkeypatch.setattr(config, "HAND_TEXTS_STAND_ENABLED", True, raising=False)
+    u, _ = _adult(db)
+    _goal(u, 180)
+    falls = ((20, 200), (18, 199.5), (13, 196), (11, 195.5), (6, 192), (4, 191.5))   # far too fast, two weeks
+    twin, _ = _adult(db)                                                # the same, with no number set by hand
+    twin = _on_pace(db, twin, "hard", NOW - timedelta(days=20))
+    for d, lbs in falls:
+        _weigh(db, twin, d, lbs)
+    assert pace.settle(_row(db, twin.id), db, NOW)["to"] == "firm"
+    u = _on_pace(db, u, "hard", NOW - timedelta(days=20))              # agreed before the number was set by hand
+    u = _by_hand(db, u, 1600)
+    for d, lbs in falls:
+        _weigh(db, u, d, lbs)
+    assert pace.settle(_row(db, u.id), db, NOW) is None
+    assert "stepped" not in _row(db, u.id).features_introduced["pace"]
+    out = pace.handle_set_pace(u.id, {"goal_weight_lbs": 178, "goal_date": "2027-04-30", "level": "firm"})
+    assert out.startswith("error: their number, 1,600, was set on purpose") and out.endswith("Their goal is saved.")
+    assert pace.goal(_row(db, u.id))["weight"] == 178.0
