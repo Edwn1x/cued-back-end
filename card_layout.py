@@ -13,7 +13,10 @@ one fact per person, the way what_they_train keeps one:
                  was turned off for them.
     benchmarks   up to three exercises shown under the goal, each with their best at it. The best is computed from
                  their logged sets (workouts/benchmarks.py). Nobody types one in.
-    timer        a start button on hold rows that counts the hold down (CARD_INTERVALS_ENABLED).
+    timer        a start button on hold rows that counts the hold down, and the rest countdown between sets
+                 (CARD_INTERVALS_ENABLED). On unless the coach turned it off for them (founder, 2026-12-28: he was
+                 sent a hangboard card and could not find a way to start a hold, because the clock waited on the
+                 coach switching it on).
     words        what they said that led to the last change, kept with it.
 
 With nothing set, a lifter's card has the rows it always had, and their goal on top once they have one.
@@ -88,7 +91,7 @@ _line_for = goal_line            # save() takes a `goal_line` argument of its ow
 
 def timer(user) -> bool:
     from workouts import kinds
-    return kinds.intervals(user) and get(user).get("timer") is True
+    return kinds.intervals(user) and get(user).get("timer") is not False
 
 
 def benchmarks(session, user, *, exclude_session_id=None, unit: str = "lb") -> list[dict]:
@@ -374,7 +377,8 @@ SET_CARD_LAYOUT_TOOL = {
     }, "required": ["their_words"]},
 }
 _TIMER_FIELD = {"type": "boolean", "description":
-                "a start button on their timed holds that counts the hold down and ticks the set at zero: true on, false off"}
+                "the start button on their timed holds that counts the hold down and ticks the set at zero; on "
+                "unless turned off: false takes it off, true puts it back"}
 
 
 def set_card_layout_tool(user=None) -> dict:
@@ -385,7 +389,7 @@ def set_card_layout_tool(user=None) -> dict:
     import copy
     t = copy.deepcopy(SET_CARD_LAYOUT_TOOL)
     t["description"] = t["description"].replace(
-        " Call it when they ask", " `timer`: a start button on their timed holds. Call it when they ask", 1)
+        " Call it when they ask", " `timer`: the start button on their timed holds, on unless you turn it off. Call it when they ask", 1)
     t["input_schema"]["properties"]["timer"] = _TIMER_FIELD
     return t
 

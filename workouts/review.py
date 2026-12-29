@@ -290,9 +290,10 @@ Return ONLY JSON:
 Slugs are the keys shown in brackets below. Never set a weight more than ~20% / 2 plate steps above what they actually did; never below 50% of it."""
 
 
-def post_session_review(session_id: int) -> dict | None:
+def post_session_review(session_id: int, *, send: bool = True) -> dict | None:
     """Model-written review after the code summary; decisions bounded + stored. Returns
-    {"bubbles": [...], "decisions": {...}} or None (nothing sent — the caller's fallbacks stand)."""
+    {"bubbles": [...], "decisions": {...}} or None (nothing sent — the caller's fallbacks stand).
+    `send=False` (CARD_WORDS_FROM_COACH_ENABLED): only the decisions are kept, nothing is texted."""
     if not getattr(config, "SESSION_REVIEW_ENABLED", True):
         return None
     try:
@@ -318,6 +319,10 @@ def post_session_review(session_id: int) -> dict | None:
         decisions = _bound_decisions(f, d.get("next") or {})
         if decisions:
             store_decisions(f["user_id"], decisions, session_id=session_id)
+        if not send:
+            logger.info("REVIEW_KEPT user=%s session=%s decisions=%s note=%r", f["user_id"], session_id,
+                        {k: (v["weight"], v["reps"]) for k, v in decisions.items()}, str(d.get("note") or "")[:80])
+            return {"bubbles": bubbles, "decisions": decisions, "note": d.get("note"), "sent": False}
         from sms import send_sms
         send_sms(phone, "\n---\n".join(bubbles), user_id=f["user_id"], message_type=REVIEW_TYPE)
         logger.info("REVIEW_SENT user=%s session=%s bubbles=%d decisions=%s note=%r", f["user_id"], session_id,
