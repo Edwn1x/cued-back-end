@@ -2385,7 +2385,7 @@ ASK_BREAKDOWN_ENABLED = os.getenv("ASK_BREAKDOWN_ENABLED", "false").lower() == "
 # Something they will copy or tap (a link, a code, an address, an email, a number) goes alone in its own text, on
 # every path (data_layout.COPYABLE, under the shape pointer every context ends on; founder 2026-12-24, "yeah do this
 # also"). Off: nothing is said about it, and a file link the computer's text forgot is added on a new line as before.
-COPYABLE_OWN_TEXT_ENABLED = os.getenv("COPYABLE_OWN_TEXT_ENABLED", "false").lower() == "true"
+COPYABLE_OWN_TEXT_ENABLED = os.getenv("COPYABLE_OWN_TEXT_ENABLED", "true").lower() == "true"
 # A finished workout as a 1080x1920 picture made for an Instagram story, in five styles (workouts/share_card.py draws
 # it, workouts/share_send.py decides when it goes; founder 2026-12-27: "make some sort of card for workouts that can
 # be shared/posted on IG stories when workouts are completed"). iMessage only. Their first finished session gets all
