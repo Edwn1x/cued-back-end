@@ -19,6 +19,14 @@ from tests.tier1.test_card_setup import sidecar_ok, card_ok, sync_threads, _u  #
 from tests.tier1.test_setup_sequence import seq_on, _user, _inbound, _backdate, _now  # noqa: F401
 
 
+
+@pytest.fixture(autouse=True)
+def _setup_card_step_on(monkeypatch):
+    """These pin setup's own card step, which still runs with SETUP_SENDS_CARD on (founder 2026-12-28 had it taken
+    out; tests/tier1/test_schedule_is_a_fact.py covers the default)."""
+    import config as _c
+    monkeypatch.setattr(_c, "SETUP_SENDS_CARD_ENABLED", True)
+
 def _types(uid):
     from models import get_session, Message
     s = get_session()

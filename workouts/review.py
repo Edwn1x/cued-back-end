@@ -381,6 +381,32 @@ def store_decisions(user_id: int, decisions: dict, *, session_id: int | None = N
         session.close()
 
 
+def drop_decisions_from(user_id: int, session_id: int) -> list[str]:
+    """A card session was deleted: the next-time numbers read off it go with it, when they are still waiting and a
+    later session has not replaced them. Production 2026-12-28: a demo card someone deleted could still set the next
+    card's weights. Returns the slugs dropped."""
+    from sqlalchemy.orm.attributes import flag_modified
+    session = get_session()
+    try:
+        u = session.query(User).filter(User.id == user_id).with_for_update().one_or_none()
+        if not u or not u.training_decisions:
+            return []
+        cur = dict(u.training_decisions)
+        gone = [k for k, v in cur.items()
+                if isinstance(v, dict) and v.get("session_id") == session_id and not v.get("consumed")]
+        if not gone:
+            return []
+        for k in gone:
+            cur.pop(k)
+        u.training_decisions = cur
+        flag_modified(u, "training_decisions")
+        session.commit()
+        logger.info("TRAINING_DECISIONS_DROPPED user=%s session=%s slugs=%s", user_id, session_id, gone)
+        return gone
+    finally:
+        session.close()
+
+
 def pending_decision(user, slug: str) -> dict | None:
     d = (getattr(user, "training_decisions", None) or {}).get(slug)
     return d if d and not d.get("consumed") else None

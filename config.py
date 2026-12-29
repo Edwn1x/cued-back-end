@@ -1336,13 +1336,11 @@ GYM_DEAD_MAX_PCT = int(os.getenv("GYM_DEAD_MAX_PCT", "35"))
 # emptying (Sun 2026-10-05 22:25→22:55 PT: 59→0%) read as "dead" at 22:51 for a 23:00 close
 # — users 42 and 47 got a nudge nobody could act on. Line beats are unaffected.
 GYM_DEAD_MIN_MINUTES_TO_CLOSE = int(os.getenv("GYM_DEAD_MIN_MINUTES_TO_CLOSE", "60"))
-# A session needs this long before the RSF closes. A gym reminder (model / program / rearm /
-# onboarding) for someone who trains there is fitted inside opening hours per occurrence — pulled
-# back to close − N min, or opening when it's too early; the coach's context carries today's +
-# tomorrow's hours; the briefing's suggested gym window is clipped to them. Live Sat 2026-10-31
+# A session needs this long before the RSF closes: the coach's context carries today's + tomorrow's
+# hours and the briefing's suggested gym window is clipped to them. (Gym reminders were also pulled
+# inside the hours by code until 2026-12-28; the founder had that deleted, reminders.create_reminder.) Live Sat 2026-10-31
 # (user 51): "6pm still the plan?" for a pull, re-armed Sun 6pm — the RSF closes at 6 on Saturdays.
 GYM_SESSION_MIN_BEFORE_CLOSE_MIN = int(os.getenv("GYM_SESSION_MIN_BEFORE_CLOSE_MIN", "90"))
-GYM_REMINDER_HOURS_GATE_ENABLED = os.getenv("GYM_REMINDER_HOURS_GATE_ENABLED", "true").lower() == "true"
 RSF_HOURS_CONTEXT_ENABLED = os.getenv("RSF_HOURS_CONTEXT_ENABLED", "true").lower() == "true"
 # users.which_gym had no writer (all live rows empty, 2026-11-02). Their own text naming the RSF
 # puts 'rsf' on file once; the hours fit / hours context / briefing clip apply ONLY to those users.
@@ -2010,6 +2008,17 @@ CALENDAR_RECENT_TRAIN_HOURS = int(os.getenv("CALENDAR_RECENT_TRAIN_HOURS", "20")
 # every tick 12:04→18:04 guardrail:calendar_block, no morning briefing). The function's
 # own default is unchanged — reminders.py keeps its wider horizon.
 CALENDAR_HARD_BLOCK_MINUTES = int(os.getenv("CALENDAR_HARD_BLOCK_MINUTES", "20"))
+# Founder 2026-12-28: "its time to get rid of blockers such as classes and whatnot, except for like the sleep ones and
+# stuff" and, of the principle that code only holds a text for sleep and for what the person said: "i agree". On: a class
+# now or starting soon no longer holds a check-in (heartbeat.guardrail_reason in_class / calendar_block) or a water
+# ping (reminders._interval_gate calendar_block / exam); the check-in is shown it as a fact (ON THEIR CALENDAR NOW)
+# and weighs it. Off puts both rules back. Everything else (sleep, their own holds, a live conversation, an open
+# workout, gone quiet, the daily cap, the unanswered-check-in rule) is unchanged.
+SCHEDULE_IS_A_FACT_ENABLED = os.getenv("SCHEDULE_IS_A_FACT_ENABLED", "true").lower() == "true"
+SCHEDULE_FACT_SOON_MINUTES = int(os.getenv("SCHEDULE_FACT_SOON_MINUTES", "60"))
+# Setup's own card step (setup_sequence._code_sends_card): code sending the first card on a sweep. Founder 2026-12-28:
+# "i agree we should take it out and get rid of it." Off: the card goes when they ask or when the coach sends it.
+SETUP_SENDS_CARD_ENABLED = os.getenv("SETUP_SENDS_CARD_ENABLED", "false").lower() == "true"
 # Morning-briefing guarantee: while a MORNING OPEN is still owed today (inside the
 # after-wake window, nobody has texted since they woke), the "class SOON" calendar gate
 # does not block the tick — a 2-line brief before class is exactly what the user wants.

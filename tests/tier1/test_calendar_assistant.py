@@ -521,8 +521,9 @@ def test_morning_open_unchanged_when_briefing_off(db, cal_on, monkeypatch):
 
 # ─── guardrails: nothing bypasses guardrail_reason / the daily cap ────────────
 
-def test_calendar_block_keeps_heartbeat_quiet(db, cal_on):
+def test_calendar_block_keeps_heartbeat_quiet(db, cal_on, monkeypatch):
     """Feature 7 — class-aware auto-quiet reuses the existing calendar_block guardrail."""
+    monkeypatch.setattr(__import__("config"), "SCHEDULE_IS_A_FACT_ENABLED", False)   # pins the rule itself, with the switch off (founder 2026-12-28 made it a fact)
     from heartbeat import guardrail_reason
     from models import get_session, User
     user = make_user(db)

@@ -590,7 +590,8 @@ def guardrail_reason(user, session, *, now=None, skip: frozenset = frozenset()) 
     `skip` names rules the caller is not held by. Only the two that ration the texts the coach starts on
     its own may be skipped ("daily_budget", "proactive_stack"), and only commitments.py does: a check the
     coach promised for a set time is not one of those texts. Every rule that protects the person (night,
-    class, a workout, a hold, a live conversation, someone gone quiet) has no name here and cannot be."""
+    a workout, a hold, a live conversation, someone gone quiet) has no name here and cannot be. A class
+    is one of these only with SCHEDULE_IS_A_FACT off; on, it is a fact the check-in weighs."""
     # allowlist (burn-in: founder number only)
     if config.HEARTBEAT_ALLOWLIST and user.phone not in config.HEARTBEAT_ALLOWLIST:
         return "not_allowlisted"
@@ -677,6 +678,11 @@ def guardrail_reason(user, session, *, now=None, skip: frozenset = frozenset()) 
     # mid-class. Only the high-precision regex floor gates here; a MODEL-logged event
     # ("summit 12-2:30") deliberately does NOT hard-gate — it informs the decision call
     # via context instead (deterministic guardrails, model decisions). See in_class_now.
+    # The founder, 2026-12-28: "its time to get rid of blockers such as classes and whatnot, except for like the
+    # sleep ones" — with the switch on, a class now or starting soon is a fact the check-in is shown
+    # (_calendar_now_signal) and weighs, not a rule that holds the text.
+    if _schedule_is_a_fact():
+        return None
     from events import in_class_now
     if in_class_now(user.id):
         return "in_class"
@@ -706,6 +712,44 @@ def guardrail_reason(user, session, *, now=None, skip: frozenset = frozenset()) 
                 return None
         return "calendar_block"
     return None
+
+
+def _schedule_is_a_fact() -> bool:
+    return bool(getattr(config, "SCHEDULE_IS_A_FACT_ENABLED", False))
+
+
+def _calendar_now_signal(user, session, *, now=None) -> str | None:
+    """What they are in right now and what starts soon, as a fact for the check-in to weigh (SCHEDULE_IS_A_FACT).
+    These used to hold the text in code (guardrail_reason: in_class, calendar_block); now the coach decides
+    whether a text fits, the way a friend who knows their schedule would. None when nothing is on."""
+    if not _schedule_is_a_fact():
+        return None
+    from events import current_blocks, starting_soon, said_in_class_until
+    n = _ref(now).astimezone(timezone.utc).replace(tzinfo=None)
+    lines = []
+    for b in current_blocks(user.id, now=n)[:2]:
+        lines.append(f"In {b['title'] or 'something on their calendar'} now, until {_cal_local_clock(b['end'], user)}"
+                     + (" (an exam)" if b.get("is_exam") else "") + ".")
+    told = said_in_class_until(user.id, now=n)
+    if told and not lines:
+        lines.append(f"They said they are in class until {_cal_local_clock(told, user)}.")
+    soon_min = int(getattr(config, "SCHEDULE_FACT_SOON_MINUTES", 60))
+    for b in starting_soon(user.id, soon_min, now=n)[:2]:
+        mins = max(1, int((b["start"] - n).total_seconds() // 60))
+        lines.append(f"{b['title'] or 'Something on their calendar'} starts at {_cal_local_clock(b['start'], user)} "
+                     f"(in {mins} min).")
+    if not lines:
+        return None
+    caution = ""
+    try:
+        import calendar_not_theirs as _cnt
+        if _cnt.enabled():
+            caution = " " + _cnt.ASK_FIRST
+    except Exception:  # noqa: BLE001
+        pass
+    return ("## ON THEIR CALENDAR NOW (code-computed from their calendar and what they told you)\n" + " ".join(lines)
+            + "\nA fact for your decision, not a rule: nothing holds your text for it. Weigh it the way a friend who "
+            "knows their day would." + caution)
 
 
 def _search_available(user, session) -> bool:
@@ -2244,7 +2288,7 @@ def _proactive_context(user, session, *, state: dict | None = None) -> str:
 
     # Calendar assistant standing conditions (each flag-gated + fail-open inside; inert
     # without calendar data). Read-only on Events, weighed by the same decide().
-    for fn in (_deadline_radar_signal, _free_window_signal, _high_load_signal):
+    for fn in (_calendar_now_signal, _deadline_radar_signal, _free_window_signal, _high_load_signal):
         try:
             blk = fn(user, session)
         except Exception as e:  # noqa: BLE001

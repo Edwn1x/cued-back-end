@@ -15,6 +15,14 @@ from tests.factories import make_user
 from tests.tier1.test_workout_phases_3_4_5 import imessage_on, sidecar_ok, card_ok  # noqa: F401 — fixtures
 
 
+
+@pytest.fixture(autouse=True)
+def _setup_card_step_on(monkeypatch):
+    """These pin setup's own card step, which still runs with SETUP_SENDS_CARD on (founder 2026-12-28 had it taken
+    out; tests/tier1/test_schedule_is_a_fact.py covers the default)."""
+    import config as _c
+    monkeypatch.setattr(_c, "SETUP_SENDS_CARD_ENABLED", True)
+
 def _now():
     return datetime.now(timezone.utc).replace(tzinfo=None)
 

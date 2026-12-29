@@ -22,6 +22,14 @@ import pytest
 
 from tests.factories import make_user
 
+
+@pytest.fixture(autouse=True)
+def _schedule_rule_on(monkeypatch):
+    """These pin the class / calendar rule itself, which still runs with SCHEDULE_IS_A_FACT off (founder 2026-12-28 had
+    it turned into a fact; tests/tier1/test_schedule_is_a_fact.py covers the switch on)."""
+    import config as _c
+    monkeypatch.setattr(_c, "SCHEDULE_IS_A_FACT_ENABLED", False)
+
 PT = ZoneInfo("America/Los_Angeles")
 DAY = (2026, 10, 7)   # a Wednesday
 
