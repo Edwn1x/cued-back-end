@@ -2341,7 +2341,7 @@ TRAINING_PLACES_ENABLED = os.getenv("TRAINING_PLACES_ENABLED", "false").lower() 
 # The plan card (plan_card.py): at the end of setup, their week as a card that opens their page, with the coach's line
 # under it, and the page shows their next workout before its card exists. The extension asked for once, as the first
 # thing it gives them. Founder 2026-12-28, on the mockup: "yes" (his number first), and "no" to naming the app it adds.
-PLAN_CARD_ENABLED = os.getenv("PLAN_CARD_ENABLED", "false").lower() == "true"
+PLAN_CARD_ENABLED = os.getenv("PLAN_CARD_ENABLED", "true").lower() == "true"   # on for everyone (founder 12-29: "go ahead and do that"; trial.ON_FOR_EVERYONE)
 # Everything the watch sends (wearable_full.py): sleep stages, each awake stretch, naps, how regular their nights are,
 # heart, breathing, oxygen and skin temperature, the day's movement by zone, and two weeks of nights, kept at the sync
 # and put in front of the coach. Founder 2026-12-29: "lets give it all the info that google health currently gives

@@ -102,6 +102,7 @@ ON_FOR_EVERYONE = (
     "PLAN_FROM_FACTS_ENABLED",                  # the plan step hands the coach facts, not a number (day_one.py)
     # 2026-12-29, founder: "yes", once a number set by hand stands (#617).
     "PACE_WITH_PERSON_ENABLED",                 # a goal weight and date, three paces, held to it
+    "PLAN_CARD_ENABLED",                        # 2026-12-29: their week as a card at the end of setup; the page's next workout
 )
 
 

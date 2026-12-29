@@ -234,7 +234,7 @@ PLAN_H_PT = 134                # the plan card (plan_card.py): seven days and th
 def _draw_plan(d, s):
     """Their week, Monday first: each training day's session in blue, rest days empty, today ringed; then the
     numbers when the close said them. A dark picture like the other cards; the tap opens their page."""
-    _text(d, (LABEL_X, 24), s["label"], "Regular", 13, MUTED)
+    _text(d, (PAD, 24), s["label"], "Regular", 13, MUTED)      # no icon on this card: the label lines up with the days
     _text(d, (W_PT - PAD, 24), "tap to open", "Regular", 11, MUTED, anchor="rs")
     days = s.get("week") or []
     n = max(len(days), 1)
