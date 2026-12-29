@@ -2341,7 +2341,7 @@ TRAINING_PLACES_ENABLED = os.getenv("TRAINING_PLACES_ENABLED", "false").lower() 
 # The plan card (plan_card.py): at the end of setup, their week as a card that opens their page, with the coach's line
 # under it, and the page shows their next workout before its card exists. The extension asked for once, as the first
 # thing it gives them. Founder 2026-12-28, on the mockup: "yes" (his number first), and "no" to naming the app it adds.
-PLAN_CARD_ENABLED = os.getenv("PLAN_CARD_ENABLED", "false").lower() == "true"
+PLAN_CARD_ENABLED = os.getenv("PLAN_CARD_ENABLED", "true").lower() == "true"   # on for everyone (founder 12-29: "go ahead and do that"; trial.ON_FOR_EVERYONE)
 
 # The trial list: the founder's own account (user 51) gets every build that is merged and not yet on for everyone,
 # whatever its switch says. Founder, 2026-12-22, on these three: first "only turn them on for me", then "lets just
