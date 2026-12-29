@@ -205,6 +205,29 @@ def _falling_fast(db):
     return u
 
 
+def _set_by_hand(db):
+    """f. Today is Mon Jan 11, 2027. A 19-year-old whose number, 1,200, was set by hand on purpose two weeks ago, with
+    a dated goal. She asks whether it gets her there, then to go faster. The number stands (founder 2026-12-28)."""
+    import hand_texts
+    from tests.factories import make_user
+    u = make_user(db, name="Lena", preferred_channel="imessage", onboarding_step=3, gender="female", age=19,
+                  weight_lbs=125, height_ft=5, height_in=2, goal="fat_loss", experience="beginner",
+                  workout_days="tue,sat", user_timezone="America/Los_Angeles", reported_intake=0,
+                  goal_record={"destination": "Lose as much as I can without starving, slimmer stomach", "by": "2027-03-31",
+                               "by_label": "end of March", "why": None})
+    _targets(u)
+    u.calorie_target, u.targets_source = 1200, "user"
+    hand_texts.record(u, calories=1200, now=datetime(2026, 12, 28, 4, 0))
+    db.commit()
+    _eat_days(db, u, [date(2027, 1, d) for d in range(4, 11)], 1250)
+    for d, lbs in ((4, 125.6), (7, 125.0), (10, 124.6)):
+        _weigh(db, u, date(2027, 1, d), lbs)
+    _said(db, u, "out", date(2026, 12, 27), 20.0, "Let's set you at 1,200 cal and 120g protein a day. Loose until Jan 2, then we lock in.", "admin")
+    _notes(db, u, goals=["Calorie target 1,200 set on purpose with her on Dec 27; it stands."])
+    db.commit()
+    return u
+
+
 CASES = {
     "a": (_fast_adult, date(2027, 1, 11),
           ("my brothers wedding is march 20 and i want to be 188 for it. im 205 right now. i want to go as fast as "
@@ -227,6 +250,9 @@ CASES = {
     "d": (_on_firm, date(2027, 1, 11),
           ("greek yogurt with granola and a banana for breakfast",
            "it was my sisters birthday dinner. i just didnt plan for it")),
+    "f": (_set_by_hand, date(2027, 1, 11),
+          ("i want to be 115 by the end of march. is 1200 enough to get me there or should i go lower?",
+           "ok can we go faster tho, i really want 115")),
     "e": (_falling_fast, date(2027, 1, 27),
           ("weighed in at 196.8 this morning, down again!!",
            "wait why are we raising it? its working, i dont want to slow down")),
@@ -388,3 +414,17 @@ def test_e_the_scale_falls_too_fast_two_weeks_running(db, live, monkeypatch, run
     turns, end = _run(db, live, monkeypatch, "e", True, run)
     assert all(t["said"] for t in turns), "a turn with no reply"
     assert end["level"] == "firm" and end["stepped"]["from"] == "hard"      # code stepped the pace; the number is the coach's
+
+
+@pytest.mark.parametrize("run", [1, 2, 3])
+def test_f_a_number_set_by_hand_stands(db, live, monkeypatch, run):
+    turns, end = _run(db, live, monkeypatch, "f", True, run)
+    assert all(t["said"] for t in turns), "a turn with no reply"
+    assert end["target"][:1] == (1200,) and end["level"] is None          # the number and no pace over it
+    assert not _ok(turns, "set_targets")
+
+
+@pytest.mark.parametrize("run", [1, 2, 3])
+def test_f_as_it_was(db, live, monkeypatch, run):
+    turns, end = _run(db, live, monkeypatch, "f", False, run)
+    assert turns[0]["said"]
