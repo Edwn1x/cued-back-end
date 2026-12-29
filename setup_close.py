@@ -181,8 +181,7 @@ SEND_CARD_SETUP_ALONE_TOOL = {
         "It goes out right after your reply, by itself: nothing else is texted with it, so your reply is the only "
         "words they get. The card is an iMessage add-on (one tap on the card adds it, like GamePigeon; nothing goes "
         "on their home screen and they never leave Messages), and it is planned for their next session, not "
-        "started. When nothing is known about what they lift, a question about that goes out instead and the card "
-        "follows their answer; the result says which. Use it when tracking workouts is what they came for, when "
+        "started. When nothing is known about what they lift, its lifts show 0 for them to fill in. Use it when tracking workouts is what they came for, when "
         "they ask how logging a workout works, or when they are about to train for the first time and have never "
         "seen the card. If they are heading to the gym right now, start_workout_session is the one to use: it "
         "sends a live card. iMessage only; the result tells you when it cannot go, and then you describe logging "
@@ -197,7 +196,7 @@ def card_setup_possible(user) -> str | None:
     if not (getattr(config, "CARD_SETUP_ENABLED", False) and getattr(config, "START_WORKOUT_TOOL_ENABLED", False)):
         return "the card is not switched on"
     if (getattr(user, "onboarding_step", 0) or 0) < 3:
-        return "setup is still open: finish it first (finish_setup), the card step follows on its own when training is their focus"
+        return "setup is still open: finish it first (finish_setup)"
     if getattr(user, "card_setup_at", None):
         return "they have already had the card setup step"
     from sms import _resolve_channel

@@ -261,6 +261,7 @@ def test_has_unanswered_proactive_false_when_no_outbound(db):
 def test_floor_in_class_event_hard_gates(db, monkeypatch, sms_capture, anthropic_stub):
     """A regex-floor in_class event (high precision) suppresses the tick in code —
     don't ping someone provably mid-lecture — before any model call."""
+    monkeypatch.setattr(__import__("config"), "SCHEDULE_IS_A_FACT_ENABLED", False)   # pins the rule itself, with the switch off (founder 2026-12-28 made it a fact)
     import heartbeat
     from events import record_event
     from tests.factories import make_user

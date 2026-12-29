@@ -290,9 +290,10 @@ Return ONLY JSON:
 Slugs are the keys shown in brackets below. Never set a weight more than ~20% / 2 plate steps above what they actually did; never below 50% of it."""
 
 
-def post_session_review(session_id: int) -> dict | None:
+def post_session_review(session_id: int, *, send: bool = True) -> dict | None:
     """Model-written review after the code summary; decisions bounded + stored. Returns
-    {"bubbles": [...], "decisions": {...}} or None (nothing sent — the caller's fallbacks stand)."""
+    {"bubbles": [...], "decisions": {...}} or None (nothing sent — the caller's fallbacks stand).
+    `send=False` (CARD_WORDS_FROM_COACH_ENABLED): only the decisions are kept, nothing is texted."""
     if not getattr(config, "SESSION_REVIEW_ENABLED", True):
         return None
     try:
@@ -318,6 +319,10 @@ def post_session_review(session_id: int) -> dict | None:
         decisions = _bound_decisions(f, d.get("next") or {})
         if decisions:
             store_decisions(f["user_id"], decisions, session_id=session_id)
+        if not send:
+            logger.info("REVIEW_KEPT user=%s session=%s decisions=%s note=%r", f["user_id"], session_id,
+                        {k: (v["weight"], v["reps"]) for k, v in decisions.items()}, str(d.get("note") or "")[:80])
+            return {"bubbles": bubbles, "decisions": decisions, "note": d.get("note"), "sent": False}
         from sms import send_sms
         send_sms(phone, "\n---\n".join(bubbles), user_id=f["user_id"], message_type=REVIEW_TYPE)
         logger.info("REVIEW_SENT user=%s session=%s bubbles=%d decisions=%s note=%r", f["user_id"], session_id,
@@ -377,6 +382,32 @@ def store_decisions(user_id: int, decisions: dict, *, session_id: int | None = N
         flag_modified(u, "training_decisions")
         session.commit()
         logger.info("TRAINING_DECISIONS_STORED user=%s %s", user_id, {k: (v["weight"], v["reps"]) for k, v in decisions.items()})
+    finally:
+        session.close()
+
+
+def drop_decisions_from(user_id: int, session_id: int) -> list[str]:
+    """A card session was deleted: the next-time numbers read off it go with it, when they are still waiting and a
+    later session has not replaced them. Production 2026-12-28: a demo card someone deleted could still set the next
+    card's weights. Returns the slugs dropped."""
+    from sqlalchemy.orm.attributes import flag_modified
+    session = get_session()
+    try:
+        u = session.query(User).filter(User.id == user_id).with_for_update().one_or_none()
+        if not u or not u.training_decisions:
+            return []
+        cur = dict(u.training_decisions)
+        gone = [k for k, v in cur.items()
+                if isinstance(v, dict) and v.get("session_id") == session_id and not v.get("consumed")]
+        if not gone:
+            return []
+        for k in gone:
+            cur.pop(k)
+        u.training_decisions = cur
+        flag_modified(u, "training_decisions")
+        session.commit()
+        logger.info("TRAINING_DECISIONS_DROPPED user=%s session=%s slugs=%s", user_id, session_id, gone)
+        return gone
     finally:
         session.close()
 

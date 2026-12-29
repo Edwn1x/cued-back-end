@@ -251,6 +251,14 @@ def _merged_builds_on(monkeypatch):
     import trial
     for name in trial.SWITCHES:
         monkeypatch.setattr(config, name, name not in trial.SUITE_PREDATES, raising=False)
+    # The words around a workout card are the coach's in production (CARD_WORDS_FROM_COACH_ENABLED, 2026-12-28): no
+    # plan text with a card, no summary or review when one is finished. Dozens of tests send or finish a card and pin
+    # those texts, their order and the stay-silent result; they keep the switch off, as the first-card switch is kept
+    # off for them. Its own tests (tests/tier1/test_card_words_from_coach.py) switch it on.
+    monkeypatch.setattr(config, "CARD_WORDS_FROM_COACH_ENABLED", False, raising=False)
+    # A first card with nothing known goes with 0 on the lifts in production (FIRST_CARD_ZEROS_ENABLED, 2026-12-28); the
+    # older tests pin the lift question it replaced. tests/tier1/test_first_card_zeros.py covers it on.
+    monkeypatch.setattr(config, "FIRST_CARD_ZEROS_ENABLED", False, raising=False)
 
 
 @pytest.fixture(autouse=True)

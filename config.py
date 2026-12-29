@@ -1336,13 +1336,11 @@ GYM_DEAD_MAX_PCT = int(os.getenv("GYM_DEAD_MAX_PCT", "35"))
 # emptying (Sun 2026-10-05 22:25→22:55 PT: 59→0%) read as "dead" at 22:51 for a 23:00 close
 # — users 42 and 47 got a nudge nobody could act on. Line beats are unaffected.
 GYM_DEAD_MIN_MINUTES_TO_CLOSE = int(os.getenv("GYM_DEAD_MIN_MINUTES_TO_CLOSE", "60"))
-# A session needs this long before the RSF closes. A gym reminder (model / program / rearm /
-# onboarding) for someone who trains there is fitted inside opening hours per occurrence — pulled
-# back to close − N min, or opening when it's too early; the coach's context carries today's +
-# tomorrow's hours; the briefing's suggested gym window is clipped to them. Live Sat 2026-10-31
+# A session needs this long before the RSF closes: the coach's context carries today's + tomorrow's
+# hours and the briefing's suggested gym window is clipped to them. (Gym reminders were also pulled
+# inside the hours by code until 2026-12-28; the founder had that deleted, reminders.create_reminder.) Live Sat 2026-10-31
 # (user 51): "6pm still the plan?" for a pull, re-armed Sun 6pm — the RSF closes at 6 on Saturdays.
 GYM_SESSION_MIN_BEFORE_CLOSE_MIN = int(os.getenv("GYM_SESSION_MIN_BEFORE_CLOSE_MIN", "90"))
-GYM_REMINDER_HOURS_GATE_ENABLED = os.getenv("GYM_REMINDER_HOURS_GATE_ENABLED", "true").lower() == "true"
 RSF_HOURS_CONTEXT_ENABLED = os.getenv("RSF_HOURS_CONTEXT_ENABLED", "true").lower() == "true"
 # users.which_gym had no writer (all live rows empty, 2026-11-02). Their own text naming the RSF
 # puts 'rsf' on file once; the hours fit / hours context / briefing clip apply ONLY to those users.
@@ -1838,6 +1836,13 @@ SETUP_STEP_WAITS_FOR_ANSWER = os.getenv("SETUP_STEP_WAITS_FOR_ANSWER", "true").l
 # Off = code sends it after the first reply that does not ask anything, as before.
 SETUP_MENU_COACH_TIMED_ENABLED = os.getenv("SETUP_MENU_COACH_TIMED_ENABLED", "true").lower() == "true"
 SETUP_MENU_QUIET_MINUTES = int(os.getenv("SETUP_MENU_QUIET_MINUTES", "30"))
+# Founder 2026-12-28: "a good time to send it is whether they finished set up and theyve got quiet, then you the ai can
+# follow up a casual suggestion/offer" and, of replacing code's own sends with that, "yeah". On: the check-in is shown
+# what setup they have not done yet once they have gone quiet (heartbeat._setup_offer_signal) and may offer one thing
+# in a line; the setup sweep no longer sends the poll by itself (SETUP_MENU_SWEEP_ENABLED off).
+SETUP_OFFER_IN_CHECKIN_ENABLED = os.getenv("SETUP_OFFER_IN_CHECKIN_ENABLED", "true").lower() == "true"
+SETUP_OFFER_DAYS = int(os.getenv("SETUP_OFFER_DAYS", "3"))
+SETUP_MENU_SWEEP_ENABLED = os.getenv("SETUP_MENU_SWEEP_ENABLED", "false").lower() == "true"
 # A tapback on the coach's message advances the setup sequence like a text would (live
 # 2026-10-13: 👍 on "connected…" → nothing until quiet hours ended).
 SETUP_ADVANCES_ON_REACTION = os.getenv("SETUP_ADVANCES_ON_REACTION", "true").lower() == "true"
@@ -2010,6 +2015,17 @@ CALENDAR_RECENT_TRAIN_HOURS = int(os.getenv("CALENDAR_RECENT_TRAIN_HOURS", "20")
 # every tick 12:04→18:04 guardrail:calendar_block, no morning briefing). The function's
 # own default is unchanged — reminders.py keeps its wider horizon.
 CALENDAR_HARD_BLOCK_MINUTES = int(os.getenv("CALENDAR_HARD_BLOCK_MINUTES", "20"))
+# Founder 2026-12-28: "its time to get rid of blockers such as classes and whatnot, except for like the sleep ones and
+# stuff" and, of the principle that code only holds a text for sleep and for what the person said: "i agree". On: a class
+# now or starting soon no longer holds a check-in (heartbeat.guardrail_reason in_class / calendar_block) or a water
+# ping (reminders._interval_gate calendar_block / exam); the check-in is shown it as a fact (ON THEIR CALENDAR NOW)
+# and weighs it. Off puts both rules back. Everything else (sleep, their own holds, a live conversation, an open
+# workout, gone quiet, the daily cap, the unanswered-check-in rule) is unchanged.
+SCHEDULE_IS_A_FACT_ENABLED = os.getenv("SCHEDULE_IS_A_FACT_ENABLED", "true").lower() == "true"
+SCHEDULE_FACT_SOON_MINUTES = int(os.getenv("SCHEDULE_FACT_SOON_MINUTES", "60"))
+# Setup's own card step (setup_sequence._code_sends_card): code sending the first card on a sweep. Founder 2026-12-28:
+# "i agree we should take it out and get rid of it." Off: the card goes when they ask or when the coach sends it.
+SETUP_SENDS_CARD_ENABLED = os.getenv("SETUP_SENDS_CARD_ENABLED", "false").lower() == "true"
 # Morning-briefing guarantee: while a MORNING OPEN is still owed today (inside the
 # after-wake window, nobody has texted since they woke), the "class SOON" calendar gate
 # does not block the tick — a 2-line brief before class is exactly what the user wants.
@@ -2287,21 +2303,40 @@ TOOL_RULES_ON_TOOLS_ENABLED = os.getenv("TOOL_RULES_ON_TOOLS_ENABLED", "true").l
 #   CARD_COACH_LAYOUT_ENABLED  the coach's card tools take the kind, and set_card_layout picks what the card shows
 #                              (goal line, benchmarks, timer). Tool text: going on for everyone is a batch item.
 #   CARD_INTERVALS_ENABLED     distance-and-time rows (400 m in 1:32) and the hold timer.
-CARD_ROW_KINDS_ENABLED = os.getenv("CARD_ROW_KINDS_ENABLED", "false").lower() == "true"
-CARD_COACH_LAYOUT_ENABLED = os.getenv("CARD_COACH_LAYOUT_ENABLED", "false").lower() == "true"
-CARD_INTERVALS_ENABLED = os.getenv("CARD_INTERVALS_ENABLED", "false").lower() == "true"
+CARD_ROW_KINDS_ENABLED = os.getenv("CARD_ROW_KINDS_ENABLED", "true").lower() == "true"
+CARD_COACH_LAYOUT_ENABLED = os.getenv("CARD_COACH_LAYOUT_ENABLED", "true").lower() == "true"
+CARD_INTERVALS_ENABLED = os.getenv("CARD_INTERVALS_ENABLED", "true").lower() == "true"
 # Founder, 2026-12-28, on warm-up tags: "can we actually add these". A set can be a warm-up: ticked like any set and
 # left out of PRs, totals, set counts, last time and what the next card plans (workouts/warmups.py). The card can
 # add a ramp of them to a lift, and with the coach's switch on the coach can plan them. Off by default, the trial
 # list first; it needs CARD_ROW_KINDS_ENABLED for the card's side.
-CARD_WARMUPS_ENABLED = os.getenv("CARD_WARMUPS_ENABLED", "false").lower() == "true"
+CARD_WARMUPS_ENABLED = os.getenv("CARD_WARMUPS_ENABLED", "true").lower() == "true"
 
 # The card in kilograms (workouts/units.py). Founder, 2026-12-27: "can we add some sort of way to switch between lb
 # system and kg system". A person picks lb or kg on their own card; pounds stay what is stored and what the coach's
 # tools take and give, and the card, its PR lines and bests, the bubble, the summary and the story card show the
 # weights in their unit. Off by default and asked through trial.on (the founder's account first), on its own: it does
 # not need row kinds. Off, or with nothing chosen, nobody's card or summary changes. Code only.
-CARD_UNITS_ENABLED = os.getenv("CARD_UNITS_ENABLED", "false").lower() == "true"
+CARD_UNITS_ENABLED = os.getenv("CARD_UNITS_ENABLED", "true").lower() == "true"
+
+# On for everyone since 2026-12-28 (founder: "lets make this open to everyone"): the five card switches above
+# default to true, so every card has row kinds, the coach's layout tool, distance rows and the hold timer, warm-ups
+# and the lb/kg switch. The comments above still say what each one does; trial.ON_FOR_EVERYONE lists them.
+
+# The words around a workout card are the coach's (founder, 2026-12-28, on a new person's thread: "getting rid of all
+# of the automated messages that get sent out with a card request and when a card is completed. it seems like the ai
+# gets very confused and isnt good at following instructions here"). With this on, a card the coach sends goes out
+# by itself: no plan text, no demo link, no add-on framing, no tour offer from code; the tool result gives the coach
+# what is on the card and why, and its reply is the only words with it. A finished card sends nothing either: no
+# summary, no review, no first-workout line. The review still runs, silently, so the next card's numbers move
+# (users.training_decisions), and the coach's context shows the finished session (session_ops.recent_close_brief).
+# Cards code sends with no coach reply around them (the setup sweep, a re-planned setup card) keep their line.
+# Off = the texts as before.
+CARD_WORDS_FROM_COACH_ENABLED = os.getenv("CARD_WORDS_FROM_COACH_ENABLED", "true").lower() == "true"
+# A first card with nothing known about what they lift goes out with 0 on the loaded lifts for them to fill in, instead
+# of the coach asking what they bench first (workouts/start.first_card_zeros). Founder 2026-12-28: "what if we just give
+# them the either an empty card or cards with exercises and zeros for place holders".
+FIRST_CARD_ZEROS_ENABLED = os.getenv("FIRST_CARD_ZEROS_ENABLED", "true").lower() == "true"
 
 # The trial list: the founder's own account (user 51) gets every build that is merged and not yet on for everyone,
 # whatever its switch says. Founder, 2026-12-22, on these three: first "only turn them on for me", then "lets just

@@ -359,6 +359,33 @@ def calendar_block_soon(user_id: int, minutes: int = 90, *, now=None) -> bool:
     return False
 
 
+def starting_soon(user_id: int, minutes: int, *, now=None) -> list[dict]:
+    """Timed calendar blocks that start within `minutes` from now (not yet started), soonest first:
+    [{"start", "end", "title"}] in naive UTC. The check-in is shown these as a fact (heartbeat
+    _calendar_now_signal); nothing here holds a text."""
+    from models import active
+    n = _now_naive_utc(now)
+    session = get_session()
+    try:
+        rows = (active(session, Event, user_id=user_id)
+                .filter(Event.source.in_(CALENDAR_SOURCES), Event.all_day.isnot(True),
+                        Event.occurred_at > n, Event.occurred_at <= n + timedelta(minutes=minutes))
+                .order_by(Event.occurred_at).limit(5).all())
+        return [{"start": e.occurred_at, "end": event_end(e), "title": (e.title or e.raw_text or "").strip()}
+                for e in rows]
+    finally:
+        session.close()
+
+
+def said_in_class_until(user_id: int, *, now=None):
+    """The end of an in-class stretch they told us about today ("in class till 3", the regex floor) that has
+    not ended yet, naive UTC, or None. The same rows in_class_now reads."""
+    n = _now_naive_utc(now)
+    ends = [ev.ends_at for ev in todays_events(user_id, "in_class")
+            if ev.source == "regex" and ev.ends_at and ev.ends_at > n]
+    return max(ends) if ends else None
+
+
 def current_blocks(user_id: int, *, now=None) -> list[dict]:
     """The TIMED calendar blocks ongoing right now (source in CALENDAR_SOURCES, not all-day),
     newest start first: [{"start", "end", "title", "minutes"}] in naive UTC. Unlike

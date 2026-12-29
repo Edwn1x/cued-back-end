@@ -186,6 +186,13 @@ def coach_times_menu(user) -> bool:
     return bool(getattr(config, "SETUP_MENU_COACH_TIMED_ENABLED", False)) and coach_led(user)
 
 
+def menu_sweep_on() -> bool:
+    """Code sending the setup poll once the thread has been quiet (SETUP_MENU_SWEEP_ENABLED). Production 2026-12-28:
+    the poll landed right after someone's first meal photo. Founder, the same day, of the coach offering it instead
+    once setup is done and they have gone quiet: "yeah". Off: the coach offers what fits, from a check-in or a reply."""
+    return bool(getattr(config, "SETUP_MENU_SWEEP_ENABLED", False))
+
+
 def menu_owed(session, user, now: datetime | None = None) -> bool:
     """The menu is the next setup step for someone whose menu the coach times. Pure read."""
     try:
@@ -348,6 +355,15 @@ def step_lead(session, user) -> str:
     return "Next:" if q.first() is not None else "First thing:"
 
 
+def _code_sends_card() -> bool:
+    """Setup's card step: code sending the first card (and its extension line and tour) on a sweep or after their
+    next text. Production 2026-12-08 to 12-27: five people got "Last thing: your workouts show up right here", the
+    game line and "Let me know if the layout's confusing" at a moment code picked. Founder, 2026-12-28, of the
+    step: "i agree we should take it out and get rid of it." Off: the card goes when they ask for a workout or
+    when the coach sends it (start_workout_session, send_card_setup)."""
+    return bool(getattr(config, "SETUP_SENDS_CARD_ENABLED", False))
+
+
 def late_card_due(session, user) -> bool:
     """They moved to iMessage after setup and have never been sent the card (CARD_AFTER_MOVE_ENABLED). Setup's
     card step only runs on iMessage, so someone whose setup ran on SMS never met the card or its extension:
@@ -372,7 +388,7 @@ def next_step(session, user, now: datetime | None = None, *, require_settled: bo
         return None
     if config.STOP_OPTOUT_ENABLED and getattr(user, "opted_out", False):
         return None
-    if late_card_due(session, user):
+    if _code_sends_card() and late_card_due(session, user):
         return "card"
     from connect_offers import in_setup_window, first_offer_candidates
     if not in_setup_window(user, now):
@@ -387,7 +403,7 @@ def next_step(session, user, now: datetime | None = None, *, require_settled: bo
         # Workouts are what they came for (they train, and asked for food to be left out): the card step, with its extension line,
         # comes before the connect menu (setup_close.card_first; founder 2026-12-12 on user 120).
         import setup_close
-        if setup_close.card_first(user) and _card_due(session, user):
+        if _code_sends_card() and setup_close.card_first(user) and _card_due(session, user):
             return "card"
         if not _menu_sent(session, user) and menu_items(session, user):
             return "menu"
@@ -396,7 +412,7 @@ def next_step(session, user, now: datetime | None = None, *, require_settled: bo
         return "connect"
     if _water_due(session, user):
         return "water"
-    if _card_due(session, user):
+    if _code_sends_card() and _card_due(session, user):
         return "card"
     return "intake" if _intake_due(session, user, now) else None
 
@@ -601,8 +617,14 @@ def sweep(now: datetime | None = None) -> int:
                 logger.info("SETUP_STEP_DEFERRED user=%s reason=briefing_owed", u.id)
                 continue
             step = next_step(session, u, now)
-            if step == "menu" and coach_times_menu(u) and not _thread_quiet(session, u.id, now):
-                continue                 # the coach's to send while they are talking; this is the died-down path
+            if step == "menu" and coach_times_menu(u):
+                if not menu_sweep_on():
+                    # The coach offers it now, from a check-in once they have gone quiet (heartbeat
+                    # _setup_offer_signal) or from a reply; code no longer sends the poll on its own. The food
+                    # poll behind it still goes when it is due.
+                    step = "intake" if _intake_due(session, u, now) else None
+                elif not _thread_quiet(session, u.id, now):
+                    continue             # the coach's to send while they are talking; this is the died-down path
             if step in ("connect", "water", "card", "menu", "intake"):
                 todo.append((u.id, step))
     finally:

@@ -32,6 +32,14 @@ from tests.tier1.test_water_gif import (gif_on, imessage_on, sidecar_text_ok, at
                                         _water_row as _gif_water_row, _out)
 from tests.tier1.test_water_gate_long_blocks import _flags, _alexey, _seed, _row, PT  # noqa: F401
 
+
+@pytest.fixture(autouse=True)
+def _schedule_rule_on(monkeypatch):
+    """These pin the class / calendar rule itself, which still runs with SCHEDULE_IS_A_FACT off (founder 2026-12-28 had
+    it turned into a fact; tests/tier1/test_schedule_is_a_fact.py covers the switch on)."""
+    import config as _c
+    monkeypatch.setattr(_c, "SCHEDULE_IS_A_FACT_ENABLED", False)
+
 PTZ = ZoneInfo("America/Los_Angeles")
 
 

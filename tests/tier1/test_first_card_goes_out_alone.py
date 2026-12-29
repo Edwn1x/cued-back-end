@@ -132,7 +132,7 @@ def _result(**over):
     base = {"session_id": 77, "template_key": "lower", "surface": "card", "sets": 16, "first": True,
             "estimated": False, "setup": False, "used_default": False, "defaults_noted_today": False,
             "one_off": False, "blank": False, "has_routine": True, "novice": False, "plan_text": False,
-            "alone": True, "needs_add_on": True, "card": ["squat 125×5", "leg press 225×10"]}
+            "alone": True, "needs_add_on": True, "first_card": True, "card": ["squat 125×5", "leg press 225×10"]}
     base.update(over)
     return base
 

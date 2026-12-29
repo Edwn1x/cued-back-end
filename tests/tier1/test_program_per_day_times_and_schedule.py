@@ -37,7 +37,6 @@ def program_on(monkeypatch):
     import config
     monkeypatch.setattr(config, "PROGRAM_BUILDER_ENABLED", True, raising=False)
     monkeypatch.setattr(config, "PROGRAM_REMINDER_ENABLED", True, raising=False)
-    monkeypatch.setattr(config, "GYM_REMINDER_HOURS_GATE_ENABLED", False)
 
 
 # ─── 1. adjust_program: a time per day, and a single time that actually sticks ─────────

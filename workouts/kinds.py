@@ -152,13 +152,21 @@ def clock(seconds) -> str:
     return f"{h}:{m:02d}:{sec:02d}" if h else f"{m}:{sec:02d}"
 
 
-def distance(metres) -> str:
-    """400 → '400 m', 1000 → '1 km', 1609.3 → '1 mi'. Miles only for a whole number of quarter miles."""
+def distance(metres, unit: str = "lb") -> str:
+    """400 → '400 m', 1000 → '1 km', 1609.3 → '1 mi'. Miles for a whole number of quarter miles, and for a distance
+    typed in miles on the card ('1.3 mi': stored as 2092.1472, never a whole number of metres). On a kilogram card
+    (`unit`), whole hundreds of metres from a kilometre up read in kilometres ('2.3 km'). The card page's distance()
+    follows the same rules."""
     m = float(metres or 0)
     quarters = round(m / 402.336)
     if quarters >= 2 and abs(m - quarters * 402.336) <= 1.0:
         return f"{quarters / 4:g} mi"
     if m >= 1000 and m % 500 == 0:
+        return f"{m / 1000:g} km"
+    miles = round(m / 16.09344) / 100
+    if not m.is_integer() and m >= 160 and abs(m - miles * 1609.344) < 0.05:
+        return f"{miles:g} mi"
+    if unit == "kg" and m >= 1000 and m % 100 == 0:
         return f"{m / 1000:g} km"
     return f"{m:g} m"
 
@@ -172,7 +180,8 @@ def text(kind: str | None, weight=None, reps=None, seconds=None, distance_m=None
         s = f"{int(seconds or 0)} s"
         return f"+{_g(weight, unit)} · {s}" if (weight or 0) else s
     if kind == "dist":
-        return f"{distance(distance_m)} in {clock(seconds)}" if (seconds or 0) else distance(distance_m)
+        return (f"{distance(distance_m, unit)} in {clock(seconds)}" if (seconds or 0)
+                else distance(distance_m, unit))
     if kind == "added":
         return f"+{_g(weight, unit)}{x}{int(reps or 0)}" if (weight or 0) else f"{int(reps or 0)}"
     if kind == "reps" or (kind is None and not (weight or 0)):

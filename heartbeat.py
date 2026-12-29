@@ -590,7 +590,8 @@ def guardrail_reason(user, session, *, now=None, skip: frozenset = frozenset()) 
     `skip` names rules the caller is not held by. Only the two that ration the texts the coach starts on
     its own may be skipped ("daily_budget", "proactive_stack"), and only commitments.py does: a check the
     coach promised for a set time is not one of those texts. Every rule that protects the person (night,
-    class, a workout, a hold, a live conversation, someone gone quiet) has no name here and cannot be."""
+    a workout, a hold, a live conversation, someone gone quiet) has no name here and cannot be. A class
+    is one of these only with SCHEDULE_IS_A_FACT off; on, it is a fact the check-in weighs."""
     # allowlist (burn-in: founder number only)
     if config.HEARTBEAT_ALLOWLIST and user.phone not in config.HEARTBEAT_ALLOWLIST:
         return "not_allowlisted"
@@ -677,6 +678,11 @@ def guardrail_reason(user, session, *, now=None, skip: frozenset = frozenset()) 
     # mid-class. Only the high-precision regex floor gates here; a MODEL-logged event
     # ("summit 12-2:30") deliberately does NOT hard-gate — it informs the decision call
     # via context instead (deterministic guardrails, model decisions). See in_class_now.
+    # The founder, 2026-12-28: "its time to get rid of blockers such as classes and whatnot, except for like the
+    # sleep ones" — with the switch on, a class now or starting soon is a fact the check-in is shown
+    # (_calendar_now_signal) and weighs, not a rule that holds the text.
+    if _schedule_is_a_fact():
+        return None
     from events import in_class_now
     if in_class_now(user.id):
         return "in_class"
@@ -706,6 +712,95 @@ def guardrail_reason(user, session, *, now=None, skip: frozenset = frozenset()) 
                 return None
         return "calendar_block"
     return None
+
+
+def _schedule_is_a_fact() -> bool:
+    return bool(getattr(config, "SCHEDULE_IS_A_FACT_ENABLED", False))
+
+
+def _calendar_now_signal(user, session, *, now=None) -> str | None:
+    """What they are in right now and what starts soon, as a fact for the check-in to weigh (SCHEDULE_IS_A_FACT).
+    These used to hold the text in code (guardrail_reason: in_class, calendar_block); now the coach decides
+    whether a text fits, the way a friend who knows their schedule would. None when nothing is on."""
+    if not _schedule_is_a_fact():
+        return None
+    from events import current_blocks, starting_soon, said_in_class_until
+    n = _ref(now).astimezone(timezone.utc).replace(tzinfo=None)
+    lines = []
+    for b in current_blocks(user.id, now=n)[:2]:
+        lines.append(f"In {b['title'] or 'something on their calendar'} now, until {_cal_local_clock(b['end'], user)}"
+                     + (" (an exam)" if b.get("is_exam") else "") + ".")
+    told = said_in_class_until(user.id, now=n)
+    if told and not lines:
+        lines.append(f"They said they are in class until {_cal_local_clock(told, user)}.")
+    soon_min = int(getattr(config, "SCHEDULE_FACT_SOON_MINUTES", 60))
+    for b in starting_soon(user.id, soon_min, now=n)[:2]:
+        mins = max(1, int((b["start"] - n).total_seconds() // 60))
+        lines.append(f"{b['title'] or 'Something on their calendar'} starts at {_cal_local_clock(b['start'], user)} "
+                     f"(in {mins} min).")
+    if not lines:
+        return None
+    caution = ""
+    try:
+        import calendar_not_theirs as _cnt
+        if _cnt.enabled():
+            caution = " " + _cnt.ASK_FIRST
+    except Exception:  # noqa: BLE001
+        pass
+    return ("## ON THEIR CALENDAR NOW (code-computed from their calendar and what they told you)\n" + " ".join(lines)
+            + "\nA fact for your decision, not a rule: nothing holds your text for it. Weigh it the way a friend who "
+            "knows their day would." + caution)
+
+
+_CARD_OFFER = ("the workout card: an iMessage extension they add once (one tap, like GamePigeon); it is where they log "
+               "their sets and weights, and it shows their progress over time")
+
+
+def _setup_offer_signal(user, session, *, now=None) -> str | None:
+    """What setup they have not done yet, once they have finished it and gone quiet (SETUP_OFFER_IN_CHECKIN). Founder
+    2026-12-28: "a good time to send it is whether they finished set up and theyve got quiet, then you the ai can follow
+    up a casual suggestion/offer", and of the card: "say stuff like add this imessage extension and that itll help track
+    progress". Code used to send the card and the setup poll on its own at a moment it picked; now the check-in sees
+    what is left and offers one thing when it fits. Facts and when; the words are the coach's. None when nothing is
+    left, outside the first SETUP_OFFER_DAYS after setup, or while the thread is still going."""
+    if not getattr(config, "SETUP_OFFER_IN_CHECKIN_ENABLED", False):
+        return None
+    if (user.onboarding_step or 0) < 3 or not getattr(user, "onboarding_completed_at", None):
+        return None
+    n = _ref(now).astimezone(timezone.utc).replace(tzinfo=None)
+    done_ago = n - user.onboarding_completed_at
+    if done_ago < timedelta(0) or done_ago > timedelta(days=int(getattr(config, "SETUP_OFFER_DAYS", 3))):
+        return None
+    import setup_sequence
+    if not setup_sequence._thread_quiet(session, user.id, n):
+        return None
+    from workouts.session_ops import active_session_id
+    if active_session_id(user.id) is not None:
+        return None
+    items = []
+    try:
+        import setup_close
+        if setup_close.card_setup_possible(user) is None:
+            items.append(_CARD_OFFER)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("SETUP_OFFER_CARD_CHECK_FAILED user=%s err=%s", user.id, e)
+    try:
+        if not setup_sequence._menu_sent(session, user):
+            items.extend(setup_sequence.menu_items(session, user))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("SETUP_OFFER_MENU_CHECK_FAILED user=%s err=%s", user.id, e)
+    if not items:
+        return None
+    hrs = done_ago.total_seconds() / 3600
+    when = f"{int(hrs * 60)} min" if hrs < 1 else (f"{hrs:.0f} hours" if hrs < 36 else f"{hrs / 24:.0f} days")
+    return ("## SETUP THEY HAVEN'T DONE YET (code-computed)\n"
+            f"They finished setup {when} ago and the conversation has gone quiet. Not done yet:\n"
+            + "\n".join(f"- {i}" for i in items)
+            + "\nNow is a good time for a casual offer of ONE of these, the one that fits what they came for: as a "
+            "text of its own, or as one line after whatever else you are texting them about. Say it the way a friend "
+            "would (\"btw add this imessage extension, it'll make tracking your workouts easy and you'll see your "
+            "progress\"). Offer it, don't send it: their yes comes back as a text and you send it then. If the "
+            "conversation shows you already offered one, leave that one.")
 
 
 def _search_available(user, session) -> bool:
@@ -2244,7 +2339,7 @@ def _proactive_context(user, session, *, state: dict | None = None) -> str:
 
     # Calendar assistant standing conditions (each flag-gated + fail-open inside; inert
     # without calendar data). Read-only on Events, weighed by the same decide().
-    for fn in (_deadline_radar_signal, _free_window_signal, _high_load_signal):
+    for fn in (_calendar_now_signal, _setup_offer_signal, _deadline_radar_signal, _free_window_signal, _high_load_signal):
         try:
             blk = fn(user, session)
         except Exception as e:  # noqa: BLE001

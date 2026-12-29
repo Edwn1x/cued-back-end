@@ -85,6 +85,12 @@ ON_FOR_EVERYONE = (
     "REMINDER_FOLLOWS_ENABLED",                 # a reminder can follow a logged meal or workout, not only a clock
     "REMINDERS_ONE_TEXT_ENABLED",               # reminders due close together go out as one text
     "SUNDAY_REVIEW_REMINDERS_ENABLED",          # the sit-down looks at their standing reminders
+    # 2026-12-28, founder: "lets make this open to everyone" (the flexible card).
+    "CARD_ROW_KINDS_ENABLED",                   # rows that are not weight x reps; the goal line on top
+    "CARD_COACH_LAYOUT_ENABLED",                # the coach's card tools take the kind; set_card_layout
+    "CARD_INTERVALS_ENABLED",                   # distance rows and the hold timer
+    "CARD_WARMUPS_ENABLED",                     # warm-up sets, left out of PRs and totals
+    "CARD_UNITS_ENABLED",                       # the lb/kg switch on the card
 )
 
 
