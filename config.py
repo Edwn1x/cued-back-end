@@ -2342,6 +2342,14 @@ TRAINING_PLACES_ENABLED = os.getenv("TRAINING_PLACES_ENABLED", "false").lower() 
 # under it, and the page shows their next workout before its card exists. The extension asked for once, as the first
 # thing it gives them. Founder 2026-12-28, on the mockup: "yes" (his number first), and "no" to naming the app it adds.
 PLAN_CARD_ENABLED = os.getenv("PLAN_CARD_ENABLED", "false").lower() == "true"
+# Everything the watch sends (wearable_full.py): sleep stages, each awake stretch, naps, how regular their nights are,
+# heart, breathing, oxygen and skin temperature, the day's movement by zone, and two weeks of nights, kept at the sync
+# and put in front of the coach. Founder 2026-12-29: "lets give it all the info that google health currently gives
+# us, we need as much as possible for a detailed informed coaching". Off for everyone, on for the list.
+WEARABLE_FULL_ENABLED = os.getenv("WEARABLE_FULL_ENABLED", "false").lower() == "true"
+# The nights the full read lays out one by one, and the days the sync reaches back the first time it keeps them.
+WEARABLE_FULL_NIGHTS = int(os.getenv("WEARABLE_FULL_NIGHTS", "14"))
+WEARABLE_FULL_BACKFILL_DAYS = int(os.getenv("WEARABLE_FULL_BACKFILL_DAYS", "30"))
 
 # The trial list: the founder's own account (user 51) gets every build that is merged and not yet on for everyone,
 # whatever its switch says. Founder, 2026-12-22, on these three: first "only turn them on for me", then "lets just

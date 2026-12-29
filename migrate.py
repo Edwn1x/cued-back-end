@@ -803,6 +803,8 @@ MIGRATIONS = [
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS share_card JSON",
     # Texts with a safety word in them, waiting for the coach's next reply turn (safety_mentions.py, 2026-12-28).
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS safety_mentions JSON",
+    # Everything else the watch sends for a day (wearable_full.py, 2026-12-29). Nullable; filled by the next syncs.
+    "ALTER TABLE wearable_days ADD COLUMN IF NOT EXISTS detail JSON",
     # Reply time on the admin console (turn_latency.py, 2026-12-13): the TURN_LATENCY log
     # line, kept — Railway log retention can't answer "how fast do we reply, per person".
     """CREATE TABLE IF NOT EXISTS turn_latencies (
