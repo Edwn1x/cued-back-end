@@ -98,6 +98,8 @@ ON_FOR_EVERYONE = (
     "CARD_UNITS_ENABLED",                       # the lb/kg switch on the card
     # 2026-12-29 batch, founder 12-28: the plan step "yes, in tonight's batch".
     "PLAN_FROM_FACTS_ENABLED",                  # the plan step hands the coach facts, not a number (day_one.py)
+    # 2026-12-29, founder: "yes", once a number set by hand stands (#617).
+    "PACE_WITH_PERSON_ENABLED",                 # a goal weight and date, three paces, held to it
 )
 
 

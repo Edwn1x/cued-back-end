@@ -2454,9 +2454,9 @@ PLAN_FROM_FACTS_ENABLED = os.getenv("PLAN_FROM_FACTS_ENABLED", "true").lower() =
 # The pace, set with the person (pace.py; founder 2026-12-28). A goal weight and its date are saved when they state
 # them; code works back to what that needs a week and a day; the coach prescribes one of three paces and says what it
 # costs; the range set_targets and set_plan take follows the pace; with a pace agreed the coach names the days that
-# missed the number; and code steps a pace down when the scale or the lifts say it is too much. Off: everything as
-# before. On for the trial list.
-PACE_WITH_PERSON_ENABLED = os.getenv("PACE_WITH_PERSON_ENABLED", "false").lower() == "true"
+# missed the number; and code steps a pace down when the scale or the lifts say it is too much. A number set by hand
+# stands (pace.hand_set). On for everyone since 2026-12-29 (founder: "yes"). Off: everything as before.
+PACE_WITH_PERSON_ENABLED = os.getenv("PACE_WITH_PERSON_ENABLED", "true").lower() == "true"
 # The paces: the most the weekly average weigh-in may fall, in percent of bodyweight a week. Change them here.
 PACE_ADULT = {"steady": 0.5, "firm": 0.75, "hard": 1.0}
 # Under 18, each pace is also held to a share of what they burn, and the stricter of the two wins. Steady has no
