@@ -20,6 +20,13 @@ _DENY_RE = re.compile(r"\b(?:not|no|never|isn'?t|aint|ain'?t|instead of)\s+(?:\w
 
 
 def trains_at_rsf(user) -> bool:
+    # Places on (training_places.py): the RSF is theirs when their latest place is the RSF, not by a field set once.
+    try:
+        import training_places
+        if training_places.on(user):
+            return training_places.at_rsf(user)
+    except Exception:  # noqa: BLE001
+        pass
     return (getattr(user, "which_gym", None) or "").strip().lower() == "rsf"
 
 
@@ -33,6 +40,19 @@ def note_gym_from_text(user_id: int, text: str) -> str | None:
     value written, else None. Never overwrites."""
     if not getattr(config, "GYM_ON_FILE_FROM_TEXT_ENABLED", True) or not names_the_rsf(text):
         return None
+    # Places on: the coach keeps where they train (save_place); a word in a text writes nothing.
+    try:
+        import trial
+        from models import get_session as _gs, User as _U
+        _s = _gs()
+        try:
+            _u = _s.get(_U, user_id)
+            if _u is not None and trial.on("TRAINING_PLACES_ENABLED", _u):
+                return None
+        finally:
+            _s.close()
+    except Exception:  # noqa: BLE001
+        pass
     session = get_session()
     try:
         u = session.get(User, user_id)

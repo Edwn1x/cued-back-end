@@ -2337,6 +2337,10 @@ CARD_WORDS_FROM_COACH_ENABLED = os.getenv("CARD_WORDS_FROM_COACH_ENABLED", "true
 # of the coach asking what they bench first (workouts/start.first_card_zeros). Founder 2026-12-28: "what if we just give
 # them the either an empty card or cards with exercises and zeros for place holders".
 FIRST_CARD_ZEROS_ENABLED = os.getenv("FIRST_CARD_ZEROS_ENABLED", "true").lower() == "true"
+# The places someone trains, and which one each workout is for (training_places.py): replaces the one gym field and the
+# one equipment setting for what the coach sees and what a card is built for. Founder 2026-12-28, of "places, not gyms;
+# each workout is built for a place; no current-gym setting": "i agree with this". Off for everyone, on for the list.
+TRAINING_PLACES_ENABLED = os.getenv("TRAINING_PLACES_ENABLED", "false").lower() == "true"
 
 # The trial list: the founder's own account (user 51) gets every build that is merged and not yet on for everyone,
 # whatever its switch says. Founder, 2026-12-22, on these three: first "only turn them on for me", then "lets just
