@@ -214,6 +214,7 @@ def test_interval_water_reminder_deferred_during_quiet_hours(db, monkeypatch, sm
 
 
 def test_interval_water_reminder_deferred_during_calendar_block(db, monkeypatch, sms_capture, anthropic_stub):
+    monkeypatch.setattr(__import__("config"), "SCHEDULE_IS_A_FACT_ENABLED", False)   # pins the rule itself, with the switch off (founder 2026-12-28 made it a fact)
     import config
     from models import Reminder, Event, get_session
     from reminders import create_reminder, fire_due

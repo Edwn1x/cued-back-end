@@ -162,7 +162,8 @@ def test_calendar_block_soon_gates_heartbeat(db):
     assert calendar_block_soon(user2.id) is False
 
 
-def test_heartbeat_guardrail_returns_calendar_block(db):
+def test_heartbeat_guardrail_returns_calendar_block(db, monkeypatch):
+    monkeypatch.setattr(__import__("config"), "SCHEDULE_IS_A_FACT_ENABLED", False)   # pins the rule itself, with the switch off (founder 2026-12-28 made it a fact)
     from tests.factories import make_user
     from models import get_session, Event
     from heartbeat import guardrail_reason

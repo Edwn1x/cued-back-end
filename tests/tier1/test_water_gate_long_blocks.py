@@ -20,6 +20,14 @@ import config
 from tests.factories import make_user
 
 # Tue 2026-10-27, PT = UTC-7
+
+@pytest.fixture(autouse=True)
+def _schedule_rule_on(monkeypatch):
+    """These pin the class / calendar rule itself, which still runs with SCHEDULE_IS_A_FACT off (founder 2026-12-28 had
+    it turned into a fact; tests/tier1/test_schedule_is_a_fact.py covers the switch on)."""
+    import config as _c
+    monkeypatch.setattr(_c, "SCHEDULE_IS_A_FACT_ENABLED", False)
+
 def PT(h, m=0):
     return datetime(2026, 10, 27, h + 7, m) if h + 7 < 24 else datetime(2026, 10, 28, h + 7 - 24, m)
 

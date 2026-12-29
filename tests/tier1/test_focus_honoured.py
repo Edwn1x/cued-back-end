@@ -263,6 +263,7 @@ def test_send_card_setup_goes_out_after_the_reply(db, monkeypatch):
 
 
 def test_someone_here_for_workouts_gets_the_card_step_before_the_connect_menu(db, monkeypatch):
+    monkeypatch.setattr(__import__("config"), "SETUP_SENDS_CARD_ENABLED", True)   # pins setup's own card step, with the switch on (founder 2026-12-28 took it out)
     import setup_sequence as ss
     import sms
     from models import User

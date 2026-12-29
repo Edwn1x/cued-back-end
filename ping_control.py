@@ -278,7 +278,7 @@ def skip_next(user_id: int, reminder_id: int, now: datetime | None = None) -> di
 def retime(user_id: int, reminder_id: int, local_time: str | None = None, days=None) -> dict:
     """The standing time and/or days of a reminder, in place (same id, same text, same count)."""
     from models import get_session, Reminder, User
-    from reminders import gym_hours_adjuster, next_fire_at, parse_days, parse_local_time
+    from reminders import next_fire_at, parse_days, parse_local_time
     session = get_session()
     try:
         row = session.get(Reminder, reminder_id)
@@ -301,7 +301,7 @@ def retime(user_id: int, reminder_id: int, local_time: str | None = None, days=N
                 return {"error": f"days {days!r} not understood: use mon/tue/wed/thu/fri/sat/sun"}
         user = session.get(User, user_id)
         tz = _tz(user)
-        fire = next_fire_at(tz, new_time, new_days, adjust=gym_hours_adjuster(user, row.text))
+        fire = next_fire_at(tz, new_time, new_days)
         if fire is None:
             return {"error": "could not compute a next time"}
         old = (row.local_time, row.recur_days)

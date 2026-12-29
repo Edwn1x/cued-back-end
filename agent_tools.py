@@ -3764,6 +3764,11 @@ def handle_manage_log(user_id: int, tool_input: dict, *, message_id=None) -> str
                 if ws is not None and ws.status in ("done", "abandoned"):
                     ws.status = "deleted"
                     session.commit()
+                    try:
+                        from workouts.review import drop_decisions_from
+                        drop_decisions_from(user_id, ws.id)
+                    except Exception as e:  # noqa: BLE001 — the delete stands either way
+                        logger.warning("DROP_DECISIONS_FAILED user=%s session=%s err=%s", user_id, ws.id, e)
                     note = "; ".join(x for x in (note, "its card session and sets are out of their history too") if x)
                     logger.info("MANAGE_LOG_CARD_SESSION_DELETED user=%s workout_id=%s session=%s", user_id, row.id, ws.id)
                 what = f" ({_workout_line(row, _user_tz(session, user_id))})"

@@ -1,10 +1,9 @@
 """
 Live Sat 2026-10-31 (user 51): the heartbeat asked "6pm still the plan?" for a pull; the RSF
 closes at 6pm on Saturdays ("they closed"); the coach then re-armed "pull day, rsf" for Sunday
-6pm through create_reminder, with no hours check anywhere. Now: a gym reminder for someone who
-trains at the RSF is fitted inside opening hours per occurrence (latest start = close −
-GYM_SESSION_MIN_BEFORE_CLOSE_MIN), the tool result carries the note, the heartbeat / reactive
-context carry today's + tomorrow's hours, and the briefing's suggested gym window is clipped.
+6pm through create_reminder, with no hours check anywhere. Now: the heartbeat / reactive context carry
+today's + tomorrow's hours, and the briefing's suggested gym window is clipped. Reminders fire when they
+were asked for (code's own fit of them was deleted 2026-12-28, section 2).
 """
 
 from __future__ import annotations
@@ -54,89 +53,50 @@ def test_fit_session_start_pulls_a_closing_time_back_and_skips_closed_dates(defa
     assert rsf.fit_session_start(_naive(sat_6pm), 90) == _local(2026, 10, 31, 16, 30)
 
 
-# ─── 2. reminders: model one-off, re-arm, program weekly ─────────────────────
+# ─── 2. reminders fire when they were asked for ──────────────────────────────
+# Code used to pull a gym reminder inside the RSF's hours for anyone whose gym on file was the RSF. Production
+# 2026-12-28: someone home for break at another gym, still on file as the RSF, had 3:19 and 3:22 reminders moved
+# to 2:30 and then to the next day. Founder, the same day: "yeah we can delete this." The coach has the hours.
 
-def test_a_saturday_6pm_gym_reminder_lands_at_4_30_with_a_note(db, default_hours, monkeypatch):
+def test_a_saturday_6pm_gym_reminder_stays_at_6pm_for_an_rsf_user(db, default_hours, monkeypatch):
     import reminders
-    from models import Reminder
-    fri_1730 = _local(2026, 10, 30, 17, 30)
-    monkeypatch.setattr(reminders, "_naive_utcnow", lambda: _naive(fri_1730))
+    monkeypatch.setattr(reminders, "_naive_utcnow", lambda: _naive(_local(2026, 10, 30, 17, 30)))
     u = make_user(db, **CAMPUS)
     r = reminders.create_reminder(u.id, "pull day, rsf", "18:00", date_str="saturday")
-    assert "error" not in r
-    assert _to_local(r["fire_at"]) == _local(2026, 10, 31, 16, 30)
-    assert r["note"] == "rsf closes at 6pm sat, so it's set for 4:30pm"
-    db.expire_all()
-    row = db.get(Reminder, r["id"])
-    assert row.local_time == "18:00"            # what they asked for stays on the row
-    # the tool tells the coach to say so
+    assert "error" not in r and "note" not in r
+    assert _to_local(r["fire_at"]) == _local(2026, 10, 31, 18)
     from agent_tools import handle_set_reminder
     out = handle_set_reminder(u.id, {"text": "pull day, rsf", "time": "18:00", "date": "saturday"})
-    assert out.startswith("ok:") and "rsf closes at 6pm sat" in out and "tell them" in out
+    assert out.startswith("ok:") and "rsf closes" not in out
 
 
-def test_the_rearm_for_tomorrow_fits_too_and_a_fine_time_is_untouched(db, default_hours, monkeypatch):
-    import reminders
-    fri_2300 = _local(2026, 10, 30, 23)
-    monkeypatch.setattr(reminders, "_naive_utcnow", lambda: _naive(fri_2300))
-    u = make_user(db, **CAMPUS)
-    r = reminders.create_reminder(u.id, "pull day, rsf", "18:00", date_str="tomorrow", source="rearm")
-    assert _to_local(r["fire_at"]) == _local(2026, 10, 31, 16, 30) and r["note"]
-    r2 = reminders.create_reminder(u.id, "pull day, rsf", "15:00", date_str="tomorrow", source="rearm")
-    assert _to_local(r2["fire_at"]) == _local(2026, 10, 31, 15) and "note" not in r2
-
-
-def test_only_a_user_whose_gym_on_file_is_the_rsf_gets_the_fit(db, default_hours, monkeypatch):
-    """Founder 2026-11-02: "this only applies if their gym is actually rsf" — a full_gym student
-    with NO gym on file keeps 6pm; so do a home gym, another gym, and non-gym text."""
-    import reminders
-    fri_1730 = _local(2026, 10, 30, 17, 30)
-    monkeypatch.setattr(reminders, "_naive_utcnow", lambda: _naive(fri_1730))
-    campus = make_user(db, **CAMPUS)
-    r = reminders.create_reminder(campus.id, "call mom", "18:00", date_str="saturday")
-    assert _to_local(r["fire_at"]) == _local(2026, 10, 31, 18) and "note" not in r
-    unknown = make_user(db, **dict(CAMPUS, which_gym=None, occupation="student"), phone="+15550003000")
-    r = reminders.create_reminder(unknown.id, "pull day, rsf", "18:00", date_str="saturday")
-    assert _to_local(r["fire_at"]) == _local(2026, 10, 31, 18) and "note" not in r
-    home = make_user(db, **dict(CAMPUS, which_gym=None, equipment="home_gym"), phone="+15550003001")
-    r = reminders.create_reminder(home.id, "pull day", "18:00", date_str="saturday")
-    assert _to_local(r["fire_at"]) == _local(2026, 10, 31, 18) and "note" not in r
-    other = make_user(db, **dict(CAMPUS, which_gym="24 hour fitness"), phone="+15550003002")
-    r = reminders.create_reminder(other.id, "gym", "18:00", date_str="saturday")
-    assert _to_local(r["fire_at"]) == _local(2026, 10, 31, 18) and "note" not in r
-
-
-def test_an_explicit_closed_date_is_an_error_not_a_silent_slide(db, default_hours, monkeypatch):
+def test_a_date_the_rsf_is_closed_is_not_refused(db, default_hours, monkeypatch):
     import reminders
     monkeypatch.setattr(reminders, "_naive_utcnow", lambda: _naive(_local(2026, 12, 20, 10)))
     u = make_user(db, **CAMPUS)
     r = reminders.create_reminder(u.id, "legs, rsf", "10:00", date_str="2026-12-25")
-    assert "error" in r and "closed" in r["error"] and "fri" in r["error"]
+    assert "error" not in r and _to_local(r["fire_at"]) == _local(2026, 12, 25, 10)
 
 
-def test_the_flag_off_restores_the_old_behaviour(db, default_hours, monkeypatch):
-    import reminders, config
-    monkeypatch.setattr(config, "GYM_REMINDER_HOURS_GATE_ENABLED", False)
-    monkeypatch.setattr(reminders, "_naive_utcnow", lambda: _naive(_local(2026, 10, 30, 17, 30)))
-    u = make_user(db, **CAMPUS)
-    r = reminders.create_reminder(u.id, "pull day, rsf", "18:00", date_str="saturday")
-    assert _to_local(r["fire_at"]) == _local(2026, 10, 31, 18) and "note" not in r
-
-
-def test_the_programs_weekly_gym_ping_fits_each_occurrence(db, default_hours, monkeypatch):
-    """mon–sat at 6pm: Saturday's occurrence fires 4:30, the Monday one stays 6pm — and once
-    Saturday 4:30 has passed the row re-arms to Monday 6pm, not Saturday 6pm."""
+def test_the_programs_weekly_gym_ping_keeps_its_time_every_day(db, default_hours, monkeypatch):
     import reminders
     from models import Reminder, User
     monkeypatch.setattr(reminders, "_naive_utcnow", lambda: _naive(_local(2026, 10, 30, 19)))   # Fri 7pm
     u = make_user(db, **CAMPUS)
     r = reminders.create_reminder(u.id, "gym", "18:00", days="mon,tue,wed,thu,fri,sat", source="program")
-    assert _to_local(r["fire_at"]) == _local(2026, 10, 31, 16, 30)
+    assert _to_local(r["fire_at"]) == _local(2026, 10, 31, 18)
     db.expire_all()
-    row = db.get(Reminder, r["id"])
-    user = db.get(User, u.id)
-    nxt = reminders._next_for_row(user, row, TZ, after=_naive(_local(2026, 10, 31, 17)))     # Sat 5pm
-    assert _to_local(nxt) == _local(2026, 11, 2, 18)
+    row, user = db.get(Reminder, r["id"]), db.get(User, u.id)
+    assert _to_local(reminders._next_for_row(user, row, TZ, after=_naive(_local(2026, 10, 31, 18, 1)))) == _local(2026, 11, 2, 18)
+    import ping_control
+    out = ping_control.retime(u.id, r["id"], local_time="18:00", days="sat")
+    assert "error" in out          # the program's row is moved through the program, as before
+
+
+def test_the_mover_is_gone():
+    import config, reminders
+    assert not hasattr(reminders, "gym_hours_adjuster") and not hasattr(reminders, "gym_hours_note")
+    assert not hasattr(config, "GYM_REMINDER_HOURS_GATE_ENABLED")
 
 
 # ─── 3. the coach's context ──────────────────────────────────────────────────

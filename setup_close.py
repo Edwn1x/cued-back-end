@@ -197,7 +197,7 @@ def card_setup_possible(user) -> str | None:
     if not (getattr(config, "CARD_SETUP_ENABLED", False) and getattr(config, "START_WORKOUT_TOOL_ENABLED", False)):
         return "the card is not switched on"
     if (getattr(user, "onboarding_step", 0) or 0) < 3:
-        return "setup is still open: finish it first (finish_setup), the card step follows on its own when training is their focus"
+        return "setup is still open: finish it first (finish_setup)"
     if getattr(user, "card_setup_at", None):
         return "they have already had the card setup step"
     from sms import _resolve_channel
