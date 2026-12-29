@@ -2338,6 +2338,10 @@ FIRST_CARD_ZEROS_ENABLED = os.getenv("FIRST_CARD_ZEROS_ENABLED", "true").lower()
 # one equipment setting for what the coach sees and what a card is built for. Founder 2026-12-28, of "places, not gyms;
 # each workout is built for a place; no current-gym setting": "i agree with this". Off for everyone, on for the list.
 TRAINING_PLACES_ENABLED = os.getenv("TRAINING_PLACES_ENABLED", "false").lower() == "true"
+# The plan card (plan_card.py): at the end of setup, their week as a card that opens their page, with the coach's line
+# under it, and the page shows their next workout before its card exists. The extension asked for once, as the first
+# thing it gives them. Founder 2026-12-28, on the mockup: "yes" (his number first), and "no" to naming the app it adds.
+PLAN_CARD_ENABLED = os.getenv("PLAN_CARD_ENABLED", "false").lower() == "true"
 
 # The trial list: the founder's own account (user 51) gets every build that is merged and not yet on for everyone,
 # whatever its switch says. Founder, 2026-12-22, on these three: first "only turn them on for me", then "lets just
@@ -2386,7 +2390,7 @@ ASK_BREAKDOWN_ENABLED = os.getenv("ASK_BREAKDOWN_ENABLED", "false").lower() == "
 # Something they will copy or tap (a link, a code, an address, an email, a number) goes alone in its own text, on
 # every path (data_layout.COPYABLE, under the shape pointer every context ends on; founder 2026-12-24, "yeah do this
 # also"). Off: nothing is said about it, and a file link the computer's text forgot is added on a new line as before.
-COPYABLE_OWN_TEXT_ENABLED = os.getenv("COPYABLE_OWN_TEXT_ENABLED", "false").lower() == "true"
+COPYABLE_OWN_TEXT_ENABLED = os.getenv("COPYABLE_OWN_TEXT_ENABLED", "true").lower() == "true"
 # A finished workout as a 1080x1920 picture made for an Instagram story, in five styles (workouts/share_card.py draws
 # it, workouts/share_send.py decides when it goes; founder 2026-12-27: "make some sort of card for workouts that can
 # be shared/posted on IG stories when workouts are completed"). iMessage only. Their first finished session gets all
@@ -2444,15 +2448,15 @@ FIRST_PLAN_ENABLED = os.getenv("FIRST_PLAN_ENABLED", "false").lower() == "true"
 # burn and what it rests on, what their goal needs, and each day seen with what code can tell about it (the setup day,
 # barely logged, typed in later, a public holiday), in place of a number averaged from whatever was logged. It asks
 # them how a normal week goes, may set habits first and leave the number for a normal week, and set_plan takes a
-# number inside the rules that already exist (day_one.allowed). Off: the step as before. On for the trial list.
-PLAN_FROM_FACTS_ENABLED = os.getenv("PLAN_FROM_FACTS_ENABLED", "false").lower() == "true"
+# number inside the rules that already exist (day_one.allowed). Off: the step as before.
+PLAN_FROM_FACTS_ENABLED = os.getenv("PLAN_FROM_FACTS_ENABLED", "true").lower() == "true"   # on for everyone since 2026-12-29 (trial.ON_FOR_EVERYONE)
 
 # The pace, set with the person (pace.py; founder 2026-12-28). A goal weight and its date are saved when they state
 # them; code works back to what that needs a week and a day; the coach prescribes one of three paces and says what it
 # costs; the range set_targets and set_plan take follows the pace; with a pace agreed the coach names the days that
-# missed the number; and code steps a pace down when the scale or the lifts say it is too much. Off: everything as
-# before. On for the trial list.
-PACE_WITH_PERSON_ENABLED = os.getenv("PACE_WITH_PERSON_ENABLED", "false").lower() == "true"
+# missed the number; and code steps a pace down when the scale or the lifts say it is too much. A number set by hand
+# stands (pace.hand_set). On for everyone since 2026-12-29 (founder: "yes"). Off: everything as before.
+PACE_WITH_PERSON_ENABLED = os.getenv("PACE_WITH_PERSON_ENABLED", "true").lower() == "true"
 # The paces: the most the weekly average weigh-in may fall, in percent of bodyweight a week. Change them here.
 PACE_ADULT = {"steady": 0.5, "firm": 0.75, "hard": 1.0}
 # Under 18, each pace is also held to a share of what they burn, and the stricter of the two wins. Steady has no

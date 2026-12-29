@@ -52,6 +52,8 @@ SWITCHES = (
     # 2026-12-28, the same way.
     "PACE_WITH_PERSON_ENABLED",                 #      a goal weight and date, three paces, held to it (pace.py)
     "TRAINING_PLACES_ENABLED",                  #      the places they train; each card is for one (training_places.py)
+    # 2026-12-29, the same way.
+    "PLAN_CARD_ENABLED",                        #      their week as a card at the end of setup; the page's next workout
 )
 
 
@@ -66,9 +68,9 @@ SUITE_PREDATES = (
     "CARD_ROW_KINDS_ENABLED", "CARD_COACH_LAYOUT_ENABLED", "CARD_INTERVALS_ENABLED", "CARD_WARMUPS_ENABLED",
     # The same for the card in kilograms (tests/tier1/test_card_units.py).
     "CARD_UNITS_ENABLED",
-    "PLAN_FROM_FACTS_ENABLED",                  # the suite's plan-step tests pin the number code proposed
     "PACE_WITH_PERSON_ENABLED",                 # the suite pins the range set_targets takes, under-18s included
     "TRAINING_PLACES_ENABLED",                  # the suite pins the Equipment and Gym lines and the tool list
+    "PLAN_CARD_ENABLED",                        # the suite counts what the close sends
 )
 
 # Builds from that merge that have since gone on for everyone (their default in config.py is on). They stay in
@@ -82,6 +84,8 @@ ON_FOR_EVERYONE = (
     "GUESS_AS_OPTIONS_ENABLED",                 # likely answers offered as a poll's options
     "SUPERSEDE_STOPS_FIRST_CALL_ENABLED",       # a newer text stops the reply in progress at once
     "WHAT_THEY_TRAIN_ENABLED",                  # what they train and where, in their words; the form's answer shown as the form's
+    # 2026-12-29, founder: "yes" (for everyone).
+    "COPYABLE_OWN_TEXT_ENABLED",                # a link, a code or an address goes alone in its own text
     # 2026-12-28, founder 12-27: "do these for everyone".
     "REMINDER_FOLLOWS_ENABLED",                 # a reminder can follow a logged meal or workout, not only a clock
     "REMINDERS_ONE_TEXT_ENABLED",               # reminders due close together go out as one text
@@ -92,6 +96,10 @@ ON_FOR_EVERYONE = (
     "CARD_INTERVALS_ENABLED",                   # distance rows and the hold timer
     "CARD_WARMUPS_ENABLED",                     # warm-up sets, left out of PRs and totals
     "CARD_UNITS_ENABLED",                       # the lb/kg switch on the card
+    # 2026-12-29 batch, founder 12-28: the plan step "yes, in tonight's batch".
+    "PLAN_FROM_FACTS_ENABLED",                  # the plan step hands the coach facts, not a number (day_one.py)
+    # 2026-12-29, founder: "yes", once a number set by hand stands (#617).
+    "PACE_WITH_PERSON_ENABLED",                 # a goal weight and date, three paces, held to it
 )
 
 

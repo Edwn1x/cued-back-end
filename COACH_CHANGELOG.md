@@ -3,6 +3,9 @@
 One line per change to what the coach is sent or how it is asked to answer: prompt text, tool text, the model, reply effort and other reply settings. Written for the founder, newest first. The daily batch (`scripts/daily_batch.py`) adds a line for every pull request it ships, taken from the `Changelog:` line in that pull request's description; a change made any other way (a real bug fix, a Railway variable) gets its line added by hand. `CLAUDE.md` has the rule.
 
 <!-- newest first; the daily batch adds lines below this one -->
+- 2026-12-29 · when someone gives a goal weight and a date, the coach works out what it takes each week, offers three paces and what each one costs, keeps their calories to the pace they pick, names the days that missed, and eases off when the scale or their lifts say it's too much; a calorie number set by hand stays as it is (#627)
+- 2026-12-29 · a link, a code, an address or a number someone will copy or tap now comes alone in its own text, so one long-press copies just that (#626)
+- 2026-12-29 · when a new person's first week is up, the coach looks at what they burn, their goal and which days were holidays or barely logged, instead of an average of whatever was logged, so it can ask how a normal week goes and hold off on a number set from an unusual week (#614)
 - 2026-12-28 · someone's first workout card no longer waits on the coach asking what they lift: it goes out right away with 0 on each lift for them to fill in as they go (#622)
 - 2026-12-28 · after someone finishes setup and goes quiet, the coach offers one thing they haven't set up yet in a casual line (like adding the iMessage extension to track their workouts), instead of code sending a setup poll on its own (#621)
 - 2026-12-28 · people who are texting the coach get a short good morning again on most days (the weather, what today is for them), while people who have gone quiet are still left alone (#620)

@@ -299,6 +299,14 @@ def build_profile_payload(session, user, *, now: datetime | None = None) -> dict
     recent_weights = (session.query(WeightLog).filter(WeightLog.user_id == user.id)
                       .order_by(WeightLog.weighed_at.desc()).limit(_RECENT_WEIGHTS).all())
 
+    # Their next workout before its card exists (plan_card.py; on for the trial list): the page shows it under today.
+    try:
+        import plan_card
+        next_session = plan_card.next_session(session, user, now=now)
+    except Exception as e:  # noqa: BLE001 — the page never fails on this
+        logger.warning("PROFILE_NEXT_SESSION_FAILED user=%s err=%s", user.id, e)
+        next_session = None
+
     height = None
     if user.height_ft is not None:
         height = {"ft": int(user.height_ft), "in": int(user.height_in or 0)}
@@ -357,6 +365,7 @@ def build_profile_payload(session, user, *, now: datetime | None = None) -> dict
             "activity_level": _str(user.activity_level),
             "avg_steps": user.avg_steps,
             "progress": progress,
+            "next_session": next_session,
         },
         "nutrition": {
             "diet": _str(user.diet),

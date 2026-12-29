@@ -280,9 +280,24 @@ def send_close(user_id: int, targets: dict, *, clamp_note: str | None, reaction:
     _mark(user_id, ask=ask, list_offered=(channel != "imessage"))
     from workouts.program import BRIEF_TYPE
     _send_b1()
+    # The plan card (plan_card.py, on for the trial list): their week as a card and the coach's line under it, before
+    # the week's text so that text's one question is still the last thing on the floor.
+    try:
+        import plan_card
+        plan_card.send(user_id, close="week", numbers=said_numbers(b1, user))
+    except Exception as e:  # noqa: BLE001 — never cost them the week
+        logger.warning("PLAN_CARD_FAILED user=%s err=%s", user_id, e)
     send_sms(phone, b2, user_id=user_id, message_type=BRIEF_TYPE)
     logger.info("WEEK_ONE_CLOSE user=%s kind=week ask=%s channel=%s", user_id, ask or "days", channel)
     return "week"
+
+
+def said_numbers(text: str | None, user) -> bool:
+    """Whether the close's first bubble gave their calorie number (a close still watching their first day does not,
+    and nothing after it may)."""
+    cal = getattr(user, "calorie_target", None)
+    t = text or ""
+    return bool(cal) and (f"{int(cal):,}" in t or str(int(cal)) in t)
 
 
 def _send_owed_workout(user_id: int) -> str:

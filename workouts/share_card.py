@@ -57,22 +57,22 @@ CLEAR = ("photo", "sticker")                   # of those, the ones that can be 
 SLOGAN = ("your ", "cue", " to lock in.")
 SITE = "cued.fit"
 
-# What the total is compared to. Round, typical weights in lb: check each against a source before this goes to
-# everyone, and add freely. (key, lb, one of them, several of them)
+# What the total is compared to. Round, typical weights in lb, each checked against a source (2026-12-29); add freely
+# with a source. (key, lb, one of them, several of them)
 COMPARISONS = (
-    ("gorilla", 350, "a gorilla", "gorillas"),
-    ("grand_piano", 1_000, "a grand piano", "grand pianos"),
-    ("cow", 1_500, "a cow", "cows"),
-    ("small_helicopter", 1_500, "a small helicopter", "small helicopters"),
-    ("giraffe", 2_600, "a giraffe", "giraffes"),
-    ("hippo", 3_300, "a hippo", "hippos"),
-    ("car", 4_000, "a car", "cars"),
-    ("monster_truck", 12_000, "a monster truck", "monster trucks"),
-    ("elephant", 13_000, "an elephant", "elephants"),
-    ("t_rex", 18_000, "a t. rex", "t. rexes"),
-    ("passenger_jet", 90_000, "a passenger jet", "passenger jets"),
-    ("blue_whale", 300_000, "a blue whale", "blue whales"),
-    ("statue_of_liberty", 450_000, "the statue of liberty", "statues of liberty"),
+    ("gorilla", 300, "a gorilla", "gorillas"),                    # adult male, average (Smithsonian's National Zoo)
+    ("small_helicopter", 900, "a small helicopter", "small helicopters"),   # Robinson R22, 880 empty (Robinson)
+    ("grand_piano", 1_000, "a grand piano", "grand pianos"),      # Steinway Model D, 990 (Steinway)
+    ("cow", 1_500, "a cow", "cows"),                              # mature Holstein (Holstein Association USA)
+    ("giraffe", 2_600, "a giraffe", "giraffes"),                  # adult male, mean 2,628 (Encyclopedia of Life)
+    ("hippo", 3_300, "a hippo", "hippos"),                        # adult male, mean 3,260 to 3,400
+    ("car", 4_000, "a car", "cars"),                              # a typical new car or small SUV
+    ("monster_truck", 12_000, "a monster truck", "monster trucks"),   # Monster Jam's own figure
+    ("elephant", 13_000, "an elephant", "elephants"),             # African savanna bull, average 6,000 kg
+    ("t_rex", 15_000, "a t. rex", "t. rexes"),                    # about 7 tonnes (Campione and Evans 2020)
+    ("passenger_jet", 90_000, "a passenger jet", "passenger jets"),   # Boeing 737-800 empty, about 90,700
+    ("blue_whale", 300_000, "a blue whale", "blue whales"),       # large adults pass 330,000 (NOAA Fisheries)
+    ("statue_of_liberty", 560_000, "the statue of liberty", "statues of liberty"),   # National Park Service
 )
 _WORDS = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine"}
 ABOUT = 0.10                     # "about three giraffes" is within 10% of three giraffes
@@ -248,10 +248,15 @@ def fields(s: dict, *, label: str | None = None, when: str = "", avoid=(), sessi
     volume = int(s.get("volume_lb") or 0)
     cmp_ = comparison(volume, avoid=avoid) if volume else None      # the comparison is always picked from pounds
     shown, unit = _total(s) if volume else (0, "lb")
+    head = headline(s, session)
+    line = cmp_[1] if cmp_ else ""
+    # Under a PR or a set count, "that's about five cows." reads as that set's weight (190 x 4 is not five cows).
+    # A style that does not print the total beside it uses this one, which names the total it is about.
+    named = f"{shown:,} {unit} moved. {line}" if line and head["kind"] != "volume" else line
     return {"session": session, "when": when or (s.get("weekday") or ""), "minutes": int(s.get("minutes") or 0),
             "sets": int(s.get("sets_done") or 0), "lifts": len(exercises), "volume": shown, "unit": unit,
-            "pr_count": int(s.get("pr_count") or 0), "headline": headline(s, session),
-            "comparison": cmp_[1] if cmp_ else "", "comparison_key": cmp_[0] if cmp_ else None,
+            "pr_count": int(s.get("pr_count") or 0), "headline": head,
+            "comparison": line, "comparison_named": named, "comparison_key": cmp_[0] if cmp_ else None,
             "rows": rows, "balls": balls, "more": more, "ranked": ranked, "session_no": session_no, "week": week}
 
 
@@ -420,8 +425,8 @@ def _receipt(f: dict) -> _Layer:
     base = 540 + _cap(big)
     L.text(LEFT - 6, base, h["value"], big, INK)
     y = base + 44
-    if f["comparison"]:
-        y = L.bubble(LEFT, y, f["comparison"], WHITE, INK)
+    if f["comparison"]:                       # no facts on this card, so the line names the total
+        y = L.bubble(LEFT, y, f["comparison_named"], WHITE, INK)
     rows = f["rows"] + ([{"label": f"+ {f['more']} more", "segments": []}] if f["more"] else [])
     row_h = 96
     top = max(y + 70, FLOOR - 170 - row_h * len(rows))
@@ -471,8 +476,8 @@ def _number(f: dict) -> _Layer:
     if not f["minutes"] and third[0] == "sets":
         cells = cells[:2]
     _stats(L, y + 150, cells, sans(54, 500), sans(30), WHITE, WHITE, label_first=True)
-    if f["comparison"]:
-        L.bubble(LEFT, y + 200, f["comparison"], WHITE, BLUE)
+    if f["comparison"]:                       # the total is in the row above only under a PR
+        L.bubble(LEFT, y + 200, f["comparison"] if third[0] == "moved" else f["comparison_named"], WHITE, BLUE)
     _slogan(L, FLOOR - 20, WHITE, WHITE, WHITE)
     return L
 
@@ -521,9 +526,7 @@ def _sticker(f: dict) -> _Layer:
     h = f["headline"]
     extra = " · ".join(p for p in (f["session"], f"{f['minutes']} min" if f["minutes"] else "") if p)
     y = _brand_row(L, f, extra=extra) - 40
-    line = f["comparison"]
-    if line and h["kind"] != "volume":
-        line = f"{f['volume']:,} {f.get('unit', 'lb')} moved. {line}"
+    line = f["comparison_named"]              # no facts on this card, so the line names the total
     if line:
         L.bubble(LEFT, y - 96, line, WHITE, INK)
         y -= 96 + 44
