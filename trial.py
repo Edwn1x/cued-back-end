@@ -52,6 +52,8 @@ SWITCHES = (
     # 2026-12-28, the same way.
     "PACE_WITH_PERSON_ENABLED",                 #      a goal weight and date, three paces, held to it (pace.py)
     "TRAINING_PLACES_ENABLED",                  #      the places they train; each card is for one (training_places.py)
+    # 2026-12-29, the same way.
+    "PLAN_CARD_ENABLED",                        #      their week as a card at the end of setup; the page's next workout
 )
 
 
@@ -69,6 +71,7 @@ SUITE_PREDATES = (
     "PLAN_FROM_FACTS_ENABLED",                  # the suite's plan-step tests pin the number code proposed
     "PACE_WITH_PERSON_ENABLED",                 # the suite pins the range set_targets takes, under-18s included
     "TRAINING_PLACES_ENABLED",                  # the suite pins the Equipment and Gym lines and the tool list
+    "PLAN_CARD_ENABLED",                        # the suite counts what the close sends
 )
 
 # Builds from that merge that have since gone on for everyone (their default in config.py is on). They stay in

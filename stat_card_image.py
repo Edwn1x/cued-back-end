@@ -228,13 +228,59 @@ def _draw_progress(d, s):
         x += _width(word, "Regular", pt)
 
 
-DRAW = {"rsf": _draw_rsf, "macros": _draw_macros, "week": _draw_week, "progress": _draw_progress}
+PLAN_H_PT = 134                # the plan card (plan_card.py): seven days and the numbers need 2:1
+
+
+def _draw_plan(d, s):
+    """Their week, Monday first: each training day's session in blue, rest days empty, today ringed; then the
+    numbers when the close said them. A dark picture like the other cards; the tap opens their page."""
+    _text(d, (LABEL_X, 24), s["label"], "Regular", 13, MUTED)
+    _text(d, (W_PT - PAD, 24), "tap to open", "Regular", 11, MUTED, anchor="rs")
+    days = s.get("week") or []
+    n = max(len(days), 1)
+    gap = 4
+    col_w = (W_PT - 2 * PAD - gap * (n - 1)) / n
+    top, bottom = 46, 88
+    for i, day in enumerate(days):
+        x = PAD + i * (col_w + gap)
+        tone = TONE["blue"] if day.get("today") else (MUTED if not day.get("past") else TRACK)
+        _text(d, (x + col_w / 2, 40), day["dow"], "SemiBold" if day.get("today") else "Regular", 11, tone, anchor="ms")
+        box = (_p(x), _p(top), _p(x + col_w), _p(bottom))
+        if day.get("lift"):
+            fill = TONE["blue"] if not day.get("past") else CELL
+            d.rounded_rectangle(box, radius=_p(7), fill=fill)
+            label = _fit(day.get("label") or "lift", "SemiBold", 10, col_w - 4)
+            _text(d, (x + col_w / 2, (top + bottom) / 2), label, "SemiBold", 10, FG if not day.get("past") else MUTED,
+                  anchor="mm")
+        else:
+            d.rounded_rectangle(box, radius=_p(7), fill=CELL)
+        if day.get("today"):
+            d.rounded_rectangle(box, radius=_p(7), outline=FG, width=max(1, _p(1.2)))
+    y = PLAN_H_PT - PAD - 2
+    if s.get("calories"):
+        x = PAD
+        for big, small in ((f"{s['calories']:,}", " cal a day"),
+                           ((f"{s['protein_g']}g", " protein") if s.get("protein_g") else (None, None))):
+            if not big:
+                continue
+            _text(d, (x, y), big, "Bold", 20, FG)
+            x += _width(big, "Bold", 20)
+            _text(d, (x, y), small, "Regular", 11, MUTED)
+            x += _width(small, "Regular", 11) + 14
+    else:
+        k = s.get("lift_days") or 0
+        _text(d, (PAD, y), f"{k} training day{'s' if k != 1 else ''}" if k else "your plan", "SemiBold", 14, FG)
+
+
+DRAW = {"rsf": _draw_rsf, "macros": _draw_macros, "week": _draw_week, "progress": _draw_progress, "plan": _draw_plan}
+HEIGHT_PT = {"plan": PLAN_H_PT}
 
 
 def _draw(state: dict) -> Image.Image:
-    img = Image.new("RGB", (_p(W_PT), _p(H_PT)), BG)
+    h = HEIGHT_PT.get(state["kind"], H_PT)
+    img = Image.new("RGB", (_p(W_PT), _p(h)), BG)
     DRAW[state["kind"]](ImageDraw.Draw(img), state)
-    return img.resize((OUT_W, int(round(OUT_W * H_PT / W_PT))), Image.LANCZOS)
+    return img.resize((OUT_W, int(round(OUT_W * h / W_PT))), Image.LANCZOS)
 
 
 def render_png(state: dict) -> bytes:
