@@ -290,8 +290,9 @@ def test_a_card_parked_until_they_head_out_keeps_its_title_and_rests(db, coach_o
     monkeypatch.setattr(config, "CARD_EARLY_SEND_GATE_ENABLED", True)
     park.park(climber.id, template_key="pull", exercises=HANGBOARD[:2], title="hangboard", reason="hours before their usual time")
     assert park.peek(climber.id)["title"] == "hangboard"
-    r = park.release_parked_card(climber.id, "heading to the gym now")
-    assert r and r["session_id"]
+    from agent_tools import handle_start_workout_session
+    r = handle_start_workout_session(climber.id, {})                  # they're heading out: the coach's next call
+    assert r.startswith("ok:"), r
     ws, rows = _rows(db, climber.id)
     assert ws.title == "hangboard" and {r.exercise: r.rest_seconds for r in rows} == {"weighted_pull_up": 120, "dead_hang": 180}
 

@@ -438,12 +438,18 @@ START_WORKOUT_SESSION_TOOL = {
         "saved as their routine (save_routine is for what they usually run). Do this INSTEAD of "
         "writing the plan out as text while a card is open: the card is where the plan lives. "
         "If a session is already open and untouched it's replaced; if it has logged sets, "
-        "reset_workout_session first."
+        "reset_workout_session first. "
+        "FOR LATER: when they're only telling you about a session hours off ('gym tonight', 'lifting after "
+        "class'), not going yet and not asking for it, set for_later: the card waits, and your next call "
+        "without for_later sends it, with nothing else needed. Never set it when they're going, starting, "
+        "at the gym, have a few minutes to train now, or asked for the card."
     ),
     "input_schema": {
         "type": "object",
         "properties": {
             "template_key": {"type": "string", "description": "only if they named the day"},
+            "for_later": {"type": "boolean",
+                          "description": "true only when they're telling you about a session hours off and aren't going yet: the card waits for your next call"},
             "no_anchors": {"type": "boolean",
                            "description": "true when they don't know their numbers or said to just start light — skips the lift ask and calibrates from their stats"},
             "exercises": {
@@ -634,38 +640,49 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
         held_setup = bool(held and tool_input.get("no_anchors") and one_off is None and peek_pending_setup(user_id))
     except Exception as e:  # noqa: BLE001
         logger.warning("HELD_FIRST_CARD_CHECK_FAILED user=%s err=%s", user_id, e)
-    # Going, not mentioning going (founder 2026-10-22): a statement hours before their usual
-    # start parks the card instead of sending it; an ask / arrival line always sends. A card held on the first-card
-    # question was already asked for, so answering the question sends it.
-    if config.CARD_EARLY_SEND_GATE_ENABLED and message_id and not held:
+    # Going, not mentioning going (founder 2026-10-22), and the coach is the one who tells them apart (founder
+    # 2026-12-29: a word list did, and held a card he was asking for). `for_later` parks the card; the next call
+    # without it sends. A card held on the first-card question was already asked for, so it is never parked.
+    if config.CARD_EARLY_SEND_GATE_ENABLED and tool_input.get("for_later") is True and not held:
+        in_progress = False
+        try:
+            from workouts.session_ops import session_in_progress
+            in_progress = bool(session_in_progress(user_id))
+        except Exception as e:  # noqa: BLE001
+            logger.warning("CARD_FOR_LATER_CHECK_FAILED user=%s err=%s", user_id, e)
+        if in_progress:
+            # A session already under way means they are training now. Production 2026-12-09 (user 110): an add
+            # request mid-session was parked for 1 pm.
+            logger.info("CARD_FOR_LATER_SKIPPED user=%s reason=session_in_progress", user_id)
+        else:
+            from workouts import park
+            from workouts.templates import clean_title
+            park.park(user_id, template_key=(tool_input.get("template_key") or "").strip() or None,
+                      no_anchors=bool(tool_input.get("no_anchors")), exercises=one_off, reason="the coach: for later",
+                      title=clean_title(tool_input.get("title")), place=tool_input.get("place"))
+            return ("NOT sent: parked for later, as you said. When they say they're going or ask for it, call "
+                    "start_workout_session without for_later and it goes out. Reply with ONE short line that nods at "
+                    "the plan (no exercise list, no weights, don't say a card is coming), e.g. \"bet, see u at the "
+                    "gym tonight\". Don't call this again this turn.")
+    # A parked card goes out now. Called with no day and no list, this sends what was parked, so "send it" can't
+    # turn into the next day of their split.
+    parked = None
+    if config.CARD_EARLY_SEND_GATE_ENABLED and not held:
         try:
             from workouts import park
-            from models import get_session, User
-            _s = get_session()
-            try:
-                _u = _s.get(User, user_id)
-                reason = park.hold_reason(_u, _inbound_body(message_id)) if _u else None
-                # A session already under way means they are at the gym, whatever the usual time says.
-                # Production 2026-12-09 (user 110): an add request mid-session was parked for 1 pm.
-                if reason:
-                    from workouts.session_ops import session_in_progress
-                    if session_in_progress(user_id, session=_s):
-                        logger.info("CARD_EARLY_GATE_SKIPPED user=%s reason=session_in_progress", user_id)
-                        reason = None
-            finally:
-                _s.close()
-        except Exception as e:  # noqa: BLE001 — the gate never blocks a card by accident
-            logger.warning("CARD_EARLY_GATE_FAILED user=%s err=%s", user_id, e)
-            reason = None
-        if reason:
-            key = (tool_input.get("template_key") or "").strip() or None
-            from workouts.templates import clean_title
-            park.park(user_id, template_key=key, no_anchors=bool(tool_input.get("no_anchors")),
-                      exercises=one_off, reason=reason, title=clean_title(tool_input.get("title")))
-            return (f"NOT sent — {reason}. The card is parked and goes out BY ITSELF when they say they're "
-                    f"heading out / at the gym / about to start, or if they ask for it. Reply with ONE short line "
-                    f"that nods at the plan (no exercise list, no weights, don't say a card is coming) — e.g. "
-                    f"\"bet, see u at the gym tonight\". Don't call this again this turn.")
+            parked = park.peek(user_id)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("CARD_PARKED_PEEK_FAILED user=%s err=%s", user_id, e)
+    if parked and not (tool_input.get("template_key") or "").strip() and one_off is None:
+        tool_input = dict(tool_input)
+        tool_input["template_key"] = parked.get("key") or ""
+        one_off = parked.get("exercises")
+        for field in ("title", "place"):
+            if not tool_input.get(field) and parked.get(field):
+                tool_input[field] = parked[field]
+        if parked.get("no_anchors"):
+            tool_input["no_anchors"] = True
+        logger.info("WORKOUT_CARD_UNPARKED user=%s key=%s one_off=%s", user_id, parked.get("key"), bool(one_off))
     if tool_input.get("place") and one_off is None:
         # A place with less than their usual equipment needs the coach's list (workouts.start._needs_list_for).
         try:
@@ -693,6 +710,12 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
     except Exception as e:  # noqa: BLE001 — a send failure must not crash the turn
         logger.error("START_WORKOUT_SESSION_FAILED user=%s err=%s", user_id, e, exc_info=True)
         return f"error: couldn't send the session ({e})"
+    if parked:
+        try:
+            from workouts import park
+            park.pop(user_id)                      # it went out (or a new card replaced it): nothing waits now
+        except Exception as e:  # noqa: BLE001
+            logger.warning("CARD_PARKED_POP_FAILED user=%s err=%s", user_id, e)
     how = "card" if r["surface"] == "card" else "one message per exercise"
     # The card-number guard (agent_loop._card_number_guard) reads this: only a session that actually went out
     # this turn is "the card speaking". A parked or refused one is not.

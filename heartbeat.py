@@ -2308,7 +2308,7 @@ def _proactive_context(user, session, *, state: dict | None = None) -> str:
         parts.append(_srs)
 
     # A parked card (workouts/park.py): the proactive coach doesn't nudge 'ur card's ready'
-    # or push the session early — it sends itself when they say they're going.
+    # or push the session early — it goes out on the coach's next start call, when they go.
     try:
         from workouts.park import context_line as _parked_line
         parked = _parked_line(user)

@@ -318,7 +318,7 @@ def test_no_number_sends_the_held_setup_card_light_and_never_parks_it(db, cards_
     m = Message(user_id=u.id, direction="in", body="no clue, gonna lift tonight tho", message_type="freeform")
     db.add(m)
     db.commit()
-    out = agent_tools.handle_start_workout_session(u.id, {"no_anchors": True}, message_id=m.id)
+    out = agent_tools.handle_start_workout_session(u.id, {"no_anchors": True, "for_later": True}, message_id=m.id)
     assert out.startswith("ok:") and "NOT sent" not in out, out
     assert texts == [] and len(card_ok) == 1 and peek_pending_card(u.id) is None
     assert "went out by itself" in out and "starting guess" in out
