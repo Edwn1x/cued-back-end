@@ -142,18 +142,6 @@ def test_a_newer_text_stops_the_first_call_for_the_list_only(pair):
         turn_gate.end()
 
 
-def test_the_lift_answer_is_read_by_a_model_for_the_list_only(pair, monkeypatch):
-    from workouts import lift_answer
-    me, other = pair
-    asked = []
-    monkeypatch.setattr(lift_answer, "_ask_model", lambda uid, prompt: asked.append(uid) or {
-        "lifts": [{"exercise": "squat", "weight": 135, "reps": None, "is_max": True}], "no_number": False})
-    assert lift_answer.enabled(me.id) and not lift_answer.enabled(other.id) and not lift_answer.enabled()
-    assert lift_answer.read(other, "heaviest squat?", "i think heaviest squat was 135") is None and asked == []
-    got = lift_answer.read(me, "heaviest squat?", "i think heaviest squat was 135")
-    assert got["items"] == [{"exercise": "squat", "weight": 135, "reps": 1}] and asked == [me.id]
-
-
 def test_the_calendar_file_changes_are_for_the_list_only(pair, db, imessage_on, sidecar, monkeypatch):
     import handoffs
     from agent_tools import dispatch_tool, flush_after_reply, peek_turn_state

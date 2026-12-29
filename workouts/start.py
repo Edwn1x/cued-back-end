@@ -249,6 +249,35 @@ def send_defaults_note(user_id: int, sr: dict | None) -> bool:
         return False
 
 
+def _place_for(user, place: str | None) -> str | None:
+    """The place a card is for (training_places.py): the coach's words, cleaned, for people places are on for."""
+    try:
+        import training_places
+        if not place or not training_places.on(user):
+            return None
+        return training_places._clean(place, training_places.NAME_MAX) or None
+    except Exception as e:  # noqa: BLE001 — a place never stops a card
+        logger.warning("CARD_PLACE_FAILED user=%s err=%s", getattr(user, "id", None), e)
+        return None
+
+
+def _needs_list_for(user, place: str | None, exercises) -> None:
+    """A card for a place with less than their usual equipment (a home gym, a small gym) and no list of its own would
+    be built from their usual days: a barbell day for a pair of dumbbells. Live 2026-12-28 on Sol: "send me today's
+    workout", the coach picked home (right: their latest card was there) and code built bench press and barbell rows.
+    So the coach is asked for the list, with what the place has; it writes it and calls again."""
+    if not place or exercises is not None:
+        return
+    import training_places
+    p = training_places.find(user, place)
+    eq = (p or {}).get("equipment")
+    usual = (getattr(user, "equipment", None) or "").strip().lower()
+    if eq in ("home_gym", "limited_gym") and eq != usual:
+        has = p.get("has") or eq.replace("_", " ")
+        raise ValueError(f"{p['name']} has {has}, and their usual days are for {usual.replace('_', ' ') or 'a gym'}: "
+                         f"give `exercises` that fit what is there (or a blank card with exercises=[])")
+
+
 def first_card_zeros() -> bool:
     """A first card with nothing known about what they lift goes out with 0 on the loaded lifts (FIRST_CARD_ZEROS).
     Production 2026-12-28: someone showing the coach to a friend asked for a card and was asked what they bench
@@ -538,7 +567,8 @@ def _kinded_row(r: dict, user, name: str, slug: str, label: str, sets: int):
 
 def start_workout_session(user_id: int, template_key: str | None = None, *, no_anchors: bool = False,
                           setup: bool = False, one_off: list[dict] | None = None,
-                          replan_from: str | None = None, by_code: bool = False, title: str | None = None) -> dict:
+                          replan_from: str | None = None, by_code: bool = False, title: str | None = None,
+                          place: str | None = None) -> dict:
     """→ {"session_id", "template_key", "surface": "card"|"messages"|"refused", "sets", "first", "setup"}.
     Raises ValueError on an unknown template, and NeedsAnchors (a ValueError) on a trained
     user's first loaded card when nothing is known about their lifts — unless `no_anchors`
@@ -691,7 +721,8 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
         logger.info("WORKOUT_SESSION_ONE_OFF user=%s key=%s exercises=%s", user_id, key, [t.slug for t in adhoc])
     from workouts.calibrate import pop_pending_card
     pop_pending_card(user_id)                   # a card is going out; any parked ask is moot
-    ws = build_session(user, key, exercises=[] if blank else (adhoc or None), title=title)
+    place = _place_for(user, place)
+    ws = build_session(user, key, exercises=[] if blank else (adhoc or None), title=title, place=place)
     if placeholders:
         zero_the_lifts(ws.id)
     session = get_session()
@@ -786,7 +817,7 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
                 user_id, ws.id, key, surface, state["set_count"], first, estimated, setup, reuse_from, bool(intro),
                 went_alone)
     return {"session_id": ws.id, "template_key": key, "surface": surface, "sets": state["set_count"],
-            "first": first, "estimated": estimated, "placeholders": placeholders, "no_lifts": no_lifts, "setup": setup, "used_default": used_default,
+            "first": first, "estimated": estimated, "placeholders": placeholders, "place": place, "no_lifts": no_lifts, "setup": setup, "used_default": used_default,
             # A first card that went out by itself (FIRST_CARD_ALONE_ENABLED): nothing was texted around it.
             # needs_add_on: they have never opened a card, so the add-on is not on their phone yet.
             "alone": went_alone, "needs_add_on": bool(went_alone and needs_add_on),

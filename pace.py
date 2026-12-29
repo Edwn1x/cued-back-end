@@ -30,7 +30,11 @@ State lives in users.features_introduced["pace"]:
    "stepped": {"at": iso, "from": "hard", "to": "firm", "why": "..."},
    "log": [{"at": iso, "level": "firm", "why": "..."}]}
 The floor under a pace is the person's own: a share of their resting burn (floor_for), never under a backstop.
-A number set by hand is not touched by any of this.
+A number set by hand (hand_texts.held) stands, and the pace leaves it be (founder 2026-12-28, "hand-set number
+stands"): the goal math is still shown, but no ladder narrows set_targets' range for them, no pace is set or
+stepped down over it, and the coach is not told it is too low (hand_set()). Found by running this on production's
+data: a 16-year-old's founder-set 2,700 sat under the 3,170 the under-18 ladder would have let set_targets take, and
+an adult's founder-set 1,200 under the floor the block calls "never a good day".
 
 The numbers hold for the day (2026-12-28). Weight, burn and resting burn are read as of the start of their local day
 (person()), so a weigh-in logged mid-conversation does not move a number the coach just gave: in the live runs a
@@ -89,6 +93,16 @@ def _save(session, user, st: dict) -> None:
     user.features_introduced = feats
     flag_modified(user, "features_introduced")
     session.commit()
+
+
+def hand_set(user) -> int | None:
+    """Their calories, when set on purpose by hand (hand_texts.held): the pace leaves those alone. None otherwise."""
+    try:
+        import hand_texts
+        h = hand_texts.held(user) or {}
+        return int(h["calories"]) if h.get("calories") else None
+    except Exception:  # noqa: BLE001 — a plain object in a test, or a bad row: not held
+        return None
 
 
 def _today(user, now: datetime | None = None) -> date:
@@ -384,7 +398,7 @@ def calorie_range(user, computed: dict, lo: int, hi: int, session=None, now: dat
     Under 18 and losing: the ladder governs. The bottom is the pace's lowest number when that is above today's, which
       it is at every level: today's range lets an under-18 pick about 23% under their burn, past the hard pace's 20%.
     The top of the range is never changed."""
-    if not on(user):
+    if not on(user) or hand_set(user):
         return lo, hi, None
     try:
         p = person(user, session, computed, now)
@@ -626,7 +640,7 @@ def settle(user, session, now: datetime | None = None) -> dict | None:
     """Write down what has happened to an agreed pace since it was last looked at: a hard pace past its end date
     becomes firm; a tripped wire steps the pace down one level. Returns the step record when one was just written.
     After a step the two-week clocks start again from the step, so one bad fortnight takes one level, not two."""
-    if not on(user):
+    if not on(user) or hand_set(user):
         return None
     now = now or _utcnow()
     st = _state(user)
@@ -807,7 +821,7 @@ def _facts_lines(user, session, f: dict, now: datetime) -> list[str]:
                    f"there is one, ask for it and save it with set_pace. They are about {w:.0f} lb ({p['weight_from']}).")
     out.append(f"- What they burn: about {_r10(b):,} a day ({p['burn_from']}). An estimate; every figure below rests "
                "on it.")
-    if p["losing"] and p["resting"]:
+    if p["losing"] and p["resting"] and not hand_set(user):
         base, hard = floor_for("steady", p["teen"], p["resting"]), floor_for("hard", p["teen"], p["resting"])
         line = (f"- Their floor: their resting burn is about {_r10(p['resting']):,} a day by the formula (from the "
                 "height, weight, age and sex on file; an estimate). ")
@@ -936,6 +950,21 @@ def context_block(user, session, now: datetime | None = None) -> str | None:
         return None
     out = ["## THEIR GOAL, ITS DATE AND THE PACE (work back from these; estimates, never promises)"]
     out += _facts_lines(user, session, f, now)
+    hand = hand_set(user)
+    if hand:
+        out.append(f"Their number, {hand:,}, was set on purpose (A NUMBER SET ON PURPOSE) and the paces leave it be: "
+                   "no pace is prescribed or set over it, and it is not too low or too high for one. The lines above "
+                   "are for what it gives them a week and where it lands by the date, when they ask.")
+        out.append("What to do:")
+        if not (g["weight"] and g["by"]):
+            out.append("- When they tell you a weight to reach and a date, save both with set_pace (the goal only).")
+        out.append("- Work back from the lines above when they ask how fast or whether the date is realistic. Don't "
+                   "work out a pace or a burn of your own.")
+        if p["teen"]:
+            out.append("- They are under 18. If they tell you they are skipping meals, holding back water, or feeling "
+                       "faint or weak, that is your safety rules. Never call any of this a diet, a deficit or a cut, "
+                       "with them or about them.")
+        return "\n".join(out)
     if p["losing"] and (wb or cur["agreed"]):
         out.append("The paces (measured on the weekly average of their morning weigh-ins, never on one reading):")
         out += _pace_lines(user, session, p, st, g, now, wb)
@@ -1194,6 +1223,11 @@ def handle_set_pace(user_id: int, tool_input: dict, *, message_id=None) -> str:
             return "ok: saved their goal: " + " ".join(saved) + ".\n" + "\n".join(lines)
         if level not in LEVELS:
             return "error: level is one of steady, firm, hard"
+        if hand_set(user):
+            if saved:
+                _save(session, user, st)
+            return ("error: their number, " + f"{hand_set(user):,}" + ", was set on purpose and stands; the paces "
+                    "leave it be, so there is no pace to set for them." + (" Their goal is saved." if saved else ""))
         g = goal(user, st)
         p = person(user, session, None, now)
         if not p["weight"]:

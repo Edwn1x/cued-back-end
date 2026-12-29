@@ -19,7 +19,6 @@ SWITCHES = (
     "WHAT_THEY_TRAIN_ENABLED",                  # 536  what they train and where, in their words
     "EATEN_BEFORE_NOT_ON_HAND_ENABLED",         # 539  the summary keeps food numbers as "eaten before", not "on hand"
     "SUPERSEDE_STOPS_FIRST_CALL_ENABLED",       # 540  a newer text stops the first model call at once
-    "LIFT_ANSWER_MODEL_READ_ENABLED",           # 541  the first-card lift answer is read by a model
     "CHECKIN_READS_PERSON_ENABLED",             # 544  the check-in reads who it is texting
     "TOOL_RULES_ON_TOOLS_ENABLED",              # 544  eleven tool rules leave the voice file
     "CALENDAR_CONNECT_OFFER_ENABLED",           # 545  calendar file wording and name, and the one-time connect offer
@@ -52,6 +51,7 @@ SWITCHES = (
     "PLAN_FROM_FACTS_ENABLED",                  #      the plan step hands the coach facts, not a number (day_one.py)
     # 2026-12-28, the same way.
     "PACE_WITH_PERSON_ENABLED",                 #      a goal weight and date, three paces, held to it (pace.py)
+    "TRAINING_PLACES_ENABLED",                  #      the places they train; each card is for one (training_places.py)
 )
 
 
@@ -68,6 +68,7 @@ SUITE_PREDATES = (
     "CARD_UNITS_ENABLED",
     "PLAN_FROM_FACTS_ENABLED",                  # the suite's plan-step tests pin the number code proposed
     "PACE_WITH_PERSON_ENABLED",                 # the suite pins the range set_targets takes, under-18s included
+    "TRAINING_PLACES_ENABLED",                  # the suite pins the Equipment and Gym lines and the tool list
 )
 
 # Builds from that merge that have since gone on for everyone (their default in config.py is on). They stay in

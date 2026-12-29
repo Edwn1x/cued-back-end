@@ -477,9 +477,6 @@ HAIKU_MODEL = "claude-haiku-4-5-20251001"      # per-set parse uses Haiku (3x ch
 # wrong field here steers every meal suggestion for the whole relationship; onboarding
 # is one conversation per user, so the cost delta is noise.
 ONBOARDING_EXTRACTOR_MODEL = os.getenv("ONBOARDING_EXTRACTOR_MODEL", "claude-sonnet-5")
-# The answer to the first-card lift question is read by a model, bounded by code (workouts/lift_answer.py): "heaviest
-# squat was 135" is a one-time best, not 135 for five. Off = the pattern reader alone, as before.
-LIFT_ANSWER_MODEL_READ_ENABLED = os.getenv("LIFT_ANSWER_MODEL_READ_ENABLED", "false").lower() == "true"      # trial.py: the founder's account first
 # memory-update-recall Fix 5 — routine parse output ceiling. A long pasted split
 # (six body-part days, every exercise) blew the old hardcoded 3000-token cap →
 # stop_reason=max_tokens → the whole paste was dropped. Raised to 8000 (matching the
@@ -2337,6 +2334,10 @@ CARD_WORDS_FROM_COACH_ENABLED = os.getenv("CARD_WORDS_FROM_COACH_ENABLED", "true
 # of the coach asking what they bench first (workouts/start.first_card_zeros). Founder 2026-12-28: "what if we just give
 # them the either an empty card or cards with exercises and zeros for place holders".
 FIRST_CARD_ZEROS_ENABLED = os.getenv("FIRST_CARD_ZEROS_ENABLED", "true").lower() == "true"
+# The places someone trains, and which one each workout is for (training_places.py): replaces the one gym field and the
+# one equipment setting for what the coach sees and what a card is built for. Founder 2026-12-28, of "places, not gyms;
+# each workout is built for a place; no current-gym setting": "i agree with this". Off for everyone, on for the list.
+TRAINING_PLACES_ENABLED = os.getenv("TRAINING_PLACES_ENABLED", "false").lower() == "true"
 
 # The trial list: the founder's own account (user 51) gets every build that is merged and not yet on for everyone,
 # whatever its switch says. Founder, 2026-12-22, on these three: first "only turn them on for me", then "lets just
