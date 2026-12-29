@@ -92,6 +92,8 @@ ON_FOR_EVERYONE = (
     "CARD_INTERVALS_ENABLED",                   # distance rows and the hold timer
     "CARD_WARMUPS_ENABLED",                     # warm-up sets, left out of PRs and totals
     "CARD_UNITS_ENABLED",                       # the lb/kg switch on the card
+    # 2026-12-29, founder: "yes", once a number set by hand stands (#617).
+    "PACE_WITH_PERSON_ENABLED",                 # a goal weight and date, three paces, held to it
 )
 
 
