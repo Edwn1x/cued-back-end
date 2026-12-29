@@ -271,3 +271,14 @@ def test_the_card_switches_and_the_coachs_words_default_on():
     assert out.returncode == 0, out.stderr[-400:]
     got = json.loads(out.stdout.strip().splitlines()[-1])
     assert all(got.values()), got
+
+
+# ── a distance typed in miles reads in miles (founder, 2026-12-28: "i cant add 1 mile") ────────────────────────────
+
+def test_a_distance_typed_in_miles_or_kilometres_reads_that_way():
+    from workouts.kinds import distance, text
+    assert distance(1609.344) == "1 mi" and distance(2092.1472) == "1.3 mi" and distance(4988.9664) == "3.1 mi"
+    assert distance(400) == "400 m" and distance(2300) == "2300 m" and distance(5000) == "5 km"
+    assert distance(2300, "kg") == "2.3 km" and distance(800, "kg") == "800 m"
+    assert distance(2000.5) == "2000.5 m"                                  # not a mile, typed or otherwise
+    assert text("dist", seconds=600, distance_m=2092.1472) == "1.3 mi in 10:00"
