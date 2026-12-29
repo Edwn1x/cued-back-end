@@ -66,7 +66,6 @@ SUITE_PREDATES = (
     "CARD_ROW_KINDS_ENABLED", "CARD_COACH_LAYOUT_ENABLED", "CARD_INTERVALS_ENABLED", "CARD_WARMUPS_ENABLED",
     # The same for the card in kilograms (tests/tier1/test_card_units.py).
     "CARD_UNITS_ENABLED",
-    "PLAN_FROM_FACTS_ENABLED",                  # the suite's plan-step tests pin the number code proposed
     "PACE_WITH_PERSON_ENABLED",                 # the suite pins the range set_targets takes, under-18s included
 )
 
@@ -85,6 +84,8 @@ ON_FOR_EVERYONE = (
     "REMINDER_FOLLOWS_ENABLED",                 # a reminder can follow a logged meal or workout, not only a clock
     "REMINDERS_ONE_TEXT_ENABLED",               # reminders due close together go out as one text
     "SUNDAY_REVIEW_REMINDERS_ENABLED",          # the sit-down looks at their standing reminders
+    # 2026-12-29 batch, founder 12-28: the plan step "yes, in tonight's batch".
+    "PLAN_FROM_FACTS_ENABLED",                  # the plan step hands the coach facts, not a number (day_one.py)
 )
 
 
