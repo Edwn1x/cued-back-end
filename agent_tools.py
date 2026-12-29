@@ -426,8 +426,9 @@ START_WORKOUT_SESSION_TOOL = {
         "(their working numbers if they train; ANY number, even the empty bar, if they're new) — ask "
         "it in one line, then set_lift_anchors with the answer and the card sends itself; if they don't "
         "know or say start light, call this again with no_anchors=true. "
-        "After 'ok', reply with exactly [silent] — the text and the card already went out; "
-        "never add a per-set prompt or a second intro. On 'error' tell them plainly. "
+        "After 'ok', the result says what went out with the card: when it went by itself, your reply is the only "
+        "words with it; when code's text already went with it, reply with exactly [silent]. Never a per-set prompt "
+        "or a second intro. On 'error' tell them plainly. "
         "The one exception: they are ALREADY training and told you what they have done (a set report with "
         "no card open). After 'ok', call log_workout with those sets so the card shows them done, and reply "
         "with one line: logged, and which exercise is next. "
@@ -499,6 +500,23 @@ def _first_card_alone_note(r: dict) -> str:
             f"your reply is the only words they get with it.{when} The {'numbers' if r.get('no_lifts') else 'weights'} are "
             f"{src}; they can change any number on the card, and what they log is what next time is built from."
             f"{add_on}")
+
+
+def _card_alone_note(r: dict) -> str:
+    """What the coach is told when a card went out by itself (workouts/start.py): its first card, or any card with
+    CARD_WORDS_FROM_COACH_ENABLED. Facts, not a script: nothing else was texted, so the reply is the only words."""
+    if r.get("first_card"):
+        return _first_card_alone_note(r)
+    edited = (" It took the place of the card already in the thread, in the same bubble, so nothing new shows there "
+              "but your reply." if r.get("edited_in_place") else "")
+    when = (" It is planned for their next session and not started." if r.get("setup") else "")
+    moved = (" Moved since last time, from your read of their last session: " + "; ".join(r["moved"]) + "."
+             if r.get("moved") else "")
+    add_on = (" They have never opened a card: one tap on it adds the iMessage add-on (nothing goes on their home "
+              "screen)." if r.get("needs_add_on") else "")
+    return (" It went out by itself: nothing was texted before it or after it, so your reply is the only words they "
+            f"get with it.{edited}{when}{moved}{add_on} What is on it is on the card; your line is what matters about "
+            "today.")
 
 
 def _card_user(user_id: int):
@@ -664,7 +682,7 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
     alone = bool(r.get("alone"))
     silent = "" if alone else " Reply with exactly [silent]."      # a card that went alone has no other words
     if alone:
-        first = _first_card_alone_note(r)
+        first = _card_alone_note(r)
     elif r.get("first"):
         first = (" First card: the intro already told them the weights are a guess from their stats they can edit."
                  if r.get("estimated") else " First card: the intro already said the weights are from what they told you.")
@@ -672,9 +690,11 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
     # reply is what they see on the card.
     named = f' The card is named "{r["title"]}".' if r.get("title") else ""
     if r.get("blank"):
+        after = (" It went out by itself, with nothing texted around it: your reply is the only words they get with it."
+                 if alone else " Otherwise reply with exactly [silent].")
         return (f"ok: a BLANK {r['template_key']} card (session #{r['session_id']}) went out: nothing on it, they add each "
                 f"lift as they go.{named} NOT saved as their routine. If they had named a different day, call this again with "
-                f"that template_key. Otherwise reply with exactly [silent].")
+                f"that template_key.{after}")
     if r.get("one_off"):
         rows = ""
         from models import SetLog, get_session as _open
@@ -688,6 +708,8 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
                                           SetLog.kind.isnot(None) | SetLog.rest_seconds.isnot(None)).first():
                 from workouts.session_ops import card_lines
                 rows = f" The card shows: {card_lines(_s, r['session_id'])}."
+            elif alone and r.get("card"):
+                rows = f" The card shows: {', '.join(r['card'])}. If you name a weight, it is one of these."
         finally:
             _s.close()
         return (f"ok: {r['template_key']} session #{r['session_id']} sent as a {how} ({r['sets']} sets) from your "
@@ -703,8 +725,9 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
         # plan text IS the why-line.
         return (base + f" Your plan text already went out with it (card: {card}) — the weights and the "
                 f"reasons are said. Add NOTHING about exercises or weights. Reply with exactly [silent].")
+    shows = f" The card shows: {card}. If you name a weight, it is one of these." if alone and card else ""
     if r.get("used_default") and r.get("defaults_noted_today"):
-        return base + " " + _defaults_again_note(r["template_key"])
+        return base + " " + _defaults_again_note(r["template_key"], alone=alone) + shows
     if r.get("used_default"):
         # No routine on file for this day: the card is GENERIC defaults, not their real exercises.
         # Break the usual [silent] contract here — a ONE-liner that labels them defaults and offers
@@ -714,17 +737,19 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
         if card:
             line += f" The card shows: {card} — if you name a weight, it is one of THESE, never another number."
         return base + " " + line
-    if alone and card:
-        return base + f" The card shows: {card}. If you name a weight, it is one of these."
+    if shows:
+        return base + shows
     return base + silent
 
 
-def _defaults_again_note(key: str) -> str:
+def _defaults_again_note(key: str, *, alone: bool = False) -> str:
     """Same generic {key} day, second card today: the defaults line and the what-do-you-run
     ask already went out with the earlier card. Repeating it reads as nagging (live
-    2026-10-14, user 53: asked twice in five minutes)."""
+    2026-10-14, user 53: asked twice in five minutes). `alone`: the card went out with nothing
+    texted around it, so the coach still writes its words, just not that ask again."""
     return (f"Same starting-default {key} exercises as the earlier card today — you ALREADY flagged "
-            f"that and asked what they run; do NOT repeat it. Reply with exactly [silent].")
+            f"that and asked what they run; do NOT repeat it."
+            + ("" if alone else " Reply with exactly [silent]."))
 
 
 def _defaults_instruction(key: str, *, beginner: bool = False) -> str:
@@ -1244,12 +1269,12 @@ def handle_set_lift_anchors(user_id: int, tool_input: dict, *, message_id=None) 
             if sr.get("title"):
                 base += f' The card is named "{sr["title"]}".'
             if sr.get("alone"):
-                base += _first_card_alone_note(sr)
+                base += _card_alone_note(sr)
                 shown = ", ".join(sr.get("card") or [])
                 if shown:
                     base += f" The card shows: {shown}. If you name a weight, it is one of these."
             if sr.get("used_default") and sr.get("defaults_noted_today"):
-                return base + " " + _defaults_again_note(sr["template_key"])
+                return base + " " + _defaults_again_note(sr["template_key"], alone=bool(sr.get("alone")))
             if sr.get("used_default"):
                 return base + " " + _defaults_instruction(sr["template_key"], beginner=bool(sr.get("novice")))
             return base + ("" if sr.get("alone") else " Reply with exactly [silent].")

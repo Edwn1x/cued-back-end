@@ -2287,21 +2287,36 @@ TOOL_RULES_ON_TOOLS_ENABLED = os.getenv("TOOL_RULES_ON_TOOLS_ENABLED", "true").l
 #   CARD_COACH_LAYOUT_ENABLED  the coach's card tools take the kind, and set_card_layout picks what the card shows
 #                              (goal line, benchmarks, timer). Tool text: going on for everyone is a batch item.
 #   CARD_INTERVALS_ENABLED     distance-and-time rows (400 m in 1:32) and the hold timer.
-CARD_ROW_KINDS_ENABLED = os.getenv("CARD_ROW_KINDS_ENABLED", "false").lower() == "true"
-CARD_COACH_LAYOUT_ENABLED = os.getenv("CARD_COACH_LAYOUT_ENABLED", "false").lower() == "true"
-CARD_INTERVALS_ENABLED = os.getenv("CARD_INTERVALS_ENABLED", "false").lower() == "true"
+CARD_ROW_KINDS_ENABLED = os.getenv("CARD_ROW_KINDS_ENABLED", "true").lower() == "true"
+CARD_COACH_LAYOUT_ENABLED = os.getenv("CARD_COACH_LAYOUT_ENABLED", "true").lower() == "true"
+CARD_INTERVALS_ENABLED = os.getenv("CARD_INTERVALS_ENABLED", "true").lower() == "true"
 # Founder, 2026-12-28, on warm-up tags: "can we actually add these". A set can be a warm-up: ticked like any set and
 # left out of PRs, totals, set counts, last time and what the next card plans (workouts/warmups.py). The card can
 # add a ramp of them to a lift, and with the coach's switch on the coach can plan them. Off by default, the trial
 # list first; it needs CARD_ROW_KINDS_ENABLED for the card's side.
-CARD_WARMUPS_ENABLED = os.getenv("CARD_WARMUPS_ENABLED", "false").lower() == "true"
+CARD_WARMUPS_ENABLED = os.getenv("CARD_WARMUPS_ENABLED", "true").lower() == "true"
 
 # The card in kilograms (workouts/units.py). Founder, 2026-12-27: "can we add some sort of way to switch between lb
 # system and kg system". A person picks lb or kg on their own card; pounds stay what is stored and what the coach's
 # tools take and give, and the card, its PR lines and bests, the bubble, the summary and the story card show the
 # weights in their unit. Off by default and asked through trial.on (the founder's account first), on its own: it does
 # not need row kinds. Off, or with nothing chosen, nobody's card or summary changes. Code only.
-CARD_UNITS_ENABLED = os.getenv("CARD_UNITS_ENABLED", "false").lower() == "true"
+CARD_UNITS_ENABLED = os.getenv("CARD_UNITS_ENABLED", "true").lower() == "true"
+
+# On for everyone since 2026-12-28 (founder: "lets make this open to everyone"): the five card switches above
+# default to true, so every card has row kinds, the coach's layout tool, distance rows and the hold timer, warm-ups
+# and the lb/kg switch. The comments above still say what each one does; trial.ON_FOR_EVERYONE lists them.
+
+# The words around a workout card are the coach's (founder, 2026-12-28, on a new person's thread: "getting rid of all
+# of the automated messages that get sent out with a card request and when a card is completed. it seems like the ai
+# gets very confused and isnt good at following instructions here"). With this on, a card the coach sends goes out
+# by itself: no plan text, no demo link, no add-on framing, no tour offer from code; the tool result gives the coach
+# what is on the card and why, and its reply is the only words with it. A finished card sends nothing either: no
+# summary, no review, no first-workout line. The review still runs, silently, so the next card's numbers move
+# (users.training_decisions), and the coach's context shows the finished session (session_ops.recent_close_brief).
+# Cards code sends with no coach reply around them (the setup sweep, a re-planned setup card) keep their line.
+# Off = the texts as before.
+CARD_WORDS_FROM_COACH_ENABLED = os.getenv("CARD_WORDS_FROM_COACH_ENABLED", "true").lower() == "true"
 
 # The trial list: the founder's own account (user 51) gets every build that is merged and not yet on for everyone,
 # whatever its switch says. Founder, 2026-12-22, on these three: first "only turn them on for me", then "lets just

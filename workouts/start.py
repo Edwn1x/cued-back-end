@@ -685,6 +685,13 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
         # with no reply around it (the setup sweep), which keeps its words.
         alone = bool(first and not had_card and not by_code and not blank and not replan_from and not reuse_from
                      and getattr(config, "FIRST_CARD_ALONE_ENABLED", False))
+        # Every card goes out by itself (CARD_WORDS_FROM_COACH_ENABLED, founder 2026-12-28): the coach's reply is
+        # the words with it, a card edited in place included (the reply is what is new in the thread). Code-sent
+        # texts around a card are what the founder saw confuse the coach (production 2026-12-28, a new person: a
+        # plan text and a video link from code, then the coach's own lines on top). Not a card code sends with no
+        # reply around it (`by_code`: the setup sweep) or a setup card re-planned in place: those keep their line.
+        every = bool(getattr(config, "CARD_WORDS_FROM_COACH_ENABLED", False) and not by_code and not replan_from)
+        alone = alone or every
         needs_add_on = card_setup.needs_add_on(user_id) if alone else False
         # Extension framing (once in full, then a one-liner) until the card has ever been opened.
         if not replan_from and not alone:
@@ -708,7 +715,8 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
             logger.warning("WORKOUT_CARD_REFUSED user=%s session=%s err=%s — %s", user_id, ws.id, e,
                            "setup: one line, no exercise texts" if setup else "per-exercise messages instead")
         if surface == "card" and alone:
-            card_setup.mark_went_alone(user_id)
+            if not had_card:
+                card_setup.mark_went_alone(user_id)
             went_alone = True
         elif surface == "card" and not replan_from:
             card_setup.send_breakdown_if_due(user_id, phone, setup=setup)   # the tour offer, once ever
@@ -741,6 +749,10 @@ def start_workout_session(user_id: int, template_key: str | None = None, *, no_a
             # A first card that went out by itself (FIRST_CARD_ALONE_ENABLED): nothing was texted around it.
             # needs_add_on: they have never opened a card, so the add-on is not on their phone yet.
             "alone": went_alone, "needs_add_on": bool(went_alone and needs_add_on),
+            # the first card they have ever been sent (what the coach's note about an add-on and a guess is for)
+            "first_card": bool(first and not had_card), "edited_in_place": bool(reuse_from),
+            # what moved since last time and why (the last review's targets), for the coach's words with the card
+            "moved": moved_lines(user_id, ws.id) if went_alone and not blank else [],
             "defaults_noted_today": defaults_noted_today and not adhoc,
             "one_off": bool(adhoc), "blank": blank, "has_routine": has_routine(_user_row(user_id)),
             "novice": is_novice(_user_row(user_id)),
@@ -790,6 +802,35 @@ def replan_setup_card(user_id: int) -> dict | None:
     logger.info("SETUP_CARD_REPLANNED user=%s old_session=%s old=%s new_session=%s new=%s surface=%s",
                 user_id, sid, old_key, r.get("session_id"), new_key, r.get("surface"))
     return dict(r, replanned_from=old_key)
+
+
+def moved_lines(user_id: int, session_id: int) -> list[str]:
+    """'bench press 115×5: hit every rep at 110' for each lift on this card whose number came from the last
+    review's target (workouts/review.store_decisions; plan.py takes it and marks it used). The reasons the plan text
+    used to carry, given to the coach instead when the card goes out by itself."""
+    try:
+        session = get_session()
+        try:
+            u = session.get(User, user_id)
+            dec = dict(getattr(u, "training_decisions", None) or {})
+            rows = (session.query(SetLog).filter(SetLog.session_id == session_id).order_by(SetLog.id).all())
+        finally:
+            session.close()
+        out, seen = [], set()
+        for r in rows:
+            d = dec.get(r.exercise) or {}
+            if r.exercise in seen or r.warmup or not d.get("consumed"):     # taken by this card's build
+                continue
+            if d.get("weight") is None or r.planned_weight is None or float(d["weight"]) != float(r.planned_weight):
+                continue
+            seen.add(r.exercise)
+            why = str(d.get("why") or "").strip()
+            out.append(f"{(r.exercise_label or r.exercise).lower()} {float(r.planned_weight):g}×{r.planned_reps}"
+                       + (f": {why}" if why else ""))
+        return out[:4]
+    except Exception as e:  # noqa: BLE001 — the reasons are extra; the card already went
+        logger.warning("MOVED_LINES_FAILED user=%s session=%s err=%s", user_id, session_id, e)
+        return []
 
 
 def card_numbers(state: dict) -> list[str]:

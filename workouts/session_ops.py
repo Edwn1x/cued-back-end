@@ -322,6 +322,9 @@ def active_session_brief(user) -> str | None:
 
 
 RECENT_CLOSE_MINUTES = 45
+# With CARD_WORDS_FROM_COACH_ENABLED nothing is texted when a card is finished, so the finished session stays in the
+# coach's context the rest of their day: what they did is whatever the coach says about it.
+RECENT_DONE_HOURS = 8
 CLOSE_REASON = {
     "card": "they tapped Finish on the card themselves",
     "text": "they texted that they were done",
@@ -340,20 +343,28 @@ def recent_close_brief(user, *, now=None) -> str | None:
     recently."""
     from workouts.templates import day_label, title_of
     now = now or _utcnow()
+    quiet_finish = bool(getattr(config, "CARD_WORDS_FROM_COACH_ENABLED", False))
     session = get_session()
     try:
         ws = (session.query(WorkoutSession)
               .filter(WorkoutSession.user_id == user.id,
                       WorkoutSession.status.in_(("done", "abandoned")),
                       WorkoutSession.finished_at.isnot(None),
-                      WorkoutSession.finished_at >= now - timedelta(minutes=RECENT_CLOSE_MINUTES))
+                      WorkoutSession.finished_at >= now - (timedelta(hours=RECENT_DONE_HOURS) if quiet_finish
+                                                           else timedelta(minutes=RECENT_CLOSE_MINUTES)))
               .order_by(WorkoutSession.finished_at.desc(), WorkoutSession.id.desc()).first())
         if not ws:
             return None
+        if (quiet_finish and ws.status != "done"
+                and ws.finished_at < now - timedelta(minutes=RECENT_CLOSE_MINUTES)):
+            return None                  # the longer window is for a finished workout, not a card set aside
         n = session.query(SetLog.id).filter(SetLog.session_id == ws.id, SetLog.done.is_(True)).count()
         sid, key, via, fin, vol = ws.id, ws.template_key, ws.closed_via, ws.finished_at, ws.total_volume_lb
+        status, prs = ws.status, ws.pr_count
         named = title_of(ws)
         did = card_lines(session, ws.id) if n else ""
+        decided = {k: v for k, v in ((getattr(user, "training_decisions", None) or {}).items())
+                   if isinstance(v, dict) and v.get("session_id") == sid and not v.get("consumed")}
     finally:
         session.close()
     how = CLOSE_REASON.get(via or "", "it was closed")
@@ -367,8 +378,19 @@ def recent_close_brief(user, *, now=None) -> str | None:
         when = ""
     logged = (f"{n} set{'s' if n != 1 else ''} logged" + (f", {vol:,} lb" if vol else "")
               + (f" ({did})" if did else ""))
+    head = (f"{named} ({day_label(key)} day, session #{sid})" if named else f"{day_label(key)} day (session #{sid})")
+    if quiet_finish and status == "done":
+        nxt = "; ".join(f"{k.replace('_', ' ')} {float(v['weight']):g}×{v['reps']}"
+                        + (f" ({v['why']})" if v.get("why") else "") for k, v in decided.items())
+        return ("## LAST WORKOUT SESSION (finished)\n"
+                + head + f" finished{when} — {how}; {logged}"
+                + (f"; {prs} PR{'s' if prs != 1 else ''}" if prs else "") + "."
+                + (f" Next time's numbers, from your read of it: {nxt}." if nxt else "")
+                + " Nothing was texted to them about it when it finished: no summary, no review. What they did is "
+                "above; when they bring it up, or it matters to what they say, it is yours to talk about. If they ask "
+                "why it ended or stopped, the reason above is the real one.")
     return ("## LAST WORKOUT SESSION (just closed)\n"
-            + (f"{named} ({day_label(key)} day, session #{sid})" if named else f"{day_label(key)} day (session #{sid})")
+            + head
             + f" closed{when} — {how}; {logged}. If they ask why "
             "it ended or stopped, THIS is the reason — say it plainly and offer a fresh card; never "
             "guess at a different cause.")
@@ -615,6 +637,18 @@ def close_session(session_id: int, *, via: str = "card", fill_as_planned: bool =
         refresh_card(session_id)
         if quiet:
             logger.info("WORKOUT_SUMMARY_SKIPPED user=%s session=%s reason=quiet_reset", uid, session_id)
+        elif getattr(config, "CARD_WORDS_FROM_COACH_ENABLED", False):
+            # Nothing texted when a card is finished (founder, 2026-12-28): no summary, no review, no first-workout
+            # line. The review still reads the session, silently, so the next card's numbers move; what they did is
+            # in the coach's context (recent_close_brief) for whenever they text.
+            from workouts.review import post_session_review
+            post_session_review(session_id, send=False)
+            logger.info("WORKOUT_SUMMARY_SKIPPED user=%s session=%s reason=coach_words", uid, session_id)
+            try:
+                from workouts.share_send import after_session
+                after_session(session_id)
+            except Exception as e:  # noqa: BLE001 — the card is extra; the mirror below must still run
+                logger.warning("SHARE_CARD_HOOK_FAILED user=%s session=%s err=%s", uid, session_id, e)
         elif send_session_summary(session_id):
             from workouts.review import post_session_review
             if not post_session_review(session_id):
