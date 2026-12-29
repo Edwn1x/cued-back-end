@@ -68,7 +68,6 @@ SUITE_PREDATES = (
     "CARD_ROW_KINDS_ENABLED", "CARD_COACH_LAYOUT_ENABLED", "CARD_INTERVALS_ENABLED", "CARD_WARMUPS_ENABLED",
     # The same for the card in kilograms (tests/tier1/test_card_units.py).
     "CARD_UNITS_ENABLED",
-    "PLAN_FROM_FACTS_ENABLED",                  # the suite's plan-step tests pin the number code proposed
     "PACE_WITH_PERSON_ENABLED",                 # the suite pins the range set_targets takes, under-18s included
     "TRAINING_PLACES_ENABLED",                  # the suite pins the Equipment and Gym lines and the tool list
     "PLAN_CARD_ENABLED",                        # the suite counts what the close sends
@@ -95,6 +94,8 @@ ON_FOR_EVERYONE = (
     "CARD_INTERVALS_ENABLED",                   # distance rows and the hold timer
     "CARD_WARMUPS_ENABLED",                     # warm-up sets, left out of PRs and totals
     "CARD_UNITS_ENABLED",                       # the lb/kg switch on the card
+    # 2026-12-29 batch, founder 12-28: the plan step "yes, in tonight's batch".
+    "PLAN_FROM_FACTS_ENABLED",                  # the plan step hands the coach facts, not a number (day_one.py)
 )
 
 

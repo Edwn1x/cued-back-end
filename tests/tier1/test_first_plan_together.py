@@ -22,6 +22,14 @@ def plan(monkeypatch):
     monkeypatch.setattr(config, "EASY_NUMBERS_ENABLED", True)
 
 
+@pytest.fixture
+def as_before(monkeypatch):
+    """The step as it was before the plan from facts (PLAN_FROM_FACTS_ENABLED, on for everyone since the 2026-12-29
+    batch): a number averaged from the logged days, proposed by code. Still the code path with that switch off; the
+    step as it is now is tests/tier1/test_plan_from_facts.py."""
+    monkeypatch.setattr(config, "PLAN_FROM_FACTS_ENABLED", False)
+
+
 def _now():
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
@@ -59,7 +67,7 @@ def test_the_close_gives_the_number_with_a_grain_of_salt(db, sms_capture, card, 
     assert not day_one.settle(_row(db, u.id), db)                     # the close carries both numbers; still watching
 
 
-def test_watching_until_enough_is_seen(db, plan):
+def test_watching_until_enough_is_seen(db, plan, as_before):
     import day_one
     u = _provisional(db, days_ago=3, calorie_target=3000, protein_target=150, goal="muscle_building")
     _days(db, u, [2000, 2100])
@@ -73,7 +81,7 @@ def test_watching_until_enough_is_seen(db, plan):
     ("fat_loss", 1900, [2500, 2450, 2550, 2500, 2500], 2200),            # cutting, eats above: 300 under what they eat
     ("fat_loss", 1900, [1500, 1600, 1550, 1500, 1600], 1900),            # cutting, eats below: the number stands
 ])
-def test_ready_after_five_full_days_with_a_plan_from_them(db, plan, goal, given, eats, want):
+def test_ready_after_five_full_days_with_a_plan_from_them(db, plan, as_before, goal, given, eats, want):
     import day_one
     u = _provisional(db, days_ago=6, calorie_target=given, protein_target=150, goal=goal)
     _days(db, u, eats)
@@ -90,7 +98,7 @@ def test_a_week_in_with_three_days_is_enough(db, plan):
     assert "TIME TO SET THEIR PLAN TOGETHER" in day_one.context_block(_row(db, u.id), db)
 
 
-def test_set_plan_sets_it_together_and_the_formula_leaves_it(db, plan):
+def test_set_plan_sets_it_together_and_the_formula_leaves_it(db, plan, as_before):
     import day_one
     import macro_calculator as mc
     u = _provisional(db, days_ago=6, calorie_target=3000, protein_target=150, calorie_target_computed=3000,

@@ -2448,8 +2448,8 @@ FIRST_PLAN_ENABLED = os.getenv("FIRST_PLAN_ENABLED", "false").lower() == "true"
 # burn and what it rests on, what their goal needs, and each day seen with what code can tell about it (the setup day,
 # barely logged, typed in later, a public holiday), in place of a number averaged from whatever was logged. It asks
 # them how a normal week goes, may set habits first and leave the number for a normal week, and set_plan takes a
-# number inside the rules that already exist (day_one.allowed). Off: the step as before. On for the trial list.
-PLAN_FROM_FACTS_ENABLED = os.getenv("PLAN_FROM_FACTS_ENABLED", "false").lower() == "true"
+# number inside the rules that already exist (day_one.allowed). Off: the step as before.
+PLAN_FROM_FACTS_ENABLED = os.getenv("PLAN_FROM_FACTS_ENABLED", "true").lower() == "true"   # on for everyone since 2026-12-29 (trial.ON_FOR_EVERYONE)
 
 # The pace, set with the person (pace.py; founder 2026-12-28). A goal weight and its date are saved when they state
 # them; code works back to what that needs a week and a day; the coach prescribes one of three paces and says what it
