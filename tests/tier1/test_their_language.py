@@ -1,0 +1,260 @@
+"""Their language (language.py, 2026-12-30): one setting, one context line, and the texts the CODE writes translated
+at the door. The coach's own words are never re-translated; nobody with no language set is touched; a translator that
+fails or changes a number sends the English."""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+import config
+from tests.factories import make_user
+
+SIDECAR = "http://sidecar.test:8080"
+
+ES = {
+    "Logged 3 sets.": "Registré 3 series.",
+    "Tap here to log it: ⟦L1⟧": "Toca aquí para registrarlo: ⟦L1⟧",
+    "Want me to plan around that calendar?": "¿Quieres que planee con ese calendario?",
+    "No, leave it out": "No, déjalo fuera",
+    "Yes, use it": "Sí, úsalo",
+    "Push day": "Día de empuje",
+    "3 of 12 sets": "3 de 12 series",
+    "Reminder: stretch": "Recordatorio: estirar",
+}
+
+
+def _is_translate(kwargs) -> bool:
+    return str(kwargs.get("system") or "").startswith("You translate")
+
+
+@pytest.fixture
+def translator(anthropic_stub):
+    """A fake translator: the English in, the Spanish above out (an unknown string comes back as it went)."""
+    seen: list = []
+
+    def _handler(kwargs):
+        if not _is_translate(kwargs):
+            return None
+        texts = json.loads(kwargs["messages"][0]["content"])
+        seen.append(texts)
+        return json.dumps([ES.get(t, t) for t in texts], ensure_ascii=False)
+    anthropic_stub.reply_with(_handler)
+    return seen
+
+
+@pytest.fixture(autouse=True)
+def _fresh_cache():
+    import language
+    language._CACHE.clear()
+    yield
+    language._CACHE.clear()
+
+
+# ── the setting ──────────────────────────────────────────────────────────────
+
+def test_the_tool_saves_the_setting_and_retires_the_older_notes(db):
+    import agent_tools
+    from models import User
+    profile = {"communication_preferences": [
+        {"id": "c1", "text": "wants texts in Spanish"},
+        {"id": "c2", "text": "likes short texts"},
+    ], "constraints": [{"id": "s1", "text": "peanut allergy", "safety": True}]}
+    u = make_user(db, user_profile_memory=profile)
+    out = agent_tools.dispatch_tool("set_language", {"language": "zh-hans", "replaces": ["c1", "s1"]}, u.id,
+                                    message_id=7)
+    assert out.startswith("ok: set to simplified Chinese")
+    assert "retired 1 older note" in out and "NOT retired" in out and "s1" in out
+    db.expire_all()
+    row = db.get(User, u.id)
+    assert row.language == "zh-Hans"
+    live = [e["id"] for e in row.user_profile_memory["communication_preferences"]]
+    assert live == ["c2"]
+    assert row.user_profile_memory["__history__"][0]["id"] == "c1"
+    assert [e["id"] for e in row.user_profile_memory["constraints"]] == ["s1"], "a safety fact is never retired here"
+
+    assert agent_tools.dispatch_tool("set_language", {"language": "en"}, u.id).startswith("ok: back to English")
+    db.expire_all()
+    assert db.get(User, u.id).language is None
+    assert agent_tools.dispatch_tool("set_language", {"language": "Spanish"}, u.id).startswith("ok: set to Spanish")
+    db.expire_all()
+    assert db.get(User, u.id).language == "es"
+    assert agent_tools.dispatch_tool("set_language", {"language": "the one my mom speaks"}, u.id).startswith("error")
+
+
+def test_the_coach_is_offered_the_tool(db):
+    from agent_loop import reply_tools
+    assert "set_language" in [t["name"] for t in reply_tools(None)]
+
+
+def test_the_context_says_it_in_one_line_and_only_when_not_english(db):
+    from agent_loop import build_loop_context
+    u = make_user(db, language="zh-Hans")
+    ctx = build_loop_context(u, db)
+    assert "## THEIR LANGUAGE: simplified Chinese (zh-Hans) — write every text in it" in ctx
+    assert "a memory note that says otherwise is older" in ctx
+    plain = make_user(db, phone="+15550009999")
+    assert "THEIR LANGUAGE" not in build_loop_context(plain, db)
+
+
+# ── the door ─────────────────────────────────────────────────────────────────
+
+def _out(db, user_id):
+    from models import Message
+    db.expire_all()
+    return [m.body for m in db.query(Message).filter(Message.user_id == user_id, Message.direction == "out")
+            .order_by(Message.id)]
+
+
+def test_a_text_the_code_wrote_goes_out_in_their_language(db, sms_capture, translator, anthropic_stub):
+    import sms
+    from models import TokenUsage
+    u = make_user(db, language="es")
+    sms.send_sms(u.phone, "Logged 3 sets.", user_id=u.id, message_type="workout_set")
+    sms.send_sms(u.phone, "Tap here to log it: https://cued.example/card/9?v=2", user_id=u.id, message_type="card_link")
+    assert [b for _p, b in sms_capture] == ["Registré 3 series.",
+                                           "Toca aquí para registrarlo: https://cued.example/card/9?v=2"]
+    assert _out(db, u.id) == [b for _p, b in sms_capture]
+    calls = [c for c in anthropic_stub.calls if _is_translate(c)]
+    assert len(calls) == 2 and all(c["model"] == config.LANGUAGE_TRANSLATE_MODEL for c in calls)
+    assert "https://" not in calls[1]["messages"][0]["content"], "the link never goes to the model"
+    db.expire_all()
+    assert db.query(TokenUsage).filter(TokenUsage.site == "language.translate").count() == 2
+
+
+def test_the_coach_s_own_words_are_never_translated_again(db, sms_capture, translator, anthropic_stub):
+    import sms
+    u = make_user(db, language="es")
+    sms.send_sms(u.phone, "Buen trabajo hoy, mañana piernas.", user_id=u.id, as_written=True)
+    sms.send_sms(u.phone, "Logged 3 sets.", user_id=u.id, message_type="admin")      # the founder's hand
+    assert [b for _p, b in sms_capture] == ["Buen trabajo hoy, mañana piernas.", "Logged 3 sets."]
+    assert not [c for c in anthropic_stub.calls if _is_translate(c)]
+
+
+def test_nobody_without_a_language_is_touched(db, sms_capture, translator, anthropic_stub):
+    import sms
+    u = make_user(db)
+    sms.send_sms(u.phone, "Logged 3 sets.", user_id=u.id, message_type="workout_set")
+    assert [b for _p, b in sms_capture] == ["Logged 3 sets."]
+    assert not anthropic_stub.calls
+
+
+def test_a_text_already_in_their_script_is_not_sent_to_the_model(db, sms_capture, translator, anthropic_stub):
+    import sms
+    u = make_user(db, language="zh-Hans")
+    sms.send_sms(u.phone, "今天练腿，RSF 下午5点见", user_id=u.id, message_type="reminder")
+    assert [b for _p, b in sms_capture] == ["今天练腿，RSF 下午5点见"]
+    assert not anthropic_stub.calls
+
+
+def test_a_translator_that_fails_sends_the_english(db, sms_capture, anthropic_stub):
+    import sms
+
+    def _down(kwargs):
+        if _is_translate(kwargs):
+            raise RuntimeError("overloaded")
+    anthropic_stub.reply_with(_down)
+    u = make_user(db, language="es")
+    sms.send_sms(u.phone, "Logged 3 sets.", user_id=u.id, message_type="workout_set")
+    assert [b for _p, b in sms_capture] == ["Logged 3 sets."]
+
+
+def test_a_translation_that_changes_a_number_or_drops_a_link_sends_the_english(db, sms_capture, anthropic_stub):
+    import sms
+
+    def _sloppy(kwargs):
+        if _is_translate(kwargs):
+            texts = json.loads(kwargs["messages"][0]["content"])
+            return json.dumps(["Registré 4 series." if "3" in t else "Toca aquí" for t in texts], ensure_ascii=False)
+    anthropic_stub.reply_with(_sloppy)
+    u = make_user(db, language="es")
+    sms.send_sms(u.phone, "Logged 3 sets.", user_id=u.id, message_type="workout_set")
+    sms.send_sms(u.phone, "Tap here to log it: https://cued.example/card/9?v=2", user_id=u.id, message_type="card_link")
+    assert [b for _p, b in sms_capture] == ["Logged 3 sets.", "Tap here to log it: https://cued.example/card/9?v=2"]
+
+
+def test_a_reminder_fallback_is_translated(db, sms_capture, translator):
+    import sms
+    u = make_user(db, language="es")
+    sms.send_sms(u.phone, "Reminder: stretch", user_id=u.id, message_type="reminder")
+    assert [b for _p, b in sms_capture] == ["Recordatorio: estirar"]
+
+
+# ── polls and cards ──────────────────────────────────────────────────────────
+
+@pytest.fixture
+def imessage(monkeypatch):
+    import sms
+    monkeypatch.setattr(config, "IMESSAGE_CHANNEL_ENABLED", True)
+    monkeypatch.setattr(config, "SIDECAR_URL", SIDECAR)
+    sent, polls_sent = [], []
+
+    def _fake_imessage(phone, body, *a, **k):
+        sent.append(body)
+        return f"photon-{len(sent)}"
+
+    def _fake_poll(phone, title, options):
+        polls_sent.append((title, list(options)))
+        return f"POLL-{len(polls_sent)}"
+    monkeypatch.setattr(sms, "_send_imessage", _fake_imessage)
+    monkeypatch.setattr(sms, "_send_imessage_poll", _fake_poll)
+    monkeypatch.setattr(sms, "outage_active", lambda: False)
+    yield sent, polls_sent
+    sms.clear_outage()
+
+
+def test_a_poll_the_code_asks_goes_out_in_their_language_whole(db, translator, imessage):
+    import polls
+    import language
+    from models import Message
+    sent, polls_sent = imessage
+    u = make_user(db, language="es", preferred_channel="imessage", onboarding_step=3)
+    out = polls.send_poll_to_user(u.id, "Want me to plan around that calendar?", ["No, leave it out", "Yes, use it"],
+                                  topic="calendar use", source="calendar_use")
+    assert out.startswith("ok:")
+    assert sent == ["¿Quieres que planee con ese calendario?"]
+    assert polls_sent == [("¿Quieres que planee con ese calendario?", ["No, déjalo fuera", "Sí, úsalo"])]
+    assert len(translator) == 1, "the title and the options in one call"
+    db.expire_all()
+    row = db.query(Message).filter(Message.user_id == u.id, Message.message_type == "poll").one()
+    assert row.body == '[poll "¿Quieres que planee con ese calendario?" (calendar use): No, déjalo fuera / Sí, úsalo]'
+    assert polls.poll_topic(row.body) == "calendar use", "the gate still keys on the code's topic"
+    assert row.edited_from == '[poll "Want me to plan around that calendar?" (calendar use): No, leave it out / Yes, use it]'
+    # A tap reads back in the English the code asked in, for the code that acts on it.
+    vote = {"poll_id": "POLL-1", "option": "Sí, úsalo", "selected": True}
+    assert language.vote_in_english(db, u.id, vote)["option"] == "Yes, use it"
+    assert vote["option"] == "Sí, úsalo", "the coach still reads what they tapped"
+
+
+def test_the_coach_s_own_poll_is_not_translated(db, translator, imessage, anthropic_stub):
+    import polls
+    sent, polls_sent = imessage
+    u = make_user(db, language="es", preferred_channel="imessage", onboarding_step=3)
+    polls.send_poll_to_user(u.id, "¿Gym hoy?", ["4", "7"], topic="gym time", source="coach")
+    assert polls_sent == [("¿Gym hoy?", ["4", "7"])]
+    assert not [c for c in anthropic_stub.calls if _is_translate(c)]
+
+
+def test_a_poll_whose_options_would_not_fit_goes_in_english(db, anthropic_stub, imessage):
+    import polls
+    sent, polls_sent = imessage
+
+    def _long(kwargs):
+        if _is_translate(kwargs):
+            texts = json.loads(kwargs["messages"][0]["content"])
+            return json.dumps([t + " " + "x" * 60 for t in texts])
+    anthropic_stub.reply_with(_long)
+    u = make_user(db, language="es", preferred_channel="imessage", onboarding_step=3)
+    polls.send_poll_to_user(u.id, "Want me to plan around that calendar?", ["No, leave it out", "Yes, use it"],
+                            topic="calendar use", source="calendar_use")
+    assert polls_sent == [("Want me to plan around that calendar?", ["No, leave it out", "Yes, use it"])]
+
+
+def test_card_captions_go_in_their_language_and_the_picture_does_not(db, translator):
+    import language
+    u = make_user(db, language="es")
+    lay = {"caption": "Push day", "subcaption": "3 of 12 sets", "imageBase64": "AAAA"}
+    assert language.card_layout(u.phone, lay) == {"caption": "Día de empuje", "subcaption": "3 de 12 series",
+                                                  "imageBase64": "AAAA"}
+    plain = make_user(db, phone="+15550008888")
+    assert language.card_layout(plain.phone, lay) is lay

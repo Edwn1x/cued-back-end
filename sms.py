@@ -577,15 +577,20 @@ def _with_imessage_invite(user_id: int, body: str) -> str:
         link = None
     if not link:
         return body
-    return f"{body}\n\n{IMESSAGE_INVITE.format(link=link)}"
+    import language as _language                   # the invite is the code's words: in their language, when they have one
+    return f"{body}\n\n{_language.code_text(IMESSAGE_INVITE.format(link=link), user_id, kind='imessage_invite')}"
 
 
 _LAYOUT_TYPES = ("workout_summary_layout",)
 
 
 def send_sms(phone: str, body: str, user_id: int = None, message_type: str = "freeform",
-             reply_to_sid: str = None, effect: str = None):
+             reply_to_sid: str = None, effect: str = None, as_written: bool = False):
     """Send an SMS, splitting longer messages into sequential texts with a delay.
+
+    `as_written`: the words are not the code's — the coach model's own, or a person's hand — so they go out as given.
+    Everything else is a text the code wrote, and goes out in the language the person asked for when they have one
+    (language.py); for everyone with no language set that changes nothing.
 
     Body is normalized to GSM-7 here (before split + dispatch) so the carrier
     encodes our outbound as 1-segment GSM-7 (160 chars/seg) instead of the
@@ -616,6 +621,12 @@ def send_sms(phone: str, body: str, user_id: int = None, message_type: str = "fr
     if message_type not in _LAYOUT_TYPES:
         import data_layout as _data_layout
         body = _data_layout.at_the_door(body, user_id, message_type)
+
+    # Their language (language.py, 2026-12-30): a text the code wrote goes out in the language they asked to be texted
+    # in. The coach's own words and a person's hand go as written (as_written=True; 'admin' rows are the founder's hand).
+    if user_id and not as_written and message_type != "admin":
+        import language as _language
+        body = _language.code_text(body, user_id, kind=message_type)
 
     # Buffer-race backstop: if this is byte-for-byte the reply we just sent this
     # user, the second (duplicate) turn from a raced flush is producing it — drop

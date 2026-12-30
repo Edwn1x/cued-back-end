@@ -420,7 +420,7 @@ def handle_turn(user, combined_body: str, message_type: str, *, image_url=None, 
             typing_stop(user_row.id)
         else:
             send_sms(user_row.phone, text, user_id=user_row.id, message_type=out_type,
-                     reply_to_sid=turn.get("reply_to"))
+                     reply_to_sid=turn.get("reply_to"), as_written=True)     # the loop's own words (language.py)
             logger.info("ONBOARDING_REPLY mode=continuation user=%s still_unknown=%s path=loop", user_row.id, remaining)
     elif not text:
         # Silence is not a setup reply: the loop's 👍 went up, but setup needs its question.
