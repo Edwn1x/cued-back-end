@@ -48,21 +48,6 @@ def test_tool_caps_cards_per_turn_and_rejects_bad_kinds(db, turn):
     assert dispatch_tool("send_stat_card", {"kind": "rsf"}, u.id).startswith("error: already sending 2 cards")
 
 
-def test_a_card_the_coach_sends_by_itself_is_not_repeated_within_20_minutes(db, turn):
-    from models import Message
-    from agent_tools import dispatch_tool
-    u = make_user(db)
-    db.add(Message(user_id=u.id, direction="out", body="[today card]", message_type="stat_card_macros",
-                   channel="imessage", created_at=_utcnow() - timedelta(minutes=5)))
-    db.commit()
-    turn(u.id)
-    out = dispatch_tool("send_stat_card", {"kind": "macros"}, u.id)
-    assert out.startswith("error: you sent the macros card 5 min ago")
-    db.query(Message).filter(Message.user_id == u.id).update({"created_at": _utcnow() - timedelta(minutes=25)})
-    db.commit()
-    assert dispatch_tool("send_stat_card", {"kind": "macros"}, u.id).startswith("ok")
-
-
 def test_a_reply_to_their_text_sends_the_card_again_however_recent(db, turn):
     """Founder 2026-12-29: three asks for a fresh week card after adding calendar events, each refused by the
     20-minute window ("send a fresh one wtf"). A turn with their text behind it is the coach's call."""
@@ -76,6 +61,18 @@ def test_a_reply_to_their_text_sends_the_card_again_however_recent(db, turn):
     db.commit()
     turn(u.id)
     assert dispatch_tool("send_stat_card", {"kind": "week"}, u.id, message_id=m.id).startswith("ok")
+
+
+def test_no_repeat_window_at_all(db, turn):
+    """Founder 2026-12-29: "there should be no holds or blockers"."""
+    from models import Message
+    from agent_tools import dispatch_tool
+    u = make_user(db)
+    db.add(Message(user_id=u.id, direction="out", body="[today card]", message_type="stat_card_macros",
+                   channel="imessage", created_at=_utcnow() - timedelta(minutes=1)))
+    db.commit()
+    turn(u.id)
+    assert dispatch_tool("send_stat_card", {"kind": "macros"}, u.id).startswith("ok")
 
 
 def test_tool_errors_when_the_meter_has_nothing_true(db, turn, monkeypatch):
