@@ -470,7 +470,7 @@ def test_the_photo_start_delay_and_floor_defaults():
     if not any(os.getenv(k) for k in ("NO_WAIT_START_DELAY_S", "NO_WAIT_PHOTO_START_DELAY_S", "NO_WAIT_PHOTO_FLOOR_S")):
         assert config.NO_WAIT_START_DELAY_S == 0.5
         assert config.NO_WAIT_PHOTO_START_DELAY_S == 3.0
-        assert config.NO_WAIT_PHOTO_FLOOR_S == 10.0
+        assert config.NO_WAIT_PHOTO_FLOOR_S == 9.0
 
 
 def test_a_bare_photo_waits_the_photo_start_delay_a_plain_text_does_not(clock, no_wait):
@@ -547,8 +547,8 @@ def test_a_bare_photo_and_caption_end_to_end_make_one_model_call(db, client, clo
 
 def test_the_gate_uses_the_photo_floor_default_for_a_bare_photo(monkeypatch):
     monkeypatch.setattr(config, "NO_WAIT_ACT_FLOOR_S", 6.0)
-    monkeypatch.setattr(config, "NO_WAIT_PHOTO_FLOOR_S", 10.0)
-    assert inbound_band.act_floor("", bare_photo_last=True) == 10.0
+    monkeypatch.setattr(config, "NO_WAIT_PHOTO_FLOOR_S", 9.0)
+    assert inbound_band.act_floor("", bare_photo_last=True) == 9.0
     assert inbound_band.is_bare_media({"body": "", "images": [IMG]}) is True
     assert inbound_band.is_bare_media({"body": "dinner", "images": [IMG]}) is False
     assert inbound_band.is_bare_media({"body": "dinner"}) is False

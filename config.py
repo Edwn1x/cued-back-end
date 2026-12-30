@@ -625,8 +625,8 @@ TYPING_ON_ARRIVAL_MAX_S = int(os.getenv("TYPING_ON_ARRIVAL_MAX_S", "20"))
 #                               before the model even started. Of 13 captions measured after a
 #                               bare photo: 7 came within 10s, 8 within 12s, 11 within 16s; a
 #                               caption that misses is a continuation and corrects the log.
-#                               Was 12; 10 since 2026-12-30 (founder: "why 12 seconds? should we
-#                               lower that?"). Measured 12-09→12-30 on the 169 bare photos that were
+#                               Was 12; 9 since 2026-12-30 (founder: "why 12 seconds? should we
+#                               lower that?", then "lets go with 9" over the 10 proposed below). Measured 12-09→12-30 on the 169 bare photos that were
 #                               the last of their burst: the next text came <1s after in 63 (one send
 #                               split in two), 1–3s 9, 3–6s 3, 6–9s 7, 9–12s 2, 12–16s 9, 16–25s 4,
 #                               >25s 69, none 3 (the coach had already answered before 3 of the
@@ -639,7 +639,9 @@ TYPING_ON_ARRIVAL_MAX_S = int(os.getenv("TYPING_ON_ARRIVAL_MAX_S", "20"))
 #                               24 by 0.6s (0.4s faster than before). A caption at 10–12s (1 in 21
 #                               days) is still caught on 55% of turns because the call is still out;
 #                               one that misses still joins the reply if it lands while that is being
-#                               written (LATE_TEXT_FOLD_ENABLED).
+#                               written (LATE_TEXT_FOLD_ENABLED). At 9 (the founder's pick) it holds
+#                               11 of 56 by 0.3s (0.7s faster than before), at a cost of ~0.3 more
+#                               late captions in 21 days than at 10.
 #   NO_WAIT_PHOTO_START_DELAY_S — the start delay when the newest text is a photo with no words
 #                               (NO_WAIT_START_DELAY_S for every other text). 13 of 59 thrown-away
 #                               first calls (12-24→12-30, agent_loop.superseded, $0.13 each) were a
@@ -673,7 +675,7 @@ NO_WAIT_USER_IDS = frozenset(
 NO_WAIT_START_DELAY_S = float(os.getenv("NO_WAIT_START_DELAY_S", "0.5"))
 NO_WAIT_ACT_FLOOR_S = float(os.getenv("NO_WAIT_ACT_FLOOR_S", "6"))
 NO_WAIT_UNFINISHED_FLOOR_S = float(os.getenv("NO_WAIT_UNFINISHED_FLOOR_S", "10"))
-NO_WAIT_PHOTO_FLOOR_S = float(os.getenv("NO_WAIT_PHOTO_FLOOR_S", "10"))
+NO_WAIT_PHOTO_FLOOR_S = float(os.getenv("NO_WAIT_PHOTO_FLOOR_S", "9"))
 NO_WAIT_PHOTO_START_DELAY_S = float(os.getenv("NO_WAIT_PHOTO_START_DELAY_S", "3"))
 
 # The pause between the bubbles of one reply (sms.bubble_delay): CHARS_PER_S characters of the
