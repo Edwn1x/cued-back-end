@@ -102,6 +102,65 @@ def turn_tail_cache(system) -> dict | None:
     return {"type": "ephemeral"}         # 5 minutes: it only has to outlive the reply; 1-hour blocks come before it
 
 
+def context_cache_control() -> dict:
+    """The breakpoint at the end of the person's context block on a reply: 5 minutes (it only has to outlive a
+    restart and the turn's own later calls; 1-hour entries come before it, as the API requires)."""
+    return {"type": "ephemeral"}
+
+
+def fit_breakpoints(system, *, reserve: int = 0) -> None:
+    """Take explicit breakpoints off the shared stable blocks until those left, plus `reserve` (the turn's automatic
+    one), fit the API's limit of 4. The voice block keeps its own (the heartbeat shares it) and so does the last
+    marked block; a block in between loses its marker. That costs nothing: a breakpoint looks back for entries written
+    at earlier block ends, and the people without the in-between block keep writing them. Production: a student at
+    a campus with its own rules (voice, routing, campus) plus the turn's tail already used all four; the context
+    block's breakpoint is a fifth. In place; a string system is left alone."""
+    if not isinstance(system, list):
+        return
+    marked = [i for i, b in enumerate(system) if isinstance(b, dict) and b.get("cache_control")]
+    while len(marked) + reserve > MAX_CACHE_BREAKPOINTS and len(marked) > 2:
+        drop = marked.pop(1)           # the first one after the voice: routing before a campus block
+        system[drop] = {k: v for k, v in system[drop].items() if k != "cache_control"}
+
+
+def turn_texts_block(session, user, answering) -> str | None:
+    """What RECENT CONVERSATION would have said about the texts this reply answers, minus the texts: they are in the
+    message being answered, once (build_loop_context(answering=…)). Their [m…] refs for react_to_message and
+    reply_in_thread, in order, and which earlier text each answered when they long-pressed one. None when there is
+    nothing to say (no refs, an SMS thread)."""
+    ids = sorted({int(i) for i in (answering or ()) if i is not None})
+    if not ids:
+        return None
+    try:
+        from models import Message
+        from reply_target import notes as _reply_notes
+        from tapbacks import is_event_id as _is_event_id
+        rows = (session.query(Message).filter(Message.user_id == user.id, Message.id.in_(ids), Message.direction == "in")
+                .order_by(Message.id).all())
+        if not rows:
+            return None
+        before = (session.query(Message).filter(Message.user_id == user.id, Message.id < rows[0].id)
+                  .order_by(Message.id.desc()).first())
+        answers = _reply_notes(session, user.id, ([before] if before is not None else []) + rows)
+        from sms import IMAGE_MARKER
+        bits, said = [], False
+        for m in rows:
+            ref = f"[m{m.id}]" if (m.channel == "imessage" and m.provider_sid and not _is_event_id(m.provider_sid)) else ""
+            note = (answers.get(m.id) or "").strip()
+            said = said or bool(ref or note)
+            kind = "(a photo)" if (m.body or "").strip() == IMAGE_MARKER else ""
+            bits.append(" ".join(p for p in (ref or "(no ref)", kind, note) if p))
+        if not said:
+            return None
+        which = "the text you are answering" if len(rows) == 1 else f"the {len(rows)} texts you are answering, in order"
+        return (f"## THEIR TEXTS ON THIS TURN\nRECENT CONVERSATION leaves out {which}: "
+                + ("it is" if len(rows) == 1 else "they are") + " in their message below, not repeated above. "
+                + ("Its ref: " if len(rows) == 1 else "Their refs: ") + "; ".join(bits))
+    except Exception as e:  # noqa: BLE001 — the refs are a convenience; never cost a turn
+        logger.warning("TURN_TEXTS_BLOCK_FAILED user=%s err=%s", getattr(user, "id", None), e)
+        return None
+
+
 _voice_cache_cut: str | None = None        # the voice without the retired routing bullets, for the trial list only
 
 
@@ -340,8 +399,10 @@ def _up_since_block(user, session=None, *, now: datetime = None) -> str | None:
 
 def _late_clock() -> datetime:
     """The reactive loop's clock (aware UTC). Patched in tests to freeze a wall time so
-    the late-hour signal is deterministic (never assert against real now — date-fragile)."""
-    return datetime.now(timezone.utc)
+    the late-hour signal is deterministic (never assert against real now — date-fragile). While a restartable reply
+    builds its context this is the turn's pinned clock (timefmt.pinned_clock)."""
+    from timefmt import utc_now
+    return utc_now()
 
 
 def _measured_late_hours(user, session):
@@ -532,8 +593,8 @@ def _ends_on_the_shape_pointer(build):
     import functools
 
     @functools.wraps(build)
-    def with_pointer(user, session) -> str:
-        context = build(user, session)
+    def with_pointer(user, session, **kw) -> str:
+        context = build(user, session, **kw)
         try:
             import data_layout
             closing = data_layout.closing_line(user)
@@ -546,11 +607,16 @@ def _ends_on_the_shape_pointer(build):
 
 
 @_ends_on_the_shape_pointer
-def build_loop_context(user, session) -> str:
+def build_loop_context(user, session, *, answering=None) -> str:
     """The VOLATILE per-user block, injected AFTER the cached voice prefix.
 
     UNIFIED memory render (all categories + universal safety) is the failure-1 fix:
     the single loop sees every domain's facts, not a per-agent slice.
+
+    answering: ids of their messages this reply answers. They are left out of RECENT CONVERSATION, because the
+    reply's own user message carries them (with their photos), and a block that does not contain them has the same
+    bytes when a second text restarts the reply: the restart reads it from cache (turn_texts_block says which refs
+    those texts have). None or empty: every message in the window, as before.
     """
     profile = user.user_profile_memory or {}
     parts: list[str] = []
@@ -971,7 +1037,9 @@ def build_loop_context(user, session) -> str:
     # Mid-workout right now (founder, 2026-10-19): coach the session, never the clock.
     try:
         from workouts.session_ops import session_in_progress
-        _sip = session_in_progress(user.id) if config.HEARTBEAT_SESSION_GUARD_ENABLED else None
+        from timefmt import utc_now as _ctx_now      # the context clock (timefmt.pinned_clock)
+        _sip = (session_in_progress(user.id, now=_ctx_now().replace(tzinfo=None))
+                if config.HEARTBEAT_SESSION_GUARD_ENABLED else None)
     except Exception:  # noqa: BLE001
         _sip = None
     if _sip:
@@ -1108,9 +1176,12 @@ def build_loop_context(user, session) -> str:
 
     # 6. Recent conversation window (reuse the watermark boundary — no overlap with summary).
     watermark = user.last_compressed_message_id or 0
-    msgs = (session.query(Message)
-            .filter(Message.user_id == user.id, Message.id > watermark)
-            .order_by(Message.created_at.desc())
+    _answering = sorted({int(i) for i in (answering or ()) if i is not None})
+    _window = session.query(Message).filter(Message.user_id == user.id, Message.id > watermark)
+    if _answering:
+        # Left out before the limit, so the window starts at the same message however many texts the turn has.
+        _window = _window.filter(Message.id.notin_(_answering))
+    msgs = (_window.order_by(Message.created_at.desc())
             .limit(config.CONVERSATION_HISTORY_LIMIT)
             .all())
     msgs.reverse()
@@ -2877,7 +2948,7 @@ def reply_tools(user) -> list:
 def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict = None,
                    message_id: str = None, image_data_list: list = None,
                    continuation: bool = False, commit_gate=None, late_texts=None,
-                   documents: list = None) -> str:
+                   documents: list = None, answering: list = None, clock_at: datetime = None) -> str:
     """One agentic turn → the reply text.
     documents — PDF blocks texted in on this turn (inbound_files.py): the model reads them
     beside the words, on this turn only.
@@ -2891,7 +2962,12 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
     it. (The receipt reader asks earlier, the moment it is about to stock a pantry in code.)
     late_texts — a callable asked when a reply is ready (config.LATE_TEXT_FOLD_ENABLED): the plain texts
     that arrived after this turn acted, taken out of the buffer. When there are any, the drafted reply
-    is not returned; they go to the model in this same turn and one reply covers everything."""
+    is not returned; they go to the model in this same turn and one reply covers everything.
+    answering — the ids of their stored messages this turn answers (app.py, from the buffer). They are left out of
+    the cached context block, since `combined_body` carries them, so a restart reads that block from cache
+    (config.RESTART_REUSES_CONTEXT_ENABLED). None: the window shows everything, as before.
+    clock_at — a turn that can be thrown away builds its context against this moment (the arrival of its first
+    text), so the throwaway and its restart render the same "(4m ago)" lines (timefmt.pinned_clock)."""
     if commit_gate is not None:
         import turn_gate
         if not turn_gate.is_open():
@@ -2903,7 +2979,8 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
                 out = run_agent_loop(user, combined_body, message_type, image_data=image_data,
                                      message_id=message_id, image_data_list=image_data_list,
                                      continuation=continuation, commit_gate=commit_gate,
-                                     late_texts=late_texts, documents=documents)
+                                     late_texts=late_texts, documents=documents,
+                                     answering=answering, clock_at=clock_at)
                 turn_gate.pass_()                # a reply that never reached a model call still asks
                 return out
             finally:
@@ -2915,9 +2992,20 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
     image_data = images[0] if images else None
     _briefing_parts: dict | None = None   # set when this reply carries the morning briefing
     _t_enter = time.perf_counter()        # AGENT_LOOP_TIMING: context build vs model vs tools
+    _reuse = bool(getattr(config, "RESTART_REUSES_CONTEXT_ENABLED", False))
+    if not _reuse:
+        answering, clock_at = None, None
     session = get_session()
     try:
-        context = build_loop_context(user, session)
+        import timefmt as _timefmt
+        with _timefmt.pinned_clock(clock_at):
+            context = build_loop_context(user, session, answering=answering)
+        # The person's context as it is cached (ends on a breakpoint when caching is on). Everything added below
+        # depends on this turn's own words or the moment, so it goes after the breakpoint, in a block of its own.
+        _context_base = context
+        _tt = turn_texts_block(session, user, answering) if answering else None
+        if _tt:
+            context += "\n\n" + _tt
         # The day's totals are the macros card's to show (data_layout.CLOSING_DAY_CARD): reply turns only, the
         # one path that can send a card. It sits right under the shape pointer the context ends on.
         try:
@@ -3086,7 +3174,16 @@ def run_agent_loop(user, combined_body: str, message_type: str, image_data: dict
             system.append({"type": "text", "text": routing,
                            "cache_control": stable_cache_control()})
         system.extend(place_blocks(user))            # their campus's own rules, after the prefix everyone shares
-        system.append({"type": "text", "text": context})
+        if _reuse:
+            # The person's context ends on a breakpoint, so a reply restarted by a second text reads it from cache
+            # instead of storing its ~17k tokens again; what this turn added goes after it, uncached.
+            system.append({"type": "text", "text": _context_base, "cache_control": context_cache_control()})
+            _turn_part = context[len(_context_base):].strip("\n")
+            if _turn_part:
+                system.append({"type": "text", "text": _turn_part})
+            fit_breakpoints(system, reserve=1)       # room for the turn's own (turn_tail_cache): never a fifth
+        else:
+            system.append({"type": "text", "text": context})
         if estimation:
             system.append({"type": "text", "text": estimation})
     else:

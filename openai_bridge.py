@@ -187,6 +187,11 @@ def _system_items(system) -> list[dict]:
     blocks = [{"type": "text", "text": system}] if isinstance(system, str) else list(system)
     blocks = [b for b in blocks if _get(b, "text")]
     stored = [i for i, b in enumerate(blocks) if _get(b, "cache_control")]
+    # The standing part ends at the last 1-hour breakpoint. A 5-minute one after it (the person's page on a reply,
+    # config.RESTART_REUSES_CONTEXT_ENABLED) stays with the page, as before: stored with the standing part, a page
+    # that changes every turn would store all of it again every turn.
+    hours = [i for i in stored if (_get(blocks[i], "cache_control") or {}).get("ttl") == "1h"]
+    stored = hours or stored
     cut = stored[-1] + 1 if stored else 0
     items = []
     if cut:

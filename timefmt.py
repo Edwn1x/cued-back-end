@@ -47,6 +47,36 @@ def to_local(dt: datetime, user) -> datetime:
     return _as_aware_utc(dt).astimezone(resolve_tz(user))
 
 
+# ─── the context clock ──────────────────────────────────────────────────────
+# A reply that can still be thrown away (no-wait replies, turn_gate.py) is built again from scratch when a second text
+# lands before it acts. The person's context block is cached at its end so the restart reads it instead of storing
+# its ~17k tokens again, and that only works when the block's bytes are the same both times. Its "(4m ago)", "up 36
+# min" and "Right now: 8:49 PM" lines moved a minute between the two builds in about a quarter of restarts
+# (production, 80 restarts in the three weeks to 2026-12-29). So such a turn builds its context against one fixed
+# moment, the arrival of its first text: the throwaway and the restart then read the same clock.
+import threading as _threading
+from contextlib import contextmanager as _contextmanager
+
+_clock = _threading.local()
+
+
+def utc_now() -> datetime:
+    """Aware UTC now, or the moment pinned by `pinned_clock` on this thread while a context is being built."""
+    pinned = getattr(_clock, "at", None)
+    return pinned if pinned is not None else datetime.now(timezone.utc)
+
+
+@_contextmanager
+def pinned_clock(at: datetime | None):
+    """While the block runs, `utc_now()` on this thread is `at` (aware or naive UTC). None pins nothing."""
+    prev = getattr(_clock, "at", None)
+    _clock.at = _as_aware_utc(at) if at is not None else prev
+    try:
+        yield
+    finally:
+        _clock.at = prev
+
+
 _HHMM_STRICT_RE = re.compile(r"^\s*(\d{1,2}):(\d{2})\s*$")
 
 # set_day_reset(0) stores this instead of 0: "the standard midnight day — and don't
@@ -145,7 +175,7 @@ def local_day_bounds(user, *, now: datetime = None) -> tuple[datetime, datetime]
     (default 0 = midnight). `now` is an optional aware/naive-UTC reference instant
     (defaults to real now); useful for tests and for a fixed clock."""
     tz = resolve_tz(user)
-    ref = _as_aware_utc(now) if now else datetime.now(timezone.utc)
+    ref = _as_aware_utc(now) if now else utc_now()
     ref_local = ref.astimezone(tz)
     reset_h = day_reset_hour(user)
     start_local = ref_local.replace(hour=reset_h, minute=0, second=0, microsecond=0)
@@ -185,7 +215,7 @@ def render_time(dt: datetime, user, *, relative: bool = True, now: datetime = No
     base = f"{_hm(local)} {_abbrev(local)}"
     if not relative:
         return base
-    now_utc = _as_aware_utc(now) if now else datetime.now(timezone.utc)
+    now_utc = _as_aware_utc(now) if now else utc_now()
     return f"{base} ({_humanize(now_utc - _as_aware_utc(dt))})"
 
 
@@ -245,6 +275,6 @@ def now_anchor(user, *, now: datetime = None) -> str:
     relative time against. e.g. 'Right now: Tuesday, July 21, 2026, 2:11 PM PDT
     (America/Los_Angeles)'."""
     tz = resolve_tz(user)
-    local = (_as_aware_utc(now) if now else datetime.now(timezone.utc)).astimezone(tz)
+    local = (_as_aware_utc(now) if now else utc_now()).astimezone(tz)
     return (f"Right now: {local:%A, %B} {local.day}, {local.year}, "
             f"{_hm(local)} {_abbrev(local)} ({tz.key})")

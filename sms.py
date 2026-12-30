@@ -770,10 +770,11 @@ def send_sms(phone: str, body: str, user_id: int = None, message_type: str = "fr
 
 def log_incoming(user_id: int, body: str, message_type: str = "freeform",
                  has_image: bool = False, channel: str = "sms", provider_sid: str | None = None,
-                 reply_to_sid: str | None = None):
+                 reply_to_sid: str | None = None) -> int | None:
     """Log an incoming SMS to the database. `has_image` appends IMAGE_MARKER so the
     stored row (the only thing the conversation window ever sees) records that media
-    was attached — a captionless MMS logs the marker alone, never an empty body."""
+    was attached — a captionless MMS logs the marker alone, never an empty body.
+    Returns the new row's id (the turn that answers it leaves it out of its cached context, agent_loop)."""
     if has_image:
         body = f"{body} {IMAGE_MARKER}" if body else IMAGE_MARKER
     session = get_session()
@@ -790,6 +791,7 @@ def log_incoming(user_id: int, body: str, message_type: str = "freeform",
         )
         session.add(msg)
         session.commit()
+        row_id = msg.id
     finally:
         session.close()
     # Layered wake model: an inbound is "they're on their phone". Fail-open, own session.
@@ -798,6 +800,7 @@ def log_incoming(user_id: int, body: str, message_type: str = "freeform",
         touch_last_active(user_id)
     except Exception:  # noqa: BLE001
         pass
+    return row_id
 
 
 def get_twiml_response(body: str = None):

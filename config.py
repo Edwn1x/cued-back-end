@@ -445,6 +445,14 @@ HEARTBEAT_NIGHT_RECENT_TEXT_MIN = int(os.getenv("HEARTBEAT_NIGHT_RECENT_TEXT_MIN
 HEARTBEAT_SCREEN_SHADOW = os.getenv("HEARTBEAT_SCREEN_SHADOW", "true").lower() == "true"
 HEARTBEAT_SCREEN_MODEL = os.getenv("HEARTBEAT_SCREEN_MODEL", "claude-haiku-5-5")
 TURN_TAIL_CACHE_ENABLED = os.getenv("TURN_TAIL_CACHE_ENABLED", "true").lower() == "true"
+# A reply restarted by a second text reuses the cached context (agent_loop.run_agent_loop). When a text lands before
+# the first model call of a reply is back, the reply is thrown away and run again with both texts; about three
+# quarters of each throwaway's cost was storing the ~17k-token per-person context again, because that block already
+# held the new text (and a minute-old clock) and so its bytes differed. On: the texts the reply answers are left out
+# of RECENT CONVERSATION (they are in the message it answers, once), a reply that can be thrown away builds its
+# context against the arrival of its first text, and the block ends on a 5-minute breakpoint (a middle stable one
+# gives way when the request would carry five). Off: the context as before, uncached until the turn's own tail.
+RESTART_REUSES_CONTEXT_ENABLED = os.getenv("RESTART_REUSES_CONTEXT_ENABLED", "true").lower() == "true"
 HEARTBEAT_STATIC_CACHE_ENABLED = os.getenv("HEARTBEAT_STATIC_CACHE_ENABLED", "true").lower() == "true"
 # What causes the daily re-store just after 00:00 UTC: a forced look at every held prefix at 23:58, 00:02
 # and 00:10 UTC, and a record whenever a site's cached prefix changes (cache_keepalive.probe / note →

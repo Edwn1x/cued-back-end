@@ -157,7 +157,7 @@ def _clear_pending(phone: str) -> None:
 def buffer_message(phone: str, body: str, user_id: int, message_type: str,
                    image_url: str = None, process_callback=None, delay_override: tuple = None,
                    images: list = None, arrived_at: float = None, speculative: bool = False,
-                   documents: list = None):
+                   documents: list = None, row_id: int = None):
     """
     Add a message to the buffer for this phone number.
     If a timer is already running, cancel it and restart.
@@ -175,6 +175,8 @@ def buffer_message(phone: str, body: str, user_id: int, message_type: str,
         and a text landing on such a turn that has not acted yet JOINS it (see Turn).
     documents: PDF blocks that came with this message (inbound_files.py). For folding and
         continuation a file behaves like a photo: the words usually follow it.
+    row_id: the id of the stored message (sms.log_incoming). The turn hands its texts' ids to the reply loop, which
+        leaves them out of the cached context block (they are in the message it answers).
     """
     has_image = bool(images or image_url or documents)
     now = _monotonic()
@@ -185,6 +187,7 @@ def buffer_message(phone: str, body: str, user_id: int, message_type: str,
         "images": images if images else ([image_url] if image_url else []),
         "documents": list(documents or []),
         "received_at": datetime.now(timezone.utc).isoformat(),
+        "row_id": row_id,
     }
     with _lock:
         # A text landing on a turn that started early and has not acted yet: that turn is
@@ -478,6 +481,8 @@ def _flush_buffer(phone: str, process_callback, token=None):
                 extra["buffer_turn"] = turn
             if documents and _takes_kwarg(process_callback, "documents"):
                 extra["documents"] = documents
+            if _takes_kwarg(process_callback, "row_ids"):
+                extra["row_ids"] = [m.get("row_id") for m in messages]
             process_callback(user_id, combined_body, message_type, image_url, images=images, **extra)
             # The inbound_pending marker is cleared only once the turn COMPLETED. Live
             # 2026-10-09 20:30 PT: the SIGTERM drain flushed "What do you think", the marker

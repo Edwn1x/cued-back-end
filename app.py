@@ -709,7 +709,7 @@ def _log_turn_latency(user_id: int, timing: dict, t_flush: float, marks: dict) -
 
 def process_buffered_message(user_id: int, combined_body: str, message_type: str, image_url: dict = None,
                              images: list = None, continuation: bool = False, timing: dict = None,
-                             buffer_turn=None, documents: list = None):
+                             buffer_turn=None, documents: list = None, row_ids: list = None):
     """Called by the message buffer after the delay expires. Processes the combined message and sends a response.
     `documents`: the PDF blocks that rode in on this turn (inbound_files.py). Like a photo, a file makes the
     turn the model's — none of the answered-in-code text shortcuts below fire on it.
@@ -719,8 +719,11 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
     `buffer_turn`: no-wait replies (message_buffer.Turn) — this turn started without a wait and may be
     thrown away at the loop's gate if another text lands before it acts (TurnSuperseded, caught at the
     bottom: nothing is sent and the buffer runs the turn again with every text). Every path that runs the
-    loop asks the gate — setup or not; a path that answers in code acts at once, as before."""
+    loop asks the gate — setup or not; a path that answers in code acts at once, as before.
+    `row_ids`: the stored ids of the texts in this turn, in order (message_buffer). The reply loop leaves them out of
+    the context block it caches, since the turn's own message carries them (agent_loop.run_agent_loop answering=)."""
     _t_flush = _monotonic()
+    _body_in = combined_body
     _marks: dict = {}
     from turn_gate import TurnSuperseded as _TurnSuperseded
     session = get_session()
@@ -756,6 +759,21 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
         _last_in = (session.query(_Msg.id).filter(_Msg.user_id == user_id, _Msg.direction == "in")
                     .order_by(_Msg.id.desc()).first())
         inbound_id = _last_in[0] if _last_in else None
+        # The texts this turn answers, so the loop can leave them out of the context it caches (they ride in the
+        # message it answers). Only when every text of the turn has its stored id; a turn that can be thrown away
+        # also builds that context against the arrival of its first text, so its restart reads the same clock.
+        _ids = [i for i in (row_ids or []) if i is not None]
+        _turn_kwargs = {}
+        if _ids and len(_ids) == len(row_ids or []):
+            _turn_kwargs["answering"] = _ids
+            if buffer_turn is not None:
+                try:
+                    from datetime import datetime as _dt_first
+                    _first = (buffer_turn.messages or [{}])[0].get("received_at")
+                    if _first:
+                        _turn_kwargs["clock_at"] = _dt_first.fromisoformat(_first)
+                except Exception as e:  # noqa: BLE001 — the real clock then
+                    logger.warning("TURN_CLOCK_FAILED user=%s err=%s", user_id, e)
         # Release the connection NOW. Everything below is the model turn (seconds to a
         # minute; a hung call, minutes) and it must not run inside an open transaction:
         # on 2026-09-11 a connection left "idle in transaction" through a turn held a
@@ -983,7 +1001,8 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
                     response_text = run_agent_loop(user, combined_body, message_type, image_data=image_url,
                                                    image_data_list=images, continuation=continuation,
                                                    documents=documents,
-                                                   message_id=inbound_id, **_gate_kwargs)
+                                                   message_id=inbound_id, **_gate_kwargs,
+                                                   **(_turn_kwargs if combined_body == _body_in else {}))
                 except TurnSuperseded:
                     raise
                 except Exception as e:  # noqa: BLE001
@@ -1025,7 +1044,8 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
                     response_text = run_agent_loop(user, combined_body, message_type, image_data=image_url,
                                                    image_data_list=images, continuation=continuation,
                                                    documents=documents,
-                                                   message_id=inbound_id, **_gate_kwargs)
+                                                   message_id=inbound_id, **_gate_kwargs,
+                                                   **(_turn_kwargs if combined_body == _body_in else {}))
                 except TurnSuperseded:
                     raise
                 except Exception as e:  # noqa: BLE001
@@ -1099,7 +1119,8 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
                 response_text = run_agent_loop(user, combined_body, message_type, image_data=image_url,
                                                image_data_list=images, continuation=continuation,
                                                documents=documents,
-                                               message_id=inbound_id, **_gate_kwargs, **_late_kwargs)
+                                               message_id=inbound_id, **_gate_kwargs, **_late_kwargs,
+                                               **(_turn_kwargs if combined_body == _body_in else {}))
             except TurnSuperseded:
                 raise
             except Exception as e:
@@ -1646,8 +1667,8 @@ def _process_inbound(session, user, from_number, body, message_sid, image_url, i
     # presence signal: the stored row must record that media arrived (the base64
     # never persists), or the window can't distinguish "no image ever came" from
     # "image came, detail not saved" — the tenders-confabulation gap.
-    log_incoming(user.id, turn_body if turn_body is not None else body, has_image=image_url is not None,
-                     channel=channel, provider_sid=provider_sid, reply_to_sid=reply_to_sid)
+    _row_id = log_incoming(user.id, turn_body if turn_body is not None else body, has_image=image_url is not None,
+                           channel=channel, provider_sid=provider_sid, reply_to_sid=reply_to_sid)
 
     # "Read" the moment it lands (founder 2026-09-22: "read receipt as soon as they
     # send their message, then the typing animation"). Every branch below — ack 👍,
@@ -1934,6 +1955,7 @@ def _process_inbound(session, user, from_number, body, message_sid, image_url, i
         delay_override=buffer_delay,
         arrived_at=arrived_at,
         speculative=no_wait,
+        row_id=_row_id,
     )
 
     # Return empty TwiML immediately — response comes later via the buffer
