@@ -654,10 +654,10 @@ def resolve_exercise_name(name: str, present: set, *, equipment: str | None = No
     session is the SAME lift only when the name has no qualifier ('ohp' → overhead
     press); 'dumbbell bench' beside bench press is its own exercise. For a machines-only
     user a barbell hint resolves to its machine counterpart (templates.machine_slug_for)."""
-    from workouts.templates import slug_for_name, label_for_slug, machine_slug_for, their_label
+    from workouts.templates import slug_for_name, label_for_slug, machine_slug_for, their_label, exercise_id
     import re as _re
     name = _re.sub(r"\s+", " ", (name or "").strip().lower())[:60]
-    free_slug = _re.sub(r"[^a-z0-9]+", "_", name).strip("_")[:40]
+    free_slug = exercise_id(name) or ""
     hinted = machine_slug_for(equipment, slug_for_name(name))
     hinted_label = label_for_slug(hinted) if hinted else ""
     qualified = any(q in name and q not in hinted_label for q in QUALIFIERS)

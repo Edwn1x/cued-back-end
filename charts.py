@@ -101,14 +101,14 @@ def _weight(session, user, days, _exercise):
 def _lift(session, user, days, exercise):
     """The heaviest set of that lift on each day they did it."""
     from models import SetLog, WorkoutSession
-    from workouts.templates import slug_for_name
+    from workouts.templates import slug_for_name, exercise_id
     if not (exercise or "").strip():
         raise ChartUnavailable("say which lift, in `exercise`")
     rows = (session.query(SetLog, WorkoutSession.date).join(WorkoutSession, WorkoutSession.id == SetLog.session_id)
             .filter(WorkoutSession.user_id == user.id, WorkoutSession.status != "deleted", SetLog.done.is_(True), SetLog.warmup.isnot(True),
                     WorkoutSession.date >= days[0].start, WorkoutSession.date < days[-1].end).all())
     said = " ".join(re.sub(r"[^a-z0-9 ]", " ", exercise.lower()).split())
-    slug = slug_for_name(said) or said.replace(" ", "_")
+    slug = slug_for_name(said) or exercise_id(said)
     out: dict = {}
     for s, at in rows:
         if s.exercise != slug and (s.exercise_label or "").lower() != said:

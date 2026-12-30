@@ -140,8 +140,10 @@ def _global_slug_for(name: str) -> str | None:
 
 
 def _slugify(name: str) -> str:
-    s = re.sub(r"[^a-z0-9]+", "_", (name or "").lower()).strip("_")
-    return s[:40] or "exercise"
+    """The id a routine row the library does not have is saved under; it becomes the card row's id, so it fits
+    set_logs.exercise (workouts.templates.exercise_id)."""
+    from workouts.templates import exercise_id
+    return exercise_id(name) or "exercise"
 
 
 def _global_default(slug: str):

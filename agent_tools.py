@@ -909,7 +909,7 @@ def handle_edit_card_exercise(user_id: int, tool_input: dict, *, message_id=None
             if r.exercise not in [x for x, _ in on_card]:
                 on_card.append((r.exercise, r.exercise_label or r.exercise.replace("_", " ")))
         low = _re.sub(r"\s+", " ", ex.lower())
-        free = _re.sub(r"[^a-z0-9]+", "_", low).strip("_")
+        free = _slugify_exercise(low)
         slug = next((x for x, lbl in on_card if low in (x, lbl.lower()) or x in (free, slug_for_name(low))), None)
         slug = slug or _row_named_with_its_detail(rows, low)
         if not slug:
@@ -1155,7 +1155,7 @@ def handle_swap_card_exercise(user_id: int, tool_input: dict, *, message_id=None
             if slug not in [s for s, _ in on_card]:
                 on_card.append((slug, label or slug.replace("_", " ")))
         low = _re.sub(r"\s+", " ", ex.lower())
-        free = _re.sub(r"[^a-z0-9]+", "_", low).strip("_")
+        free = _slugify_exercise(low)
         hinted = slug_for_name(low)
         slug = next((s for s, lbl in on_card if low in (s, lbl.lower()) or s in (free, hinted)), None)
         slug = slug or _row_named_with_its_detail(
@@ -1573,7 +1573,7 @@ def _log_into_open_session(user_id: int, exercises: list, notes: str | None, *, 
                     # weight optional: a bodyweight move (pull ups, dips) logs at 0 added load
                     load = w if w is not None else 0
                     like = next((x for x in rows if x.exercise == slug), None)     # an extra set is the row's own kind
-                    new = SetLog(session_id=ws_id, exercise=slug, exercise_label=labels.get(slug, name or slug),
+                    new = SetLog(session_id=ws_id, exercise=slug, exercise_label=labels.get(slug, name or slug)[:60],
                                  set_index=len([x for x in rows if x.exercise == slug]) + i, planned_weight=load, planned_reps=r,
                                  kind=like.kind if like is not None else None, detail=like.detail if like is not None else None,
                                  rest_seconds=like.rest_seconds if like is not None else None)
@@ -1610,10 +1610,10 @@ def _log_into_open_session(user_id: int, exercises: list, notes: str | None, *, 
 
 
 def _slugify_exercise(name: str) -> str | None:
-    """'pull ups' → 'pull_ups'; '' → None. Only for a named exercise the library doesn't know."""
-    import re as _re
-    s = _re.sub(r"[^a-z0-9]+", "_", (name or "").strip().lower()).strip("_")
-    return s[:60] or None
+    """'pull ups' → 'pull_ups'; '' → None. Only for a named exercise the library doesn't know. Always fits
+    set_logs.exercise (workouts.templates.exercise_id): a longer id failed the whole write."""
+    from workouts.templates import exercise_id
+    return exercise_id(name)
 
 
 def _exercise_key(entry) -> str:
