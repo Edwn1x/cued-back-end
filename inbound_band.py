@@ -114,6 +114,31 @@ def no_wait_for(user_id) -> bool:
     return (not ids) or (user_id in ids)
 
 
+def is_bare_media(message: dict | None) -> bool:
+    """A buffered message (message_buffer's dict) that is a photo or a file with no words: the
+    caption or the ask usually follows it. A PDF's body carries its "[file attached: …]" marker;
+    the words are what is left once that is taken out."""
+    m = message or {}
+    if not (m.get("images") or m.get("image_url") or m.get("documents")):
+        return False
+    words = (m.get("body") or "").strip()
+    if m.get("documents") and words:
+        from inbound_files import split_file_markers
+        words = split_file_markers(words)[0].strip()
+    return not words
+
+
+def start_delay(newest: dict | None) -> float:
+    """Seconds after a no-wait text is buffered before its turn starts. A photo with no words waits
+    NO_WAIT_PHOTO_START_DELAY_S so a caption sent just behind it joins before the first model call,
+    instead of throwing that call away (it cannot act before NO_WAIT_PHOTO_FLOOR_S anyway); every
+    other text waits NO_WAIT_START_DELAY_S."""
+    base = float(getattr(config, "NO_WAIT_START_DELAY_S", 0.5))
+    if is_bare_media(newest):
+        return max(base, float(getattr(config, "NO_WAIT_PHOTO_START_DELAY_S", base)))
+    return base
+
+
 def act_floor(text: str, *, bare_photo_last: bool = False) -> float:
     """Seconds after the newest text before a no-wait turn may act. A poll vote (polls.py:
     '[picked "…" on the poll "…"]') or a tapback is a tap, a whole answer by construction: no floor.
