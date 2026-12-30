@@ -1458,6 +1458,21 @@ class PersonPage(Base):
     last_message_id = Column(Integer)       # the newest message it was written from
 
 
+class MessageTranslation(Base):
+    """The English of one text, for the founder to read on the admin person page ("Show in English",
+    admin_translate.py). Written only when he clicks; never read by the coach or sent to anyone. One row per
+    message; goes with the message (ON DELETE CASCADE). source_hash is the body it was made from, so a text the
+    coach edited afterwards is translated again."""
+    __tablename__ = "message_translations"
+
+    message_id = Column(Integer, ForeignKey("messages.id", ondelete="CASCADE"), primary_key=True)
+    english = Column(Text)
+    is_english = Column(Boolean, nullable=False, default=False)   # already English: nothing to show
+    source_hash = Column(String(16))
+    model = Column(String(60))
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+
+
 class School(Base):
     """One school, shared by every student there (school_terms.py): its term dates, read once on its own .edu site.
     Keyed by that site's domain; aliases are every spelling students wrote that led here."""

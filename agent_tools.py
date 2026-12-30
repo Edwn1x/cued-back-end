@@ -307,9 +307,9 @@ LOG_WORKOUT_TOOL = {
 }
 
 
-def _local_day_bounds_utc(tz):
-    """[start, end) of the user's current local day as naive UTC."""
-    today = datetime.now(tz).date()
+def _local_day_bounds_utc(tz, day=None):
+    """[start, end) of the user's current local day (or of local `day`) as naive UTC."""
+    today = day or datetime.now(tz).date()
     start = datetime(today.year, today.month, today.day, tzinfo=tz)
     to_utc = lambda d: d.astimezone(timezone.utc).replace(tzinfo=None)
     return to_utc(start), to_utc(start + timedelta(days=1))
@@ -1686,6 +1686,44 @@ def _merge_exercises(current, incoming) -> tuple[list, list[str]]:
     return merged, replaced
 
 
+_EXERCISE_DETAIL_FIELDS = ("sets", "reps", "weight", "distance_miles", "duration_min", "detail")
+
+
+def _name_only(entry) -> bool:
+    """An exercise entry that holds a name and nothing else (no sets, reps, weight, distance, time)."""
+    return not isinstance(entry, dict) or not any(entry.get(f) not in (None, "", 0) for f in _EXERCISE_DETAIL_FIELDS)
+
+
+def _fill_placeholders(current, incoming) -> tuple[list, list[str]]:
+    """`current` without the entries that only stood in for what `incoming` now spells out.
+
+    A session logged before its details were given ("kettlebell routine", exercises not given yet) holds a name
+    and nothing else. When the details come, they take that entry's place instead of being listed beside it. Only
+    when every entry already there is name-only (nothing with numbers is ever dropped), and only an entry that
+    shares a word with an incoming exercise that has numbers and is not already in the list under its own name
+    (so "dumbbell curls" stays when "dumbbell press" — already listed — gets its sets). Returns (kept entries,
+    the names that were filled in)."""
+    cur = list(current or [])
+    if not cur or not all(_name_only(e) for e in cur):
+        return cur, []
+    cur_keys = {_exercise_key(e) for e in cur}
+    words = set()
+    for e in incoming or []:
+        k = _exercise_key(e)
+        if k and k not in cur_keys and not _name_only(e):
+            words |= {w for w in k.split() if len(w) >= 4}
+    if not words:
+        return cur, []
+    kept, filled = [], []
+    for e in cur:
+        k = _exercise_key(e)
+        if k and {w for w in k.split() if len(w) >= 4} & words:
+            filled.append(str((e.get("name") if isinstance(e, dict) else e) or k))
+        else:
+            kept.append(e)
+    return kept, filled
+
+
 def handle_log_workout(user_id: int, tool_input: dict, *, message_id=None) -> str:
     """Create a Workout and advance the split pointer under the Phase-1 policy.
 
@@ -1694,6 +1732,8 @@ def handle_log_workout(user_id: int, tool_input: dict, *, message_id=None) -> st
         split_day=full_body knocked the pointer off push).
       - a same-day log for the same split day APPENDS to that session instead of
         creating a second row ("i went" → "bench 135x3x8" was create+delete twice).
+        A log dated to another day does the same on THAT day (2026-12-29), and there
+        the details take the place of a name-only stand-in ("kettlebell routine").
       - a pointer advance is recorded on the row (edits[] field='split_pointer') so
         manage_log delete can roll it back — a deleted session must not leave the
         pointer claiming it happened.
@@ -1727,6 +1767,7 @@ def handle_log_workout(user_id: int, tool_input: dict, *, message_id=None) -> st
         # 2026-09-11: yesterday's pull was logged as today's. Bad date → today.
         when = None
         is_today = True
+        local_day = None
         if date_str:
             try:
                 local_day = _resolve_local_date(tz, date_str, strict=True)
@@ -1734,13 +1775,17 @@ def handle_log_workout(user_id: int, tool_input: dict, *, message_id=None) -> st
                 when = (datetime(local_day.year, local_day.month, local_day.day, 12, 0, tzinfo=tz)
                         .astimezone(timezone.utc).replace(tzinfo=None))
             except Exception:
-                when, is_today = None, True
+                when, is_today, local_day = None, True, None
 
-        # Same-day append: today's active non-cardio session for the same split day
+        # Same-day append: that day's active non-cardio session for the same split day
         # (or an unlabeled 'logged' one) absorbs this call. Cardio is always its own row.
+        # The day is today, or the local day of `date` for a session logged late: the same
+        # rule for both. Live 2026-12-29: "kettlebell routine (exercises not given yet)" for
+        # yesterday, then the circuit, then its weight, made three rows for one session,
+        # because only a log with no date looked for the session already there.
         existing = None
-        if not cardio and when is None:
-            lo, hi = _local_day_bounds_utc(tz)
+        if not cardio:
+            lo, hi = _local_day_bounds_utc(tz, local_day)
             for w0 in (active(session, Workout, user_id=user_id)
                        .filter(Workout.date >= lo, Workout.date < hi)
                        .order_by(Workout.id.desc()).all()):
@@ -1753,7 +1798,8 @@ def handle_log_workout(user_id: int, tool_input: dict, *, message_id=None) -> st
             # An exercise already in this session is UPDATED by a later report of it, not listed twice. Live
             # 2026-12-10 (user 103): "plate and 10" (155) then "sorry, plate and 5, 3 reps for 3 sets" left both a
             # 155 and a 145 bench in the same workout while the coach said it had changed it.
-            merged, replaced = _merge_exercises(existing.exercises, exercises)
+            base, filled = (existing.exercises, []) if when is None else _fill_placeholders(existing.exercises, exercises)
+            merged, replaced = _merge_exercises(base, exercises)
             existing.exercises = merged
             flag_modified(existing, "exercises")
             if notes:
@@ -1768,14 +1814,22 @@ def handle_log_workout(user_id: int, tool_input: dict, *, message_id=None) -> st
             pointer = None
             if relabel:  # "i went" → "it was push": the unnamed row now has a name
                 pointer = advance_split_pointer(user_id, named_day=split_day)
-            logger.info("LOG_WORKOUT_TOOL user=%s appended workout_id=%s split_day=%s +%d exercises pointer=%s",
-                        user_id, wid, split_day, len(exercises), pointer)
+            logger.info("LOG_WORKOUT_TOOL user=%s appended workout_id=%s split_day=%s +%d exercises pointer=%s%s",
+                        user_id, wid, split_day, len(exercises), pointer,
+                        f" dated={local_day} filled={filled}" if when is not None else "")
             added = len(exercises) - len(replaced)
             did = f"added {added} exercises to" if not replaced else " and ".join(x for x in (
                 f"added {added} exercises" if added else "",
                 "updated " + ", ".join(replaced) + " (the earlier entry is replaced, not kept beside it)",
             ) if x) + " in"
-            return (f"ok: {did} today's {wtype} session (id={wid}, {len(merged)} total)"
+            if when is None:
+                return (f"ok: {did} today's {wtype} session (id={wid}, {len(merged)} total)"
+                        + (f", split pointer now {pointer['day']} ({pointer['source']})" if pointer else ""))
+            day_words = "today's" if is_today else f"the {local_day:%a} {local_day.isoformat()}"
+            fill = (f"; filled in {', '.join(filled)} (it only held a name; the exercises take its place)"
+                    if filled else "")
+            return (f"ok: {did} {day_words} {wtype} session already logged (id={wid}, {len(merged)} total){fill}"
+                    f"; that session was updated, no second one was added"
                     + (f", split pointer now {pointer['day']} ({pointer['source']})" if pointer else ""))
 
         w = Workout(user_id=user_id,
