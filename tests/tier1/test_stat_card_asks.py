@@ -174,18 +174,19 @@ def test_rsf_ask_when_open_queues_the_card(db, anthropic_stub, monkeypatch):
     assert _queued(u.id) == ["rsf"]
 
 
-def test_repeat_within_the_window_is_skipped_with_a_pointer(db, anthropic_stub):
+def test_an_ask_soon_after_the_last_card_still_sends_it(db, anthropic_stub):
+    """Founder 2026-12-29: an ask is an ask, however recently the last card went."""
     import agent_loop
     from models import Message
     u = make_user(db)
     db.add(Message(user_id=u.id, direction="out", body="today", message_type="stat_card_macros",
                    created_at=datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=5)))
     db.commit()
-    anthropic_stub.reply_with(lambda kw: "same as the card above")
+    anthropic_stub.reply_with(lambda kw: "here")
     agent_loop.run_agent_loop(u, "send me my macros", "freeform")
     seen = _seen_text(anthropic_stub.calls)
-    assert "you sent it 5 min ago" in seen and "Don't resend" in seen
-    assert _queued(u.id) == []
+    assert "Don't resend" not in seen
+    assert _queued(u.id) == ["macros"]
 
 
 def test_flag_off_or_tool_off_adds_nothing(db, anthropic_stub, monkeypatch):

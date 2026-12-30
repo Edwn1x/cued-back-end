@@ -6554,7 +6554,7 @@ def handle_send_share_card(user_id: int, tool_input: dict, *, message_id=None) -
     return share_send.handle_send_share_card(user_id, tool_input, message_id=message_id)
 
 
-STAT_CARD_REPEAT_MIN = 20     # the same card again within this window is refused (nagging)
+STAT_CARD_REPEAT_MIN = 20     # the same card again within this window is refused on a turn nobody texted (nagging)
 STAT_CARD_MAX_PER_TURN = 2
 
 
@@ -6572,8 +6572,11 @@ def handle_send_stat_card(user_id: int, tool_input: dict, *, message_id=None) ->
         return f"ok: the {kind} card is already going out after your reply"
     if len(queued) >= STAT_CARD_MAX_PER_TURN:
         return f"error: already sending {len(queued)} cards this turn; no more, answer in text"
+    # The repeat window stops a card the coach sends by itself twice. A reply to their text is the coach's call:
+    # founder 2026-12-29 asked for a fresh week card three times ("send a fresh one wtf") after adding events, and
+    # this refused every one.
     ago = stat_cards.minutes_since_sent(user_id, kind)
-    if ago is not None and ago < STAT_CARD_REPEAT_MIN:
+    if ago is not None and ago < STAT_CARD_REPEAT_MIN and not message_id:
         return (f"error: you sent the {kind} card {int(ago)} min ago and it's still right there in "
                 "the thread; don't resend. Point at it or answer in text.")
     try:

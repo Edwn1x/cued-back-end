@@ -2167,7 +2167,7 @@ def _stat_card_ask(user, combined_body: str) -> tuple[str | None, str]:
     """Decide the code-sent card for this turn: (kind to queue or None, context block).
     Runs during context assembly, BEFORE begin_turn — so it only decides; the caller
     queues the kind on the turn state after begin_turn. Same guards as the tool handler
-    (availability, the repeat window); an unavailable card yields a block that says so,
+    (availability); an unavailable card yields a block that says so,
     so the model answers in text and never promises a card."""
     if not (config.STAT_CARD_ASK_IN_CODE_ENABLED and config.STAT_CARD_TOOL_ENABLED):
         return None, ""
@@ -2176,15 +2176,7 @@ def _stat_card_ask(user, combined_body: str) -> tuple[str | None, str]:
         return None, ""
     try:
         import stat_cards
-        from agent_tools import STAT_CARD_REPEAT_MIN
-        ago = stat_cards.minutes_since_sent(user.id, kind)
-        if ago is not None and ago < STAT_CARD_REPEAT_MIN:
-            logger.info("STAT_CARD_ASK_SKIPPED user=%s kind=%s why=sent_%dm_ago", user.id, kind, int(ago))
-            return None, (
-                f"\n\n## STAT CARD\nThey asked for the {kind} card; you sent it {int(ago)} min ago and "
-                "it's still right there in the thread. Don't resend and don't call send_stat_card — "
-                "point at it or answer in text with the real numbers."
-            )
+        # They asked, so it goes, however recently the last one went (founder 2026-12-29: "send a fresh one").
         state = stat_cards.build_state(kind, user.id)
     except Exception as e:  # noqa: BLE001 — a card hint must never break a turn
         logger.warning("STAT_CARD_ASK_FAILED user=%s kind=%s err=%s", user.id, kind, e)
