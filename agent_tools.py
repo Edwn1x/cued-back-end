@@ -6554,7 +6554,6 @@ def handle_send_share_card(user_id: int, tool_input: dict, *, message_id=None) -
     return share_send.handle_send_share_card(user_id, tool_input, message_id=message_id)
 
 
-STAT_CARD_REPEAT_MIN = 20     # the same card again within this window is refused (nagging)
 STAT_CARD_MAX_PER_TURN = 2
 
 
@@ -6572,10 +6571,8 @@ def handle_send_stat_card(user_id: int, tool_input: dict, *, message_id=None) ->
         return f"ok: the {kind} card is already going out after your reply"
     if len(queued) >= STAT_CARD_MAX_PER_TURN:
         return f"error: already sending {len(queued)} cards this turn; no more, answer in text"
-    ago = stat_cards.minutes_since_sent(user_id, kind)
-    if ago is not None and ago < STAT_CARD_REPEAT_MIN:
-        return (f"error: you sent the {kind} card {int(ago)} min ago and it's still right there in "
-                "the thread; don't resend. Point at it or answer in text.")
+    # No repeat window (founder 2026-12-29: "there should be no holds or blockers"). It refused three asks for a
+    # fresh week card after he added calendar events; whether a card goes again is the coach's call.
     try:
         state = stat_cards.build_state(kind, user_id)
     except stat_cards.StatCardUnavailable as e:
