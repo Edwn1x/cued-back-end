@@ -847,6 +847,16 @@ MIGRATIONS = [
         expires_at TIMESTAMP NOT NULL
     )""",
     "CREATE INDEX IF NOT EXISTS ix_team_sessions_member_id ON team_sessions (member_id)",
+    # "Show in English" on the admin person page (admin_translate.py, 2026-12-30): the English of a text, made
+    # when the founder clicks, for him to read. Goes with its message; the coach never reads it.
+    """CREATE TABLE IF NOT EXISTS message_translations (
+        message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+        english TEXT,
+        is_english BOOLEAN NOT NULL DEFAULT FALSE,
+        source_hash VARCHAR(16),
+        model VARCHAR(60),
+        created_at TIMESTAMP DEFAULT NOW()
+    )""",
 ]
 
 def wait_for_db(retries=10, delay=3):
