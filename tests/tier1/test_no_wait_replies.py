@@ -18,6 +18,7 @@ NO_WAIT_REPLY_ENABLED the wait is gone and what it protected is kept another way
 """
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
@@ -77,6 +78,7 @@ def no_wait(monkeypatch):
     monkeypatch.setattr(config, "NO_WAIT_ACT_FLOOR_S", 0.0)
     monkeypatch.setattr(config, "NO_WAIT_UNFINISHED_FLOOR_S", 0.0)
     monkeypatch.setattr(config, "NO_WAIT_PHOTO_FLOOR_S", 0.0)
+    monkeypatch.setattr(config, "NO_WAIT_PHOTO_START_DELAY_S", 3.0)
     monkeypatch.setattr(config, "BUFFER_INFLIGHT_WAIT_S", 5)
 
 
@@ -444,6 +446,7 @@ def test_the_gate_handed_to_the_loop_uses_the_photo_floor_for_a_bare_photo(db, n
 
 
 def test_a_photo_landing_on_a_turn_that_has_not_acted_joins_it_with_no_hold(clock, no_wait):
+    """No photo band (45–60s): only the short photo start delay, so its caption can join first."""
     cb = ModelTurn()
     _text("dinner", cb, clock)
     first = threading.Thread(target=_timer().fire, daemon=True)
@@ -451,11 +454,108 @@ def test_a_photo_landing_on_a_turn_that_has_not_acted_joins_it_with_no_hold(cloc
     _wait_for(cb.in_model.is_set)
     message_buffer.buffer_message(PHONE, "", 1, "freeform", image_url=IMG, images=[IMG], process_callback=cb,
                                   delay_override=(0, 0), arrived_at=clock.monotonic(), speculative=True)
-    assert _timer().interval == pytest.approx(0.5, abs=0.01)
+    assert _timer().interval == pytest.approx(3.0, abs=0.01)
     assert len(message_buffer._buffers[PHONE]["messages"]) == 2
     cb.release.set()
     first.join(timeout=3)
     assert cb.acted == []
+
+
+# ── a photo with no words starts a little later, so its caption joins first (2026-12-30) ──
+# 13 of 59 thrown-away first calls in a week were a bare photo whose caption landed after the model had
+# started, 11 of them within 3s; the photo cannot act before its floor anyway (config.NO_WAIT_PHOTO_START_DELAY_S).
+
+def test_the_photo_start_delay_and_floor_defaults():
+    import os
+    if not any(os.getenv(k) for k in ("NO_WAIT_START_DELAY_S", "NO_WAIT_PHOTO_START_DELAY_S", "NO_WAIT_PHOTO_FLOOR_S")):
+        assert config.NO_WAIT_START_DELAY_S == 0.5
+        assert config.NO_WAIT_PHOTO_START_DELAY_S == 3.0
+        assert config.NO_WAIT_PHOTO_FLOOR_S == 10.0
+
+
+def test_a_bare_photo_waits_the_photo_start_delay_a_plain_text_does_not(clock, no_wait):
+    _text("", lambda *a, **k: None, clock, image_url=IMG, images=[IMG])
+    assert _timer().interval == pytest.approx(3.0, abs=0.01)
+    message_buffer._buffers.clear()
+    _text("whats my workout", lambda *a, **k: None, clock)
+    assert _timer().interval == pytest.approx(0.5, abs=0.01)
+    message_buffer._buffers.clear()
+    _text("dinner", lambda *a, **k: None, clock, image_url=IMG, images=[IMG])     # the photo came with words
+    assert _timer().interval == pytest.approx(0.5, abs=0.01)
+    message_buffer._buffers.clear()
+    _text("[file attached: plan.pdf]", lambda *a, **k: None, clock,
+          documents=[{"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": "x"}}])
+    assert _timer().interval == pytest.approx(3.0, abs=0.01)                      # a file with no words, the same
+
+
+def test_a_bare_photo_then_its_caption_2s_later_starts_one_turn_with_both(clock, no_wait, caplog):
+    cb = ModelTurn()
+    cb.release.set()
+    with caplog.at_level(logging.INFO):
+        _text("", cb, clock, image_url=IMG, images=[IMG])
+        photo_timer = _timer()
+        assert photo_timer.interval == pytest.approx(3.0, abs=0.01)
+        clock.advance(2.0)
+        _text("chicken bowl for lunch", cb, clock)                 # before the photo's turn has started
+        assert cb.started == [] and PHONE not in message_buffer._turns
+        assert len(message_buffer._buffers[PHONE]["messages"]) == 2
+        caption_timer = _timer()
+        assert caption_timer.interval == pytest.approx(0.5, abs=0.01)   # the caption's own start delay
+        photo_timer.fire()                                         # a stale timer that fired anyway: steps aside
+        assert cb.started == []
+        caption_timer.fire()
+    assert cb.started == [("chicken bowl for lunch", False)]
+    assert cb.acted == ["chicken bowl for lunch"]
+    assert not any(r.getMessage().startswith("BUFFER_MERGE") for r in caplog.records), "nothing was thrown away"
+
+
+def test_a_bare_photo_and_caption_end_to_end_make_one_model_call(db, client, clock, anthropic_stub, no_wait,
+                                                                 caplog, monkeypatch):
+    """Through the real inbound path and coach loop: one first call, no throwaway, no superseded cost row."""
+    import app
+    import receipts
+    import agent_loop
+    monkeypatch.setattr(config, "SINGLE_AGENT_LOOP_ENABLED", True)
+    monkeypatch.setattr(config, "READ_IMAGE_ENABLED", True)
+    monkeypatch.setattr(receipts, "classify_image", lambda image, user_id: "meal")
+    tracked: list = []
+    real_track = agent_loop.track
+    monkeypatch.setattr(agent_loop, "track", lambda uid, site, *a, **k: tracked.append(site)
+                        or real_track(uid, site, *a, **k))
+    user = make_user(db)
+    seen: list = []
+
+    def model(kw):
+        if not _is_coach_call(kw):
+            return None
+        seen.append(json.dumps(kw["messages"], default=str))
+        return "nice bowl, logged"
+    anthropic_stub.reply_with(model)
+    with caplog.at_level(logging.INFO), app.app.test_request_context():
+        app._process_inbound(db, user, user.phone, "", "SMnwp001", None, IMG, image_list=[IMG],
+                             arrived_at=clock.monotonic())
+        assert _timer(user.phone).interval == pytest.approx(3.0, abs=0.01)
+        clock.advance(2.0)
+        app._process_inbound(db, user, user.phone, "chicken bowl for lunch", "SMnwp002", None, None,
+                             arrived_at=clock.monotonic())
+        PENDING_TIMERS.pop(user.phone).fire()
+    assert len(seen) == 1, "one first call, with the photo and its caption"
+    assert '"type": "image"' in seen[0] and "chicken bowl for lunch" in seen[0]
+    assert not any(r.getMessage().startswith(("TURN_SUPERSEDED", "BUFFER_MERGE")) for r in caplog.records)
+    assert "agent_loop.superseded" not in tracked
+
+
+def test_the_gate_uses_the_photo_floor_default_for_a_bare_photo(monkeypatch):
+    monkeypatch.setattr(config, "NO_WAIT_ACT_FLOOR_S", 6.0)
+    monkeypatch.setattr(config, "NO_WAIT_PHOTO_FLOOR_S", 10.0)
+    assert inbound_band.act_floor("", bare_photo_last=True) == 10.0
+    assert inbound_band.is_bare_media({"body": "", "images": [IMG]}) is True
+    assert inbound_band.is_bare_media({"body": "dinner", "images": [IMG]}) is False
+    assert inbound_band.is_bare_media({"body": "dinner"}) is False
+    # A poll tap still has no floor, and the photo start delay never applies to it.
+    tap = '[picked "Not yet" on the poll "Eaten anything since breakfast?"]'
+    assert inbound_band.act_floor(tap) == 0.0
+    assert inbound_band.start_delay({"body": tap}) == config.NO_WAIT_START_DELAY_S
 
 
 # ── which texts are plainly unfinished ───────────────────────────────────────
