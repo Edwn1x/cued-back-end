@@ -466,3 +466,14 @@ def test_a_batch_with_nothing_to_type_gets_the_same_prompt_as_before(db, transla
     (call,) = [c for c in anthropic_stub.calls if _is_translate(c)]
     assert call["system"] == language._system("es")
     assert "Words to type" not in call["system"]
+
+
+def test_a_meaning_in_brackets_that_only_repeats_the_english_is_dropped():
+    # Real Haiku 5.5, Spanish, 2026-12-30: "Responde STOP (STOP) ... o 'pause' (pause)".
+    import language
+    marks = [("⟦C1⟧", "STOP"), ("⟦C2⟧", "'pause'"), ("⟦C3⟧", '"stop the recaps"')]
+    out = language._restore("Responde ⟦C1⟧ (STOP) o ⟦C2⟧ (pause). Envía ⟦C3⟧（停止小结）.", marks)
+    assert out == "Responde STOP o 'pause'. Envía \"stop the recaps\"（停止小结）."
+    # A real meaning stays, and a missing placeholder still fails.
+    assert language._restore("Responde ⟦C1⟧ (detener).", [("⟦C1⟧", "STOP")]) == "Responde STOP (detener)."
+    assert language._restore("Responde (detener).", [("⟦C1⟧", "STOP")]) is None

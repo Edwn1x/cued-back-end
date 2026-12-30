@@ -358,6 +358,12 @@ def _restore(text: str, marks: list[tuple[str, str]]) -> str | None:
     for mark, original in marks:
         if text.count(mark) != 1:
             return None
+        if mark.startswith("⟦C"):
+            # A "meaning" in brackets that only repeats the English words ("STOP (STOP)") says nothing: drop it. A
+            # real Haiku 5.5 did this in Spanish on the 12-30 check.
+            echo = re.compile(re.escape(mark) + r"\s*[(（]\s*[\"'“”‘’]?" + re.escape(_bare(original))
+                              + r"[\"'“”‘’]?\s*[)）]", re.IGNORECASE)
+            text = echo.sub(mark, text)
         text = text.replace(mark, original)
     if "⟦L" in text or "⟦C" in text:
         return None
