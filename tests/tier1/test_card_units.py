@@ -268,10 +268,10 @@ def test_rows_of_other_kinds_their_bests_and_their_prs_in_kilograms(db, client, 
                             benchmarks=["weighted pull-up", "dead hang"])["ok"]
     ws2, tok2 = _rows(u, HANG_DAY)
     # pounds: each best names the row it is on their card
-    assert _state(client, tok2)["benchmarks"] == [{"slug": "weighted_pull_up", "label": "weighted pull up", "best": "+35 × 5"},
+    assert _state(client, tok2)["benchmarks"] == [{"slug": "weighted_pull_up", "label": "weighted pull-up", "best": "+35 × 5"},
                                                   {"slug": "dead_hang", "label": "dead hang", "best": "+20 · 10 s"}]
     st2 = _unit(client, tok2, "kg")
-    assert st2["benchmarks"] == [{"slug": "weighted_pull_up", "label": "weighted pull up", "best": "+16 × 5"},
+    assert st2["benchmarks"] == [{"slug": "weighted_pull_up", "label": "weighted pull-up", "best": "+16 × 5"},
                                  {"slug": "dead_hang", "label": "dead hang", "best": "+9 · 10 s"}]
     pull, hang = _ex(st2, "weighted_pull_up")["sets"], _ex(st2, "dead_hang")["sets"]
     assert (pull[0]["text"], pull[0]["planned_weight"]) == ("+16 × 5", 16.0)
@@ -378,7 +378,7 @@ def test_rows_of_other_kinds_in_the_kilogram_summary(db, client, units_on, monke
     lb, kg = summarize(db, row), summarize(db, row, unit="kg")
     assert [e["texts"] for e in lb["exercises"]] == [["+35×5"], ["+20 · 10 s"]]
     assert [e["texts"] for e in kg["exercises"]] == [["+16×5"], ["+9 · 10 s"]]
-    assert kg["lines"] == ["weighted pull up — +16×5", "dead hang (20 mm edge) — +9 · 10 s"]
+    assert kg["lines"] == ["weighted pull-up — +16×5", "dead hang (20 mm edge) — +9 · 10 s"]
     assert (kg["volume"], kg["volume_lb"]) == (0, 0)
 
 
@@ -451,4 +451,4 @@ def test_row_kinds_on_and_units_off_adds_only_the_slug_of_each_best(db, client, 
     ws2, tok2 = _rows(u, HANG_DAY)
     st2 = _state(client, tok2)
     assert "unit" not in st2 and "volume" not in st2
-    assert st2["benchmarks"] == [{"slug": "weighted_pull_up", "label": "weighted pull up", "best": "+35 × 5"}]
+    assert st2["benchmarks"] == [{"slug": "weighted_pull_up", "label": "weighted pull-up", "best": "+35 × 5"}]

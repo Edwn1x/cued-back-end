@@ -150,8 +150,8 @@ def test_the_coach_builds_a_climbers_card_and_is_told_what_it_shows(db, coach_on
     from agent_tools import dispatch_tool
     out = dispatch_tool("start_workout_session", {"template_key": "pull", "exercises": HANG_DAY}, climber.id)
     assert out.startswith("ok: pull session #"), out
-    assert ("The card shows: weighted pull up 4 × +35×5, dead hang (20 mm edge) 6 × 10 s, "
-            "lock off (90°, each side) 3 × 8 s, hanging knee raise 3×12.") in out
+    assert ("The card shows: weighted pull-up 4 × +35×5, dead hang (20 mm edge) 6 × 10 s, "
+            "lock-off (90°, each side) 3 × 8 s, hanging knee raise 3×12.") in out
     ws, rows = _rows(db, climber.id)
     by = {}
     for r in rows:
@@ -198,14 +198,14 @@ def test_a_list_held_on_the_lift_question_goes_out_as_the_list_through_either_to
     assert "bench and squat" not in ask and "Your list is kept" in ask
     out = dispatch_tool("start_workout_session", {"no_anchors": True}, u.id)
     assert out.startswith("ok: pull session") and "from your one-off list" in out, out
-    assert "The card shows: weighted pull up 4 × +35×5, dead hang (20 mm edge) 6 × 10 s, barbell row 3×8 @" in out, out
+    assert "The card shows: weighted pull-up 4 × +35×5, dead hang (20 mm edge) 6 × 10 s, barbell row 3×8 @" in out, out
     ws, rows = _rows(db, u.id)
     assert [(r.exercise, r.kind) for r in rows] == the_list
 
     # a number: the lift-numbers tool sends the same list, the row at what they said
     v = person()
     dispatch_tool("start_workout_session", {"template_key": "pull", "exercises": mixed}, v.id)
-    out = dispatch_tool("set_lift_anchors", {"lifts": [{"exercise": "row", "weight": 135, "reps": 8}]}, v.id)
+    out = dispatch_tool("set_lift_anchors", {"lifts": [{"exercise": "barbell row", "weight": 135, "reps": 8}]}, v.id)
     assert out.startswith("ok: saved") and "the list you wrote before asking, not their saved day" in out, out
     ws, rows = _rows(db, v.id)
     assert [(r.exercise, r.kind) for r in rows] == the_list and rows[-1].planned_weight == 135.0
@@ -337,8 +337,8 @@ def test_a_climbers_day_is_saved_as_rows_and_their_next_card_is_built_from_it(db
                                                            "default_weight": 0, "plate_step": 0, "rep_step": 1}]}
     db.commit()
     out = dispatch_tool("save_routine", {"day": "pull", "exercises": HANG_DAY}, climber.id)
-    assert out.startswith("ok: their pull day is saved to their cards: weighted pull up 4 sets of +35×5; "
-                          "dead hang 6 sets of 10 s (20 mm edge); lock off 3 sets of 8 s (90°, each side); "
+    assert out.startswith("ok: their pull day is saved to their cards: weighted pull-up 4 sets of +35×5; "
+                          "dead hang 6 sets of 10 s (20 mm edge); lock-off 3 sets of 8 s (90°, each side); "
                           "hanging knee raise 3 sets of 12."), out
     db.expire_all()
     saved = db.get(User, climber.id).custom_templates

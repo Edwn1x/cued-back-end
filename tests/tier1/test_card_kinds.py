@@ -223,7 +223,7 @@ def test_the_summary_reads_each_row_by_its_kind_and_counts_only_lifts(db, client
     assert row_text(by["dead_hang"]) == "10 s ×6" and row_text(by["weighted_pull_up"]) == "+35×5 ×4"
     assert row_text(by["hanging_knee_raise"]) == "12 reps ×3" and row_text(by["bench_press"]) == "135×5 ×2"
     text = format_summary(s)
-    assert "1,350 lb total" in text and "Weighted pull up — +35×5 · +35×5 · +35×5 · +35×5" in text
+    assert "1,350 lb total" in text and "Weighted pull-up — +35×5 · +35×5 · +35×5 · +35×5" in text
     sms = sms_text(s)
     assert "(20 mm edge)   10 s ×6" in sms and "1,350 lb lifted · 18 sets" in sms
     assert render_png(s)[:4] == b"\x89PNG"
@@ -346,13 +346,13 @@ def test_intervals_are_their_own_switch(db, client, climber, monkeypatch):
                        when=_now() - timedelta(days=2))
     st = _state(client, tok)
     assert st["kinds"] == ["load", "reps", "added", "hold", "dist"]
-    rep = _ex(st, "400_m_repeats")
+    rep = _ex(st, "400_m_repeat")
     assert (rep["kind"], [s["text"] for s in rep["sets"]]) == ("dist", ["400 m in 1:35"] * 4)
     _tap(client, tok, rep["sets"][0]["id"], done=True)
     s = client.post("/card/api/finish", headers=_auth(tok), json={}).get_json()["summary"]
     assert s["volume_lb"] == 0 and s["exercises"][0]["texts"] == ["400 m in 1:35"]
     ws2, tok2 = _session(climber, [{"name": "400 m repeats", "kind": "dist", "distance_m": 400, "sets": 4}])
-    rep = _ex(_state(client, tok2), "400_m_repeats")
+    rep = _ex(_state(client, tok2), "400_m_repeat")
     assert rep["sets"][0]["text"] == "400 m in 1:35"                                   # repeats last time
     out = _tap(client, tok2, rep["sets"][0]["id"], done=True, actual_seconds=92)
     assert out["pr"] == "400 m in 1:32 is a PR 🎉 last time was 1:35."
@@ -366,8 +366,8 @@ def test_the_coach_sees_the_open_card_as_it_reads(db, client, climber):
     _tap(client, tok, _ex(st, "dead_hang")["sets"][0]["id"], done=True, actual_seconds=12)
     from workouts.session_ops import card_lines
     lines = card_lines(db, ws.id)
-    assert "weighted pull up 4 × +35×5" in lines
-    assert "dead hang (20 mm edge) DID 12 s (still planned: 5 × 10 s)" in lines and "lock off (90°, each side) 3 × 8 s" in lines
+    assert "weighted pull-up 4 × +35×5" in lines
+    assert "dead hang (20 mm edge) DID 12 s (still planned: 5 × 10 s)" in lines and "lock-off (90°, each side) 3 × 8 s" in lines
     assert "hanging knee raise 3×12" in lines
 
 
@@ -382,7 +382,7 @@ def test_a_closed_hang_session_reaches_the_log_and_45_added_is_not_a_45_lb_lift(
     w = db.get(Workout, wid)
     by = {e["name"]: e for e in w.exercises}
     assert by["dead hang (20 mm edge)"] == {"name": "dead hang (20 mm edge)", "sets": 6, "kind": "hold", "text": "10 s ×6"}
-    assert by["weighted pull up"]["text"] == "+35×5 ×4" and "weight" not in by["weighted pull up"]
+    assert by["weighted pull-up"]["text"] == "+35×5 ×4" and "weight" not in by["weighted pull-up"]
     assert by["hanging knee raise"]["reps"] == 12
     from day_recap import _exercise_bits
     assert "dead hang (20 mm edge) 10 s ×6" in _exercise_bits(w.exercises)
@@ -401,7 +401,7 @@ def test_the_review_is_given_holds_as_holds_and_cannot_step_them(db, client, cli
     f = session_facts(ws.id)
     text = facts_text(f)
     assert "- dead hang (20 mm edge): plan 6 × 10 s → did 10 s · 10 s · 10 s · 10 s" in text
-    assert "- weighted pull up: plan 4 × +35×5 → did skipped [skipped]" in text
+    assert "- weighted pull-up: plan 4 × +35×5 → did skipped [skipped]" in text
     assert _bound_decisions(f, {"dead_hang": {"weight": 20, "reps": 12}, "weighted_pull_up": {"weight": 60}}) == {}
 
 
@@ -466,7 +466,7 @@ def test_benchmarks_are_computed_from_their_sets_and_show_once_there_is_one(db, 
     st = _state(client, tok)
     # found under the name his card gives the row, however the coach spelled it before he had logged one
     # each best names the row it is on their card (`slug`), so the page can put it beside its exercise
-    assert st["benchmarks"] == [{"slug": "weighted_pull_up", "label": "weighted pull up", "best": "+45 × 5"},
+    assert st["benchmarks"] == [{"slug": "weighted_pull_up", "label": "weighted pull-up", "best": "+45 × 5"},
                                 {"slug": "dead_hang", "label": "dead hang", "best": "14 s"}]
     db.expire_all()
     from models import User
@@ -679,7 +679,7 @@ def test_the_bodies_the_card_page_sends_are_taken_as_the_page_means_them(db, cli
     assert r["error"] == "a hold needs seconds (1 to 600): how long each one is held"
     # distance + time
     out = post("/card/api/exercise", {"name": "400 m repeats", "sets": "2", "kind": "dist", "seconds": 92, "distance_m": 400})
-    assert texts(out, "400_m_repeats") == ["400 m in 1:32"] * 2
+    assert texts(out, "400_m_repeat") == ["400 m in 1:32"] * 2
     # swap rows that are not done for a hold
     out = post("/card/api/exercise/lock_off/swap", {"name": "l-sit", "weight": "", "sets": "3", "kind": "hold", "seconds": 10})
     assert texts(out, "l_sit") == ["10 s"] * 3 and not [e for e in out["exercises"] if e["slug"] == "lock_off"]
@@ -719,12 +719,12 @@ def test_the_story_card_of_a_hang_session_leads_with_the_hang_pr_in_seconds(db, 
                              "sub": "last time was 10 s."}
     rows = {r["label"]: r["segments"] for r in f["rows"]}
     assert rows["dead hang"] == [("10 s", False), ("12 s", True)]
-    assert rows["weighted pull up"] == [("+35×5 ×4", False)]
-    assert {b["label"]: b["gold"] for b in f["balls"]} == {"weighted pull up": None, "dead hang": 1}
+    assert rows["weighted pull-up"] == [("+35×5 ×4", False)]
+    assert {b["label"]: b["gold"] for b in f["balls"]} == {"weighted pull-up": None, "dead hang": 1}
     # the styles that show each lift by its best set say a hang in seconds and added weight with its plus sign
-    assert {r["label"]: (r["top"], r["pr"]) for r in f["rows"]} == {"weighted pull up": ("+35×5", False),
+    assert {r["label"]: (r["top"], r["pr"]) for r in f["rows"]} == {"weighted pull-up": ("+35×5", False),
                                                                    "dead hang": ("12 s", True)}
-    assert [(r["label"], r["top"], r["pr"]) for r in f["ranked"]] == [("weighted pull up", "+35×5", False),
+    assert [(r["label"], r["top"], r["pr"]) for r in f["ranked"]] == [("weighted pull-up", "+35×5", False),
                                                                       ("dead hang", "12 s", True)]
     assert f["volume"] == 0 and f["comparison"] == ""          # added weight is not pounds lifted
     for style in sc.STYLES:
@@ -808,8 +808,10 @@ def test_a_list_that_waits_on_the_lift_question_is_the_card_that_goes_out(db, ki
     assert "Your list is kept" in ask and "no_anchors=true" in ask and "set_lift_anchors" in ask
     assert pending_rows(u.id) == MIXED_DAY and pending_rows(u.id, "pull") == MIXED_DAY and pending_rows(u.id, "push") is None
 
-    # 1. the answer is read in code, with a number: the list goes out, the row at what they said
-    assert handle_pending_card_reply(u.id, "i row 135 for 8") is True
+    # 1. the answer is read in code, with a number: the list goes out, the row at what they said. A bare "row" could
+    # be any row and is not the barbell row (workouts/exercise_names.py): that answer is the coach's to read.
+    assert handle_pending_card_reply(u.id, "i row 135 for 8") is False
+    assert handle_pending_card_reply(u.id, "barbell row 135 for 8") is True
     ws, rows = _went_out(db, u.id)
     assert [(r.exercise, r.kind) for r in rows] == THE_LIST and ws.template_key == "pull"
     hang, row = rows[4], rows[-1]
@@ -828,6 +830,8 @@ def test_a_list_that_waits_on_the_lift_question_is_the_card_that_goes_out(db, ki
     w = _never_had_a_card(db)
     _asked(w.id)
     out = dispatch_tool("set_lift_anchors", {"lifts": [{"exercise": "row", "weight": 135, "reps": 8}]}, w.id)
+    assert out.startswith("error: none of those was saved") and "could be several lifts" in out, out
+    out = dispatch_tool("set_lift_anchors", {"lifts": [{"exercise": "barbell row", "weight": 135, "reps": 8}]}, w.id)
     assert out.startswith("ok: saved") and "already went out" in out and "the list you wrote before asking" in out, out
     ws, rows = _went_out(db, w.id)
     assert [(r.exercise, r.kind) for r in rows] == THE_LIST and rows[-1].planned_weight == 135.0
@@ -906,7 +910,7 @@ def test_a_list_with_no_lift_to_pick_a_weight_for_goes_out_without_the_question(
                                                                      {"name": "wrist roller", "sets": 2, "reps": 10}])
     assert (r["no_lifts"], r["estimated"], r["one_off"]) == (True, False, True)
     ws, rows = _went_out(db, u.id)
-    assert {s.exercise for s in rows} == {"dead_hang", "lock_off", "pull_ups", "wrist_roller"}
+    assert {s.exercise for s in rows} == {"dead_hang", "lock_off", "pull_up", "wrist_roller"}
 
 
 def test_with_the_build_off_a_waiting_card_is_the_days_name_and_nothing_else(db, no_sends):

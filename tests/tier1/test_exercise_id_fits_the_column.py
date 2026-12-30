@@ -15,7 +15,7 @@ LONG_B = "single arm landmine press from half kneeling with a pause at the botto
 
 def test_exercise_id_short_names_are_as_they_were():
     from workouts.templates import exercise_id
-    assert exercise_id("Pull ups") == "pull_ups"
+    assert exercise_id("Pull ups") == "pull_up"          # plural endings off since 2026-12-30 (exercise_names.key)
     assert exercise_id("  cable  Y-raise ") == "cable_y_raise"
     assert exercise_id("") is None and exercise_id(None) is None and exercise_id("!!") is None
     forty = "a" * 40

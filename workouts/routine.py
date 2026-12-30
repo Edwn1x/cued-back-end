@@ -66,9 +66,10 @@ Rules:
 Return: {{"days": {{"push": [{{"name": "...", "sets": 3, "reps": 10, "bodyweight": false, "timed": false}}, ...], "pull": [{{"name": "ez bar curl", "options": ["ez bar curl", "seated db curl", "cable curl"], "sets": 3, "reps": 10}}, ...], ...}}}}"""
 
 
-# Conservative starting loads for movements the global templates don't know. Plate-
-# loadable, beginner-safe; the first logged set replaces them. Keys are substrings of
-# the lowercased exercise name; first match wins (order matters: longer first).
+# A RELATED-LIFT step, not a name match: conservative starting loads for movements the library doesn't have, by a
+# word in the name ("bulgarian split squat" starts at 25). It only picks a first number; the row stays their own
+# exercise under its own id and name. Plate-loadable, beginner-safe; the first logged set replaces them. Keys are
+# substrings of the lowercased exercise name; first match wins (order matters: longer first).
 _STARTING_LOADS: list[tuple[str, float, float]] = [
     ("bulgarian", 25, 5), ("split squat", 25, 5), ("smith", 95, 10), ("hack squat", 90, 10),
     ("goblet", 35, 5), ("front squat", 95, 10), ("sumo", 135, 10), ("hip thrust", 135, 10),
@@ -89,54 +90,6 @@ _STARTING_LOADS: list[tuple[str, float, float]] = [
     ("press", 40, 5), ("squat", 95, 10), ("deadlift", 135, 10), ("rdl", 135, 10), ("lunge", 25, 5),
     ("abs", 10, 5), ("crunch", 10, 5), ("leg raise", 0, 0), ("plank", 0, 0), ("hang", 0, 0),
 ]
-
-
-# Only these phrases map onto a GLOBAL template slug (keeping its default load, plate step
-# and any history). A qualifier that makes it a different movement blocks the alias:
-# "squats smith" is not the barbell squat, "rkc plank" is not the plank, "hammer curls"
-# are not barbell curls. Everything else gets its own slug + a starting load.
-_GLOBAL_ALIASES: list[tuple[str, str]] = [
-    ("incline dumbbell press", "incline_db_press"), ("dumbbell incline press", "incline_db_press"),
-    ("incline db press", "incline_db_press"), ("incline press", "incline_db_press"),
-    ("bench press", "bench_press"), ("flat bench", "bench_press"),
-    ("cable fly", "cable_fly"), ("cable flye", "cable_fly"), ("cable crossover", "cable_fly"),
-    ("tricep pushdown", "tricep_pushdown"), ("tricep pulldown", "tricep_pushdown"), ("rope pushdown", "tricep_pushdown"),
-    ("romanian deadlift", "romanian_deadlift"), ("rdl", "romanian_deadlift"),
-    ("deadlift", "deadlift"), ("barbell row", "barbell_row"), ("bent over row", "barbell_row"),
-    ("lat pulldown", "lat_pulldown"), ("pulldown", "lat_pulldown"),
-    ("face pull", "face_pull"), ("barbell curl", "barbell_curl"), ("bb curl", "barbell_curl"),
-    ("overhead press", "overhead_press"), ("ohp", "overhead_press"), ("military press", "overhead_press"),
-    ("leg press", "leg_press"), ("leg curl", "leg_curl"), ("calf raise", "calf_raise"),
-    ("back squat", "squat"), ("barbell squat", "squat"), ("squat", "squat"),
-    ("push up", "pushup"), ("pushup", "pushup"), ("plank", "plank"),
-]
-_ALIAS_BLOCKERS = {"smith", "hack", "front", "goblet", "bulgarian", "split", "sumo", "pause", "paused",
-                   "pin", "box", "zercher", "landmine", "trap", "rkc", "weighted", "decline", "reverse",
-                   "hammer", "preacher", "spider", "overhead", "toe", "single", "one", "pistol", "sissy",
-                   "jump", "wall", "side", "copenhagen", "nordic", "glute", "seated", "lying", "kickback"}
-# ("seated"/"lying" block leg_curl aliasing on purpose: the machine differs; they keep their own slug.)
-
-
-def _norm_words(name: str) -> list[str]:
-    words = re.findall(r"[a-z]+", (name or "").lower())
-    out = []
-    for w in words:
-        if len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
-            w = w[:-1]
-        out.append(w)
-    return out
-
-
-def _global_slug_for(name: str) -> str | None:
-    words = _norm_words(name)
-    if not words or set(words) & _ALIAS_BLOCKERS:
-        return None
-    joined = " ".join(words)
-    for phrase, slug in _GLOBAL_ALIASES:
-        pw = " ".join(_norm_words(phrase))
-        if re.search(rf"(?<![a-z]){re.escape(pw)}(?![a-z])", joined):
-            return slug
-    return None
 
 
 def _slugify(name: str) -> str:
@@ -220,9 +173,10 @@ def _row(ex: dict) -> dict | None:
     if timed and "sec" not in label:
         label = f"{label} (sec)"
     label = label[:60]                      # set_logs.exercise_label is VARCHAR(60); never overflow the card insert
-    # A slug the global templates know keeps its history/plate-step contract — but
-    # only through the explicit alias table (see _GLOBAL_ALIASES / _ALIAS_BLOCKERS).
-    slug = _global_slug_for(name) or _slugify(name)
+    # A name that IS a library exercise (workouts/exercise_names.py: its exact name or a whole alias) keeps that
+    # exercise's history and plate step; any other name is their own exercise under an id from its words.
+    from workouts.exercise_names import catalog_slug
+    slug = catalog_slug(name) or _slugify(name)
     if bodyweight or timed:
         return {"slug": slug, "label": label, "sets": sets, "reps": reps,
                 "default_weight": 0, "plate_step": 0, "rep_step": 10 if timed else 1}

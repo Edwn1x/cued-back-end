@@ -270,18 +270,19 @@ def test_summary_duration_runs_from_the_first_set_not_the_card(db, imessage_on, 
     assert m and 48 <= int(m.group(1)) <= 52, summary
 
 
-def test_shoulder_press_on_a_machines_user_is_the_machine():
-    from workouts.templates import machine_slug_for
+def test_shoulder_press_on_a_machines_user_is_their_shoulder_press_not_a_barbell_lift():
+    """Live 2026-10-18 (user 40): a machines-only person's "shoulder press" was stored under the barbell overhead
+    press. Since 2026-12-30 (workouts/exercise_names.py) a name is a library lift only when it IS that lift, so
+    "shoulder press" is their own exercise under their words for everyone: never the barbell lift, and not a machine
+    code picked for them either. An exact name still links ("shoulder press machine", "bench")."""
     from card_page import resolve_exercise_name
-    assert machine_slug_for("machines", "overhead_press") == "shoulder_press_machine"
-    assert machine_slug_for("full_gym", "overhead_press") == "overhead_press"
-    assert machine_slug_for("machines", "lat_pulldown") == "lat_pulldown" and machine_slug_for("machines", None) is None
-    assert resolve_exercise_name("shoulder press", set(), equipment="machines") == ("shoulder_press_machine", "shoulder press machine")
-    assert resolve_exercise_name("shoulder press", set(), equipment="full_gym") == ("overhead_press", "overhead press")
-    assert resolve_exercise_name("bench", set(), equipment="machines")[0] == "chest_press_machine"
+    assert resolve_exercise_name("shoulder press", set(), equipment="machines") == ("shoulder_press", "shoulder press")
+    assert resolve_exercise_name("shoulder press", set(), equipment="full_gym") == ("shoulder_press", "shoulder press")
+    assert resolve_exercise_name("shoulder press machine", set(), equipment="machines")[0] == "shoulder_press_machine"
+    assert resolve_exercise_name("bench", set(), equipment="machines") == ("bench_press", "bench")
 
 
-def test_card_add_exercise_uses_the_users_equipment(db, imessage_on, sidecar_ok, card_ok, client):
+def test_card_add_exercise_on_a_machines_user_keeps_their_name(db, imessage_on, sidecar_ok, card_ok, client):
     from workouts.start import start_workout_session
     from card_page import card_token
     user = make_user(db, preferred_channel="imessage", equipment="machines", **FOUNDER)
@@ -289,7 +290,8 @@ def test_card_add_exercise_uses_the_users_equipment(db, imessage_on, sidecar_ok,
     tok = card_token(user.id, sid)
     r = client.post("/card/api/exercise", json={"name": "shoulder press", "sets": 3, "reps": 10, "weight": 55}, headers={"Authorization": f"Bearer {tok}"})
     assert r.status_code == 200, r.get_json()
-    assert "shoulder_press_machine" in {x[0] for x in _sets(db, sid)} and "overhead_press" not in {x[0] for x in _sets(db, sid)}
+    ids = {x[0] for x in _sets(db, sid)}
+    assert "shoulder_press" in ids and "overhead_press" not in ids
 
 
 def test_first_ever_completed_session_gets_one_line_after_the_summary(db, imessage_on, sidecar_ok, card_ok, sync_threads, monkeypatch):
