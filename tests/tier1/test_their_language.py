@@ -19,7 +19,9 @@ ES = {
     "No, leave it out": "No, déjalo fuera",
     "Yes, use it": "Sí, úsalo",
     "Push day": "Día de empuje",
-    "3 of 12 sets": "3 de 12 series",
+    "⟦N1⟧ of ⟦N2⟧ sets": "⟦N1⟧ de ⟦N2⟧ series",
+    "Push · mon": "Empuje · lun",
+    "⟦N1⟧/⟦N2⟧ sets · ⟦N3⟧ lb — tap to log": "⟦N1⟧/⟦N2⟧ series · ⟦N3⟧ lb — toca para registrar",
     "Reminder: stretch": "Recordatorio: estirar",
 }
 
@@ -47,8 +49,10 @@ def translator(anthropic_stub):
 def _fresh_cache():
     import language
     language._CACHE.clear()
+    language._CARD_CACHE.clear()
     yield
     language._CACHE.clear()
+    language._CARD_CACHE.clear()
 
 
 # ── the setting ──────────────────────────────────────────────────────────────
@@ -258,3 +262,44 @@ def test_card_captions_go_in_their_language_and_the_picture_does_not(db, transla
                                                   "imageBase64": "AAAA"}
     plain = make_user(db, phone="+15550008888")
     assert language.card_layout(plain.phone, lay) is lay
+
+
+def test_a_card_refreshed_on_every_set_is_translated_once(db, translator, monkeypatch):
+    """Founder, PR #639 review: a card's captions are translated once per card, not on every logged set. The numbers
+    are held out of the call and put back exactly as the code wrote them."""
+    import photon_cards
+    posted = []
+    monkeypatch.setattr(config, "SIDECAR_URL", SIDECAR)
+    monkeypatch.setattr(photon_cards, "_post", lambda path, payload: posted.append(payload) or {"ok": True})
+    u = make_user(db, language="es")
+    vols = [135, 405, 1215, 2160, 7085, 10350]
+    photon_cards.send_card(u.phone, "https://cued.example/card/1", live=False,
+                           layout={"caption": "Push · mon", "subcaption": "1/12 sets · 135 lb — tap to log"})
+    for done, vol in enumerate(vols[1:], 2):               # five refreshes, one per set
+        photon_cards.update_card(u.phone, {"id": "cs"}, "https://cued.example/card/1", live=False,
+                                 layout={"caption": "Push · mon", "subcaption": f"{done}/12 sets · {vol:,} lb — tap to log"})
+    assert len(translator) == 1, translator
+    assert translator[0] == ["Push · mon", "⟦N1⟧/⟦N2⟧ sets · ⟦N3⟧ lb — tap to log"], "no number goes to the model"
+    subs = [p["layout"]["subcaption"] for p in posted]
+    assert subs == [f"{d}/12 series · {v:,} lb — toca para registrar" for d, v in enumerate(vols, 1)]
+    assert all(p["layout"]["caption"] == "Empuje · lun" for p in posted)
+
+
+def test_a_card_whose_translation_failed_is_not_asked_again_on_every_set(db, anthropic_stub, monkeypatch):
+    import photon_cards
+    calls = []
+
+    def _down(kwargs):
+        if _is_translate(kwargs):
+            calls.append(1)
+            raise RuntimeError("overloaded")
+    anthropic_stub.reply_with(_down)
+    posted = []
+    monkeypatch.setattr(config, "SIDECAR_URL", SIDECAR)
+    monkeypatch.setattr(photon_cards, "_post", lambda path, payload: posted.append(payload) or {"ok": True})
+    u = make_user(db, language="es")
+    for done in range(1, 6):
+        photon_cards.update_card(u.phone, {"id": "cs"}, "https://cued.example/card/1", live=False,
+                                 layout={"caption": "Push · mon", "subcaption": f"{done}/12 sets — tap to log"})
+    assert len(calls) == 1
+    assert [p["layout"]["subcaption"] for p in posted] == [f"{d}/12 sets — tap to log" for d in range(1, 6)]

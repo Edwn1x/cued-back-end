@@ -251,6 +251,7 @@ _SCRIPTS = {
 _CACHE: "OrderedDict[tuple, tuple]" = OrderedDict()
 _CACHE_MAX = 500
 _CACHE_LOCK = threading.Lock()
+_CARD_CACHE_LOCK = threading.Lock()
 
 
 def _needs(text: str, tag: str) -> bool:
@@ -314,7 +315,7 @@ def _system(tag: str) -> str:
         "JSON array of strings; answer with ONLY a JSON array of the same length and order, each item the matching "
         "string in " + n + ".\n"
         f"- Write it the way the coach would text it in {n}: warm, short, everyday words, not formal.\n"
-        "- Keep exactly as they are: every placeholder like ⟦L1⟧, every number (the same digits), names of people, "
+        "- Keep exactly as they are: every placeholder in ⟦ ⟧ brackets (⟦L1⟧, ⟦N2⟧), every number (the same digits), names of people, "
         "places, gyms, foods and apps, emoji, line breaks, and any line that is just ---.\n"
         f"- Any part already in {n} stays word for word. A string already all in {n} comes back unchanged.\n"
         "- Add nothing and drop nothing: no notes, no quotes, no explanations."
@@ -353,12 +354,20 @@ def translate(texts: list[str], tag: str, *, user_id=None, kind: str = "text",
               all_or_nothing: bool = False) -> list[str]:
     """`texts` in `tag`. Each one that does not come back whole (its links, numbers and bubble breaks) stays English;
     with `all_or_nothing`, one such item keeps them ALL English (a poll's options are one set). Never raises."""
+    return _translate(texts, tag, user_id=user_id, kind=kind, all_or_nothing=all_or_nothing)[0]
+
+
+def _translate(texts: list[str], tag: str, *, user_id=None, kind: str = "text",
+               all_or_nothing: bool = False) -> tuple[list[str], list[bool]]:
+    """translate(), and for each item whether its answer is settled (translated, or nothing to translate) as opposed
+    to English because the call failed or the item came back changed."""
     texts = [str(t or "") for t in texts]
+    settled = [True] * len(texts)
     if not tag or not texts:
-        return texts
+        return texts, settled
     idx = [i for i, t in enumerate(texts) if _needs(t, tag)]
     if not idx:
-        return texts
+        return texts, settled
     key = (tag, tuple(texts[i] for i in idx), all_or_nothing)
     with _CACHE_LOCK:
         hit = _CACHE.get(key)
@@ -368,26 +377,28 @@ def translate(texts: list[str], tag: str, *, user_id=None, kind: str = "text",
         out = list(texts)
         for i, t in zip(idx, hit):
             out[i] = t
-        return out
+        return out, settled
     protected = [_protect(texts[i]) for i in idx]
     try:
         got = _call([p[0] for p in protected], tag, user_id=user_id)
     except Exception as e:  # noqa: BLE001 — the English goes; a text is never held for its translation
         logger.warning("LANGUAGE_TRANSLATE_FAILED user=%s kind=%s tag=%s n=%d err=%s", user_id, kind, tag, len(idx), e)
-        return texts
-    done, bad = [], 0
+        return texts, [i not in idx for i in range(len(texts))]
+    done, bad = [], []
     for (_sent, urls), i, t in zip(protected, idx, got):
         back = _restore(t, urls)
         if back is None or not _same_shape(texts[i], back):
-            bad += 1
+            bad.append(i)
             done.append(texts[i])
         else:
             done.append(back)
     if bad:
         logger.warning("LANGUAGE_TRANSLATE_SHAPE_CHANGED user=%s kind=%s tag=%s bad=%d of %d%s", user_id, kind, tag,
-                       bad, len(idx), " — all English" if all_or_nothing else "")
+                       len(bad), len(idx), " — all English" if all_or_nothing else "")
         if all_or_nothing:
-            return texts
+            return texts, [i not in idx for i in range(len(texts))]
+        for i in bad:
+            settled[i] = False
     else:
         with _CACHE_LOCK:
             _CACHE[key] = tuple(done)
@@ -396,8 +407,8 @@ def translate(texts: list[str], tag: str, *, user_id=None, kind: str = "text",
     out = list(texts)
     for i, t in zip(idx, done):
         out[i] = t
-    logger.info("LANGUAGE_TRANSLATED user=%s kind=%s tag=%s n=%d", user_id, kind, tag, len(idx) - bad)
-    return out
+    logger.info("LANGUAGE_TRANSLATED user=%s kind=%s tag=%s n=%d", user_id, kind, tag, len(idx) - len(bad))
+    return out, settled
 
 
 def code_text(text: str, user_id, *, kind: str = "text") -> str:
@@ -426,6 +437,35 @@ def poll_texts(user_id, title: str, options: list[str], *, max_title: int, max_o
 
 
 _CARD_TEXT_KEYS = ("caption", "subcaption", "trailingCaption", "trailingSubcaption", "summary")
+# A card's captions change with every set logged ("3/12 sets · 2,150 lb — tap to log"), so they are translated as a
+# SHAPE: the numbers held out as ⟦N1⟧, ⟦N2⟧…, the shape translated once and kept, the numbers put back exactly as the
+# code wrote them. A card that is refreshed on every set costs one call for the shape it has while sets are logged
+# (and one for the shape before the first set, one for "done"), never one per set (founder, PR #639 review). Kept in
+# memory: a restart costs one call again for a shape in use. A shape whose translation failed is not asked again for
+# _CARD_RETRY_S, so an outage costs no call per set either.
+_NUM_RE = re.compile(r"\d(?:[\d,.]*\d)?")
+_CARD_CACHE: "OrderedDict[tuple, tuple]" = OrderedDict()     # (tag, shape) → (translated shape | None, at)
+_CARD_CACHE_MAX = 2000
+_CARD_RETRY_S = 600
+
+
+def _hold_numbers(text: str) -> tuple[str, list[str]]:
+    nums: list[str] = []
+
+    def _sub(m):
+        nums.append(m.group(0))
+        return f"⟦N{len(nums)}⟧"
+    return _NUM_RE.sub(_sub, text), nums
+
+
+def _put_numbers(shape: str, nums: list[str]) -> str | None:
+    """The numbers back in, each exactly once; None when the translation lost or doubled one."""
+    for i, n in enumerate(nums, 1):
+        mark = f"⟦N{i}⟧"
+        if shape.count(mark) != 1:
+            return None
+        shape = shape.replace(mark, n)
+    return None if "⟦N" in shape else shape
 
 
 def card_layout(phone, layout: dict | None) -> dict | None:
@@ -438,8 +478,36 @@ def card_layout(phone, layout: dict | None) -> dict | None:
     user_id, tag = for_phone(phone)
     if not tag:
         return layout
-    out = translate([layout[k] for k in keys], tag, user_id=user_id, kind="card")
-    return {**layout, **dict(zip(keys, out))}
+    import time
+    now = time.monotonic()
+    held = {k: _hold_numbers(layout[k]) for k in keys}
+    shapes: dict[str, str | None] = {}
+    ask: list[str] = []
+    with _CARD_CACHE_LOCK:
+        for k in keys:
+            shape = held[k][0]
+            got = _CARD_CACHE.get((tag, shape))
+            if got is not None and (got[0] is not None or now - got[1] < _CARD_RETRY_S):
+                _CARD_CACHE.move_to_end((tag, shape))
+                shapes[shape] = got[0]
+            elif shape not in ask:
+                ask.append(shape)
+    if ask:
+        out, settled = _translate(ask, tag, user_id=user_id, kind="card")
+        with _CARD_CACHE_LOCK:
+            for shape, t, ok in zip(ask, out, settled):
+                shapes[shape] = t if ok else None
+                _CARD_CACHE[(tag, shape)] = (t if ok else None, now)
+            while len(_CARD_CACHE) > _CARD_CACHE_MAX:
+                _CARD_CACHE.popitem(last=False)
+    result = dict(layout)
+    for k in keys:
+        shape, nums = held[k]
+        t = shapes.get(shape)
+        filled = _put_numbers(t, nums) if t else None
+        if filled is not None:
+            result[k] = filled
+    return result
 
 
 def vote_in_english(session, user_id: int, vote: dict) -> dict:
