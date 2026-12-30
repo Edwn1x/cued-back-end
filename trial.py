@@ -57,6 +57,7 @@ SWITCHES = (
     "WEARABLE_FULL_ENABLED",                    #      everything the watch sends, kept and shown (wearable_full.py)
     # 2026-12-30, the same way.
     "SENT_VIEW_GATES_ENABLED",                  #      the "should we text now?" checks read one view of what went out
+    "CONVERSATION_WHO_SENT_ENABLED",            #      the conversation says which part sent each text, and when
 )
 
 
@@ -76,6 +77,7 @@ SUITE_PREDATES = (
     "PLAN_CARD_ENABLED",                        # the suite counts what the close sends
     "WEARABLE_FULL_ENABLED",                    # the suite pins the WEARABLE block (tests/tier1/test_wearable_full.py)
     "SENT_VIEW_GATES_ENABLED",                  # the suite pins each check's old count (tests/tier1/test_went_out.py)
+    "CONVERSATION_WHO_SENT_ENABLED",            # the suite pins "Coach: …" lines (tests/tier1/test_who_sent_each_text.py)
 )
 
 # Builds from that merge that have since gone on for everyone (their default in config.py is on). They stay in
