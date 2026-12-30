@@ -2347,6 +2347,10 @@ PLAN_CARD_ENABLED = os.getenv("PLAN_CARD_ENABLED", "true").lower() == "true"   #
 # and put in front of the coach. Founder 2026-12-29: "lets give it all the info that google health currently gives
 # us, we need as much as possible for a detailed informed coaching". Off for everyone, on for the list.
 WEARABLE_FULL_ENABLED = os.getenv("WEARABLE_FULL_ENABLED", "false").lower() == "true"
+# Card pictures in the phone's own appearance (card_theme.py): a page of ours that opens on their phone (the workout
+# card, a tapped stat card) says whether it is in light or dark, and the stat, plan and progress card pictures are
+# drawn to match. Founder 2026-12-29, on matching each phone's setting: "yes". Off for everyone, on for the list.
+CARD_THEME_ENABLED = os.getenv("CARD_THEME_ENABLED", "false").lower() == "true"
 # The nights the full read lays out one by one, and the days the sync reaches back the first time it keeps them.
 WEARABLE_FULL_NIGHTS = int(os.getenv("WEARABLE_FULL_NIGHTS", "14"))
 WEARABLE_FULL_BACKFILL_DAYS = int(os.getenv("WEARABLE_FULL_BACKFILL_DAYS", "30"))

@@ -388,6 +388,10 @@ def card_api_session():
             touch_last_active(ws.user_id, signal="card_open")
         except Exception:  # noqa: BLE001
             pass
+        # The card follows their phone's light or dark; the site says which (card_theme.py). Own session, fail-open.
+        if request.headers.get("X-Color-Scheme"):
+            import card_theme
+            card_theme.note_scheme(ws.user_id, request.headers.get("X-Color-Scheme"), via="workout_card")
         return jsonify({"ok": True, **build_state(session, ws)})
     finally:
         session.close()

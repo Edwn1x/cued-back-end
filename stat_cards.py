@@ -7,7 +7,7 @@ Stat cards — small fixed-height bubbles the coach drops into the thread:
 
 Unlike the workout card (static captions, tap → overlay), these are SHORT and never
 scroll, the shape a LIVE bubble handles well: the page renders inline in the thread.
-The page is server-rendered here (no JS, no API round trip) from the same readers the
+The page is server-rendered here (no JS to draw it, no API round trip) from the same readers the
 coach already uses: occupancy.now() for the meter, the active meals of the local
 nutrition day for totals, schedule.deadline_items() for deadlines, and the split cycle
 (workouts.start.infer_template) for lift days. Every render recomputes, so an in-place
@@ -462,6 +462,11 @@ PAGE_HTML = """<!doctype html>
     <div class="pstats">{% for x in s.stats %}{% if not loop.first %} · {% endif %}<b>{{ x.value }}</b> {{ x.label }}{% endfor %}{% if s.foot %} · {{ s.foot }}{% endif %}</div>
   </div>
 {% endif %}
+{% if scheme_url %}<script>
+// Their phone's appearance, for the card pictures (card_theme.py). Once per load; nothing waits on it.
+try { fetch({{ scheme_url|tojson }}, {method: "POST", headers: {"Content-Type": "application/json"},
+  body: JSON.stringify({scheme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"})}); } catch (e) {}
+</script>{% endif %}
 </body></html>"""
 
 EXPIRED_HTML = """<!doctype html><html><head><meta charset="utf-8">
@@ -470,8 +475,8 @@ EXPIRED_HTML = """<!doctype html><html><head><meta charset="utf-8">
 </head><body>this card expired. text me for a fresh one.</body></html>"""
 
 
-def render(state: dict, *, og_image: str | None = None) -> str:
-    return render_template_string(PAGE_HTML, s=state, og_image=og_image)
+def render(state: dict, *, og_image: str | None = None, scheme_url: str | None = None) -> str:
+    return render_template_string(PAGE_HTML, s=state, og_image=og_image, scheme_url=scheme_url)
 
 
 @stat_bp.route("/card/stat/<kind>", methods=["GET"])
@@ -487,7 +492,10 @@ def stat_card_page(kind):
             # static layout from these tags) and the link preview for web-link users.
             og = (f"{config.STAT_CARD_BASE_URL.rstrip('/')}/card/stat/{kind}/image.png"
                   f"?t={request.args.get('t')}&v={(request.args.get('v') or '')[:12]}")
-            resp = make_response(render(state, og_image=og))
+            import card_theme, trial
+            scheme = (f"/card/stat/{kind}/scheme?t={request.args.get('t')}"
+                      if trial.on(card_theme.SWITCH, user_id) else None)
+            resp = make_response(render(state, og_image=og, scheme_url=scheme))
             logger.info("STAT_CARD_VIEW user=%s kind=%s v=%s", user_id, kind, (request.args.get("v") or "")[:12])
         except StatCardUnavailable:
             resp = make_response(EXPIRED_HTML, 404)
@@ -502,6 +510,17 @@ def stat_card_page(kind):
     return resp
 
 
+@stat_bp.route("/card/stat/<kind>/scheme", methods=["POST"])
+def stat_card_scheme(kind):
+    """The page saw their phone in light or dark (card_theme.py). Same token as the page."""
+    user_id = verify_stat_token(kind, request.args.get("t"))
+    if user_id is None:
+        return make_response("link expired", 401)
+    import card_theme
+    card_theme.note_scheme(user_id, (request.get_json(silent=True) or {}).get("scheme"), via=f"stat_{kind}")
+    return make_response("", 204)
+
+
 @stat_bp.route("/card/stat/<kind>/image.png", methods=["GET"])
 def stat_card_image(kind):
     """The card as a 2.5:1 PNG (stat_card_image.py), same token as the page."""
@@ -510,7 +529,8 @@ def stat_card_image(kind):
         return make_response("link expired", 401)
     try:
         from stat_card_image import render_png
-        png = render_png(build_state(kind, user_id))
+        from card_theme import theme_for
+        png = render_png(build_state(kind, user_id), theme=theme_for(user_id))
     except StatCardUnavailable:
         return make_response("not found", 404)
     resp = make_response(png)
@@ -544,7 +564,7 @@ def _mode(mode: str | None, live: bool | None) -> str:
     return config.STAT_CARDS_MODE
 
 
-def _card_args(mode: str, state: dict) -> dict:
+def _card_args(mode: str, state: dict, *, theme: str | None = None) -> dict:
     if mode == "live":
         return {"live": True, "layout": None}
     if mode == "image":
@@ -556,9 +576,14 @@ def _card_args(mode: str, state: dict) -> dict:
         # survives and draws nothing.
         import base64
         from stat_card_image import render_jpeg
-        return {"live": False, "layout": {"imageBase64": base64.b64encode(render_jpeg(state)).decode("ascii"),
+        return {"live": False, "layout": {"imageBase64": base64.b64encode(render_jpeg(state, theme)).decode("ascii"),
                                           "imageTitle": BLANK_TITLE, "summary": state["label"]}}
     return {"live": False, "layout": _layout(state)}
+
+
+def _theme(user_id: int | None) -> str:
+    from card_theme import theme_for
+    return theme_for(user_id)
 
 
 def _send_with_fallback(phone: str, url: str, mode: str, state: dict, *, user_id: int, kind: str):
@@ -567,7 +592,7 @@ def _send_with_fallback(phone: str, url: str, mode: str, state: dict, *, user_id
     change degrades the card instead of dropping it. → (result, mode actually used)."""
     from photon_cards import send_card, CardError
     try:
-        return send_card(phone, url, **_card_args(mode, state)), mode
+        return send_card(phone, url, **_card_args(mode, state, theme=_theme(user_id))), mode
     except CardError as e:
         if mode != "image":
             raise
@@ -663,7 +688,7 @@ def update_stat_card(user_id: int, kind: str, card_session: dict, *, mode: str |
     mode = _mode(mode, live)
     url = stat_url(kind, user_id, version=int(time.time()))
     try:
-        update_card(phone, card_session, url, **_card_args(mode, state))
+        update_card(phone, card_session, url, **_card_args(mode, state, theme=_theme(user_id)))
     except CardError as e:
         if mode != "image":
             raise
