@@ -68,6 +68,24 @@ def _should_skip(gevent) -> bool:
     return False
 
 
+def _kept_free_ids(user_id: int) -> set:
+    """external_ids (and series ids) of free events the coach added (agent_tools.COACH_ADDED_FREE). _should_skip drops free events as
+    noise; these the coach put there on purpose, and dropping them hid its own write from it (2026-12-29)."""
+    from models import Event
+    session = get_session()
+    try:
+        rows = (session.query(Event.external_id, Event.series_id, Event.edits)
+                .filter(Event.user_id == user_id, Event.source == SOURCE, Event.edits.isnot(None),
+                        Event.deleted_at.is_(None)).all())
+    finally:
+        session.close()
+    out = set()
+    for ext, series, edits in rows:
+        if any(isinstance(e, dict) and e.get("field") == "coach_added_free" for e in (edits or [])):
+            out |= {x for x in (ext, series) if x}      # a series' later days keep it too
+    return out
+
+
 def _external_id(calendar_id: str, gevent: dict) -> str:
     return f"{calendar_id}:{gevent.get('id')}"
 
@@ -168,6 +186,7 @@ def _sync_row(user_id: int, integration_id: int) -> dict:
     upserted = deleted = unchanged = pruned = 0
     t0 = time.monotonic()
 
+    kept_free = _kept_free_ids(user_id)
     for cal in cals:
         cid = cal.get("id")
         if not cid or cal.get("hidden"):
@@ -219,7 +238,8 @@ def _sync_row(user_id: int, integration_id: int) -> dict:
                 if delete_external_event(user_id, source=SOURCE, external_id=ext):
                     deleted += 1
                 continue
-            if _should_skip(ge):
+            coach_free = ext in kept_free or (ge.get("recurringEventId") or "") in kept_free
+            if _should_skip(ge) and not (coach_free and not _should_skip({**ge, "transparency": "opaque"})):
                 delete_external_event(user_id, source=SOURCE, external_id=ext)  # e.g. now-declined
                 continue
             row = event_row(cid, ge, tz)

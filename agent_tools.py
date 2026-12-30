@@ -7633,20 +7633,21 @@ def handle_create_calendar_event(user_id: int, tool_input: dict, *, message_id=N
     mirrored = 1
     free = details.get("busy") is False
     try:
-        if free:
-            # The sync deliberately skips "free" (transparent) events — they don't block time, so
-            # the coach doesn't plan around them. Mirroring one now would only vanish next tick.
-            mirrored = 0
-        elif rrule:
+        # A "free" event is mirrored too. The sync skips free events on their calendar as noise, but one the coach
+        # just added is not noise: left out, the coach's own look-up missed it, it told the founder his yes "didn't
+        # go through" and added three events a second time (2026-12-29). The sync keeps a free event that carries
+        # the coach's free stamp (gcal_sync._kept_free_ids).
+        if rrule:
             mirrored = _mirror_series(user_id, cal_key, eid, tz_str)
-            if not details.get("guests"):
-                _mark_coach_added(_series_row_ids(user_id, eid))
+            row_ids = _series_row_ids(user_id, eid)
         else:
             from events import upsert_external_event
-            row_id = upsert_external_event(user_id, source="gcal", external_id=f"{cal_key}:{eid}",
-                                           title=summary, occurred_at=start_utc, ends_at=end_utc, all_day=all_day)
-            if not details.get("guests"):
-                _mark_coach_added(row_id)          # "delete it" a moment later needs no second yes
+            row_ids = upsert_external_event(user_id, source="gcal", external_id=f"{cal_key}:{eid}",
+                                            title=summary, occurred_at=start_utc, ends_at=end_utc, all_day=all_day)
+        if not details.get("guests"):
+            _mark_coach_added(row_ids)             # "delete it" a moment later needs no second yes
+        if free:
+            _mark_coach_added(row_ids, field=COACH_ADDED_FREE)
     except Exception as e:  # noqa: BLE001 — the write succeeded; mirroring is best-effort
         logger.warning("CREATE_CALENDAR_EVENT_MIRROR_FAILED user=%s err=%s", user_id, e)
         mirrored = None
@@ -7656,7 +7657,7 @@ def handle_create_calendar_event(user_id: int, tool_input: dict, *, message_id=N
     if details.get("guests"):
         tail_notes.append("invites emailed to " + ", ".join(details["guests"]))
     if free:
-        tail_notes.append("it's marked free, so i won't plan around it")
+        tail_notes.append("it's marked free on their calendar")
     tail_txt = (". " + "; ".join(tail_notes)) if tail_notes else ""
     _clear_pending(user_id, proposal)
     logger.info("CREATE_CALENDAR_EVENT user=%s gcal_id=%s cal=%s summary=%r when=%s rrule=%s color=%s",
@@ -7864,6 +7865,7 @@ def _delete_on_google(user_id: int, cal_id: str, gid: str, rows: list) -> tuple[
 # Everything else keeps the read-back: guests (a cancellation reaches someone else), their own repeating
 # events, bulk deletes, and a bare "delete it" about something the coach did not add.
 _COACH_ADDED = "coach_added"
+COACH_ADDED_FREE = "coach_added_free"      # integrations/gcal_sync.py keeps these though Google marks them free
 _GONE_ASK_RE = re.compile(
     r"\b(?:delete|remove|undo|scrap|cancel)\b|\btake (?:it|that|this|those|them|(?:the|my) \w+(?: \w+){0,2}) (?:off|down|out)\b"
     r"|\bget rid of\b", re.I)
@@ -7873,8 +7875,9 @@ _NAME_STOP = frozenset({"with", "from", "that", "this", "your", "their", "them",
                         "remove", "cancel", "take", "tomorrow", "today", "tonight", "please", "thing", "just"})
 
 
-def _mark_coach_added(event_ids) -> None:
-    """Stamp mirrored Event rows as the coach's own add (read by _coach_added)."""
+def _mark_coach_added(event_ids, *, field: str = _COACH_ADDED) -> None:
+    """Stamp mirrored Event rows as the coach's own add (read by _coach_added), or with another stamp
+    (COACH_ADDED_FREE: a free event the coach added, which the sync keeps)."""
     ids = [i for i in (event_ids if isinstance(event_ids, (list, tuple, set)) else [event_ids]) if i]
     if not ids:
         return
@@ -7882,7 +7885,7 @@ def _mark_coach_added(event_ids) -> None:
     try:
         at = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
         for row in session.query(Event).filter(Event.id.in_(ids)).all():
-            row.edits = list(row.edits or []) + [{"at": at, "field": _COACH_ADDED}]
+            row.edits = list(row.edits or []) + [{"at": at, "field": field}]
         session.commit()
     finally:
         session.close()

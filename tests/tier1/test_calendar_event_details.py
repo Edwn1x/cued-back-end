@@ -171,7 +171,7 @@ def test_create_with_reminders_guests_meet_private_posts_everything_and_returns_
     assert "transparency" not in body                     # busy not given → Google default (busy)
 
 
-def test_create_marked_free_is_not_mirrored_and_says_so(db, monkeypatch):
+def test_create_marked_free_is_mirrored_and_says_so(db, monkeypatch):
     from agent_tools import handle_create_calendar_event
     from models import get_session, Event, active
     u = _user(db)
@@ -180,11 +180,11 @@ def test_create_marked_free_is_not_mirrored_and_says_so(db, monkeypatch):
     staged = handle_create_calendar_event(u.id, args, message_id="m1")
     assert "marked free (won't block their schedule)" in staged
     out = handle_create_calendar_event(u.id, {**args, "confirmed": True}, message_id="m2")
-    assert out.startswith("ok") and "marked free, so i won't plan around it" in out
+    assert out.startswith("ok") and "marked free on their calendar" in out
     assert [c for c in calls if c[0] == "POST"][0][2]["body"]["transparency"] == "transparent"
     s = get_session()
     try:
-        assert active(s, Event, user_id=u.id).count() == 0
+        assert active(s, Event, user_id=u.id).count() == 1     # the coach sees what it added (2026-12-29)
     finally:
         s.close()
 
