@@ -375,7 +375,7 @@ def _same_shape(src: str, out: str, keep: list[str] | tuple = ()) -> bool:
     return len(_BREAK_RE.findall(src)) == len(_BREAK_RE.findall(out))
 
 
-def _system(tag: str) -> str:
+def _system(tag: str, words: list | None = None) -> str:
     n = name(tag)
     return (
         f"You translate text messages from a fitness coach into {n} ({tag}). The app wrote them in English. You get a "
@@ -384,11 +384,33 @@ def _system(tag: str) -> str:
         f"- Write it the way the coach would text it in {n}: warm, short, everyday words, not formal.\n"
         "- Keep exactly as they are: every placeholder in ⟦ ⟧ brackets (⟦L1⟧, ⟦N2⟧), every number (the same "
         "digits), names of people, places, gyms, foods and apps, emoji, line breaks, and any line that is just ---.\n"
-        f"- A ⟦C…⟧ placeholder is words they type to the app, kept in English: keep it exactly, and you may put what it "
-        f"means in {n} in parentheses right after it.\n"
+        f"- A ⟦C…⟧ placeholder is words they type to the app, kept in English: keep it exactly, and you may put what "
+        f"those words mean in {n} in parentheses right after it.\n"
         f"- Any part already in {n} stays word for word. A string already all in {n} comes back unchanged.\n"
         "- Add nothing and drop nothing: no notes, no quotes, no explanations."
-    )
+    ) + _words_note(n, words)
+
+
+def _words_note(n: str, words: list | None) -> str:
+    """For each text with words to type, which English words each ⟦C…⟧ stands for, so a meaning the model adds in
+    brackets translates those words and is not guessed from the sentence (a real model wrote "pause" for "stop the
+    recaps" when it saw only the placeholder). '' when there are none, so the prompt is the same as without."""
+    lines = []
+    for k, marks in enumerate(words or [], 1):
+        named = [f"{m} = the words: {_bare(o)}" for m, o in marks if m.startswith("⟦C")]
+        if named:
+            lines.append(f"- text {k}: " + "; ".join(named))
+    if not lines:
+        return ""
+    return ("\n\nWords to type in these texts. Each ⟦C…⟧ stands for these English words, which the app keeps as they "
+            "are (the numbers count within each text):\n" + "\n".join(lines) + "\n"
+            f"Keep each placeholder exactly. If you add a meaning in brackets after one, it must be those words in {n}, "
+            "not a guess from the sentence around it.")
+
+
+def _bare(original: str) -> str:
+    """The words without the quotes around them."""
+    return original.strip().strip("\"'“”‘’")
 
 
 # The answer is machine-checked (PR #639 review): structured outputs hold the model to exactly this object, and the
@@ -403,7 +425,7 @@ OUTPUT_SCHEMA = {
 }
 
 
-def _call(texts: list[str], tag: str, *, user_id=None) -> list[str]:
+def _call(texts: list[str], tag: str, *, user_id=None, words: list | None = None) -> list[str]:
     """One model call: the list in, the list out. Raises on anything but exactly {"translations": [one string per
     text]}: a cut-off or refused answer, text around the object, a second object, a list of another length."""
     from llm_client import make_client
@@ -412,7 +434,7 @@ def _call(texts: list[str], tag: str, *, user_id=None) -> list[str]:
     if not model.startswith("claude-haiku-4"):
         output_config["effort"] = "low"
     client = make_client(timeout=config.LANGUAGE_TRANSLATE_TIMEOUT_S, max_retries=1)
-    resp = client.messages.create(model=model, system=_system(tag), max_tokens=4096, output_config=output_config,
+    resp = client.messages.create(model=model, system=_system(tag, words), max_tokens=4096, output_config=output_config,
                                   messages=[{"role": "user", "content": json.dumps(texts, ensure_ascii=False)}])
     try:
         from cost_tracking import track
@@ -464,7 +486,7 @@ def _translate(texts: list[str], tag: str, *, user_id=None, kind: str = "text",
         return out, settled
     protected = [_protect(texts[i]) for i in idx]
     try:
-        got = _call([p[0] for p in protected], tag, user_id=user_id)
+        got = _call([p[0] for p in protected], tag, user_id=user_id, words=[p[1] for p in protected])
     except Exception as e:  # noqa: BLE001 — the English goes; a text is never held for its translation
         logger.warning("LANGUAGE_TRANSLATE_FAILED user=%s kind=%s tag=%s n=%d err=%s", user_id, kind, tag, len(idx), e)
         return texts, [i not in idx for i in range(len(texts))]

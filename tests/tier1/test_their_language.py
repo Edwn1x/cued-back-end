@@ -410,7 +410,7 @@ def test_words_they_are_told_to_type_arrive_word_for_word(db, sms_capture, anthr
         assert words in sent, f"{words} must arrive as the listener hears it"
         assert language.is_command(words.strip("'\"")), "and it is words a code path acts on"
     asked = json.loads([c for c in anthropic_stub.calls if _is_translate(c)][0]["messages"][0]["content"])[0]
-    assert all(w.strip("'\"") not in asked for w in kept if w != "STOP"), "the words never went to the model"
+    assert all(w.strip("'\"") not in asked for w in kept if w != "STOP"), "the words are not in the text to translate"
 
 
 @pytest.mark.parametrize("tag", ["zh-Hans", "es"])
@@ -434,3 +434,35 @@ def test_the_words_kept_are_the_ones_a_listener_hears_and_no_others():
         assert not language.is_command(words), words
     text, marks = language._protect("Don't stop now, say 'no worries' or 'stop the recaps'")
     assert [o for _m, o in marks] == ["'stop the recaps'"] and "no worries" in text and "Don't stop" in text
+
+
+def test_the_model_is_told_which_english_words_each_placeholder_stands_for(db, sms_capture, anthropic_stub):
+    """A meaning in brackets translates the kept words, not a guess from the sentence: a real model that saw only
+    the placeholder glossed "stop the recaps" as "pause". Each kept phrase's English is named next to its mark."""
+    import nightly_recap
+    import optout
+    import language
+    anthropic_stub.reply_with(_translate_everything("zh-Hans"))
+    texts = ["Logged 3 sets.", nightly_recap.FIRST_NOTE, optout.CONFIRM_MSG]
+    out = language.translate(texts, "zh-Hans")
+    assert "'stop the recaps'" in out[1] and "STOP" in out[2] and "'pause'" in out[2]
+    (call,) = [c for c in anthropic_stub.calls if _is_translate(c)]
+    sent = json.loads(call["messages"][0]["content"])
+    system = call["system"]
+    for k, text in enumerate(sent, 1):
+        _, marks = language._protect(texts[k - 1])
+        for mark, original in marks:
+            assert mark in text
+            assert f"{mark} = the words: {original.strip(chr(39))}" in system
+    assert "- text 2: ⟦C1⟧ = the words: stop the recaps" in system
+    assert "- text 3: ⟦C1⟧ = the words: pause; ⟦C2⟧ = the words: STOP" in system
+    assert "- text 1" not in system, "a text with nothing to type gets no line"
+    assert "must be those words in simplified Chinese" in system
+
+
+def test_a_batch_with_nothing_to_type_gets_the_same_prompt_as_before(db, translator, anthropic_stub):
+    import language
+    language.translate(["Logged 3 sets.", "Tap here to log it: https://cued.example/x"], "es")
+    (call,) = [c for c in anthropic_stub.calls if _is_translate(c)]
+    assert call["system"] == language._system("es")
+    assert "Words to type" not in call["system"]
