@@ -3795,6 +3795,15 @@ def admin_remove_waitlist(user_id):
         session.close()
 
 
+@app.route("/admin/user/<int:user_id>/translate", methods=["POST"])
+def admin_translate_thread(user_id):
+    """"Show in English": translate this person's texts that have no English yet (admin_translate.py), then show
+    the thread in English. Only the admin page reads the result; the coach and what is sent are untouched."""
+    import admin_translate
+    admin_translate.translate_thread(user_id)
+    return redirect(f"/admin/user/{user_id}?en=1#conversation")
+
+
 # ─── Admin User Detail ──────────────────────────────
 @app.route("/admin/user/<int:user_id>")
 def admin_user(user_id):
@@ -3839,6 +3848,20 @@ def admin_user(user_id):
             "failed": m.delivery_status == "failed",
             "channel": m.channel or "",
         } for m in messages]
+
+        # "Show in English" (?en=1, admin_translate.py): the saved English beside each text that has one.
+        en_view = request.args.get("en") == "1"
+        en_shown = en_left = 0
+        if en_view:
+            try:
+                import admin_translate
+                english, en_left = admin_translate.for_page(session, messages)
+                for m, d in zip(messages, msgs_data):
+                    if m.id in english:
+                        d["english"] = english[m.id]
+                en_shown = len(english)
+            except Exception as e:  # noqa: BLE001 — a translation read never takes the page down
+                logger.warning("ADMIN_TRANSLATE_READ_FAILED user=%s err=%s", user_id, e)
 
         # Last active
         inbound = [m for m in messages if m.direction == "in"]
@@ -3951,6 +3974,9 @@ def admin_user(user_id):
             averages=averages,
             user=user,
             messages=msgs_data,
+            en_view=en_view,
+            en_shown=en_shown,
+            en_left=en_left,
             total_sent=total_sent,
             total_received=total_received,
             response_rate=response_rate,
@@ -4007,6 +4033,13 @@ USER_DETAIL_HTML = """
 .tab.link{margin-left:auto;color:var(--text3)}
 .bubble.failed{background:transparent!important;color:var(--red)!important;border:1px dashed color-mix(in srgb,var(--red) 55%,transparent)!important;text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--red) 45%,transparent)}
 .bubble-meta .fl{color:var(--red);font-weight:600}
+.bubble-meta .tr{color:var(--accent);font-weight:600}
+.bubble details.orig{margin-top:6px;font-size:12px;opacity:.85}
+.bubble details.orig summary{cursor:pointer;font-size:11px}
+.en-bar{padding:10px 16px;border-bottom:1px solid var(--border);display:flex;gap:10px;align-items:center;font-size:12px;color:var(--text3)}
+.en-bar form{display:inline;margin:0}
+.en-bar button{background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:5px 12px;font-size:12px;cursor:pointer}
+.en-bar a{color:var(--text3)}
 
 /* Tabs */
 .tabs{display:flex;gap:0;margin-top:16px}
@@ -4332,11 +4365,21 @@ tr:hover td{background:var(--surface)}
   <!-- CONVERSATION TAB -->
   <div id="tab-conversation" class="tab-pane">
     <div class="convo-wrap">
+      <div class="en-bar">
+        {% if en_view %}
+        <span>In English: {{ en_shown }} text{{ '' if en_shown == 1 else 's' }} translated{% if en_left %}, {{ en_left }} not yet{% endif %}. Tap "original" under a text to see what was sent.</span>
+        {% if en_left %}<form method="post" action="/admin/user/{{ user.id }}/translate"><button type="submit">Translate the rest</button></form>{% endif %}
+        <a href="/admin/user/{{ user.id }}#conversation">Show as sent</a>
+        {% else %}
+        <form method="post" action="/admin/user/{{ user.id }}/translate"><button type="submit">Show in English</button></form>
+        <span>Translates texts in another language, for reading here only. The coach never sees it.</span>
+        {% endif %}
+      </div>
       <div class="messages" id="msg-container">
         {% for m in messages %}
         <div class="msg-row {{ m.direction }}">
-          <div class="bubble {{ m.direction }}{% if m.failed %} failed{% endif %}">{{ m.body }}</div>
-          <div class="bubble-meta">{% if m.failed %}<span class="fl">failed{% if m.channel %} ({{ m.channel }}){% endif %}, never reached them</span> · {% endif %}{{ m.time }}{% if m.message_type and m.message_type != '—' %} · {{ m.message_type }}{% endif %}</div>
+          <div class="bubble {{ m.direction }}{% if m.failed %} failed{% endif %}">{% if en_view and m.english %}{{ m.english }}<details class="orig"><summary>original</summary>{{ m.body }}</details>{% else %}{{ m.body }}{% endif %}</div>
+          <div class="bubble-meta">{% if en_view and m.english %}<span class="tr">translated</span> · {% endif %}{% if m.failed %}<span class="fl">failed{% if m.channel %} ({{ m.channel }}){% endif %}, never reached them</span> · {% endif %}{{ m.time }}{% if m.message_type and m.message_type != '—' %} · {{ m.message_type }}{% endif %}</div>
         </div>
         {% endfor %}
         {% if not messages %}<p style="color:var(--text3);font-size:13px;text-align:center;padding:24px">No messages yet.</p>{% endif %}

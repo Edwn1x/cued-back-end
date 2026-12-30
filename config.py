@@ -126,6 +126,11 @@ SITE_SIGNUP_URL = os.getenv("SITE_SIGNUP_URL", "https://cued.fit/#signup")
 # the window → 429 for that IP (even with the right password) until the window drains.
 ADMIN_AUTH_MAX_FAILS = int(os.getenv("ADMIN_AUTH_MAX_FAILS", "10"))
 ADMIN_AUTH_FAIL_WINDOW_S = int(os.getenv("ADMIN_AUTH_FAIL_WINDOW_S", "600"))
+# "Show in English" on the admin person page (admin_translate.py): bubbles in another language are translated
+# on a click, once each, by this cheap model, for the founder to read. The coach never sees these.
+ADMIN_TRANSLATE_MODEL = os.getenv("ADMIN_TRANSLATE_MODEL", "claude-haiku-5-5")
+ADMIN_TRANSLATE_BATCH = int(os.getenv("ADMIN_TRANSLATE_BATCH", "25"))          # bubbles per model call
+ADMIN_TRANSLATE_MAX_PER_CLICK = int(os.getenv("ADMIN_TRANSLATE_MAX_PER_CLICK", "400"))   # newest first; click again for older
 # Heartbeat schedule-claim guard (live 2026-10-16, user 61: "no classes down for today so good
 # shot at an evening lift" — calendar never connected, memory says 8am classes daily; the model
 # read an empty events list as knowledge). Context names the unconnected calendar, and a
