@@ -597,6 +597,15 @@ def build_loop_context(user, session) -> str:
         _cb = None
     if _cb:
         parts.append(_cb)
+    # THE NIGHTLY RECAP (coach_recap.py): what the automatic recap is, for the people the coach writes it for, so a
+    # promise about it is one that will be kept.
+    try:
+        import coach_recap as _coach_recap
+        _cr = _coach_recap.context_line(user)
+    except Exception:  # noqa: BLE001
+        _cr = None
+    if _cr:
+        parts.append(_cr)
     # WHICH OF THEIR GOOGLE CALENDARS YOU ARE READING (calendar_use.py): only when some are not being read.
     try:
         import calendar_use as _calendar_use

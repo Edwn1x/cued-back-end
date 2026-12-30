@@ -493,6 +493,23 @@ def run_due(user_id: int, now: datetime) -> bool:
             logger.info("COMMITMENT_DEFERRED user=%s ids=%s reason=%s", user_id, ids,
                         "opted_out" if getattr(user, "opted_out", False) else "no_coach_turn")
             return False
+        # Tonight's recap is the coach's and goes within the hour (coach_recap.py): "how did it go" about their own
+        # plans waits for it and can ride in it, instead of a second text minutes from the recap. A check the coach
+        # promised for a set time is not held. Never past the recap's window: then it goes as before.
+        try:
+            import coach_recap
+            _recap_at = coach_recap.hold_for_recap(session, user, now) if any(r.who == "user" for r in due) else None
+        except Exception as e:  # noqa: BLE001 — the follow-up goes as before
+            logger.warning("COMMITMENT_RECAP_HOLD_FAILED user=%s err=%s", user_id, e)
+            _recap_at = None
+        if _recap_at:
+            theirs = [r.id for r in due if r.who == "user"]
+            _put_off(session, theirs, _recap_at)
+            logger.info("COMMITMENT_DEFERRED user=%s ids=%s reason=tonights_recap until=%s", user_id, theirs, _recap_at)
+            due = [r for r in due if r.id not in theirs]
+            ids = [r.id for r in due]
+            if not ids:
+                return False
         reason = _blocked(user, session, now)
         if reason in _RATIONED:
             # A check the coach promised for a set time goes at that time. Production 2026-12-26: "I'll check how
