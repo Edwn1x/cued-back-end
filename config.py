@@ -1164,9 +1164,9 @@ RECEIPTS_ENABLED = os.getenv("RECEIPTS_ENABLED", "false").lower() == "true"
 STOCK_PANTRY_TOOL_ENABLED = os.getenv("STOCK_PANTRY_TOOL_ENABLED", "true").lower() == "true"
 RECEIPT_CLASSIFIER_MODEL = os.getenv("RECEIPT_CLASSIFIER_MODEL", "claude-haiku-4-5-20251001")
 # What a photo showed stays in the thread (photo_notes.py): after a turn that read a photo, one line saying what was
-# in it is saved on their message, so a later turn reads "[image attached: one whole cooked chicken breast…]" where it
-# read "[image attached]". Production 2026-12-26 (user 51): asked three minutes later about the photo he had just
-# sent, the coach could no longer see it, guessed there was a newer one and asked him to resend.
+# in it is saved on their message, so a later turn reads "[image attached]" with the note on a line of its own under
+# it, marked as the coach's own look at the photo, not their words. Production 2026-12-26: asked three minutes later
+# about the photo just sent, the coach could no longer see it, guessed there was a newer one and asked for a resend.
 # One small-model call per photo turn, after the reply. Off = the marker alone, as before.
 PHOTO_NOTES_ENABLED = os.getenv("PHOTO_NOTES_ENABLED", "true").lower() == "true"
 PHOTO_NOTE_MODEL = os.getenv("PHOTO_NOTE_MODEL", "claude-haiku-5-5")
