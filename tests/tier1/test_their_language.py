@@ -342,3 +342,95 @@ def test_an_answer_with_anything_around_it_sends_the_english(db, sms_capture, an
     sms.send_sms(u.phone, "Logged 3 sets.", user_id=u.id, message_type="workout_set")
     assert [b for _p, b in sms_capture] == ["Logged 3 sets."]
     assert "Wait" not in _out(db, u.id)[0]
+
+
+# ── words they type to the app stay as they are ──────────────────────────────
+# The listeners that answer a text in code (the recaps switch, the STOP opt-out, "starting workout" for a card, ...)
+# match English only, so a translated "停止总结" would never be heard. The model is sent a placeholder for those
+# words and every word of the answer around them is translated; it may add their meaning in parentheses.
+
+_WORD_RE = __import__("re").compile(r"⟦[A-Z]\d+⟧|[A-Za-z][A-Za-z'’]*")
+_MEANING = {"zh-Hans": "（意思）", "es": " (significado)"}
+_WORD = {"zh-Hans": "词", "es": "palabra"}
+
+
+def _translate_everything(tag: str, *, break_marks: bool = False):
+    """A fake model that translates every word it is given. A placeholder is kept and given a meaning in
+    parentheses, unless `break_marks`, when it is translated like any other word (what a real model might do)."""
+    def _one(text: str) -> str:
+        def _sub(m):
+            w = m.group(0)
+            if w.startswith("⟦"):
+                if w.startswith("⟦C") and break_marks:
+                    return _WORD[tag]
+                return w + (_MEANING[tag] if w.startswith("⟦C") else "")
+            return _WORD[tag]
+        return _WORD_RE.sub(_sub, text)
+
+    def _handler(kwargs):
+        if not _is_translate(kwargs):
+            return None
+        return _answer([_one(t) for t in json.loads(kwargs["messages"][0]["content"])])
+    return _handler
+
+
+_TYPED = [
+    # (what the code sends, the words they are told to type, as they must arrive)
+    ("nightly recap footer", "nightly_recap.FIRST_NOTE", ["'stop the recaps'"]),
+    ("nightly recap off", "nightly_recap.OFF_REPLY", ["'recaps back on'"]),
+    ("recap footer in double quotes", 'Text "stop the recaps" to turn these off.', ['"stop the recaps"']),
+    ("card start", "Quick version: text me what you eat or send a pic, say 'starting workout' for a card. "
+                   "Ask me anything, no dumb questions", ["'starting workout'"]),
+    ("opt-out", "optout.CONFIRM_MSG", ["STOP", "'pause'"]),
+    ("week-one list", "week_one.LIST_OFFER", ["'list'"]),
+]
+
+
+def _source(ref: str) -> str:
+    import importlib
+    if " " in ref:
+        return ref
+    mod, name = ref.rsplit(".", 1)
+    return getattr(importlib.import_module(mod), name)
+
+
+@pytest.mark.parametrize("tag", ["zh-Hans", "es"])
+@pytest.mark.parametrize("label,ref,kept", _TYPED, ids=[t[0] for t in _TYPED])
+def test_words_they_are_told_to_type_arrive_word_for_word(db, sms_capture, anthropic_stub, tag, label, ref, kept):
+    import language
+    import sms
+    anthropic_stub.reply_with(_translate_everything(tag))
+    u = make_user(db, language=tag)
+    english = _source(ref)
+    sms.send_sms(u.phone, english, user_id=u.id, message_type="test_typed")
+    (sent,) = [b for _p, b in sms_capture]
+    assert sent != english, "the rest of the text was translated"
+    assert _WORD[tag] in sent
+    for words in kept:
+        assert words in sent, f"{words} must arrive as the listener hears it"
+        assert language.is_command(words.strip("'\"")), "and it is words a code path acts on"
+    asked = json.loads([c for c in anthropic_stub.calls if _is_translate(c)][0]["messages"][0]["content"])[0]
+    assert all(w.strip("'\"") not in asked for w in kept if w != "STOP"), "the words never went to the model"
+
+
+@pytest.mark.parametrize("tag", ["zh-Hans", "es"])
+def test_an_answer_that_translates_the_words_to_type_sends_the_english(db, sms_capture, anthropic_stub, tag):
+    import nightly_recap
+    import sms
+    anthropic_stub.reply_with(_translate_everything(tag, break_marks=True))
+    u = make_user(db, language=tag)
+    sms.send_sms(u.phone, nightly_recap.FIRST_NOTE, user_id=u.id, message_type="nightly_recap")
+    assert [b for _p, b in sms_capture] == [nightly_recap.FIRST_NOTE]
+
+
+def test_the_words_kept_are_the_ones_a_listener_hears_and_no_others():
+    import language
+    for words in ("stop the recaps", "recaps back on", "STOP", "pause", "list", "starting workout", "starting push",
+                  "heading to the gym", "handle the line for me"):
+        assert language.is_command(words), words
+    # the coach answers these (a tool, in any language), and ordinary quotes are left to be translated
+    for words in ("stop the water reminders", "remind me to drink water", "no worries", "my guess", "yes", "",
+                  "this is a long sentence someone might quote to stop the recaps"):
+        assert not language.is_command(words), words
+    text, marks = language._protect("Don't stop now, say 'no worries' or 'stop the recaps'")
+    assert [o for _m, o in marks] == ["'stop the recaps'"] and "no worries" in text and "Don't stop" in text

@@ -279,29 +279,96 @@ def _english_run(text: str, n: int = 3) -> bool:
     return False
 
 
-def _protect(text: str) -> tuple[str, list[str]]:
-    urls = []
+# ─── words they type to the app ──────────────────────────────────────────────
+# A code text that tells them what to TYPE ("Say 'stop the recaps' if you don't want it", "Reply STOP again") must keep
+# those words as they are: the code that listens for them matches English only, and the coach has no tool for some
+# of them (the recaps switch), so a translated "停止总结" would never be heard (real-model check, PR #639). Which words
+# are kept is decided by the listeners themselves, not by a list here: a quoted phrase is kept when one of the code
+# paths that answers a text before the coach does (app.py's word-matching steps, the STOP opt-out) would act on it.
+# It goes to the model as a placeholder like the links, so the model cannot touch it; the model may add what it means
+# in their language in parentheses after it. An answer that drops or doubles one sends the English.
 
-    def _sub(m):
-        urls.append(m.group(0))
-        return f"⟦L{len(urls)}⟧"
-    return _URL_RE.sub(_sub, text), urls
+_QUOTED_RE = re.compile(
+    r'(?<![A-Za-z])(?:"(?P<d>[^"\n“”]{1,60})"|“(?P<c>[^“”\n]{1,60})”'
+    r"|['‘](?P<s>(?:[^'\n‘’]|(?<=[A-Za-z])['’](?=[A-Za-z])){1,60})['’])(?![A-Za-z])"
+)
+_COMMAND_MAX_WORDS = 6        # words to type are short; a longer quote is an example sentence, not a command
+_BARE_COMMANDS_RE = re.compile(r"\b(?:STOP|UNSUBSCRIBE)\b")       # optout.TRIGGERS, said in capitals in a text
 
 
-def _restore(text: str, urls: list[str]) -> str | None:
-    for i, u in enumerate(urls, 1):
-        mark = f"⟦L{i}⟧"
+def _listeners() -> list:
+    """(name, does this code path act on these words?) for every path that answers a text in code, matched on the
+    listeners' own patterns, so a phrase they learn to accept is kept with no change here."""
+    import nightly_recap
+    import optout
+    import gym_beats
+    import receipts
+    from workouts import park, program
+    return [
+        ("nightly recap switch", lambda p: nightly_recap._OFF_RE.search(p) or nightly_recap._ON_RE.search(p)),
+        ("opt-out", lambda p: optout._TRIGGER_RE.match(p) or optout._is_pause(p.strip()) or optout.is_plain_request(p)),
+        ("week-one exercise list", lambda p: program.LIST_RE.search(p)),
+        ("gym line", lambda p: any(r.search(p) for r in (gym_beats.HANDLE_RE, gym_beats.STOP_RE, gym_beats.NOT_GOING_RE,
+                                                          gym_beats.HEADING_OUT_RE))),
+        ("parked card", lambda p: park.is_ask_or_arrival(p)),
+        ("pantry", lambda p: receipts.DEPLETE_RE.search(p) or receipts.INVENTORY_RE.search(p)),
+    ]
+    # Left out on purpose: the yes/no answers to an offer (water_offer, gym_beats YES_RE/NO_RE). They are answers,
+    # not words a text tells them to type, and they match any quote that starts with "no" or "ok".
+
+
+def is_command(phrase: str) -> bool:
+    """Would a code path act on these words if they texted them?"""
+    p = " ".join(str(phrase or "").split())
+    if not p or len(p.split()) > _COMMAND_MAX_WORDS:
+        return False
+    for _name, hears in _listeners():
+        try:
+            if hears(p):
+                return True
+        except Exception:  # noqa: BLE001 — a listener that cannot be asked keeps nothing
+            continue
+    return False
+
+
+def _protect(text: str) -> tuple[str, list[tuple[str, str]]]:
+    """The text with its links and the words they type swapped for placeholders, and (placeholder, original) pairs."""
+    marks: list[tuple[str, str]] = []
+
+    def _url(m):
+        marks.append((f"⟦L{len(marks) + 1}⟧", m.group(0)))
+        return marks[-1][0]
+    text = _URL_RE.sub(_url, text)
+
+    def _quoted(m):
+        inner = m.group("d") or m.group("c") or m.group("s") or ""
+        if not is_command(inner):
+            return m.group(0)
+        marks.append((f"⟦C{len(marks) + 1}⟧", m.group(0)))
+        return marks[-1][0]
+    text = _QUOTED_RE.sub(_quoted, text)
+
+    def _bare(m):
+        marks.append((f"⟦C{len(marks) + 1}⟧", m.group(0)))
+        return marks[-1][0]
+    return _BARE_COMMANDS_RE.sub(_bare, text), marks
+
+
+def _restore(text: str, marks: list[tuple[str, str]]) -> str | None:
+    for mark, original in marks:
         if text.count(mark) != 1:
             return None
-        text = text.replace(mark, u)
-    if "⟦L" in text:
+        text = text.replace(mark, original)
+    if "⟦L" in text or "⟦C" in text:
         return None
     return text
 
 
-def _same_shape(src: str, out: str) -> bool:
-    """The translation keeps every number and every bubble break of the English."""
+def _same_shape(src: str, out: str, keep: list[str] | tuple = ()) -> bool:
+    """The translation keeps every number, every bubble break, and every phrase they type, word for word."""
     if not out or not out.strip():
+        return False
+    if any(out.count(k) < src.count(k) for k in keep):
         return False
     if sorted(_DIGITS_RE.findall(src)) != sorted(_DIGITS_RE.findall(out)):
         return False
@@ -317,6 +384,8 @@ def _system(tag: str) -> str:
         f"- Write it the way the coach would text it in {n}: warm, short, everyday words, not formal.\n"
         "- Keep exactly as they are: every placeholder in ⟦ ⟧ brackets (⟦L1⟧, ⟦N2⟧), every number (the same "
         "digits), names of people, places, gyms, foods and apps, emoji, line breaks, and any line that is just ---.\n"
+        f"- A ⟦C…⟧ placeholder is words they type to the app, kept in English: keep it exactly, and you may put what it "
+        f"means in {n} in parentheses right after it.\n"
         f"- Any part already in {n} stays word for word. A string already all in {n} comes back unchanged.\n"
         "- Add nothing and drop nothing: no notes, no quotes, no explanations."
     )
@@ -400,9 +469,9 @@ def _translate(texts: list[str], tag: str, *, user_id=None, kind: str = "text",
         logger.warning("LANGUAGE_TRANSLATE_FAILED user=%s kind=%s tag=%s n=%d err=%s", user_id, kind, tag, len(idx), e)
         return texts, [i not in idx for i in range(len(texts))]
     done, bad = [], []
-    for (_sent, urls), i, t in zip(protected, idx, got):
-        back = _restore(t, urls)
-        if back is None or not _same_shape(texts[i], back):
+    for (_sent, marks), i, t in zip(protected, idx, got):
+        back = _restore(t, marks)
+        if back is None or not _same_shape(texts[i], back, [o for m, o in marks if m.startswith("⟦C")]):
             bad.append(i)
             done.append(texts[i])
         else:
