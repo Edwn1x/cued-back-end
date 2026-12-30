@@ -32,6 +32,7 @@ import re
 from datetime import datetime, timedelta, timezone
 
 import config
+import went_out
 from models import get_session, User, Message, Commitment
 
 logger = logging.getLogger("cued.commitments")
@@ -469,6 +470,7 @@ def _put_off(session, ids: list[int], until: datetime, **also) -> None:
     session.commit()
 
 
+@went_out.sent_by(MESSAGE_TYPE)
 def run_due(user_id: int, now: datetime) -> bool:
     """Follow up on everything due for one person, in one text. True when a text reached them."""
     session = get_session()

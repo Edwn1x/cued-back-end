@@ -198,11 +198,13 @@ def _log_message(user_id: int, body: str, message_type: str,
     """Log an outbound message to the database, stamped with which pipe carried it
     and whether it landed. `delivery_status='failed'` rows are what the keystone
     (engagement_tracker.increment_unanswered) reads — write them, never skip them."""
+    from went_out import current_sender     # which part of Cued is sending, when a job said (went_out.sent_by)
     session = get_session()
     try:
         row = Message(
             user_id=user_id, direction="out", body=body, message_type=message_type,
             channel=channel, provider_sid=provider_sid, delivery_status=delivery_status, effect=effect,
+            sender=current_sender(),
         )
         session.add(row)
         session.commit()

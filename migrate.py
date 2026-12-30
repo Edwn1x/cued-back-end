@@ -776,6 +776,8 @@ MIGRATIONS = [
     "ALTER TABLE messages ADD COLUMN IF NOT EXISTS reply_to_sid VARCHAR(200)",
     "ALTER TABLE messages ADD COLUMN IF NOT EXISTS tapback VARCHAR(16)",
     "ALTER TABLE messages ADD COLUMN IF NOT EXISTS tapback_at TIMESTAMP",
+    # Which part of Cued sent an outbound text, when its type does not say (went_out.py).
+    "ALTER TABLE messages ADD COLUMN IF NOT EXISTS sender VARCHAR(24)",
     "ALTER TABLE processed_messages ALTER COLUMN message_sid TYPE VARCHAR(200)",
     "ALTER TABLE held_outbound ALTER COLUMN reply_to_sid TYPE VARCHAR(200)",
     # Polls: every send_poll attempt + the gate's answer (2026-11-18 watch — refusals were log-only).

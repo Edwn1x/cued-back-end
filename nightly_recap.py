@@ -30,6 +30,7 @@ import re
 from datetime import datetime, timedelta, timezone
 
 import config
+import went_out
 
 logger = logging.getLogger("cued.recap")
 
@@ -418,6 +419,7 @@ def _one_bubble(text: str | None) -> str:
     return t
 
 
+@went_out.sent_by(MESSAGE_TYPE)
 def send(user_id: int, today_note: str, now: datetime) -> bool:
     """The line, then the card. Nothing at all when there is no line."""
     import stat_cards

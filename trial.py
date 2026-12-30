@@ -55,6 +55,8 @@ SWITCHES = (
     # 2026-12-29, the same way.
     "PLAN_CARD_ENABLED",                        #      their week as a card at the end of setup; the page's next workout
     "WEARABLE_FULL_ENABLED",                    #      everything the watch sends, kept and shown (wearable_full.py)
+    # 2026-12-30, the same way.
+    "SENT_VIEW_GATES_ENABLED",                  #      the "should we text now?" checks read one view of what went out
 )
 
 
@@ -73,6 +75,7 @@ SUITE_PREDATES = (
     "TRAINING_PLACES_ENABLED",                  # the suite pins the Equipment and Gym lines and the tool list
     "PLAN_CARD_ENABLED",                        # the suite counts what the close sends
     "WEARABLE_FULL_ENABLED",                    # the suite pins the WEARABLE block (tests/tier1/test_wearable_full.py)
+    "SENT_VIEW_GATES_ENABLED",                  # the suite pins each check's old count (tests/tier1/test_went_out.py)
 )
 
 # Builds from that merge that have since gone on for everyone (their default in config.py is on). They stay in

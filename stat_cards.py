@@ -631,12 +631,14 @@ def send_stat_card(user_id: int, kind: str, *, mode: str | None = None, live: bo
         return {"provider_message_id": sid, "card_session": None, "url": url, "state": state, "mode": "link"}
 
     r, mode = _send_with_fallback(phone, url, mode, state, user_id=user_id, kind=kind)
+    from went_out import current_sender     # a recap's card is the recap's (went_out.sent_by)
     session = get_session()
     try:
         session.add(Message(user_id=user_id, direction="out",
                             body=f"[{state['label']} card: {state['caption']} · {state['subcaption']}]",
                             message_type=f"stat_card_{kind}", channel="imessage",
-                            provider_sid=r.get("provider_message_id"), delivery_status="sent"))
+                            provider_sid=r.get("provider_message_id"), delivery_status="sent",
+                            sender=current_sender()))
         session.commit()
     finally:
         session.close()

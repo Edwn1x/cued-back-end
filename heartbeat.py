@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 
 import anthropic
 import config
+import went_out
 from cost_tracking import track
 from models import get_session, User, Message, HeartbeatTick, Workout, WorkoutSession, Meal, Event, active
 from sms import send_sms
@@ -2920,6 +2921,7 @@ def _decide(user_id: int, *, allow_skip: bool = True) -> tuple[bool, str, dict]:
     return (False, "decision loop exhausted", search)
 
 
+@went_out.sent_by("heartbeat")
 def heartbeat_tick(user_id: int):
     """One tick for one user: guardrails -> decision -> log (+ send if speaking).
     Typing bubble before decide() is flag-gated OFF (TYPING_INDICATOR_HEARTBEAT):
