@@ -476,8 +476,12 @@ def _library_bodyweight(slug: str) -> bool:
 def own_name_for_kind(name: str, slug: str, kind: str | None, user) -> tuple[str, str] | None:
     """(slug, label) from the name itself when the library lift a hint mapped it to is another kind of row, else
     None. A weighted dip (added weight) is not the library's chair dip (reps), and a timed wall squat is not the
-    barbell squat: the same lift is the same kind of row. Asked only where a kind was named."""
+    barbell squat: the same lift is the same kind of row. Asked only where a kind was named. Never for a name the
+    coach fixed for them (workouts/exercise_links.py): the coach's word on what it is stands."""
     if not kind:
+        return None
+    from workouts.exercise_names import coach_link, links_of
+    if coach_link(name, links_of(user)):
         return None
     lib = template_for_slug(slug)
     if lib is None:
@@ -576,20 +580,29 @@ def day_template(user, key: str) -> list[ExerciseTemplate]:
     raise KeyError(key)
 
 
-def slug_for_name(name: str | None) -> str | None:
+def slug_for_name(name: str | None, links: dict | None = None) -> str | None:
     """The library exercise a name IS, or None: then it is their own exercise, kept in their words. Exact names and
     whole aliases only (workouts/exercise_names.py, the one place this is decided); a word inside a longer name never
-    links it ("incline walk" is not the incline dumbbell press)."""
-    from workouts.exercise_names import catalog_slug
-    return catalog_slug(name)
+    links it ("incline walk" is not the incline dumbbell press).
+
+    Given their `links` (users.exercise_links), the coach's fix for the name comes first and its id is the answer,
+    which can be one of their own exercises' ids: callers that fall back to exercise_id(name) get the fix either way."""
+    from workouts.exercise_names import catalog_slug, coach_link
+    hit = coach_link(name, links)
+    return hit["id"] if hit else catalog_slug(name)
 
 
-def their_label(name: str, slug: str) -> str:
+def their_label(name: str, slug: str, links: dict | None = None) -> str:
     """What a row is called on their card: the words they (or the coach) used, lowercase and on one line, whatever
-    library exercise it links to. The library's own name only when no words were given.
+    library exercise it links to. The library's own name only when no words were given. A name the coach renamed or
+    merged for them (their `links`) shows as the name the coach gave it.
 
     A library hold is planned in seconds and its name says so ("plank (sec)"); their words keep that mark, which a
     card with row kinds on turns into a hold row under their plain words (for_person)."""
+    from workouts.exercise_names import coach_link
+    hit = coach_link(name, links)
+    if hit and hit.get("label"):
+        name = hit["label"]
     words = re.sub(r"\s+", " ", (name or "").strip().lower())
     if not words:
         return label_for_slug(slug)

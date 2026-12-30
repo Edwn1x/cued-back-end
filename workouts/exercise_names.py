@@ -15,6 +15,11 @@ it or is left for them and the coach.
 
 Code that needs a RELATED lift, to estimate a starting weight for a movement it has never seen them do, does that
 as its own step and never renames anything: workouts/calibrate.family_for_slug and workouts/routine._starting_load.
+
+The coach's word on a name wins over all of the above, for that person (2026-12-30). When code has a name wrong for
+someone ("db bench" is their dumbbell bench press; their "calf raise" is a seated machine, not the library's), the
+coach fixes it with the fix_exercise_match tool (workouts/exercise_links.py). The fix is kept on users.exercise_links,
+{key(name): {"id", "label", ...}}, and every lookup here that is given those links reads them first (coach_link).
 """
 
 from __future__ import annotations
@@ -131,17 +136,64 @@ def _ids() -> frozenset:
     return _IDS
 
 
-def on_card(name: str | None, rows) -> str | None:
+def on_card(name: str | None, rows, links: dict | None = None) -> str | None:
     """The id of the row on an open card this name is, from rows [(id, label)]: the same name as the row's label or
     id, or the library exercise the row is. None when no row is that exercise; a name is never placed on a row that
-    only shares a word with it ("leg press wide" is not the card's "leg press")."""
+    only shares a word with it ("leg press wide" is not the card's "leg press"). With their `links`, a name the coach
+    fixed is the row of the exercise it was fixed to, and no longer the library lift code would have taken it for."""
     k = key(name)
     if not k:
         return None
-    lib = catalog_slug(name)
+    hit = coach_link(name, links)
     from workouts.templates import exercise_id
-    own = exercise_id(name)
+    ids = (hit["id"],) if hit else (catalog_slug(name), exercise_id(name))
     for slug, label in rows or []:
-        if k in (key(label), key((slug or "").replace("_", " "))) or slug in (lib, own):
+        if k in (key(label), key((slug or "").replace("_", " "))) or slug in ids:
             return slug
     return None
+
+
+# ─── the coach's fixes, per person (workouts/exercise_links.py writes them) ──────────────────────────────────────
+
+def coach_link(name: str | None, links: dict | None) -> dict | None:
+    """The coach's fix for this name, from one person's users.exercise_links, or None. {"id": the exercise the name
+    is for them, "label": the name it shows as (None: their own words), ...}."""
+    if not links:
+        return None
+    k = key(name)
+    hit = links.get(k) if k and isinstance(links, dict) else None
+    return hit if isinstance(hit, dict) and hit.get("id") else None
+
+
+def links_of(user) -> dict:
+    """users.exercise_links as a dict ({} when there are none, or for no user)."""
+    v = getattr(user, "exercise_links", None) if user is not None else None
+    return dict(v) if isinstance(v, dict) else {}
+
+
+def links_for(user_id: int | None, session=None) -> dict:
+    """users.exercise_links for one person, read on its own (for code that has their id and not their row)."""
+    if not user_id:
+        return {}
+    from models import User, get_session
+    own = session is None
+    s = get_session() if own else session
+    try:
+        v = s.query(User.exercise_links).filter(User.id == user_id).scalar()
+    except Exception:  # noqa: BLE001 — a lookup that cannot read the fixes answers as it did before them
+        return {}
+    finally:
+        if own:
+            s.close()
+    return dict(v) if isinstance(v, dict) else {}
+
+
+def own_id(name: str | None) -> str | None:
+    """The id a name is stored under as their OWN exercise: its words (templates.exercise_id), and never a library
+    lift's id. "calf raise" taken off the library's calf raise for someone cannot be "calf_raise", the library's
+    id, so it is "calf_raise_own"."""
+    from workouts.templates import exercise_id
+    s = exercise_id(name)
+    if s and is_catalog(s):
+        s = exercise_id(f"{key(name)} own")
+    return s

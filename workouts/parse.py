@@ -56,28 +56,34 @@ def _name_left(text: str) -> str:
     return " ".join(w for w in words if w not in _NOT_A_NAME)
 
 
-def _exercise_in(text: str, known: list[tuple[str, str]]) -> str | None:
+def _exercise_in(text: str, known: list[tuple[str, str]], links: dict | None = None) -> str | None:
     """The exercise a terse report names: None when it names none (the numbers go on the exercise in progress),
     the id of a card row when it is that row (workouts.exercise_names.on_card), or when it is the first word of
     exactly one row's name ("incline 40x10" with an incline db press on the card), else the library lift it is.
     A name that is none of those is UNKNOWN: code does not guess, the coach reads it. Before 2026-12-30 any hint
-    word in the text picked a library lift ("dips 10" → chair dip)."""
-    from workouts.exercise_names import on_card, catalog_slug
+    word in the text picked a library lift ("dips 10" → chair dip). A name the coach fixed for them (their `links`,
+    workouts/exercise_links.py) is the exercise the coach made it."""
+    from workouts.exercise_names import on_card, coach_link
+    from workouts.templates import slug_for_name
     name = _name_left(text)
     if not name:
         return None
-    hit = on_card(name, known)
+    hit = on_card(name, known, links)
     if hit:
         return hit
+    if coach_link(name, links):
+        return slug_for_name(name, links)
     if " " not in name and len(name) >= 4:
         heads = [slug for slug, label in known if (label or "").lower().split(" ")[:1] == [name]]
         if len(heads) == 1:
             return heads[0]
-    return catalog_slug(name) or UNKNOWN
+    return slug_for_name(name) or UNKNOWN
 
 
-def parse_set_text(text: str, session_exercises: list[tuple[str, str]] | None = None) -> SetUpdate | None:
-    """`session_exercises`: [(slug, label)] of the active session, for name matching."""
+def parse_set_text(text: str, session_exercises: list[tuple[str, str]] | None = None,
+                   links: dict | None = None) -> SetUpdate | None:
+    """`session_exercises`: [(slug, label)] of the active session, for name matching. `links`: the person's
+    users.exercise_links (the coach's fixes for their names)."""
     if not text or len(text) > 120:
         return None
     t = text.strip()
@@ -86,11 +92,11 @@ def parse_set_text(text: str, session_exercises: list[tuple[str, str]] | None = 
         return SetUpdate("close", raw=t)
     m = SKIP_RE.match(t)
     if m:
-        ex = _exercise_in(m.group(2), known)
+        ex = _exercise_in(m.group(2), known, links)
         if ex and ex != UNKNOWN:
             return SetUpdate("skip", exercise=ex, raw=t)
         return None
-    ex = _exercise_in(t, known)
+    ex = _exercise_in(t, known, links)
     if ex == UNKNOWN:
         return None
     idx = SET_IDX_RE.search(t)

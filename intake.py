@@ -50,7 +50,7 @@ logger = logging.getLogger("cued.intake")
 # the rest are coaching-time knobs. Everything else the coach has, intake has.
 EXCLUDED_TOOLS = frozenset({
     "set_targets", "start_workout_session", "reset_workout_session", "swap_card_exercise",
-    "set_lift_anchors", "adjust_program", "save_routine", "reconstruct_routine_from_history",
+    "set_lift_anchors", "adjust_program", "save_routine", "reconstruct_routine_from_history", "fix_exercise_match",
     "pause_training", "set_checkin_level", "set_food_logger", "set_day_reset",
     "send_stat_card", "send_chart", "schedule_rundown", "send_with_effect",
 })

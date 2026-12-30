@@ -267,11 +267,14 @@ def _history_best(session, user_id: int, slug: str, *, verified_only: bool = Fal
             best = (float(w), int(r))
     rows = (active(session, Workout, user_id=user_id).filter(Workout.exercises.isnot(None))
             .order_by(Workout.date.desc(), Workout.id.desc()).limit(30).all())
+    from workouts.exercise_names import links_for
+    links = links_for(user_id, session) if rows else {}
     for wk in rows:
         for e in (wk.exercises or []):
             if not isinstance(e, dict) or not e.get("weight") or not e.get("reps"):
                 continue
-            if slug_for_name(e.get("name")) == slug or str(e.get("slug") or "") == slug:
+            # the id the coach's fix wrote on the entry first (workouts/exercise_links.py), else the name read now
+            if str(e.get("slug") or slug_for_name(e.get("name"), links) or "") == slug:
                 try:
                     cand = (float(e["weight"]), int(e["reps"]))
                 except (TypeError, ValueError):
@@ -374,15 +377,20 @@ def has_any_lift_evidence(session, user) -> bool:
 
 # ─── stated anchors ("i bench 135") ─────────────────────────────────────────
 
-def anchor_slug(name: str) -> str | None:
+def anchor_slug(name: str, links: dict | None = None) -> str | None:
     """A lift they named → the library lift a stated weight is kept under, when the name IS one the weights are
     reckoned from (_LIFTS): its exact name or a whole alias, through the one matcher (workouts/exercise_names.py).
     "bench" and "back squat" are; "bulgarian split squat", "incline" and "row" are not (production 2026-12-13, user
-    108: "bulgarian split squat 40" went on file as her squat, over the 60 she had just said)."""
-    from workouts.exercise_names import catalog_slug
+    108: "bulgarian split squat 40" went on file as her squat, over the 60 she had just said). A name the coach fixed
+    for them (their `links`, workouts/exercise_links.py) is the lift the coach made it, or none when that is not one
+    of these lifts."""
+    from workouts.exercise_names import catalog_slug, coach_link
     n = (name or "").strip().lower()
     if not n:
         return None
+    fixed = coach_link(n, links)
+    if fixed:
+        return fixed["id"] if fixed["id"] in _LIFTS else None
     if n in _LIFTS:
         return n
     s = catalog_slug(n)
@@ -444,11 +452,17 @@ def set_anchors(user_id: int, items: list[dict], *, source: str) -> dict:
     rejected: list[str] = []
     clean: dict[str, dict] = {}
     own = _own_slugs(user_id)
+    from workouts.exercise_names import links_for, coach_link
+    links = links_for(user_id)
     for it in items or []:
         if not isinstance(it, dict):
             continue
         name = str(it.get("exercise") or "")
-        slug = _own_slug(name, own, exact=True) or anchor_slug(name) or _own_slug(name, own)
+        fixed = coach_link(name, links)          # the coach's fix for the name wins (workouts/exercise_links.py)
+        if fixed:
+            slug = fixed["id"] if (fixed["id"] in own or fixed["id"] in _LIFTS) else None
+        else:
+            slug = _own_slug(name, own, exact=True) or anchor_slug(name) or _own_slug(name, own)
         try:
             w = float(it.get("weight") or 0)
             r = int(it.get("reps") or 5)

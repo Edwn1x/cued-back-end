@@ -108,7 +108,8 @@ def _lift(session, user, days, exercise):
             .filter(WorkoutSession.user_id == user.id, WorkoutSession.status != "deleted", SetLog.done.is_(True), SetLog.warmup.isnot(True),
                     WorkoutSession.date >= days[0].start, WorkoutSession.date < days[-1].end).all())
     said = " ".join(re.sub(r"[^a-z0-9 ]", " ", exercise.lower()).split())
-    slug = slug_for_name(said) or exercise_id(said)
+    from workouts.exercise_names import links_of
+    slug = slug_for_name(said, links_of(user)) or exercise_id(said)
     out: dict = {}
     for s, at in rows:
         if s.exercise != slug and (s.exercise_label or "").lower() != said:

@@ -16,6 +16,7 @@ import config
 from models import get_session, User, WorkoutSession, SetLog, Workout
 from card_page import apply_set_update, build_state
 from workouts.parse import parse_set_text, SetUpdate
+from workouts.exercise_names import links_for
 
 logger = logging.getLogger("cued.workouts")
 
@@ -488,9 +489,10 @@ def apply_text_update(user_id: int, text: str) -> str | None:
         session = get_session()
         try:
             known = _session_exercises(session, ws_id)
+            links = links_for(user_id, session)
         finally:
             session.close()
-        if any(parse_set_text(ln, known) is None for ln in lines):
+        if any(parse_set_text(ln, known, links) is None for ln in lines):
             logger.info("WORKOUT_TEXT_BURST_TO_COACH user=%s session=%s lines=%s", user_id, ws_id, len(lines))
             return None
         reply = None
@@ -504,7 +506,7 @@ def apply_text_update(user_id: int, text: str) -> str | None:
         return reply
     session = get_session()
     try:
-        upd = parse_set_text(text, _session_exercises(session, ws_id))
+        upd = parse_set_text(text, _session_exercises(session, ws_id), links_for(user_id, session))
         if not upd:
             return None
         ws = session.get(WorkoutSession, ws_id)

@@ -2657,6 +2657,9 @@ def reply_tools(user) -> list:
         if config.CARD_LINK_FALLBACK_ENABLED:
             from agent_tools import SET_CARD_DELIVERY_TOOL
             tools.append(SET_CARD_DELIVERY_TOOL)
+        if getattr(config, "FIX_EXERCISE_MATCH_TOOL_ENABLED", True):
+            from agent_tools import FIX_EXERCISE_MATCH_TOOL      # which exercise a name is, for them (workouts/exercise_links.py)
+            tools.append(FIX_EXERCISE_MATCH_TOOL)
     if config.LOG_EVENT_TOOL_ENABLED:
         from agent_tools import LOG_EVENT_TOOL
         tools.append(LOG_EVENT_TOOL)
