@@ -39,13 +39,40 @@ For each message:
 - Otherwise set "already_english" to false and "english" to a faithful, natural English translation of the whole \
 message: keep the meaning, tone, numbers, units, emoji and line breaks; do not add, explain, soften or summarize. A \
 message that mixes English with another language is translated whole.
-- Text like [poll "title": a / b] is a poll: translate the title and the options and keep the brackets and quotes.
+- Bracketed markers are part of the text and keep their shape: translate the words inside the quotes and leave the \
+rest of the marker as it is. [poll "要连接日历吗？": 好 / 不，谢谢] becomes [poll "Connect your calendar?": Yes / No \
+thanks]; [picked "不，谢谢" on the poll "要连接日历吗？"] becomes [picked "No thanks" on the poll "Connect your \
+calendar?"]; [reacted 👍 to your text "明天见"] becomes [reacted 👍 to your text "See you tomorrow"]. A message \
+whose only non-English words are inside such quotes is not already English.
+- Markers with no quotes, such as [image attached], stay exactly as they are, wherever they are in a message.
 
 Messages:
 <<ITEMS>>
 
-Return ONLY a JSON list with one object per message, in the same order:
-[{"id": <id>, "english": "<the English>", "already_english": <true or false>}, ...]"""
+Answer with one object per message, in the same order, in "items". Write the answer once: no notes, no corrections, \
+no second version."""
+
+# The answer's shape, enforced by the API (structured outputs), so it is valid JSON by construction.
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "items": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "integer"},
+                    "english": {"type": "string"},
+                    "already_english": {"type": "boolean"},
+                },
+                "required": ["id", "english", "already_english"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["items"],
+    "additionalProperties": False,
+}
 
 
 def translatable(body) -> bool:
@@ -62,21 +89,42 @@ def source_hash(body) -> str:
 
 def _call_settings(model: str) -> dict:
     """The models after Haiku 4.5 think by default and thinking counts toward max_tokens (as in pantry_keeps.py)."""
+    fmt = {"format": {"type": "json_schema", "schema": SCHEMA}}
     if model.startswith("claude-haiku-4"):
-        return {"max_tokens": 8000}
-    return {"max_tokens": 16000, "output_config": {"effort": "low"}}
+        return {"max_tokens": 8000, "output_config": fmt}
+    return {"max_tokens": 16000, "output_config": {"effort": "low", **fmt}}
+
+
+def _answers(raw: str) -> list:
+    """The list of answers in what the model wrote. With structured outputs it is one {"items": [...]} object; should
+    the text ever carry more (a note and a corrected second version, as Haiku 5.5 once wrote without them), every
+    complete JSON value in it is read and the LAST list found wins."""
+    raw = (raw or "").replace("```json", "").replace("```", "")
+    decoder = json.JSONDecoder()
+    found, i = None, 0
+    while i < len(raw):
+        if raw[i] not in "[{":
+            i += 1
+            continue
+        try:
+            value, end = decoder.raw_decode(raw, i)
+        except ValueError:
+            i += 1
+            continue
+        if isinstance(value, dict) and isinstance(value.get("items"), list) and value["items"]:
+            found = value["items"]
+        elif isinstance(value, list) and value and all(isinstance(v, dict) for v in value):
+            found = value
+        i = end
+    if found is None:
+        raise ValueError("no answer list")
+    return found
 
 
 def _parse(raw: str, asked: set) -> dict:
     """{message id: (english or None, already_english)} for the ids that were asked about and answered usably."""
-    raw = (raw or "").strip().replace("```json", "").replace("```", "").strip()
-    if "[" in raw and "]" in raw:
-        raw = raw[raw.index("["):raw.rindex("]") + 1]
-    data = json.loads(raw)
-    if not isinstance(data, list):
-        raise ValueError("not a list")
     out = {}
-    for item in data:
+    for item in _answers(raw):
         if not isinstance(item, dict):
             continue
         try:

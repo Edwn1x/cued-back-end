@@ -30,7 +30,7 @@ def _open_admin(monkeypatch):
 def _items(kw) -> list:
     prompt = kw["messages"][0]["content"]
     start = prompt.index("Messages:\n") + len("Messages:\n")
-    return json.loads(prompt[start:prompt.index("\n\nReturn ONLY")])
+    return json.loads(prompt[start:prompt.index("\n\nAnswer with one")])
 
 
 def _model(anthropic_stub):
@@ -39,14 +39,14 @@ def _model(anthropic_stub):
 
     def reply(kw):
         items = _items(kw)
-        asked.append({"model": kw["model"], "items": items})
+        asked.append({"model": kw["model"], "items": items, "output_config": kw.get("output_config")})
         out = []
         for it in items:
             if it["text"] in TABLE:
                 out.append({"id": it["id"], "english": TABLE[it["text"]], "already_english": False})
             else:
                 out.append({"id": it["id"], "english": "", "already_english": True})
-        return "```json\n" + json.dumps(out, ensure_ascii=False) + "\n```"
+        return json.dumps({"items": out}, ensure_ascii=False)              # the structured-outputs shape
     anthropic_stub.reply_with(reply)
     return asked
 
@@ -85,6 +85,11 @@ def test_a_click_translates_the_thread_and_the_page_shows_it_tagged(db, client, 
 
     # One call to the cheap model, both directions, the placeholder left out, newest first.
     assert len(asked) == 1 and asked[0]["model"] == config.ADMIN_TRANSLATE_MODEL == "claude-haiku-5-5"
+    # The answer's shape is enforced by the API (structured outputs), at low effort.
+    oc = asked[0]["output_config"]
+    assert oc["effort"] == "low" and oc["format"]["type"] == "json_schema"
+    item = oc["format"]["schema"]["properties"]["items"]["items"]
+    assert item["required"] == ["id", "english", "already_english"] and item["additionalProperties"] is False
     assert [it["id"] for it in asked[0]["items"]] == [d.id, b.id, a.id]
     rows = _rows(db)
     assert set(rows) == {a.id, b.id, d.id}
@@ -227,3 +232,69 @@ def test_the_migration_makes_the_table_with_its_cascade(db):
             "JOIN information_schema.table_constraints tc ON tc.constraint_name = rc.constraint_name "
             "WHERE tc.table_name = 'message_translations'")).scalar()
     assert rule == "CASCADE"
+
+
+def _two_versions(kw, first: dict, second: dict | None, tail: str = "") -> str:
+    """What Haiku 5.5 once wrote without structured outputs: an answer, a note, and a corrected second answer."""
+    items = _items(kw)
+    one = [{"id": it["id"], "english": first.get(it["text"], ""), "already_english": it["text"] not in first}
+           for it in items]
+    out = json.dumps(one, ensure_ascii=False) + "\n\nWait, I need to correct message 2: the poll title and option must be translated.\n\n"
+    if second is not None:
+        two = [{"id": it["id"], "english": second.get(it["text"], ""), "already_english": it["text"] not in second}
+               for it in items]
+        out += json.dumps(two, ensure_ascii=False)
+    return out + tail
+
+
+PICKED = '[picked "不，谢谢" on the poll "要连接日历吗？"]'
+PICKED_EN = '[picked "No thanks" on the poll "Connect your calendar?"]'
+PHOTO = "晚饭，我的是最右边 [image attached]"
+PHOTO_EN = "Dinner, mine is the one on the far right [image attached]"
+
+
+def test_a_note_and_a_second_answer_after_the_first_the_last_one_wins(db, client, anthropic_stub):
+    u = make_user(db, name="Tester")
+    a = _msg(db, u, "in", ZH_IN)
+    p = _msg(db, u, "in", PICKED)
+    first = {ZH_IN: ZH_IN_EN, PICKED: PICKED}                             # the poll left in Chinese...
+    second = {ZH_IN: ZH_IN_EN, PICKED: PICKED_EN}                         # ...then corrected
+    anthropic_stub.reply_with(lambda kw: _two_versions(kw, first, second))
+    assert client.post(f"/admin/user/{u.id}/translate").status_code == 302
+    rows = _rows(db)
+    assert rows[a.id].english == ZH_IN_EN and rows[p.id].english == PICKED_EN
+
+
+def test_a_note_after_the_answer_with_no_second_one_keeps_the_answer(db, client, anthropic_stub):
+    u = make_user(db, name="Tester")
+    a = _msg(db, u, "in", ZH_IN)
+    anthropic_stub.reply_with(lambda kw: _two_versions(kw, {ZH_IN: ZH_IN_EN}, None, tail='[{"id": 1, "engl'))
+    client.post(f"/admin/user/{u.id}/translate")
+    assert _rows(db)[a.id].english == ZH_IN_EN
+
+
+def test_poll_markers_and_photo_captions_are_sent_whole_and_shown_translated(db, client, anthropic_stub):
+    TABLE_EXTRA = {PICKED: PICKED_EN, PHOTO: PHOTO_EN}
+    seen = []
+
+    def reply(kw):
+        items = _items(kw)
+        seen.append(kw)
+        return json.dumps({"items": [{"id": it["id"], "english": TABLE_EXTRA[it["text"]], "already_english": False}
+                                     for it in items]}, ensure_ascii=False)
+    anthropic_stub.reply_with(reply)
+    u = make_user(db, name="Tester")
+    p = _msg(db, u, "in", PICKED)
+    ph = _msg(db, u, "in", PHOTO)
+    client.post(f"/admin/user/{u.id}/translate")
+
+    assert {it["text"] for it in _items(seen[0])} == {PICKED, PHOTO}       # neither is taken for a bare placeholder
+    prompt = seen[0]["messages"][0]["content"]
+    assert 'becomes [picked "No thanks" on the poll "Connect your calendar?"]' in prompt
+    assert "[image attached], stay exactly as they are" in prompt
+    rows = _rows(db)
+    assert rows[p.id].english == PICKED_EN and rows[ph.id].english == PHOTO_EN
+
+    html = client.get(f"/admin/user/{u.id}?en=1").get_data(as_text=True)
+    assert "[picked &#34;No thanks&#34; on the poll &#34;Connect your calendar?&#34;]" in html
+    assert "far right [image attached]" in html
