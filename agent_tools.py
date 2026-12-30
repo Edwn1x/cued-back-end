@@ -6521,9 +6521,11 @@ SEND_STAT_CARD_TOOL = {
         "With nothing logged yet today it shows zeros against their targets: that does not answer a question "
         "about a single food or about whether their targets are right, but it can be a nudge when your line "
         "invites the first log of the day.\n"
-        "  week: their next 5 days, with deadlines/exams from the calendar and their planned lift "
-        "days. Use it when they're stressed about the week ('so cooked this week') or ask what's "
-        "coming.\n"
+        "  week: their next 5 days (the coming Mon-Fri on a weekend): everything on their calendar (exams, "
+        "things due, classes, other events) and their training days, a card's title when you gave it one. "
+        "Several of one kind on a day fold into one chip ('3 class'); what does not fit is '+N'. The result "
+        "lists every day's chips and what each holds. Use it when they're stressed about the week ('so cooked "
+        "this week') or ask what's coming.\n"
         "  progress: their week against its target (one cell a day, sessions and days of food logged). "
         "Use it when they ask how they're doing or how the week's going, and when the Sunday sit-down "
         "block tells you to.\n"
@@ -6584,9 +6586,13 @@ def handle_send_stat_card(user_id: int, tool_input: dict, *, message_id=None) ->
     if first:
         st.setdefault("stat_cards_first", []).append(kind)
     says = " · ".join(x for x in (state.get("headline"), state.get("subline")) if x) or state.get("subcaption") or ""
-    if kind == "week" and state.get("empty_note"):
-        says = f"empty grid — '{state['empty_note']}'"
     logger.info("STAT_CARD_QUEUED user=%s kind=%s first=%s says=%r", user_id, kind, first, says[:80])
+    if kind == "week":
+        # Day by day, chip by chip, and what went into each "+N": so the text never says what the picture does not.
+        when = "BEFORE your text" if first else "right after your reply"
+        return (f"ok: the {state['label']} card goes out {when}. It shows {state['subcaption']}. Each day as drawn "
+                f"(\"chip\" = what it holds):\n{stat_cards.week_says(state)}\n"
+                "Only what is listed here is on the card. Don't re-list it; one short line around it.")
     if first:
         return (f"ok: the {state['label']} card goes out BEFORE your text. It shows: {says or state['subcaption']}. "
                 "Don't repeat those numbers under it: write what it does not show.")

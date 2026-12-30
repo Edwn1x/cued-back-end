@@ -212,7 +212,7 @@ def test_week_card_sunday_night_shows_mon_to_fri_with_midterm_and_lift(db):
     assert by["tue"] == [{"text": "ochem", "tone": "exam"}]
     assert by["wed"] == [{"text": "legs", "tone": "lift"}]          # the day after pull
     assert by["mon"] == by["thu"] == by["fri"] == []
-    assert s["subcaption"] == "1 due · 1 lift day"
+    assert s["subcaption"] == "1 exam · 1 lift day"
 
 
 def test_week_card_continues_the_cycle_and_marks_today_done(db):
@@ -229,26 +229,35 @@ def test_week_card_continues_the_cycle_and_marks_today_done(db):
     assert s["week"][0]["today"] is True
     by = {d["dow"]: d["items"] for d in s["week"]}
     assert by["wed"] == [{"text": "push", "tone": "done"}]
-    assert by["fri"] == [{"text": "cs61c", "tone": "due"}, {"text": "pull", "tone": "lift"}]
+    # Training ranks above what is due (it is drawn at the foot of the day either way).
+    assert by["fri"] == [{"text": "pull", "tone": "lift"}, {"text": "cs61c", "tone": "due"}]
     assert by["sat"] == [{"text": "legs", "tone": "lift"}]
 
 
 def test_week_card_overflow_collapses_to_plus_n(db):
     from stat_cards import week_state
-    u = make_user(db)
-    for i in range(4):
+    u = make_user(db, confirmed_training_days="tue", current_split="ppl")
+    # Five kinds on one day: four chips fit, so three are drawn and the other two kinds' items go into "+N".
+    _deadline(u.id, "Ochem midterm", datetime(2026, 10, 6, 8, 0, tzinfo=PT))
+    for i in range(2):
         _deadline(u.id, f"Essay {i} due", datetime(2026, 10, 6, 9 + i, 0, tzinfo=PT))
+    _deadline(u.id, "Chem lecture", datetime(2026, 10, 6, 11, 0, tzinfo=PT))
+    _deadline(u.id, "Dentist", datetime(2026, 10, 6, 15, 0, tzinfo=PT))
+    _deadline(u.id, "Club meeting", datetime(2026, 10, 6, 18, 0, tzinfo=PT))
     tue = {d["dow"]: d for d in week_state(u.id, now_utc=SUN_NIGHT.astimezone(timezone.utc))["week"]}["tue"]
-    assert len(tue["items"]) == 2 and tue["more"] == 2
+    assert tue["items"] == [{"text": "ochem", "tone": "exam"}, {"text": "push", "tone": "lift"},
+                            {"text": "2 due", "tone": "due"}]
+    assert tue["more"] == 3
+    assert tue["hidden"] == ["class 'Chem lecture' 11am", "event 'Dentist' 3pm", "event 'Club meeting' 6pm"]
 
 
 def test_week_card_empty_grid_says_why(db):
     from stat_cards import week_state
     u = make_user(db)
     s = week_state(u.id, now_utc=SUN_NIGHT.astimezone(timezone.utc))
-    assert s["empty_note"] == "nothing due. tell me your lift days and they'll show here."
+    assert s["empty_note"] == "nothing on the calendar. tell me your lift days and they'll show here."
     u2 = make_user(db, confirmed_training_days="sat")      # training days, none in the window
-    assert week_state(u2.id, now_utc=SUN_NIGHT.astimezone(timezone.utc))["empty_note"] == "nothing due."
+    assert week_state(u2.id, now_utc=SUN_NIGHT.astimezone(timezone.utc))["empty_note"] == "nothing on the calendar."
     u3 = make_user(db, confirmed_training_days="mon")
     assert week_state(u3.id, now_utc=SUN_NIGHT.astimezone(timezone.utc))["empty_note"] is None
 
@@ -410,7 +419,7 @@ def test_driver_sends_a_stat_card_to_the_user_on_that_phone(client, db, sidecar,
                        json={"phone": "+19999999999", "action": "send_stat", "kind": "rsf"}).status_code == 404
 
 
-# ─── image mode: the card as a 2.5:1 picture (half the live bubble's height) ──
+# ─── image mode: the card as a 2.5:1 picture (half the live bubble's height); the week card 2:1 ──
 
 def test_image_route_draws_a_wide_png_and_is_token_gated(client, db, rsf_open):
     import io
@@ -421,7 +430,7 @@ def test_image_route_draws_a_wide_png_and_is_token_gated(client, db, rsf_open):
     for kind in ("rsf", "macros", "week"):
         r = client.get(f"/card/stat/{kind}/image.png?t={stat_token(kind, u.id)}&v=1")
         assert r.status_code == 200 and r.headers["Content-Type"] == "image/png", kind
-        assert Image.open(io.BytesIO(r.data)).size == (1200, 479)
+        assert Image.open(io.BytesIO(r.data)).size == ((1200, 600) if kind == "week" else (1200, 479))
     assert client.get(f"/card/stat/week/image.png?t={stat_token('rsf', u.id)}").status_code == 401
 
 
