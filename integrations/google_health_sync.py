@@ -508,8 +508,9 @@ def wearable_context(user, session) -> str:
         return ""
     synced = integ.updated_at
     if synced:
-        from timefmt import utc_now                      # the context clock (timefmt.pinned_clock)
-        mins = int((utc_now().replace(tzinfo=None) - synced).total_seconds() // 60)
+        from timefmt import pinned_now                   # the context clock, when one is pinned (timefmt.pinned_clock)
+        _pin = pinned_now()
+        mins = int(((_pin.replace(tzinfo=None) if _pin else _utcnow()) - synced).total_seconds() // 60)
         lines.append(f"synced {mins} min ago" if mins < 120 else f"synced {mins // 60}h ago")
     if getattr(config, "PLAIN_FACTS_ENABLED", False):
         lines.append("These come from a wrist device: estimates, not a medical reading. Scale weight is in WEIGHT.")

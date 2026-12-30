@@ -1037,9 +1037,12 @@ def build_loop_context(user, session, *, answering=None) -> str:
     # Mid-workout right now (founder, 2026-10-19): coach the session, never the clock.
     try:
         from workouts.session_ops import session_in_progress
-        from timefmt import utc_now as _ctx_now      # the context clock (timefmt.pinned_clock)
-        _sip = (session_in_progress(user.id, now=_ctx_now().replace(tzinfo=None))
-                if config.HEARTBEAT_SESSION_GUARD_ENABLED else None)
+        from timefmt import pinned_now as _pinned_now    # the context clock, when one is pinned (timefmt.pinned_clock)
+        _pin = _pinned_now()
+        if not config.HEARTBEAT_SESSION_GUARD_ENABLED:
+            _sip = None
+        else:
+            _sip = session_in_progress(user.id, now=_pin.replace(tzinfo=None)) if _pin else session_in_progress(user.id)
     except Exception:  # noqa: BLE001
         _sip = None
     if _sip:

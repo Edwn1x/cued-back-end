@@ -66,6 +66,11 @@ def utc_now() -> datetime:
     return pinned if pinned is not None else datetime.now(timezone.utc)
 
 
+def pinned_now() -> datetime | None:
+    """The moment pinned on this thread (aware UTC), or None when nothing is pinned."""
+    return getattr(_clock, "at", None)
+
+
 @_contextmanager
 def pinned_clock(at: datetime | None):
     """While the block runs, `utc_now()` on this thread is `at` (aware or naive UTC). None pins nothing."""
