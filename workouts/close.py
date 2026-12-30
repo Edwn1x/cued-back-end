@@ -74,7 +74,8 @@ def _send_summary_card(session_id: int, user_id: int, phone: str, text: str) -> 
         session.close()
     try:
         if _resolve_channel(user_id) == "imessage":
-            pid = _send_imessage_attachment(phone, summary_card.render_png(s), "workout.png", "image/png")
+            from card_theme import theme_for
+            pid = _send_imessage_attachment(phone, summary_card.render_png(s, theme_for(user_id)), "workout.png", "image/png")
             _log_message(user_id, text, "workout_summary", channel="imessage", provider_sid=pid, delivery_status="sent")
             return True
         send_sms(phone, summary_card.sms_text(s), user_id=user_id, message_type="workout_summary_layout")

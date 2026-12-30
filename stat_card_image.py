@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import io
 import os
+from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import lru_cache
 from types import SimpleNamespace
@@ -44,7 +45,7 @@ CHIP = {  # (background, text)
 }
 BADGE = {"amber": CHIP["due"], "red": CHIP["exam"], "green": CHIP["done"]}
 
-# The two appearances. The names above stay the dark one (charts.py and workouts/summary_card.py draw with them). The
+# The two appearances. The names above stay the dark one, for anything that imports them. The
 # light one is the stat card page's own light colours (stat_cards.py, :root). ON_BLUE is a word drawn on a blue fill:
 # FG in dark, as it always was, and white in light, where FG is near black.
 DARK = SimpleNamespace(BG=BG, FG=FG, MUTED=MUTED, TRACK=TRACK, CELL=CELL, TONE=TONE, CHIP=CHIP, BADGE=BADGE, ON_BLUE=FG)
@@ -65,6 +66,17 @@ _PAL: ContextVar = ContextVar("stat_card_palette", default=DARK)    # per render
 
 def _pal() -> SimpleNamespace:
     return _PAL.get()
+
+
+@contextmanager
+def palette(theme: str | None):
+    """Draw in `theme` ('light' / 'dark', default dark) inside the block: the card pictures here, and the pictures
+    drawn with these colours elsewhere (workouts/summary_card.py, charts.py)."""
+    token = _PAL.set(PALETTES.get(theme or "dark", DARK))
+    try:
+        yield _PAL.get()
+    finally:
+        _PAL.reset(token)
 
 _FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "fonts")
 
@@ -315,15 +327,11 @@ HEIGHT_PT = {"plan": PLAN_H_PT}
 
 
 def _draw(state: dict, theme: str | None = None) -> Image.Image:
-    P = PALETTES.get(theme or "dark", DARK)
-    token = _PAL.set(P)
-    try:
+    with palette(theme) as P:
         h = HEIGHT_PT.get(state["kind"], H_PT)
         img = Image.new("RGB", (_p(W_PT), _p(h)), P.BG)
         DRAW[state["kind"]](ImageDraw.Draw(img), state)
         return img.resize((OUT_W, int(round(OUT_W * h / W_PT))), Image.LANCZOS)
-    finally:
-        _PAL.reset(token)
 
 
 def render_png(state: dict, theme: str | None = None) -> bytes:

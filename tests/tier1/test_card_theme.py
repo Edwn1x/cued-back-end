@@ -127,3 +127,43 @@ def test_the_stat_page_asks_the_phone_only_on_the_list(pair, client, monkeypatch
 
 def test_the_switch_is_founder_first():
     assert "CARD_THEME_ENABLED" in trial.SWITCHES and "CARD_THEME_ENABLED" not in trial.ON_FOR_EVERYONE
+
+
+# ── the workout summary picture and the charts draw with the same colours ────
+
+SUMMARY = {"weekday": "tue", "minutes": 42, "template_key": "push", "volume_lb": 1235, "sets_done": 4, "pr_count": 1,
+           "exercises": [{"label": "Bench press", "sets": [(135, 5), (140, 4)], "pr": True}]}
+
+
+def _chart():
+    from datetime import date, timedelta
+    days = [date(2026, 12, 23) + timedelta(days=i) for i in range(3)]
+    return {"view": "bars", "days": days, "today": days[-1], "title": "Protein", "series": [{
+        "key": "protein", "title": "Protein", "unit": "g", "target": 150, "decimals": 0, "values": [120, None, 155],
+        "more_is_fine": True, "from_zero": True, "joins_gaps": False, "fills_up": True}]}
+
+
+def test_the_summary_and_the_chart_draw_light_when_asked_and_dark_otherwise():
+    import charts
+    from stat_card_image import DARK, LIGHT
+    from workouts import summary_card
+    assert _corner(summary_card.render_png(SUMMARY)) == DARK.BG
+    assert summary_card.render_png(SUMMARY) == summary_card.render_png(SUMMARY, "dark")
+    assert _corner(summary_card.render_png(SUMMARY, "light")) == LIGHT.BG
+    assert _corner(charts.render(_chart())) == DARK.BG
+    assert _corner(charts.render(_chart(), "light")) == LIGHT.BG
+    assert _corner(charts.render(_chart())) == DARK.BG                    # and back: nothing leaks
+
+
+def test_the_chart_send_draws_in_their_theme(pair, monkeypatch):
+    import card_theme, charts, sms
+    me, other = pair
+    card_theme.note_scheme(me.id, "light")
+    seen = []
+    monkeypatch.setattr(charts, "build", lambda uid, **spec: _chart())
+    monkeypatch.setattr(charts, "render", lambda chart, theme=None: seen.append(theme) or b"png")
+    monkeypatch.setattr(sms, "_send_imessage_attachment", lambda *a, **k: "sid")
+    monkeypatch.setattr(sms, "_log_message", lambda *a, **k: None)
+    charts.send(me.id, {"show": ["protein"]})
+    charts.send(other.id, {"show": ["protein"]})
+    assert seen == ["light", "dark"]
