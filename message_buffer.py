@@ -289,8 +289,12 @@ def buffer_message(phone: str, body: str, user_id: int, message_type: str,
         elapsed = max(0.0, now - arrived_at) if arrived_at is not None else 0.0
         min_remaining = float(getattr(config, "BUFFER_MIN_REMAINING_S", 1.0))
         if speculative and delay_override and delay_override[1] <= 0:
-            # No band at all: the turn starts as soon as the parts of this message are in.
-            min_remaining = float(getattr(config, "NO_WAIT_START_DELAY_S", 0.5))
+            # No band at all: the turn starts as soon as the parts of this message are in. When the
+            # newest is a photo with no words it waits a little longer (NO_WAIT_PHOTO_START_DELAY_S):
+            # its caption usually follows within seconds, and a caption landing after the model has
+            # started throws that call away. A caption arriving now restarts this timer on its own delay.
+            from inbound_band import start_delay
+            min_remaining = start_delay(new_message)
         delay = max(min_remaining, drawn - elapsed)
         timer = threading.Timer(delay, _flush_buffer, args=[phone, process_callback, token])
         timer.daemon = True
