@@ -26,6 +26,11 @@ ES = {
 }
 
 
+def _answer(items: list) -> str:
+    """What the translator answers under structured outputs: the one object, nothing around it."""
+    return json.dumps({"translations": items}, ensure_ascii=False)
+
+
 def _is_translate(kwargs) -> bool:
     return str(kwargs.get("system") or "").startswith("You translate")
 
@@ -40,7 +45,7 @@ def translator(anthropic_stub):
             return None
         texts = json.loads(kwargs["messages"][0]["content"])
         seen.append(texts)
-        return json.dumps([ES.get(t, t) for t in texts], ensure_ascii=False)
+        return _answer([ES.get(t, t) for t in texts])
     anthropic_stub.reply_with(_handler)
     return seen
 
@@ -169,7 +174,7 @@ def test_a_translation_that_changes_a_number_or_drops_a_link_sends_the_english(d
     def _sloppy(kwargs):
         if _is_translate(kwargs):
             texts = json.loads(kwargs["messages"][0]["content"])
-            return json.dumps(["Registré 4 series." if "3" in t else "Toca aquí" for t in texts], ensure_ascii=False)
+            return _answer(["Registré 4 series." if "3" in t else "Toca aquí" for t in texts])
     anthropic_stub.reply_with(_sloppy)
     u = make_user(db, language="es")
     sms.send_sms(u.phone, "Logged 3 sets.", user_id=u.id, message_type="workout_set")
@@ -246,7 +251,7 @@ def test_a_poll_whose_options_would_not_fit_goes_in_english(db, anthropic_stub, 
     def _long(kwargs):
         if _is_translate(kwargs):
             texts = json.loads(kwargs["messages"][0]["content"])
-            return json.dumps([t + " " + "x" * 60 for t in texts])
+            return _answer([t + " " + "x" * 60 for t in texts])
     anthropic_stub.reply_with(_long)
     u = make_user(db, language="es", preferred_channel="imessage", onboarding_step=3)
     polls.send_poll_to_user(u.id, "Want me to plan around that calendar?", ["No, leave it out", "Yes, use it"],
@@ -303,3 +308,37 @@ def test_a_card_whose_translation_failed_is_not_asked_again_on_every_set(db, ant
                                  layout={"caption": "Push · mon", "subcaption": f"{done}/12 sets — tap to log"})
     assert len(calls) == 1
     assert [p["layout"]["subcaption"] for p in posted] == [f"{d}/12 sets — tap to log" for d in range(1, 6)]
+
+
+# ── the answer is machine-checked (structured outputs, strict parse) ─────────
+
+def test_the_translator_is_held_to_one_json_object(db, sms_capture, translator, anthropic_stub):
+    import sms
+    u = make_user(db, language="es")
+    sms.send_sms(u.phone, "Logged 3 sets.", user_id=u.id, message_type="workout_set")
+    call = next(c for c in anthropic_stub.calls if _is_translate(c))
+    fmt = call["output_config"]["format"]
+    assert fmt["type"] == "json_schema"
+    assert fmt["schema"]["required"] == ["translations"] and fmt["schema"]["additionalProperties"] is False
+
+
+@pytest.mark.parametrize("answer", [
+    # A second thought after the answer (seen on a real Haiku 5.5 asked for a plain JSON list).
+    _answer(["Registré 3 series."]) + "\n\nWait, I need to correct message 1: " + _answer(["Hice 3 series."]),
+    "Here you go: " + _answer(["Registré 3 series."]),
+    "```json\n" + _answer(["Registré 3 series."]) + "\n```",
+    json.dumps(["Registré 3 series."]),
+    _answer(["Registré 3 series.", "Hice 3 series."]),
+    json.dumps({"translations": ["Registré 3 series."], "note": "also fine as 'Hice 3 series'"}),
+])
+def test_an_answer_with_anything_around_it_sends_the_english(db, sms_capture, anthropic_stub, answer):
+    import sms
+
+    def _chatty(kwargs):
+        if _is_translate(kwargs):
+            return answer
+    anthropic_stub.reply_with(_chatty)
+    u = make_user(db, language="es")
+    sms.send_sms(u.phone, "Logged 3 sets.", user_id=u.id, message_type="workout_set")
+    assert [b for _p, b in sms_capture] == ["Logged 3 sets."]
+    assert "Wait" not in _out(db, u.id)[0]

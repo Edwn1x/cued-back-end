@@ -312,42 +312,57 @@ def _system(tag: str) -> str:
     n = name(tag)
     return (
         f"You translate text messages from a fitness coach into {n} ({tag}). The app wrote them in English. You get a "
-        "JSON array of strings; answer with ONLY a JSON array of the same length and order, each item the matching "
-        "string in " + n + ".\n"
+        'JSON array of strings; answer with {"translations": [...]}, a list of the same length and order, each '
+        "item the matching string in " + n + ". Nothing before or after it.\n"
         f"- Write it the way the coach would text it in {n}: warm, short, everyday words, not formal.\n"
-        "- Keep exactly as they are: every placeholder in ⟦ ⟧ brackets (⟦L1⟧, ⟦N2⟧), every number (the same digits), names of people, "
-        "places, gyms, foods and apps, emoji, line breaks, and any line that is just ---.\n"
+        "- Keep exactly as they are: every placeholder in ⟦ ⟧ brackets (⟦L1⟧, ⟦N2⟧), every number (the same "
+        "digits), names of people, places, gyms, foods and apps, emoji, line breaks, and any line that is just ---.\n"
         f"- Any part already in {n} stays word for word. A string already all in {n} comes back unchanged.\n"
         "- Add nothing and drop nothing: no notes, no quotes, no explanations."
     )
 
 
+# The answer is machine-checked (PR #639 review): structured outputs hold the model to exactly this object, and the
+# reply is then parsed strictly, the whole text and nothing else. A real Haiku 5.5 asked for a JSON list in plain text
+# sometimes went on after it ("Wait, I need to correct message 5: ...") with a second answer; anything like that here
+# fails the parse and the English goes, so no commentary or second version can reach a person.
+OUTPUT_SCHEMA = {
+    "type": "object",
+    "properties": {"translations": {"type": "array", "items": {"type": "string"}}},
+    "required": ["translations"],
+    "additionalProperties": False,
+}
+
+
 def _call(texts: list[str], tag: str, *, user_id=None) -> list[str]:
-    """One model call: the list in, the list out. Raises on anything that is not a list of strings of that length."""
+    """One model call: the list in, the list out. Raises on anything but exactly {"translations": [one string per
+    text]}: a cut-off or refused answer, text around the object, a second object, a list of another length."""
     from llm_client import make_client
     model = config.LANGUAGE_TRANSLATE_MODEL
-    settings = ({"max_tokens": 2000} if model.startswith("claude-haiku-4")
-                else {"max_tokens": 4096, "output_config": {"effort": "low"}})
+    output_config = {"format": {"type": "json_schema", "schema": OUTPUT_SCHEMA}}
+    if not model.startswith("claude-haiku-4"):
+        output_config["effort"] = "low"
     client = make_client(timeout=config.LANGUAGE_TRANSLATE_TIMEOUT_S, max_retries=1)
-    resp = client.messages.create(model=model, system=_system(tag),
-                                  messages=[{"role": "user", "content": json.dumps(texts, ensure_ascii=False)}],
-                                  **settings)
+    resp = client.messages.create(model=model, system=_system(tag), max_tokens=4096, output_config=output_config,
+                                  messages=[{"role": "user", "content": json.dumps(texts, ensure_ascii=False)}])
     try:
         from cost_tracking import track
         track(user_id, SITE, model, resp)
     except Exception:  # pragma: no cover — cost tracking never blocks a text
         pass
-    if getattr(resp, "stop_reason", None) == "max_tokens":
-        raise ValueError("cut off at max_tokens")
-    raw = "".join(b.text for b in (resp.content or [])
-                  if getattr(b, "type", "text") == "text" and getattr(b, "text", None)).strip()
-    raw = raw.replace("```json", "").replace("```", "").strip()
-    if "[" in raw and "]" in raw:
-        raw = raw[raw.index("["):raw.rindex("]") + 1]
-    data = json.loads(raw)
-    if not isinstance(data, list) or len(data) != len(texts) or not all(isinstance(x, str) for x in data):
+    stop = getattr(resp, "stop_reason", None)
+    if stop != "end_turn":
+        raise ValueError(f"stopped on {stop}")
+    blocks = [b.text for b in (resp.content or []) if getattr(b, "type", "text") == "text"]
+    if len(blocks) != 1:
+        raise ValueError(f"{len(blocks)} text blocks, not one")
+    data = json.loads(blocks[0])                       # the whole text: anything before or after it is an error
+    if not isinstance(data, dict) or set(data) != {"translations"}:
+        raise ValueError("not the translations object")
+    out = data["translations"]
+    if not isinstance(out, list) or len(out) != len(texts) or not all(isinstance(x, str) for x in out):
         raise ValueError(f"not a list of {len(texts)} strings")
-    return data
+    return out
 
 
 def translate(texts: list[str], tag: str, *, user_id=None, kind: str = "text",
