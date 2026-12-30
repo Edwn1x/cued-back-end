@@ -733,15 +733,8 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
         # a photo with no words), and says no when another text arrived meanwhile.
         _gate_kwargs = {}
         if buffer_turn is not None:
-            from inbound_band import act_floor
-            _last = (buffer_turn.messages or [{}])[-1]
-            _last_words = (_last.get("body") or "").strip()
-            if _last.get("documents"):
-                # A PDF's stored body carries its "[file attached: …]" marker; the words are what is left.
-                from inbound_files import split_file_markers
-                _last_words = split_file_markers(_last_words)[0].strip()
-            _floor = act_floor(combined_body, bare_photo_last=bool(
-                (_last.get("images") or _last.get("image_url") or _last.get("documents")) and not _last_words))
+            from inbound_band import act_floor, is_bare_media
+            _floor = act_floor(combined_body, bare_photo_last=is_bare_media((buffer_turn.messages or [{}])[-1]))
             _gate_kwargs["commit_gate"] = buffer_turn.gate(_floor)
         from turn_gate import TurnSuperseded
         if user.id in config.REPLY_HOLD_USER_IDS:
@@ -1893,8 +1886,9 @@ def _process_inbound(session, user, from_number, body, message_sid, image_url, i
     # send the pic, then the words). Live 2026-09-15: the image flushed at 20s, the
     # caption landed the same second → two turns, two replies, two questions.
     # Hold a bare image longer so the words join it.
-    # (No-wait: no hold here — the model reads the photo meanwhile, and the turn waits for
-    # the caption at its gate, config.NO_WAIT_PHOTO_FLOOR_S.)
+    # (No-wait: no hold here — the turn starts config.NO_WAIT_PHOTO_START_DELAY_S after the photo,
+    # so a caption sent right behind it joins first; the model reads the photo meanwhile, and the
+    # turn waits for a later caption at its gate, config.NO_WAIT_PHOTO_FLOOR_S.)
     # A file with no words is the same shape: the ask usually follows the PDF.
     if (image_data or file_markers) and not (body or "").strip() and not no_wait:
         buffer_delay = (max(buffer_delay[0], config.PHOTO_BUFFER_S[0]),
