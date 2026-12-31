@@ -57,10 +57,37 @@ def test_their_own_words_for_finished_are_the_coachs_to_read(db, monkeypatch, te
     assert session_ops.apply_text_update(u.id, text) is None and closed == []
 
 
-def test_the_bare_word_still_closes_without_a_model_turn(db, monkeypatch):
+def _tick_one(db, ws):
+    from models import SetLog
+    row = db.query(SetLog).filter(SetLog.session_id == ws.id).order_by(SetLog.id).first()
+    row.done, row.actual_weight, row.actual_reps = True, 20, 12
+    db.commit()
+
+
+def test_the_bare_word_closes_and_the_coach_answers(db, monkeypatch):
+    """The card finishes in code; code sends no summary (the coach's words do), so the coach takes the turn. Before,
+    a text finish went out to silence."""
+    from workouts import session_ops
+    monkeypatch.setattr(config, "CARD_WORDS_FROM_COACH_ENABLED", True)
+    u, ws, closed = _open_session(db, monkeypatch)
+    _tick_one(db, ws)
+    assert session_ops.apply_text_update(u.id, "done") is None and closed == [(ws.id, "text")]
+
+
+def test_with_code_summaries_the_bare_word_closes_without_a_model_turn(db, monkeypatch):
+    from workouts import session_ops
+    monkeypatch.setattr(config, "CARD_WORDS_FROM_COACH_ENABLED", False)
+    u, ws, closed = _open_session(db, monkeypatch)
+    _tick_one(db, ws)
+    assert session_ops.apply_text_update(u.id, "done") == "" and closed == [(ws.id, "text")]
+
+
+def test_done_on_a_card_with_nothing_ticked_is_the_coachs_to_read(db, monkeypatch):
+    """Production 2026-12-30: the coach asked him to say when he had finished his sister's leftovers; he texted
+    "Done", and code closed an upper card he had never opened, logged nothing, and nobody answered."""
     from workouts import session_ops
     u, ws, closed = _open_session(db, monkeypatch)
-    assert session_ops.apply_text_update(u.id, "done") == "" and closed == [(ws.id, "text")]
+    assert session_ops.apply_text_update(u.id, "Done") is None and closed == []
 
 
 def test_a_burst_code_reads_in_full_is_applied_line_by_line(db, monkeypatch):
@@ -68,9 +95,10 @@ def test_a_burst_code_reads_in_full_is_applied_line_by_line(db, monkeypatch):
     from models import SetLog
     from workouts import card, session_ops
     monkeypatch.setattr(card, "refresh_card_async", lambda sid: None)
+    monkeypatch.setattr(config, "CARD_WORDS_FROM_COACH_ENABLED", True)
     u, ws, closed = _open_session(db, monkeypatch)
     out = session_ops.apply_text_update(u.id, "25x12\n25x10\ndone")
-    assert out == "" and closed == [(ws.id, "text")]
+    assert out is None and closed == [(ws.id, "text")], "the coach answers the sets and the finish together"
     db.expire_all()
     done = db.query(SetLog).filter(SetLog.session_id == ws.id, SetLog.done.is_(True)).order_by(SetLog.set_index).all()
     assert [(r.actual_weight, r.actual_reps) for r in done] == [(25, 12), (25, 10)]
