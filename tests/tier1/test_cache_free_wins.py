@@ -83,7 +83,12 @@ def test_the_stable_prefix_keeps_its_own_one_hour_breakpoints(db, anthropic_stub
     monkeypatch.setattr(config, "PROMPT_CACHE_TTL", "1h")
     user = make_user(db, onboarding_step=3)
     (first, *_rest) = _run_reply(user, anthropic_stub)
-    assert first["system_marks"] and all(m == {"type": "ephemeral", "ttl": "1h"} for m in first["system_marks"])
+    marks = first["system_marks"]
+    if config.RESTART_REUSES_CONTEXT_ENABLED:
+        # The person's context ends on a 5-minute breakpoint after them (test_restart_reuses_context_cache.py).
+        assert marks[-1] == {"type": "ephemeral"}
+        marks = marks[:-1]
+    assert marks and all(m == {"type": "ephemeral", "ttl": "1h"} for m in marks)
 
 
 def test_a_request_already_at_four_breakpoints_gets_no_fifth():

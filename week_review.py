@@ -127,8 +127,8 @@ def eating_day(user, session, now: datetime | None = None) -> dict | None:
     eaten by this time of day, and when their last item usually comes. None with fewer than EATING_DAY_MIN_DAYS days.
     A fact; it concludes nothing."""
     from models import Meal, active
-    from timefmt import local_day_bounds, resolve_tz
-    now = now or datetime.now(timezone.utc).replace(tzinfo=None)
+    from timefmt import local_day_bounds, resolve_tz, utc_now
+    now = now or utc_now().replace(tzinfo=None)      # the context clock (timefmt.pinned_clock)
     start_today, _ = local_day_bounds(user, now=now)
     offset = now - start_today
     rows = (active(session, Meal, user_id=user.id)

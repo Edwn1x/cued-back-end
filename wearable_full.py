@@ -333,7 +333,8 @@ def context(user, session, integ, *, now: datetime | None = None) -> str:
     """`## WEARABLE (fitbit)` with everything the watch sent, or "" when there is nothing recent."""
     from models import WearableDay
     tz = _tz(user)
-    ref = now or datetime.now(timezone.utc)
+    from timefmt import utc_now
+    ref = now or utc_now()                               # the context clock (timefmt.pinned_clock)
     if ref.tzinfo is None:
         ref = ref.replace(tzinfo=timezone.utc)
     today = ref.astimezone(tz).date()

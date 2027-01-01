@@ -20,7 +20,8 @@ import config
 
 
 def _utcnow() -> datetime:
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    from timefmt import utc_now          # the context clock: pinned while a restartable reply builds its context
+    return utc_now().replace(tzinfo=None)
 
 
 def _clip(text: str, n: int) -> str:
