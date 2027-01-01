@@ -303,18 +303,19 @@ def _listeners() -> list:
     import optout
     import gym_beats
     import receipts
-    from workouts import park, program
+    from workouts import program
     return [
         ("nightly recap switch", lambda p: nightly_recap._OFF_RE.search(p) or nightly_recap._ON_RE.search(p)),
         ("opt-out", lambda p: optout._TRIGGER_RE.match(p) or optout._is_pause(p.strip()) or optout.is_plain_request(p)),
         ("week-one exercise list", lambda p: program.LIST_RE.search(p)),
         ("gym line", lambda p: any(r.search(p) for r in (gym_beats.HANDLE_RE, gym_beats.STOP_RE, gym_beats.NOT_GOING_RE,
                                                           gym_beats.HEADING_OUT_RE))),
-        ("parked card", lambda p: park.is_ask_or_arrival(p)),
         ("pantry", lambda p: receipts.DEPLETE_RE.search(p) or receipts.INVENTORY_RE.search(p)),
     ]
     # Left out on purpose: the yes/no answers to an offer (water_offer, gym_beats YES_RE/NO_RE). They are answers,
     # not words a text tells them to type, and they match any quote that starts with "no" or "ok".
+    # Not here any more: "starting workout" and the like. The coach reads those now and sends the card with its tool
+    # (workouts/park.py lost its word list), so they are understood in any language and are translated like the rest.
 
 
 def is_command(phrase: str) -> bool:

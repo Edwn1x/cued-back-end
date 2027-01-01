@@ -386,7 +386,7 @@ def test_a_finished_card_shows_the_coach_what_was_never_done(db, client, climber
     client.post("/card/api/finish", headers=_auth(tok), json={})
     lines = card_lines(db, ws.id, closed=True)
     assert "stair climb NOT DONE" in lines, lines
-    assert "weighted pull up NOT DONE (it was planned as 4 × +35×5; no set was ticked)" in lines, lines
+    assert "weighted pull-up NOT DONE (it was planned as 4 × +35×5; no set was ticked)" in lines, lines   # their own name for it
     assert "dead hang (20 mm edge) DID 12 s (skipped: 5 × 10 s)" in lines and "still planned" not in lines, lines
     assert "hanging knee raise DID" in lines and "hanging knee raise NOT DONE" not in lines
     brief = recent_close_brief(climber)

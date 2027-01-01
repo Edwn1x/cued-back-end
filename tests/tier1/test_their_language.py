@@ -379,8 +379,6 @@ _TYPED = [
     ("nightly recap footer", "nightly_recap.FIRST_NOTE", ["'stop the recaps'"]),
     ("nightly recap off", "nightly_recap.OFF_REPLY", ["'recaps back on'"]),
     ("recap footer in double quotes", 'Text "stop the recaps" to turn these off.', ['"stop the recaps"']),
-    ("card start", "Quick version: text me what you eat or send a pic, say 'starting workout' for a card. "
-                   "Ask me anything, no dumb questions", ["'starting workout'"]),
     ("opt-out", "optout.CONFIRM_MSG", ["STOP", "'pause'"]),
     ("week-one list", "week_one.LIST_OFFER", ["'list'"]),
 ]
@@ -425,11 +423,13 @@ def test_an_answer_that_translates_the_words_to_type_sends_the_english(db, sms_c
 
 def test_the_words_kept_are_the_ones_a_listener_hears_and_no_others():
     import language
-    for words in ("stop the recaps", "recaps back on", "STOP", "pause", "list", "starting workout", "starting push",
+    for words in ("stop the recaps", "recaps back on", "STOP", "pause", "list",
                   "heading to the gym", "handle the line for me"):
         assert language.is_command(words), words
-    # the coach answers these (a tool, in any language), and ordinary quotes are left to be translated
+    # the coach answers these (a tool, in any language), and ordinary quotes are left to be translated. "starting
+    # workout" is one of them since the coach, not a word list, decides when a card goes (workouts/park.py).
     for words in ("stop the water reminders", "remind me to drink water", "no worries", "my guess", "yes", "",
+                  "starting workout", "starting push",
                   "this is a long sentence someone might quote to stop the recaps"):
         assert not language.is_command(words), words
     text, marks = language._protect("Don't stop now, say 'no worries' or 'stop the recaps'")
