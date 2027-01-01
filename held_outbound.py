@@ -152,7 +152,9 @@ def _deliver(row: HeldOutbound, send_note: bool) -> bool:
     if not _claim(row.id):
         return False
     if send_note:
-        _, err, timeout = _send_bubbles(row.phone, [config.IMESSAGE_HOLD_NOTE], None,
+        import language                                # the code's words: in their language when they have one
+        _, err, timeout = _send_bubbles(row.phone, [language.code_text(config.IMESSAGE_HOLD_NOTE, row.user_id,
+                                                                       kind=NOTE_TYPE)], None,
                                         row.user_id, NOTE_TYPE)
         if err is not None and not timeout:
             _rearm(row.id, row.attempts, err)

@@ -5609,6 +5609,8 @@ def handle_move_to_imessage(user_id: int, tool_input: dict, *, message_id=None) 
         body = _sms.normalize_for_sms(
             f"Tap this once and send the text it opens, I'll pick up over there: {link}\n\n"
             f"If my reply doesn't show up there, save that number as a contact, iPhone hides new numbers sometimes")
+    import language as _language                   # the code's words: in their language when they have one (language.py)
+    body = _sms.normalize_for_sms(_language.code_text(body, user_id, kind="imessage_invite"))
     try:
         sid = _sms._send_single(phone, body)
     except Exception as e:  # noqa: BLE001
@@ -6405,7 +6407,7 @@ def flush_after_reply(user_id: int, turn: dict) -> int:
                 if not str(out).startswith("ok"):
                     # The question still has to reach them: in words, the way a poll that cannot go always does.
                     logger.warning("POLL_AFTER_REPLY_FAILED user=%s out=%r", user_id, str(out)[:120])
-                    send_sms(phone, body["title"], user_id=user_id, message_type="freeform")
+                    send_sms(phone, body["title"], user_id=user_id, message_type="freeform", as_written=True)
             elif message_type == "chart":
                 import charts
                 charts.send(user_id, body)
@@ -8780,6 +8782,7 @@ _HANDLERS = {
     "send_share_card": handle_send_share_card,
     "send_chart": handle_send_chart,
     "set_day_reset": handle_set_day_reset,
+    "set_language": lambda user_id, tool_input, **kw: __import__("language").handle_set_language(user_id, tool_input, **kw),
     "save_menu": handle_save_menu,
     "stock_pantry": handle_stock_pantry,
     "get_weather": handle_get_weather,

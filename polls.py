@@ -57,6 +57,9 @@ MIN_OPTIONS = 2
 # The one refusal after which something IS already in the thread (the question bubble): a
 # caller that falls back to words must send the options, not the question again.
 QUESTION_OUT_PREFIX = "error: the question went out as a text bubble"
+# Polls whose words are the coach model's own (its send_poll tool, a check-in's poll) or a person's (the admin console):
+# they go out as written. Every other source is a poll the code asks, sent in their language (language.py).
+OWN_WORDS_SOURCES = ("coach", "heartbeat", "admin")
 
 _ROW_RE = re.compile(r'^\[poll "(?P<title>.*?)"(?: \((?P<topic>[^()]*)\))?: ')
 
@@ -522,12 +525,25 @@ def _send_poll_to_user(user_id: int, title, options, *, topic=None, source: str 
     finally:
         session.close()
 
+    # Their language (language.py): a poll the CODE asks (a reminder, setup, the Sunday review, the calendar ask) goes
+    # out in the language they asked for, title and options together or not at all; the coach's and the check-in's
+    # polls are its own words. The topic stays as the code named it (the gate keys on it), and the English row is
+    # kept on the row (edited_from) so the code that reads a tap can put the pick back (language.vote_in_english).
+    english_body = None
+    if source not in OWN_WORDS_SOURCES:
+        import language
+        sent_title, sent_opts = language.poll_texts(user_id, title, opts, max_title=MAX_TITLE_CHARS,
+                                                    max_option=MAX_OPTION_CHARS)
+        if (sent_title, sent_opts) != (title, opts):
+            english_body = poll_row_body(title, opts, topic_n)
+            title, opts = sent_title, sent_opts
     body = poll_row_body(title, opts, topic_n)
     channel = sms._resolve_channel(user_id)
     if channel != "imessage":
         # No polls over SMS: the same ask as a numbered list, same row type so the gate
         # and the window read it the same way.
-        sms.send_sms(phone, numbered_list(title, opts), user_id=user_id, message_type=POLL_MESSAGE_TYPE)
+        sms.send_sms(phone, numbered_list(title, opts), user_id=user_id, message_type=POLL_MESSAGE_TYPE,
+                     as_written=True)
         logger.info("POLL_SENT_AS_LIST user=%s source=%s title=%r n=%d", user_id, source, title, len(opts))
         return ("ok: they're on SMS so the ask went out as a numbered list (SMS can't do polls) — "
                 "they'll answer with a number or words; your reply is the one line around it")
@@ -537,7 +553,7 @@ def _send_poll_to_user(user_id: int, title, options, *, topic=None, source: str 
     try:
         if sms.outage_active():
             raise RuntimeError("imessage pipe is down (outage_active)")
-        sms.send_sms(phone, title, user_id=user_id, message_type=POLL_QUESTION_MESSAGE_TYPE)
+        sms.send_sms(phone, title, user_id=user_id, message_type=POLL_QUESTION_MESSAGE_TYPE, as_written=True)
     except Exception as e:  # noqa: BLE001 — nothing is out yet; the model asks in words
         logger.warning("POLL_QUESTION_SEND_FAILED user=%s source=%s err=%s", user_id, source, e)
         return "error: couldn't send the poll — ask in words instead (a short question with the options)"
@@ -547,7 +563,26 @@ def _send_poll_to_user(user_id: int, title, options, *, topic=None, source: str 
         logger.warning("POLL_SEND_FAILED user=%s source=%s title=%r err=%s", user_id, source, title, e)
         return (QUESTION_OUT_PREFIX + " but the poll itself didn't — send the "
                 "options in words now, one short line, don't repeat the question")
-    sms._log_message(user_id, body, POLL_MESSAGE_TYPE, channel="imessage", provider_sid=sid, delivery_status="sent")
+    row_id = sms._log_message(user_id, body, POLL_MESSAGE_TYPE, channel="imessage", provider_sid=sid,
+                              delivery_status="sent")
+    if english_body and row_id:
+        _keep_english(row_id, english_body)
     logger.info("POLL_SENT user=%s source=%s title=%r n=%d id=%s", user_id, source, title, len(opts), sid)
     return ("ok: poll sent as its own bubble with the question as a text bubble beside it — reply with "
             "nothing, or one short line of why you're asking; never restate the question or the options")
+
+
+def _keep_english(row_id: int, english_body: str) -> None:
+    """A poll that went out translated keeps the English row it was asked in (language.vote_in_english reads it)."""
+    try:
+        from models import get_session, Message
+        s = get_session()
+        try:
+            row = s.get(Message, row_id)
+            if row is not None:
+                row.edited_from = english_body
+                s.commit()
+        finally:
+            s.close()
+    except Exception as e:  # noqa: BLE001 — the poll is out; only the mapping back is lost
+        logger.warning("POLL_ENGLISH_KEEP_FAILED row=%s err=%s", row_id, e)

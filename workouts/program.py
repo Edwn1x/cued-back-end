@@ -22,6 +22,7 @@ program_brief(user, program) is the coach's explanation, in voice, as 2–3 bubb
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timezone
 
 import config
@@ -45,6 +46,11 @@ NO_SPLIT = {None, "", "none"}
 
 
 # ─── reading the person ──────────────────────────────────────────────────────
+
+
+# The week-one close's "Say 'list'" (week_one.LIST_OFFER): what handle_days_reply hears as asking for the list.
+# Module-level so language.py can keep the word as it is when that text goes out in another language.
+LIST_RE = re.compile(r"\b(list|exercises)\b", re.I)
 
 def level_of(user) -> str:
     lvl = (getattr(user, "experience", None) or "").strip().lower()
@@ -647,7 +653,7 @@ def handle_days_reply(user_id: int, text: str) -> str | None:
         offered = dict(user.program or {}) if user else {}
         done_at = getattr(user, "onboarding_completed_at", None) if user else None
         if (offered.get("list_offered") and len((text or "").strip()) <= 40
-                and re.search(r"\b(list|exercises)\b", (text or "").lower())
+                and LIST_RE.search(text or "")
                 and done_at and (datetime.now(timezone.utc).replace(tzinfo=None) - done_at).days < 3):
             from week_one import exercise_list
             return exercise_list(offered) or None

@@ -1303,6 +1303,13 @@ PANTRY_MAX_STOCKED_DAYS = 7
 # and a nightly pass takes off food that has been there twice as long as it keeps. Off: the list as it was.
 PANTRY_KEEPS_ENABLED = os.getenv("PANTRY_KEEPS_ENABLED", "true").lower() == "true"
 PANTRY_KEEPS_MODEL = os.getenv("PANTRY_KEEPS_MODEL", "claude-haiku-5-5")
+# Their language (language.py, 2026-12-30): users.language, set by the coach's set_language tool when someone asks to be
+# texted in another language (or back in English). The coach's context says it in one line, and a text the CODE wrote
+# (a fixed poll, a setup text, a card link line, a fallback) is translated at the door by LANGUAGE_TRANSLATE_MODEL.
+# Nobody with no language set is touched: no call, the same bytes. Off: no tool, no line, nothing translated.
+LANGUAGE_SETTING_ENABLED = os.getenv("LANGUAGE_SETTING_ENABLED", "true").lower() == "true"
+LANGUAGE_TRANSLATE_MODEL = os.getenv("LANGUAGE_TRANSLATE_MODEL", "claude-haiku-5-5")
+LANGUAGE_TRANSLATE_TIMEOUT_S = float(os.getenv("LANGUAGE_TRANSLATE_TIMEOUT_S", "20"))
 # RSF crowd meter + virtual line (integrations/rsf.py, occupancy.py, gym_beats.py,
 # integrations/waitwell/). All default off. The Density share token is the public
 # one embedded in recwell's crowd-meter page (see INVESTIGATION.md).

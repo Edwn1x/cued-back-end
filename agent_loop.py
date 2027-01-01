@@ -561,6 +561,14 @@ def build_loop_context(user, session) -> str:
     _pv = _plain_voice_block(user)
     if _pv:
         parts.append(_pv)
+    # THEIR LANGUAGE (language.py): the one line that says which language every text goes in, when it is not English.
+    try:
+        import language as _language
+        _lb = _language.context_block(user, tool=bool(config.LANGUAGE_SETTING_ENABLED))
+    except Exception:  # noqa: BLE001
+        _lb = None
+    if _lb:
+        parts.append(_lb)
 
     # GOAL (goals.py): what they are going for, the one-month mark, this week. At the top, on
     # every path that starts here: a reply, a heartbeat tick, a setup turn.
@@ -2624,6 +2632,10 @@ def reply_tools(user) -> list:
     if config.SET_DAY_RESET_TOOL_ENABLED:
         from agent_tools import SET_DAY_RESET_TOOL
         tools.append(SET_DAY_RESET_TOOL)
+    if config.LANGUAGE_SETTING_ENABLED:
+        # The language they asked to be texted in, as one setting (language.py), not a pile of memory notes.
+        from language import SET_LANGUAGE_TOOL
+        tools.append(SET_LANGUAGE_TOOL)
     if config.SAVE_MENU_TOOL_ENABLED:
         from agent_tools import SAVE_MENU_TOOL
         tools.append(SAVE_MENU_TOOL)

@@ -2790,7 +2790,7 @@ def _decide(user_id: int, *, allow_skip: bool = True) -> tuple[bool, str, dict]:
                     msg = _guard_schedule_claims(_enforce_briefing(msg, briefing, user_id), user_id)
                     msg = _second_look(user_id, msg)
                     if msg:                                   # "" = the look left nothing to say; the poll still asks
-                        send_sms(phone, msg, user_id=user_id, message_type="heartbeat")
+                        send_sms(phone, msg, user_id=user_id, message_type="heartbeat", as_written=True)
                 inp = poll_tool.input or {}
                 out = send_poll_to_user(user_id, inp.get("title"), inp.get("options"),
                                         topic=inp.get("topic"), source="heartbeat")
@@ -2988,7 +2988,7 @@ def heartbeat_tick(user_id: int):
             payload = looked
     if spoke:
         if not search.get("sent_inline"):
-            send_sms(phone, payload, user_id=user_id, message_type="heartbeat")
+            send_sms(phone, payload, user_id=user_id, message_type="heartbeat", as_written=True)
         # sent_inline: the text and/or poll already went out inside decide (text first, then
         # the question bubble, then the poll); the tick still records it as spoken.
         _log_tick(user_id, True, "spoke", payload, search=search)

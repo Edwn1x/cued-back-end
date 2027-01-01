@@ -973,8 +973,9 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
                         response_text = ""
                     turn = pop_turn_state(user.id)
                     if response_text:
+                        from agent_loop import _LOOP_DEGRADE_REPLY
                         send_sms(user.phone, response_text, user_id=user.id, message_type=message_type,
-                                 reply_to_sid=turn.get("reply_to"))
+                                 reply_to_sid=turn.get("reply_to"), as_written=response_text != _LOOP_DEGRADE_REPLY)
                     logged = bool(since) and meal_logged_since(session, user.id, since)
                     if logged and not (response_text or "").rstrip().endswith("?"):
                         send_sms(user.phone, intake_hook_line(user), user_id=user.id, message_type="onboarding")
@@ -1017,8 +1018,9 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
                         response_text = ""
                     turn = pop_turn_state(user.id)
                     if response_text:
+                        from agent_loop import _LOOP_DEGRADE_REPLY
                         send_sms(user.phone, response_text, user_id=user.id, message_type=message_type,
-                                 reply_to_sid=turn.get("reply_to"))
+                                 reply_to_sid=turn.get("reply_to"), as_written=response_text != _LOOP_DEGRADE_REPLY)
                     onboarding_meals.absorb_stats(user.id, combined_body)
                     session.expire_all()
                     fresh = session.get(User, user.id)
@@ -1130,8 +1132,11 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
             from agent_loop import _LOOP_DEGRADE_REPLY
             _fx = {"effect": turn["effect"]} if (turn.get("effect") and not loop_raised
                                                  and response_text != _LOOP_DEGRADE_REPLY) else {}
+            # The coach's own words go as written; the code-written stand-ins (a glitch, the loop's "Got it.") are
+            # the code's, and go out in their language when they have one set (language.py).
             send_sms(user.phone, response_text, user_id=user.id, message_type=message_type,
-                     reply_to_sid=turn.get("reply_to"), **_fx)
+                     reply_to_sid=turn.get("reply_to"),
+                     as_written=response_text not in (SAFE_GLITCH_REPLY, _LOOP_DEGRADE_REPLY, "Got it"), **_fx)
         else:
             logger.info("REACTION_ONLY_TURN user=%s — no text sent", user.id)
             typing_stop(user.id)
@@ -2236,16 +2241,22 @@ def internal_inbound():
             # The title comes from OUR row for that poll (provider_sid == poll_id), never from the
             # wire: iMessage polls have no title field (founder 2026-11-14: a person-to-person poll shows none either), so the sidecar's text may say
             # "" — and the open-poll gate matches a pick to its poll by title.
+            # A poll the code asked in their language (language.py): the code below reads the pick in the English it asked in.
+            try:
+                import language as _language
+                _code_vote = _language.vote_in_english(session, user.id, poll_vote)
+            except Exception:  # noqa: BLE001
+                _code_vote = poll_vote
             try:
                 # A tap on the "how much do you eat" poll is their answer, stored by code (intake_from_logs.py).
                 import intake_from_logs as _intake_from_logs
-                _intake_from_logs.on_vote(session, user, poll_vote)
+                _intake_from_logs.on_vote(session, user, _code_vote)
             except Exception as _e:  # noqa: BLE001 — the vote still reaches the coach as text
                 logger.warning("INTAKE_POLL_HOOK_FAILED user=%s err=%s", user.id, _e)
             try:
                 # A tap on the "plan around those calendars?" poll is their decision, applied by code (calendar_use.py).
                 import calendar_use as _calendar_use
-                _calendar_use.on_vote(session, user, poll_vote)
+                _calendar_use.on_vote(session, user, _code_vote)
             except Exception as _e:  # noqa: BLE001 — the vote still reaches the coach as text
                 logger.warning("CALENDAR_POLL_HOOK_FAILED user=%s err=%s", user.id, _e)
             from polls import vote_body
