@@ -6,7 +6,10 @@ coach is shown a picture only on the turn it arrives; after that the thread said
 else. It could not look, guessed there was a newer photo, and asked him to resend.
 
   - after a turn that read a photo, one line saying what was in it is saved on their message
-  - a later turn reads "[image attached: …]" where it read "[image attached]"
+  - a later turn reads "[image attached]" with the note on its own line, marked as the coach's own look at the photo
+    (production 2026-12-29: a note inside their line, "...a small dish of kimchi at the left edge", read as their
+    words, and the coach counted the kimchi in their meal)
+  - the note names a food only when it is clear, hedges when not, and keeps their plate apart from the rest
   - the note is written after the reply, by one small-model call, and a failure changes nothing
   - a photo without a note, and everything with the switch off, reads exactly as before
 """
@@ -99,15 +102,41 @@ def test_a_later_turn_reads_what_the_photo_showed(db):
         ctx = build_loop_context(s.get(User, user.id), s)
     finally:
         s.close()
-    assert f"[image attached: {NOTE}]" in ctx
-    assert "[image attached]" not in ctx.split("## RECENT CONVERSATION", 1)[1]
+    window = ctx.split("## RECENT CONVERSATION", 1)[1]
+    import photo_notes
+    their_line = next(ln for ln in window.splitlines() if ln.startswith(f"{user.name}") and "[image attached]" in ln)
+    assert NOTE not in their_line, "the note is not inside their own line"
+    assert f"    ({photo_notes.SEEN_LABEL}: {NOTE})" in window
+    assert window.index("[image attached]") < window.index(NOTE) < window.index("Is that including")
+    assert "[image attached:" not in window
 
 
 def test_a_photo_with_no_note_and_a_caption_read_as_they_did(db):
     import photo_notes
     assert photo_notes.shown("[image attached]", None) == "[image attached]"
     assert photo_notes.shown("is this ok [image attached]", "A protein bar, Barebells salty peanut, 55 g") == \
-        "is this ok [image attached: A protein bar, Barebells salty peanut, 55 g]"
+        f"is this ok [image attached]\n    ({photo_notes.SEEN_LABEL}: A protein bar, Barebells salty peanut, 55 g)"
+
+
+def test_the_note_reads_as_the_coachs_look_not_their_words():
+    import photo_notes
+    assert "not their words" in photo_notes.SEEN_LABEL and "your own look" in photo_notes.SEEN_LABEL
+    out = photo_notes.shown("lunch [image attached]", "A rice bowl; at the edge: a small dish, maybe kimchi")
+    said, seen = out.split("\n")
+    assert said == "lunch [image attached]" and "kimchi" not in said
+    assert seen.strip().startswith("(your own look at that photo") and seen.endswith("maybe kimchi)")
+    assert photo_notes.shown("", "A plate of eggs").startswith("[image attached]\n")
+
+
+def test_the_note_prompt_names_food_only_when_clear_and_keeps_their_plate_apart(db):
+    import photo_notes
+    client = _Client()
+    photo_notes.describe([IMG], client=client)
+    prompt = client.calls[0]["messages"][0]["content"][-1]["text"]
+    assert "Name a food or a product only when it is clear" in prompt
+    assert "maybe kimchi" in prompt, "it shows how to hedge a name it is not sure of"
+    assert "elsewhere on the table" in prompt and "at the edge" in prompt and "may not be theirs" in prompt
+    assert "One line" in prompt
 
 
 def test_several_photos_get_one_note_that_says_which_is_which(db):
@@ -125,7 +154,8 @@ def test_square_brackets_in_the_note_cannot_close_the_marker(db):
     import photo_notes
     note = photo_notes.describe([IMG], client=_Client("A label that reads [new] Fairlife 42g.\n"))
     assert note == "A label that reads (new) Fairlife 42g"
-    assert photo_notes.shown("[image attached]", note) == "[image attached: A label that reads (new) Fairlife 42g]"
+    assert photo_notes.shown("[image attached]", note) == \
+        f"[image attached]\n    ({photo_notes.SEEN_LABEL}: A label that reads (new) Fairlife 42g)"
 
 
 def test_a_failed_read_changes_nothing(db):

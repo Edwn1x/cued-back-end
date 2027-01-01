@@ -545,6 +545,32 @@ def _ends_on_the_shape_pointer(build):
     return with_pointer
 
 
+WORKOUT_ROW_EXERCISES = 6       # exercises shown per row in RECENT WORKOUTS; the rest are counted
+WORKOUT_ROW_NOTE_CHARS = 100    # the note saved with a row, cut at a word
+
+
+def _workout_contents(w) -> str:
+    """What a RECENT WORKOUTS row holds: its type, the exercises with their numbers, and the note saved with it.
+
+    Production 2026-12-28: the coach logged "kettlebell routine" with the note "exercises not given yet", then hours
+    later asked whether the kettlebell routine was still coming and said it would log it once it knew what was in it.
+    The block printed only id, date and type ("(logged)"), so it could not see the row it had written. Meals have
+    always shown their description; a workout now shows what is in it the same way."""
+    import re as _re
+    from day_recap import _exercise_bits
+    kind = " ".join(str(w.workout_type or "logged").replace("_", " ").split())[:30]
+    rows = [e for e in (w.exercises or []) if isinstance(e, dict) and e.get("name")]
+    bits = _exercise_bits(rows[:WORKOUT_ROW_EXERCISES])
+    more = len(rows) - WORKOUT_ROW_EXERCISES
+    out = f"{kind}: " + ", ".join(bits) + (f" +{more} more" if more > 0 else "") if bits else f"{kind}: no exercises written"
+    note = " ".join(str(w.user_notes or "").split())
+    if _re.fullmatch(r"card session #\d+", note):
+        note = "from the workout card"
+    elif len(note) > WORKOUT_ROW_NOTE_CHARS:
+        note = note[:WORKOUT_ROW_NOTE_CHARS].rsplit(" ", 1)[0] + "…"
+    return out + (f" (note: {note})" if note else "")
+
+
 @_ends_on_the_shape_pointer
 def build_loop_context(user, session) -> str:
     """The VOLATILE per-user block, injected AFTER the cached voice prefix.
@@ -1333,8 +1359,8 @@ def build_loop_context(user, session) -> str:
     workouts = (active(session, Workout, user_id=user.id)
                 .order_by(Workout.date.desc()).limit(5).all())
     if workouts:
-        wl = "\n".join(f"[id {w.id}] {_d(w.date)} ({w.workout_type})" for w in workouts)
-        parts.append(f"## RECENT WORKOUTS\n{wl}")
+        wl = "\n".join(f"[id {w.id}] {_d(w.date)} · {_workout_contents(w)}" for w in workouts)
+        parts.append(f"## RECENT WORKOUTS (what each row holds, as you logged it)\n{wl}")
 
     # 7c. Logger bridge — a coexisting user's empty day is not an unlogged day
     # (food_logger.context_block; everything in it is code-computed).
