@@ -856,6 +856,10 @@ def _compose(user, row: Reminder, also: list | None = None) -> str:
         _pv = _plain_voice_block(user)
         if _pv:
             system.append({"type": "text", "text": _pv})
+        import language as _language
+        _lb = _language.context_block(user, tool=False)     # a reminder is written in their language (language.py)
+        if _lb:
+            system.append({"type": "text", "text": _lb})
         day = _day_context(user, row)
         if day:
             system.append({"type": "text", "text": "## THEIR DAY SO FAR (from the log and the thread)\n" + day})

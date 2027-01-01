@@ -435,6 +435,9 @@ def _build_system_prompt(user) -> str:
     from plain_voice import prompt_block as _plain_voice_block
     identity = identity_prompt()
     _pv = _plain_voice_block(user)
+    import language as _language
+    _lb = _language.context_block(user, tool=False)         # their language, when they asked for one (language.py)
+    _pv = "\n\n".join(b for b in (_pv, _lb) if b) or None
     voice_section = f"{_pv}\n\n---\n\n" if _pv else ""
     safety = load_skill("safety")
     experience_context = _get_experience_context(user)
@@ -3038,7 +3041,7 @@ def maybe_complete(absorbed: "Absorbed", incoming_message: str, *, system_prompt
         if text and text.strip() and week_one.enabled_for(user_row):
             reaction = text.strip()          # rides in the close's first bubble (two bubbles, not three)
         elif text and text.strip():
-            send_sms(user_row.phone, text, user_id=user_row.id, message_type="onboarding")
+            send_sms(user_row.phone, text, user_id=user_row.id, message_type="onboarding", as_written=True)
     if early:
         logger.info("ONBOARDING_EARLY_EXIT user=%s wants_workout=True learned_later=%s",
                     user_row.id, [f[0] for f in missing_after])
@@ -3168,7 +3171,7 @@ def handle_onboarding_reply(user, incoming_message: str, *, continuation: bool =
                                                       strict=_goal_first(user_row))
     if wants_workout and card_missing:
         text = _build_card_ask(user_row, incoming_message, system_prompt, card_missing)
-        send_sms(user_row.phone, text, user_id=user_row.id, message_type="onboarding")
+        send_sms(user_row.phone, text, user_id=user_row.id, message_type="onboarding", as_written=True)
         logger.info("ONBOARDING_REPLY mode=card_ask user=%s still_unknown=%s card_missing=%s",
                     user_row.id, [f[0] for f in missing_after], [f[0] for f in card_missing])
         return False
@@ -3196,7 +3199,7 @@ def handle_onboarding_reply(user, incoming_message: str, *, continuation: bool =
                         user_row.id, reason, (text or "")[:120], remaining_names)
             _react_thumbs(user_row.id)
             return False
-        send_sms(user_row.phone, text, user_id=user_row.id, message_type=out_type)
+        send_sms(user_row.phone, text, user_id=user_row.id, message_type=out_type, as_written=True)
         logger.info(f"ONBOARDING_REPLY mode={mode} user={user_row.id} still_unknown={remaining_names}")
         return False
     if mode == "big_ask":

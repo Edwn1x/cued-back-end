@@ -69,9 +69,11 @@ def _event(kind: str, site: str, *, server_tools=None, read=None, wrote=None, de
 
 
 def _cached_prefix(system):
-    """The system blocks through the last one carrying a 1-hour cache_control, or None
-    when there is nothing a keep-alive can hold (string system, no breakpoint, or a
-    5-minute TTL — pinging every 4 minutes would cost more than the writes it saves)."""
+    """The system blocks through the last 1-hour cache_control before any 5-minute one, or None
+    when there is nothing a keep-alive can hold (string system, no breakpoint, or a first
+    breakpoint with a 5-minute TTL — pinging every 4 minutes would cost more than the writes
+    it saves). A 5-minute breakpoint after the 1-hour ones (the person's context on a reply,
+    config.RESTART_REUSES_CONTEXT_ENABLED) ends the held prefix: it is never kept alive."""
     if not isinstance(system, list):
         return None
     last = None
@@ -79,7 +81,7 @@ def _cached_prefix(system):
         cc = block.get("cache_control") if isinstance(block, dict) else None
         if cc:
             if cc.get("ttl") != "1h":
-                return None
+                break
             last = i
     return None if last is None else system[: last + 1]
 

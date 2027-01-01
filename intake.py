@@ -50,7 +50,7 @@ logger = logging.getLogger("cued.intake")
 # the rest are coaching-time knobs. Everything else the coach has, intake has.
 EXCLUDED_TOOLS = frozenset({
     "set_targets", "start_workout_session", "reset_workout_session", "swap_card_exercise",
-    "set_lift_anchors", "adjust_program", "save_routine", "reconstruct_routine_from_history",
+    "set_lift_anchors", "adjust_program", "save_routine", "reconstruct_routine_from_history", "fix_exercise_match",
     "pause_training", "set_checkin_level", "set_food_logger", "set_day_reset",
     "send_stat_card", "send_chart", "schedule_rundown", "send_with_effect",
 })
@@ -420,7 +420,7 @@ def handle_turn(user, combined_body: str, message_type: str, *, image_url=None, 
             typing_stop(user_row.id)
         else:
             send_sms(user_row.phone, text, user_id=user_row.id, message_type=out_type,
-                     reply_to_sid=turn.get("reply_to"))
+                     reply_to_sid=turn.get("reply_to"), as_written=True)     # the loop's own words (language.py)
             logger.info("ONBOARDING_REPLY mode=continuation user=%s still_unknown=%s path=loop", user_row.id, remaining)
     elif not text:
         # Silence is not a setup reply: the loop's 👍 went up, but setup needs its question.

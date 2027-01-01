@@ -43,19 +43,21 @@ def test_a_variant_of_another_lift_is_its_own_exercise(name):
 
 
 @pytest.mark.parametrize("name,slug", [
-    ("bench", "bench_press"), ("bench press", "bench_press"), ("dumbbell bench", "bench_press"),
-    ("incline", "incline_db_press"), ("incline bench", "incline_db_press"), ("incline press", "incline_db_press"),
+    ("bench", "bench_press"), ("bench press", "bench_press"), ("dumbbell bench", None),
+    ("incline", None), ("incline bench", None), ("incline press", None),
     ("incline db press", "incline_db_press"), ("incline dumbbell press", "incline_db_press"),
-    ("row", "barbell_row"), ("rows", "barbell_row"), ("barbell row", "barbell_row"),
+    ("row", None), ("rows", None), ("barbell row", "barbell_row"),
     ("seated cable row", "seated_cable_row"), ("cable row", "seated_cable_row"), ("inverted row", "inverted_row"),
-    ("curls", "barbell_curl"), ("barbell curl", "barbell_curl"), ("db curl", "dumbbell_curl"),
+    ("curls", None), ("barbell curl", "barbell_curl"), ("db curl", "dumbbell_curl"),
     ("dumbbell curl", "dumbbell_curl"), ("hammer curls", "hammer_curl"), ("preacher curl", "preacher_curl"),
     ("leg curl", "leg_curl"), ("cable curl", "cable_curl"),
     ("squat", "squat"), ("back squat", "squat"), ("ohp", "overhead_press"), ("lat pulldown", "lat_pulldown"),
     ("rdl", "romanian_deadlift"), ("dumbbell lateral raise", "lateral_raise"), ("pull-ups", None),
-    ("chest press", "chest_press_machine"), ("rear delt fly", "rear_delt_fly"),
+    ("chest press", None), ("rear delt fly", "rear_delt_fly"),
 ])
 def test_the_lifts_it_matched_before_still_match(name, slug):
+    """Exact names and whole aliases still link (2026-12-30, workouts/exercise_names.py). A bare word or a name that
+    does not say which lift it is ("row", "curls", "incline", "dumbbell bench", "chest press") is their own exercise."""
     from workouts.templates import slug_for_name
     assert slug_for_name(name) == slug, name
 
@@ -64,7 +66,7 @@ def test_the_card_swap_resolver_gets_it_right_too():
     from card_page import resolve_exercise_name
     assert resolve_exercise_name("chest supported row", set()) == ("chest_supported_row", "chest supported row")
     assert resolve_exercise_name("incline curl", set()) == ("incline_curl", "incline curl")
-    assert resolve_exercise_name("rows", set())[0] == "barbell_row"
+    assert resolve_exercise_name("rows", set()) == ("row", "rows")
 
 
 # ─── 2. a long free-text name fits the columns ───────────────────────────────

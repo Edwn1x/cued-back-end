@@ -709,7 +709,7 @@ def _log_turn_latency(user_id: int, timing: dict, t_flush: float, marks: dict) -
 
 def process_buffered_message(user_id: int, combined_body: str, message_type: str, image_url: dict = None,
                              images: list = None, continuation: bool = False, timing: dict = None,
-                             buffer_turn=None, documents: list = None):
+                             buffer_turn=None, documents: list = None, row_ids: list = None):
     """Called by the message buffer after the delay expires. Processes the combined message and sends a response.
     `documents`: the PDF blocks that rode in on this turn (inbound_files.py). Like a photo, a file makes the
     turn the model's — none of the answered-in-code text shortcuts below fire on it.
@@ -719,8 +719,11 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
     `buffer_turn`: no-wait replies (message_buffer.Turn) — this turn started without a wait and may be
     thrown away at the loop's gate if another text lands before it acts (TurnSuperseded, caught at the
     bottom: nothing is sent and the buffer runs the turn again with every text). Every path that runs the
-    loop asks the gate — setup or not; a path that answers in code acts at once, as before."""
+    loop asks the gate — setup or not; a path that answers in code acts at once, as before.
+    `row_ids`: the stored ids of the texts in this turn, in order (message_buffer). The reply loop leaves them out of
+    the context block it caches, since the turn's own message carries them (agent_loop.run_agent_loop answering=)."""
     _t_flush = _monotonic()
+    _body_in = combined_body
     _marks: dict = {}
     from turn_gate import TurnSuperseded as _TurnSuperseded
     session = get_session()
@@ -749,6 +752,21 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
         _last_in = (session.query(_Msg.id).filter(_Msg.user_id == user_id, _Msg.direction == "in")
                     .order_by(_Msg.id.desc()).first())
         inbound_id = _last_in[0] if _last_in else None
+        # The texts this turn answers, so the loop can leave them out of the context it caches (they ride in the
+        # message it answers). Only when every text of the turn has its stored id; a turn that can be thrown away
+        # also builds that context against the arrival of its first text, so its restart reads the same clock.
+        _ids = [i for i in (row_ids or []) if i is not None]
+        _turn_kwargs = {}
+        if _ids and len(_ids) == len(row_ids or []):
+            _turn_kwargs["answering"] = _ids
+            if buffer_turn is not None:
+                try:
+                    from datetime import datetime as _dt_first
+                    _first = (buffer_turn.messages or [{}])[0].get("received_at")
+                    if _first:
+                        _turn_kwargs["clock_at"] = _dt_first.fromisoformat(_first)
+                except Exception as e:  # noqa: BLE001 — the real clock then
+                    logger.warning("TURN_CLOCK_FAILED user=%s err=%s", user_id, e)
         # Release the connection NOW. Everything below is the model turn (seconds to a
         # minute; a hung call, minutes) and it must not run inside an open transaction:
         # on 2026-09-11 a connection left "idle in transaction" through a turn held a
@@ -909,21 +927,6 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
                 _code_reply_done(user.id)
                 return
 
-        # A parked card (workouts/park.py: sent off a mention hours early → held) goes out
-        # the moment the whole message says they're going / there / want it — in code, no
-        # model turn (founder 2026-10-22: the card when they're at the gym, not at 3pm).
-        if (user.onboarding_step or 0) >= 3 and not (image_url or documents):
-            try:
-                from workouts.park import release_parked_card
-                released = release_parked_card(user.id, combined_body)
-            except Exception as e:  # noqa: BLE001
-                logger.error("WORKOUT_CARD_RELEASE_FAILED user=%s err=%s", user.id, e, exc_info=True)
-                released = None
-            if released:
-                _react_to_latest_inbound(user.id, "like")
-                _code_reply_done(user.id)
-                return
-
         # Workout card, Phase 4: with a session open, a terse set ('190 x4',
         # 'only got 3', 'skipped incline') or a close ('done') is handled in code —
         # exactly one line back ('swapped it in.' / the PR line), never a model turn.
@@ -976,7 +979,8 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
                     response_text = run_agent_loop(user, combined_body, message_type, image_data=image_url,
                                                    image_data_list=images, continuation=continuation,
                                                    documents=documents,
-                                                   message_id=inbound_id, **_gate_kwargs)
+                                                   message_id=inbound_id, **_gate_kwargs,
+                                                   **(_turn_kwargs if combined_body == _body_in else {}))
                 except TurnSuperseded:
                     raise
                 except Exception as e:  # noqa: BLE001
@@ -988,8 +992,9 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
                         response_text = ""
                     turn = pop_turn_state(user.id)
                     if response_text:
+                        from agent_loop import _LOOP_DEGRADE_REPLY
                         send_sms(user.phone, response_text, user_id=user.id, message_type=message_type,
-                                 reply_to_sid=turn.get("reply_to"))
+                                 reply_to_sid=turn.get("reply_to"), as_written=response_text != _LOOP_DEGRADE_REPLY)
                     logged = bool(since) and meal_logged_since(session, user.id, since)
                     if logged and not (response_text or "").rstrip().endswith("?"):
                         send_sms(user.phone, intake_hook_line(user), user_id=user.id, message_type="onboarding")
@@ -1018,7 +1023,8 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
                     response_text = run_agent_loop(user, combined_body, message_type, image_data=image_url,
                                                    image_data_list=images, continuation=continuation,
                                                    documents=documents,
-                                                   message_id=inbound_id, **_gate_kwargs)
+                                                   message_id=inbound_id, **_gate_kwargs,
+                                                   **(_turn_kwargs if combined_body == _body_in else {}))
                 except TurnSuperseded:
                     raise
                 except Exception as e:  # noqa: BLE001
@@ -1032,8 +1038,9 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
                         response_text = ""
                     turn = pop_turn_state(user.id)
                     if response_text:
+                        from agent_loop import _LOOP_DEGRADE_REPLY
                         send_sms(user.phone, response_text, user_id=user.id, message_type=message_type,
-                                 reply_to_sid=turn.get("reply_to"))
+                                 reply_to_sid=turn.get("reply_to"), as_written=response_text != _LOOP_DEGRADE_REPLY)
                     onboarding_meals.absorb_stats(user.id, combined_body)
                     session.expire_all()
                     fresh = session.get(User, user.id)
@@ -1092,7 +1099,8 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
                 response_text = run_agent_loop(user, combined_body, message_type, image_data=image_url,
                                                image_data_list=images, continuation=continuation,
                                                documents=documents,
-                                               message_id=inbound_id, **_gate_kwargs, **_late_kwargs)
+                                               message_id=inbound_id, **_gate_kwargs, **_late_kwargs,
+                                               **(_turn_kwargs if combined_body == _body_in else {}))
             except TurnSuperseded:
                 raise
             except Exception as e:
@@ -1145,8 +1153,11 @@ def process_buffered_message(user_id: int, combined_body: str, message_type: str
             from agent_loop import _LOOP_DEGRADE_REPLY
             _fx = {"effect": turn["effect"]} if (turn.get("effect") and not loop_raised
                                                  and response_text != _LOOP_DEGRADE_REPLY) else {}
+            # The coach's own words go as written; the code-written stand-ins (a glitch, the loop's "Got it.") are
+            # the code's, and go out in their language when they have one set (language.py).
             send_sms(user.phone, response_text, user_id=user.id, message_type=message_type,
-                     reply_to_sid=turn.get("reply_to"), **_fx)
+                     reply_to_sid=turn.get("reply_to"),
+                     as_written=response_text not in (SAFE_GLITCH_REPLY, _LOOP_DEGRADE_REPLY, "Got it"), **_fx)
         else:
             logger.info("REACTION_ONLY_TURN user=%s — no text sent", user.id)
             typing_stop(user.id)
@@ -1639,8 +1650,8 @@ def _process_inbound(session, user, from_number, body, message_sid, image_url, i
     # presence signal: the stored row must record that media arrived (the base64
     # never persists), or the window can't distinguish "no image ever came" from
     # "image came, detail not saved" — the tenders-confabulation gap.
-    log_incoming(user.id, turn_body if turn_body is not None else body, has_image=image_url is not None,
-                     channel=channel, provider_sid=provider_sid, reply_to_sid=reply_to_sid)
+    _row_id = log_incoming(user.id, turn_body if turn_body is not None else body, has_image=image_url is not None,
+                           channel=channel, provider_sid=provider_sid, reply_to_sid=reply_to_sid)
 
     # "Read" the moment it lands (founder 2026-09-22: "read receipt as soon as they
     # send their message, then the typing animation"). Every branch below — ack 👍,
@@ -1928,6 +1939,7 @@ def _process_inbound(session, user, from_number, body, message_sid, image_url, i
         delay_override=buffer_delay,
         arrived_at=arrived_at,
         speculative=no_wait,
+        row_id=_row_id,
     )
 
     # Return empty TwiML immediately — response comes later via the buffer
@@ -2251,16 +2263,22 @@ def internal_inbound():
             # The title comes from OUR row for that poll (provider_sid == poll_id), never from the
             # wire: iMessage polls have no title field (founder 2026-11-14: a person-to-person poll shows none either), so the sidecar's text may say
             # "" — and the open-poll gate matches a pick to its poll by title.
+            # A poll the code asked in their language (language.py): the code below reads the pick in the English it asked in.
+            try:
+                import language as _language
+                _code_vote = _language.vote_in_english(session, user.id, poll_vote)
+            except Exception:  # noqa: BLE001
+                _code_vote = poll_vote
             try:
                 # A tap on the "how much do you eat" poll is their answer, stored by code (intake_from_logs.py).
                 import intake_from_logs as _intake_from_logs
-                _intake_from_logs.on_vote(session, user, poll_vote)
+                _intake_from_logs.on_vote(session, user, _code_vote)
             except Exception as _e:  # noqa: BLE001 — the vote still reaches the coach as text
                 logger.warning("INTAKE_POLL_HOOK_FAILED user=%s err=%s", user.id, _e)
             try:
                 # A tap on the "plan around those calendars?" poll is their decision, applied by code (calendar_use.py).
                 import calendar_use as _calendar_use
-                _calendar_use.on_vote(session, user, poll_vote)
+                _calendar_use.on_vote(session, user, _code_vote)
             except Exception as _e:  # noqa: BLE001 — the vote still reaches the coach as text
                 logger.warning("CALENDAR_POLL_HOOK_FAILED user=%s err=%s", user.id, _e)
             from polls import vote_body

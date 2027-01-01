@@ -45,7 +45,8 @@ def send_card(phone: str, url: str, live: bool = True, layout: dict | None = Non
     Spectrum extension's sheet (the overlay)."""
     payload = {"phone": phone, "url": url, "live": live}
     if layout:
-        payload["layout"] = layout
+        import language                    # the captions in their language when they have one; the picture stays
+        payload["layout"] = language.card_layout(phone, layout)
     data = _post("/send-card", payload)
     logger.info("CARD_SENT phone_last4=%s id=%s live=%s url=%s", phone[-4:], data.get("provider_message_id"), live, url)
     return {"provider_message_id": data.get("provider_message_id"), "card_session": data.get("card_session")}
@@ -56,6 +57,7 @@ def update_card(phone: str, card_session: dict, url: str, live: bool | None = No
     if live is not None:
         payload["live"] = live
     if layout:
-        payload["layout"] = layout
+        import language
+        payload["layout"] = language.card_layout(phone, layout)
     _post("/update-card", payload)
     logger.info("CARD_UPDATED phone_last4=%s id=%s url=%s", phone[-4:], (card_session or {}).get("id"), url)

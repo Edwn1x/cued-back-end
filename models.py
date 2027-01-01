@@ -176,6 +176,8 @@ class User(Base):
     prefers_card_link = Column(Boolean, default=False)
     # Plain English instead of the campus slang (plain_voice.py): True / False by hand, None = by age.
     plain_voice = Column(Boolean, default=None)
+    # The language they asked to be texted in (language.py): a tag like 'es' or 'zh-Hans'. None = English.
+    language = Column(String(20), default=None)
     delivered_coaching_points = Column(Text, default=None)  # capped list of recommendations already given — prevents repetition
     last_compressed_message_id = Column(Integer, default=None)  # watermark for Phase B summary/raw-history boundary
     last_episodic_message_id = Column(Integer, default=None)  # Phase 5 watermark: episodic digest idempotency (independent of the summary watermark)
@@ -211,6 +213,8 @@ class User(Base):
     # The connect offers and the first card follow from here, in order, one at a time.
     onboarding_completed_at = Column(DateTime, default=None)
     card_opened_at = Column(DateTime, default=None)
+    # 'light' / 'dark': their phone's appearance, as a page of ours saw it (card_theme.py). Card pictures are drawn in it.
+    card_theme = Column(String(8), default=None)
     card_explained_at = Column(DateTime, default=None)
     # Layered wake model (wake_model.py): stamped (naive UTC) on EVERY inbound text or
     # tapback and EVERY workout-card open — the latest moment we saw them on their phone.
@@ -272,6 +276,11 @@ class User(Base):
     # and for its family (bench → incline / fly / pushdown). Live 2026-09-15 (user 33):
     # a 137 lb never-trained woman got bench 135 on her first card and did 35.
     lift_anchors = Column(JSON, default=None)
+    # The coach's fixes for which exercise a name is, for this person (workouts/exercise_links.py, 2026-12-30):
+    # {key(name): {"name", "id", "label", "action", "code_had", "was", "why", "at"}}. The one matcher
+    # (workouts/exercise_names.py) reads these before its own: "db bench" is their dumbbell bench press, their
+    # "calf raise" is their own seated one and not the library's. None = no fixes.
+    exercise_links = Column(JSON, default=None)
     # Exercise demos already shown to this user (exercise_demos.py): {canonical_key: true}.
     # A movement's one-time form link is offered only if its key isn't in here yet, then
     # marked so it never repeats. Null → nothing shown yet.

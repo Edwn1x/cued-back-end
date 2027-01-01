@@ -8,9 +8,15 @@ coach is shown: a picture is in front of it only on the turn it arrives, and on 
 correct answer to say so, told him "I don't see it here. Can you resend it?", then asked two things he had already
 answered and saved three lessons from the muddle.
 
-So after a turn that read a photo, one line saying what was in it is saved on their message, and the thread reads
-"[image attached: one whole cooked chicken breast on a white plate, nothing else]" from then on. A fact about what
-they sent, in the place the coach already reads; what to do with it is the coach's.
+So after a turn that read a photo, one line saying what was in it is saved on their message, and from then on the
+thread reads their "[image attached]" with the note on its own line under it, marked as the coach's own reading.
+
+That note is a reading, not their words (production 2026-12-29): a photo of a rice bowl got the note "...and a small
+dish of kimchi at the left edge". Shown inside their message line as "[image attached: ...]", it read as something
+they said, and the coach later counted "the kimchi" in the meal's sodium; they never said they ate it and no meal
+had it. So the note sits on a line of its own that says it is the coach's look at the photo, and the note itself
+names a food only when it is clear, hedges when it is not, and keeps what is on their plate apart from what is
+elsewhere in the picture.
 
 One small-model call per photo turn, after the reply has gone, so it never slows a reply. It never raises, and a
 photo without a note reads exactly as it did before.
@@ -33,8 +39,12 @@ a hand or a package. For a package or a label, copy the product name and the siz
 - For a screenshot, say what it is a screenshot of and the one or two things it shows.
 - For a photo of a person, say only that it is a photo of a person and where it was taken. Nothing about their body \
 or how they look.
+- Name a food or a product only when it is clear from the photo (a label you can read, a dish you cannot mistake). \
+When it is not clear, describe what you see and hedge the name: "a small dish of red pickled vegetables, maybe kimchi".
+- Keep what is on their plate, in their bowl or in their hand apart from what is only elsewhere in the picture: \
+"elsewhere on the table: ...", "at the edge: ...". Something at the edge or on another plate may not be theirs.
 - Only what can be seen. No calories, no advice, no guess about what they did with it.
-- One line, 30 words at most{many}. No preamble."""
+- One line, 35 words at most{many}. No preamble."""
 
 
 def enabled() -> bool:
@@ -127,10 +137,16 @@ def flush(user_id: int, turn: dict, *, client=None) -> str | None:
         return None
 
 
+# The line under their message that carries the note. It says whose words these are: the coach's own look at the
+# photo, not something they said, so a food named in it is not a food they said they ate.
+SEEN_LABEL = "your own look at that photo when it came, not their words"
+
+
 def shown(body: str, note: str | None) -> str:
-    """Their message as the coach reads it on a later turn: the marker carries what the photo showed."""
+    """Their message as the coach reads it on a later turn: their words and the photo marker as they sent them, then
+    the note on a line of its own, marked as the coach's reading."""
     if not note or not enabled():
         return body
     from sms import IMAGE_MARKER
-    marked = f"{IMAGE_MARKER[:-1]}: {note}]"
-    return body.replace(IMAGE_MARKER, marked, 1) if IMAGE_MARKER in (body or "") else f"{body} {marked}".strip()
+    said = body if IMAGE_MARKER in (body or "") else f"{body or ''} {IMAGE_MARKER}".strip()
+    return f"{said}\n    ({SEEN_LABEL}: {note})"

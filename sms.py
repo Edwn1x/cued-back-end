@@ -577,15 +577,20 @@ def _with_imessage_invite(user_id: int, body: str) -> str:
         link = None
     if not link:
         return body
-    return f"{body}\n\n{IMESSAGE_INVITE.format(link=link)}"
+    import language as _language                   # the invite is the code's words: in their language, when they have one
+    return f"{body}\n\n{_language.code_text(IMESSAGE_INVITE.format(link=link), user_id, kind='imessage_invite')}"
 
 
 _LAYOUT_TYPES = ("workout_summary_layout",)
 
 
 def send_sms(phone: str, body: str, user_id: int = None, message_type: str = "freeform",
-             reply_to_sid: str = None, effect: str = None):
+             reply_to_sid: str = None, effect: str = None, as_written: bool = False):
     """Send an SMS, splitting longer messages into sequential texts with a delay.
+
+    `as_written`: the words are not the code's — the coach model's own, or a person's hand — so they go out as given.
+    Everything else is a text the code wrote, and goes out in the language the person asked for when they have one
+    (language.py); for everyone with no language set that changes nothing.
 
     Body is normalized to GSM-7 here (before split + dispatch) so the carrier
     encodes our outbound as 1-segment GSM-7 (160 chars/seg) instead of the
@@ -616,6 +621,12 @@ def send_sms(phone: str, body: str, user_id: int = None, message_type: str = "fr
     if message_type not in _LAYOUT_TYPES:
         import data_layout as _data_layout
         body = _data_layout.at_the_door(body, user_id, message_type)
+
+    # Their language (language.py, 2026-12-30): a text the code wrote goes out in the language they asked to be texted
+    # in. The coach's own words and a person's hand go as written (as_written=True; 'admin' rows are the founder's hand).
+    if user_id and not as_written and message_type != "admin":
+        import language as _language
+        body = _language.code_text(body, user_id, kind=message_type)
 
     # Buffer-race backstop: if this is byte-for-byte the reply we just sent this
     # user, the second (duplicate) turn from a raced flush is producing it — drop
@@ -770,10 +781,11 @@ def send_sms(phone: str, body: str, user_id: int = None, message_type: str = "fr
 
 def log_incoming(user_id: int, body: str, message_type: str = "freeform",
                  has_image: bool = False, channel: str = "sms", provider_sid: str | None = None,
-                 reply_to_sid: str | None = None):
+                 reply_to_sid: str | None = None) -> int | None:
     """Log an incoming SMS to the database. `has_image` appends IMAGE_MARKER so the
     stored row (the only thing the conversation window ever sees) records that media
-    was attached — a captionless MMS logs the marker alone, never an empty body."""
+    was attached — a captionless MMS logs the marker alone, never an empty body.
+    Returns the new row's id (the turn that answers it leaves it out of its cached context, agent_loop)."""
     if has_image:
         body = f"{body} {IMAGE_MARKER}" if body else IMAGE_MARKER
     session = get_session()
@@ -790,6 +802,7 @@ def log_incoming(user_id: int, body: str, message_type: str = "freeform",
         )
         session.add(msg)
         session.commit()
+        row_id = msg.id
     finally:
         session.close()
     # Layered wake model: an inbound is "they're on their phone". Fail-open, own session.
@@ -798,6 +811,7 @@ def log_incoming(user_id: int, body: str, message_type: str = "freeform",
         touch_last_active(user_id)
     except Exception:  # noqa: BLE001
         pass
+    return row_id
 
 
 def get_twiml_response(body: str = None):

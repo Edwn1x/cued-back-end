@@ -805,6 +805,12 @@ MIGRATIONS = [
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS safety_mentions JSON",
     # Everything else the watch sends for a day (wearable_full.py, 2026-12-29). Nullable; filled by the next syncs.
     "ALTER TABLE wearable_days ADD COLUMN IF NOT EXISTS detail JSON",
+    # Their phone in light or dark, as a page of ours saw it; card pictures follow it (card_theme.py, 2026-12-29).
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS card_theme VARCHAR(8)",
+    # The language they asked to be texted in (language.py, 2026-12-30): a tag like 'es' or 'zh-Hans'; NULL = English.
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS language VARCHAR(20)",
+    # The coach's fixes for which exercise a name is, per person (workouts/exercise_links.py, 2026-12-30). Nullable.
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS exercise_links JSON",
     # Reply time on the admin console (turn_latency.py, 2026-12-13): the TURN_LATENCY log
     # line, kept — Railway log retention can't answer "how fast do we reply, per person".
     """CREATE TABLE IF NOT EXISTS turn_latencies (

@@ -450,6 +450,14 @@ HEARTBEAT_NIGHT_RECENT_TEXT_MIN = int(os.getenv("HEARTBEAT_NIGHT_RECENT_TEXT_MIN
 HEARTBEAT_SCREEN_SHADOW = os.getenv("HEARTBEAT_SCREEN_SHADOW", "true").lower() == "true"
 HEARTBEAT_SCREEN_MODEL = os.getenv("HEARTBEAT_SCREEN_MODEL", "claude-haiku-5-5")
 TURN_TAIL_CACHE_ENABLED = os.getenv("TURN_TAIL_CACHE_ENABLED", "true").lower() == "true"
+# A reply restarted by a second text reuses the cached context (agent_loop.run_agent_loop). When a text lands before
+# the first model call of a reply is back, the reply is thrown away and run again with both texts; about three
+# quarters of each throwaway's cost was storing the ~17k-token per-person context again, because that block already
+# held the new text (and a minute-old clock) and so its bytes differed. On: the texts the reply answers are left out
+# of RECENT CONVERSATION (they are in the message it answers, once), a reply that can be thrown away builds its
+# context against the arrival of its first text, and the block ends on a 5-minute breakpoint (a middle stable one
+# gives way when the request would carry five). Off: the context as before, uncached until the turn's own tail.
+RESTART_REUSES_CONTEXT_ENABLED = os.getenv("RESTART_REUSES_CONTEXT_ENABLED", "true").lower() == "true"
 HEARTBEAT_STATIC_CACHE_ENABLED = os.getenv("HEARTBEAT_STATIC_CACHE_ENABLED", "true").lower() == "true"
 # What causes the daily re-store just after 00:00 UTC: a forced look at every held prefix at 23:58, 00:02
 # and 00:10 UTC, and a record whenever a site's cached prefix changes (cache_keepalive.probe / note →
@@ -1172,6 +1180,11 @@ RESET_SESSION_TOOL_ENABLED = os.getenv("RESET_SESSION_TOOL_ENABLED", "true").low
 # Live 2026-10-28 (user 77): "Can u swap it for me" → the coach finalized the card (a 3-set summary
 # went out) and built new ones, twice, because nothing else could change a lift.
 SWAP_CARD_EXERCISE_TOOL_ENABLED = os.getenv("SWAP_CARD_EXERCISE_TOOL_ENABLED", "true").lower() == "true"
+# fix_exercise_match: the coach fixes which exercise a name is, for one person (link to a built-in lift, unlink,
+# rename, merge), and code moves their history with it (workouts/exercise_links.py, 2026-12-30). Code links a name to
+# a built-in lift only when it is exactly that lift; this is the coach's word where that is wrong for someone. A
+# change to the tools sent: it ships in the daily batch.
+FIX_EXERCISE_MATCH_TOOL_ENABLED = os.getenv("FIX_EXERCISE_MATCH_TOOL_ENABLED", "true").lower() == "true"
 # The workout summary as a picture card on iMessage and a cleaner text on SMS (workouts/summary_card.py; founder
 # 2026-12-09). Off: the plain "Lower · wed · 38 min / Squat — 35×12 · …" text, as before.
 WORKOUT_SUMMARY_CARD_ENABLED = os.getenv("WORKOUT_SUMMARY_CARD_ENABLED", "false").lower() == "true"
@@ -1195,9 +1208,9 @@ RECEIPTS_ENABLED = os.getenv("RECEIPTS_ENABLED", "false").lower() == "true"
 STOCK_PANTRY_TOOL_ENABLED = os.getenv("STOCK_PANTRY_TOOL_ENABLED", "true").lower() == "true"
 RECEIPT_CLASSIFIER_MODEL = os.getenv("RECEIPT_CLASSIFIER_MODEL", "claude-haiku-4-5-20251001")
 # What a photo showed stays in the thread (photo_notes.py): after a turn that read a photo, one line saying what was
-# in it is saved on their message, so a later turn reads "[image attached: one whole cooked chicken breast…]" where it
-# read "[image attached]". Production 2026-12-26 (user 51): asked three minutes later about the photo he had just
-# sent, the coach could no longer see it, guessed there was a newer one and asked him to resend.
+# in it is saved on their message, so a later turn reads "[image attached]" with the note on a line of its own under
+# it, marked as the coach's own look at the photo, not their words. Production 2026-12-26: asked three minutes later
+# about the photo just sent, the coach could no longer see it, guessed there was a newer one and asked for a resend.
 # One small-model call per photo turn, after the reply. Off = the marker alone, as before.
 PHOTO_NOTES_ENABLED = os.getenv("PHOTO_NOTES_ENABLED", "true").lower() == "true"
 PHOTO_NOTE_MODEL = os.getenv("PHOTO_NOTE_MODEL", "claude-haiku-5-5")
@@ -1303,6 +1316,13 @@ PANTRY_MAX_STOCKED_DAYS = 7
 # and a nightly pass takes off food that has been there twice as long as it keeps. Off: the list as it was.
 PANTRY_KEEPS_ENABLED = os.getenv("PANTRY_KEEPS_ENABLED", "true").lower() == "true"
 PANTRY_KEEPS_MODEL = os.getenv("PANTRY_KEEPS_MODEL", "claude-haiku-5-5")
+# Their language (language.py, 2026-12-30): users.language, set by the coach's set_language tool when someone asks to be
+# texted in another language (or back in English). The coach's context says it in one line, and a text the CODE wrote
+# (a fixed poll, a setup text, a card link line, a fallback) is translated at the door by LANGUAGE_TRANSLATE_MODEL.
+# Nobody with no language set is touched: no call, the same bytes. Off: no tool, no line, nothing translated.
+LANGUAGE_SETTING_ENABLED = os.getenv("LANGUAGE_SETTING_ENABLED", "true").lower() == "true"
+LANGUAGE_TRANSLATE_MODEL = os.getenv("LANGUAGE_TRANSLATE_MODEL", "claude-haiku-5-5")
+LANGUAGE_TRANSLATE_TIMEOUT_S = float(os.getenv("LANGUAGE_TRANSLATE_TIMEOUT_S", "20"))
 # RSF crowd meter + virtual line (integrations/rsf.py, occupancy.py, gym_beats.py,
 # integrations/waitwell/). All default off. The Density share token is the public
 # one embedded in recwell's crowd-meter page (see INVESTIGATION.md).
@@ -1625,10 +1645,9 @@ HEARTBEAT_ACTIVE_CONVO_MINUTES = 30    # a recent inbound => obvious-silence pre
 HEARTBEAT_SESSION_GUARD_ENABLED = os.getenv("HEARTBEAT_SESSION_GUARD_ENABLED", "true").lower() == "true"
 # A workout card goes out when they're GOING, not when they mention going (founder 2026-10-22:
 # "shouldn't have sent the workout card unless he's actually at the gym ready to work out").
-# The start tool, called off a statement with their usual start ≥ CARD_EARLY_SEND_HOURS away,
-# parks the card; an arrival / ask line releases it in code (workouts/park.py).
+# The coach tells the two apart (founder 2026-12-29): start_workout_session with for_later parks
+# the card, and its next call sends it (workouts/park.py). Off: for_later is ignored and every call sends.
 CARD_EARLY_SEND_GATE_ENABLED = os.getenv("CARD_EARLY_SEND_GATE_ENABLED", "true").lower() == "true"
-CARD_EARLY_SEND_HOURS = float(os.getenv("CARD_EARLY_SEND_HOURS", "2"))
 HEARTBEAT_SESSION_GUARD_MINUTES = int(os.getenv("HEARTBEAT_SESSION_GUARD_MINUTES", "120"))
 # Standing overnight quiet window for PROACTIVE sends (heartbeat + gym beats), so a
 # nudge never lands at 1am. Separate from quiet_until (a transient goodnight). Default
@@ -2378,6 +2397,10 @@ PLAN_CARD_ENABLED = os.getenv("PLAN_CARD_ENABLED", "true").lower() == "true"   #
 # and put in front of the coach. Founder 2026-12-29: "lets give it all the info that google health currently gives
 # us, we need as much as possible for a detailed informed coaching". Off for everyone, on for the list.
 WEARABLE_FULL_ENABLED = os.getenv("WEARABLE_FULL_ENABLED", "false").lower() == "true"
+# Card pictures in the phone's own appearance (card_theme.py): a page of ours that opens on their phone (the workout
+# card, a tapped stat card) says whether it is in light or dark, and the stat, plan and progress card pictures are
+# drawn to match. Founder 2026-12-29, on matching each phone's setting: "yes". Off for everyone, on for the list.
+CARD_THEME_ENABLED = os.getenv("CARD_THEME_ENABLED", "false").lower() == "true"
 # The nights the full read lays out one by one, and the days the sync reaches back the first time it keeps them.
 WEARABLE_FULL_NIGHTS = int(os.getenv("WEARABLE_FULL_NIGHTS", "14"))
 WEARABLE_FULL_BACKFILL_DAYS = int(os.getenv("WEARABLE_FULL_BACKFILL_DAYS", "30"))
@@ -2612,6 +2635,12 @@ ONBOARDING_EMBEDDED_QUESTION_ENABLED = os.getenv("ONBOARDING_EMBEDDED_QUESTION_E
 # setup card — it logs on its own and the waiting card is re-planned to the next day in place.
 SETUP_CARD_PROGRAM_DAY_ENABLED = os.getenv("SETUP_CARD_PROGRAM_DAY_ENABLED", "true").lower() == "true"
 PAST_REPORT_SKIPS_PLANNED_CARD_ENABLED = os.getenv("PAST_REPORT_SKIPS_PLANNED_CARD_ENABLED", "true").lower() == "true"
+# Whether code itself re-plans that waiting card and texts a line about it when they log today's session (the
+# 2026-10-27 step above). Off: the coach is told the card is still waiting, what day it is and when it went out, and
+# decides whether to change it (start_workout_session with reuse_from) and what to say. Production 2026-12-30: a
+# full body card from three days before was still waiting; he logged legs, and code sent "You already got full body
+# in today, so your card's now upper day for 8am" with a new card he had not asked for.
+SETUP_CARD_REPLAN_BY_CODE_ENABLED = os.getenv("SETUP_CARD_REPLAN_BY_CODE_ENABLED", "false").lower() == "true"
 # Live 2026-10-27 (user 77): a lift text that REPORTS a finished session ("this morning I did 3x10…",
 # "all time PRs…") confirms the day's workout but no longer sets session_state at_gym; a mid-turn
 # "No… It's Tuesday lunch" is flagged to the coach as a CORRECTION to act on, never [silent].

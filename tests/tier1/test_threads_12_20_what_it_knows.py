@@ -366,12 +366,14 @@ def test_no_list_is_still_their_usual_day_and_a_first_card_can_be_blank(db, card
     assert r["blank"] and r["sets"] == 0
 
 
+# 2026-12-30 (workouts/exercise_names.py): the card always shows their words, and a name links to a library lift only
+# when it IS that lift; "seated dumbbell shoulder press" and "dumbbell bench" are their own exercises now.
 @pytest.mark.parametrize("name,slug,label", [
-    ("seated dumbbell shoulder press", "overhead_press", "seated dumbbell shoulder press"),
-    ("shoulder press", "overhead_press", "overhead press"),
-    ("ohp", "overhead_press", "overhead press"),
-    ("dumbbell bench", "bench_press", "dumbbell bench"),
-    ("incline dumbbell press", "incline_db_press", "incline db press"),
+    ("seated dumbbell shoulder press", "seated_dumbbell_shoulder_press", "seated dumbbell shoulder press"),
+    ("shoulder press", "shoulder_press", "shoulder press"),
+    ("ohp", "overhead_press", "ohp"),
+    ("dumbbell bench", "dumbbell_bench", "dumbbell bench"),
+    ("incline dumbbell press", "incline_db_press", "incline dumbbell press"),
 ])
 def test_a_lift_keeps_the_name_that_says_which_one_it_is(name, slug, label):
     from card_page import resolve_exercise_name

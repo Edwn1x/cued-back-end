@@ -403,6 +403,8 @@ def one_off_templates(rows: list[dict], user=None) -> list:
     planned between its sets (row_rest). One code cannot take is no rest, never an error."""
     from dataclasses import replace
     from workouts.templates import ExerciseTemplate, slug_for_name, their_label, _all_templates, exercise_id
+    from workouts.exercise_names import links_of
+    links = links_of(user)                  # the coach's fixes for their names (workouts/exercise_links.py)
     known = {}
     for group in _all_templates():          # yields each day's LIST of templates
         for t in (group if isinstance(group, (list, tuple)) else [group]):
@@ -415,7 +417,7 @@ def one_off_templates(rows: list[dict], user=None) -> list:
         if not name:
             continue
         # exercise_id and [:60] = the SetLog column widths (live 2026-10-28: a 41-char slug crashed the build)
-        slug = slug_for_name(name) or exercise_id(name)
+        slug = slug_for_name(name, links) or exercise_id(name)
         if not slug:
             continue
         base = known.get(slug)
@@ -433,13 +435,13 @@ def one_off_templates(rows: list[dict], user=None) -> list:
         rep_step = base.rep_step if base else (2 if not weight else 0)
         rest = row_rest(r, user)
         warm = row_warmup(r, user)
-        kinded = _kinded_row(r, user, name, slug, their_label(name, slug)[:60], sets)
+        kinded = _kinded_row(r, user, name, slug, their_label(name, slug, links)[:60], sets)
         if kinded is not None:
             if kinded.kind == "load" and warm:
                 kinded = replace(kinded, warmup=warm)
             out.append(replace(kinded, rest=rest) if rest else kinded)
             continue
-        out.append(ExerciseTemplate(slug, their_label(name, slug)[:60], sets, reps, weight, step, rep_step, rest=rest,
+        out.append(ExerciseTemplate(slug, their_label(name, slug, links)[:60], sets, reps, weight, step, rep_step, rest=rest,
                                     warmup=warm))
     return out
 
@@ -506,9 +508,11 @@ def _done_before(user, slug: str, kind: str) -> bool:
 def _row_slug(r: dict, user) -> tuple[str, str]:
     """(slug, label) a row of the coach's list lands on, with its kind taken into account."""
     from workouts.templates import slug_for_name, their_label, own_name_for_kind, exercise_id
+    from workouts.exercise_names import links_of
+    links = links_of(user)
     name = str(r.get("name") or "").strip()
-    slug = slug_for_name(name) or exercise_id(name) or ""
-    label = their_label(name, slug)[:60]
+    slug = slug_for_name(name, links) or exercise_id(name) or ""
+    label = their_label(name, slug, links)[:60]
     kind = str(r.get("kind") or "").strip().lower() or None
     return own_name_for_kind(name, slug, kind, user) or (slug, label)
 

@@ -94,20 +94,24 @@ def test_parse_routine_validates_slugs_weights_and_drops_junk(anthropic_stub):
     # a known movement keeps the global slug + default; unknown ones get a starting load
     assert push["incline_db_press"]["default_weight"] == 40 and push["incline_db_press"]["plate_step"] == 5
     assert push["shoulder_press"]["default_weight"] == 30
-    assert push["cable_lateral_raises"]["default_weight"] == 10
+    assert push["cable_lateral_raise"]["default_weight"] == 10
     # timed / bodyweight rows: 0 load, rep progression, "(sec)" label
     assert push["rkc_plank"] == {"slug": "rkc_plank", "label": "rkc plank (sec)", "sets": 2, "reps": 180,
                                  "default_weight": 0, "plate_step": 0, "rep_step": 10}
     assert push["dead_hang"]["rep_step"] == 10
     pull = {r["slug"]: r for r in out["pull"]}
     assert pull["pull_up"]["default_weight"] == 0 and pull["pull_up"]["rep_step"] == 1
-    assert pull["lat_pulldown"]["default_weight"] == 100          # global template
-    assert pull["hammer_curls"]["default_weight"] == 25            # not barbell_curl's 45
+    # "lat pulldown wide grip" is not the library's lat pulldown by name (workouts/exercise_names.py): it is their own
+    # row under their words, with a starting load from a word in it (the related-lift step), not the library's 100
+    assert pull["lat_pulldown_wide_grip"]["default_weight"] == 40
+    assert pull["lat_pulldown_wide_grip"]["label"] == "lat pulldown wide grip"
+    assert pull["hammer_curl"]["default_weight"] == 25             # "hammer curls" IS the hammer curl; not barbell_curl's 45
+    assert pull["hammer_curl"]["label"] == "hammer curls"
     legs = [r["slug"] for r in out["legs"]]
-    assert legs == ["squats_smith", "leg_press", "calf_raise"]      # two malformed rows dropped
-    assert {r["slug"]: r["default_weight"] for r in out["legs"]}["squats_smith"] == 95   # NOT the barbell squat's 155
+    assert legs == ["squat_smith", "leg_press", "calf_raise"]      # two malformed rows dropped
+    assert {r["slug"]: r["default_weight"] for r in out["legs"]}["squat_smith"] == 95   # NOT the barbell squat's 155
     assert {r["slug"]: r["default_weight"] for r in out["legs"]}["leg_press"] == 180     # global template
-    assert push["tricep_pushdown"]["default_weight"] == 40                                # "tricep pulldowns bilateral" → alias
+    assert push["tricep_pulldown_bilateral"]["default_weight"] == 40      # their own row: a word in the name sets it
 
 
 def test_parse_routine_survives_bad_model_output(anthropic_stub):

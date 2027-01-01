@@ -37,14 +37,17 @@ EXERCISE_LABEL_MAX = 60
 
 
 def exercise_id(name: str | None) -> str | None:
-    """The id an exercise the library does not have is stored under: its name in lowercase with every run of other
-    characters as one underscore ("Pull ups" → "pull_ups"), or None for a name with no letters or digits.
+    """The id an exercise the library does not have is stored under: its name's words as the one matcher compares
+    them (workouts/exercise_names.key: lowercase, punctuation gone, plural endings off) joined by underscores ("Pull
+    ups" → "pull_up"), or None for a name with no letters or digits. So "goblet squats" and "Goblet squat" are one
+    exercise of theirs, as they are one name; the card still shows the words they used.
 
     Never longer than set_logs.exercise holds. A longer name keeps its first words and ends in eight characters of a
     hash of the whole name, so the same name always gets the same id and two long names that start alike stay two
     exercises (cutting at 40 alone would file both under one id)."""
     import hashlib
-    s = re.sub(r"[^a-z0-9]+", "_", (name or "").strip().lower()).strip("_")
+    from workouts.exercise_names import key
+    s = "_".join(key(name).split())
     if len(s) <= EXERCISE_ID_MAX:
         return s or None
     tail = hashlib.sha1(s.encode()).hexdigest()[:8]
@@ -171,15 +174,6 @@ _MACHINE_SWAPS: dict[str, "ExerciseTemplate"] = {
     "preacher_curl": _ex("cable_curl", "cable curl", 3, 12, 30, 5),
     "skullcrusher": _ex("overhead_tricep_extension", "overhead tricep extension", 3, 12, 30, 5),
 }
-
-
-def machine_slug_for(equipment: str | None, slug: str | None) -> str | None:
-    """For a machines-only user, a typed name that hints a BARBELL lift ("shoulder press"
-    → overhead_press) is its machine counterpart (shoulder_press_machine). Live 2026-10-18
-    (user 40): the card stored his machine shoulder press under the barbell name."""
-    if slug and (equipment or "").strip().lower() in MACHINE_EQUIPMENT and slug in _MACHINE_SWAPS:
-        return _MACHINE_SWAPS[slug].slug
-    return slug
 
 
 def machine_variant(templates: list["ExerciseTemplate"]) -> list["ExerciseTemplate"]:
@@ -482,8 +476,12 @@ def _library_bodyweight(slug: str) -> bool:
 def own_name_for_kind(name: str, slug: str, kind: str | None, user) -> tuple[str, str] | None:
     """(slug, label) from the name itself when the library lift a hint mapped it to is another kind of row, else
     None. A weighted dip (added weight) is not the library's chair dip (reps), and a timed wall squat is not the
-    barbell squat: the same lift is the same kind of row. Asked only where a kind was named."""
+    barbell squat: the same lift is the same kind of row. Asked only where a kind was named. Never for a name the
+    coach fixed for them (workouts/exercise_links.py): the coach's word on what it is stands."""
     if not kind:
+        return None
+    from workouts.exercise_names import coach_link, links_of
+    if coach_link(name, links_of(user)):
         return None
     lib = template_for_slug(slug)
     if lib is None:
@@ -549,36 +547,6 @@ def _all_templates():
 # Aliases the split pointer / a user might use.
 ALIASES = {"chest_back": "upper", "shoulders_arms": "upper", "leg": "legs", "fullbody": "full_body"}
 
-# Loose name matching for legacy `Workout.exercises` rows and typed text ("bench",
-# "incline", "flys"). First match wins; keys are lowercase substrings.
-NAME_HINTS: list[tuple[str, str]] = [
-    # bodyweight first — longer hints win in slug_for_name ("air squat" beats "squat",
-    # "inverted row" beats "row")
-    ("push up", "pushup"), ("pushup", "pushup"), ("push-up", "pushup"),
-    ("pike", "pike_pushup"), ("diamond", "diamond_pushup"), ("dip", "chair_dip"),
-    ("inverted row", "inverted_row"), ("superman", "superman"), ("snow angel", "reverse_snow_angel"),
-    ("plank", "plank"), ("air squat", "air_squat"), ("lunge", "reverse_lunge"),
-    ("glute bridge", "glute_bridge"), ("bridge", "glute_bridge"), ("wall sit", "wall_sit"),
-    ("incline", "incline_db_press"), ("bench", "bench_press"), ("fly", "cable_fly"),
-    ("pushdown", "tricep_pushdown"), ("tricep", "tricep_pushdown"),
-    ("romanian", "romanian_deadlift"), ("rdl", "romanian_deadlift"), ("deadlift", "deadlift"),
-    ("row", "barbell_row"), ("pulldown", "lat_pulldown"), ("pull down", "lat_pulldown"),
-    ("face", "face_pull"), ("curl", "barbell_curl"), ("leg curl", "leg_curl"),
-    ("squat", "squat"), ("leg press", "leg_press"), ("calf", "calf_raise"),
-    ("ohp", "overhead_press"), ("overhead", "overhead_press"), ("shoulder press", "overhead_press"),
-    # body-part day movements (PART_TEMPLATES) — longer hints beat "curl"/"overhead"/"row"
-    ("hammer", "hammer_curl"), ("preacher", "preacher_curl"), ("lateral", "lateral_raise"),
-    ("rear delt", "rear_delt_fly"), ("front raise", "front_raise"), ("skull", "skullcrusher"),
-    ("pec deck", "pec_deck"), ("seated row", "seated_cable_row"), ("cable row", "seated_cable_row"),
-    ("overhead tricep", "overhead_tricep_extension"), ("overhead extension", "overhead_tricep_extension"),
-    # machine counterparts (MACHINE_TEMPLATES) — longer hints beat "press"/"curl"/"extension"
-    ("chest press", "chest_press_machine"), ("machine press", "chest_press_machine"),
-    ("shoulder press machine", "shoulder_press_machine"), ("machine shoulder press", "shoulder_press_machine"),
-    ("leg extension", "leg_extension"), ("leg ext", "leg_extension"),
-    ("dumbbell curl", "dumbbell_curl"), ("db curl", "dumbbell_curl"), ("cable curl", "cable_curl"),
-    ("stairmaster", "stairmaster"), ("stair master", "stairmaster"), ("stair climber", "stairmaster"),
-]
-
 
 def normalize_template_key(key: str | None) -> str | None:
     """A global day ("push"), an alias ("fullbody"), or a body-part day whose parts
@@ -612,73 +580,35 @@ def day_template(user, key: str) -> list[ExerciseTemplate]:
     raise KeyError(key)
 
 
-# The movement a name is ("…row", "…curl") — its LAST movement word — and the words that make it a
-# different lift from a template's (equipment: a dumbbell row isn't a barbell row; setup: an incline
-# curl isn't a barbell curl). Live 2026-10-28 (user 77): "chest-supported incline row" and "incline
-# curl" both hit the "incline" hint → incline db press on a pull card; "dumbbell rows" → barbell row.
-_MOVEMENT_RE = re.compile(
-    r"\b(?:(?P<press>press(?:es)?|bench)|(?P<row>rows?)|(?P<curl>curls?)|(?P<fly>fl(?:y|ys|ies|yes))|"
-    r"(?P<raise>raises?)|(?P<pulldown>pull ?downs?)|(?P<pullup>pull ?ups?|chin ?ups?)|(?P<squat>squats?)|"
-    r"(?P<deadlift>deadlifts?|rdls?|romanian)|(?P<lunge>lunges?)|(?P<extension>extensions?|ext)|"
-    r"(?P<pushdown>pushdowns?)|(?P<dip>dips?)|(?P<pushup>push ?ups?)|(?P<shrug>shrugs?))\b")
-_IMPLEMENT_RE = re.compile(r"\b(barbell|dumbbells?|db|cable|machine|kettlebell|kb|smith|band(?:ed)?|landmine|"
-                           r"t ?bar|trap bar)\b")
-_SETUP_RE = re.compile(r"\b(incline|decline|chest supported|seal|preacher|spider|concentration|pendlay)\b")
-_VERSION_RE = re.compile(r"\b(seated|standing|incline|decline|single|one arm|one leg|close grip|wide grip|neutral grip|"
-                         r"paused?|tempo|deficit|sumo|front|goblet|hammer)\b")
-_IMPLEMENT_CANON = {"dumbbells": "dumbbell", "db": "dumbbell", "kb": "kettlebell", "banded": "band", "tbar": "t bar"}
+def slug_for_name(name: str | None, links: dict | None = None) -> str | None:
+    """The library exercise a name IS, or None: then it is their own exercise, kept in their words. Exact names and
+    whole aliases only (workouts/exercise_names.py, the one place this is decided); a word inside a longer name never
+    links it ("incline walk" is not the incline dumbbell press).
+
+    Given their `links` (users.exercise_links), the coach's fix for the name comes first and its id is the answer,
+    which can be one of their own exercises' ids: callers that fall back to exercise_id(name) get the fix either way."""
+    from workouts.exercise_names import catalog_slug, coach_link
+    hit = coach_link(name, links)
+    return hit["id"] if hit else catalog_slug(name)
 
 
-def _movement(text: str) -> str | None:
-    found = [next(k for k, v in m.groupdict().items() if v) for m in _MOVEMENT_RE.finditer(text)]
-    return found[-1] if found else None
+def their_label(name: str, slug: str, links: dict | None = None) -> str:
+    """What a row is called on their card: the words they (or the coach) used, lowercase and on one line, whatever
+    library exercise it links to. The library's own name only when no words were given. A name the coach renamed or
+    merged for them (their `links`) shows as the name the coach gave it.
 
-
-def _implements(text: str) -> set:
-    return {_IMPLEMENT_CANON.get(m.group(1), m.group(1)) for m in _IMPLEMENT_RE.finditer(text)}
-
-
-def _same_lift(name: str, slug: str) -> bool:
-    """Whether `name` (normalized) can be the template lift `slug`: same movement when both
-    name one, no setup word the template lacks, and no equipment that contradicts the
-    template's own ("dumbbell bench" stays bench press — that label names no equipment)."""
-    label = re.sub(r"[\s\-]+", " ", label_for_slug(slug).lower())
-    mn, ml = _movement(name), _movement(label)
-    if mn and ml and mn != ml:
-        return False
-    if set(_SETUP_RE.findall(name)) - set(_SETUP_RE.findall(label)):
-        return False
-    imp_n, imp_l = _implements(name), _implements(label)
-    return not (imp_n and imp_l and imp_n - imp_l)
-
-
-def slug_for_name(name: str | None) -> str | None:
-    """Map a free-text exercise name to a template slug, or None (its own exercise). A hint
-    only counts when the name is the same lift (_same_lift); otherwise the next hint is tried."""
-    if not name:
-        return None
-    raw = name.strip().lower()
-    n = re.sub(r"[\s\-]+", " ", raw)
-    # leg curl must beat "curl"; check multi-word hints first by length
-    for hint, slug in sorted(NAME_HINTS, key=lambda h: -len(h[0])):
-        if (hint in raw or hint in n) and _same_lift(n, slug):
-            return slug
-    return None
-
-
-def their_label(name: str, slug: str) -> str:
-    """What to call `slug` on a card when they (or the coach) called it `name`: the template's label, or their own
-    words when those say which version of the lift it is and the label doesn't.
-
-    Production 2026-12-20 (user 51): "seated dumbbell shoulder press" went on the card as "overhead press" (one lift
-    in the library, so its history stays in one place), and the review cued a barbell press."""
-    label = label_for_slug(slug)
-    n = re.sub(r"[\s\-]+", " ", (name or "").strip().lower())
-    if not n:
-        return label
-    has = re.sub(r"[\s\-]+", " ", label.lower())
-    more = (_implements(n) - _implements(has)) or (set(_VERSION_RE.findall(n)) - set(_VERSION_RE.findall(has)))
-    return n if more else label
+    A library hold is planned in seconds and its name says so ("plank (sec)"); their words keep that mark, which a
+    card with row kinds on turns into a hold row under their plain words (for_person)."""
+    from workouts.exercise_names import coach_link
+    hit = coach_link(name, links)
+    if hit and hit.get("label"):
+        name = hit["label"]
+    words = re.sub(r"\s+", " ", (name or "").strip().lower())
+    if not words:
+        return label_for_slug(slug)
+    if label_for_slug(slug).endswith(_SEC_SUFFIX) and not re.search(r"\bsec", words):
+        return words[:EXERCISE_LABEL_MAX - len(_SEC_SUFFIX)] + _SEC_SUFFIX
+    return words[:EXERCISE_LABEL_MAX]
 
 
 def label_for_slug(slug: str) -> str:

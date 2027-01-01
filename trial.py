@@ -55,6 +55,7 @@ SWITCHES = (
     # 2026-12-29, the same way.
     "PLAN_CARD_ENABLED",                        #      their week as a card at the end of setup; the page's next workout
     "WEARABLE_FULL_ENABLED",                    #      everything the watch sends, kept and shown (wearable_full.py)
+    "CARD_THEME_ENABLED",                       #      card pictures in the phone's light or dark (card_theme.py)
 )
 
 

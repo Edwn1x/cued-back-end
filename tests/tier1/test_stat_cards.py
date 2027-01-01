@@ -86,8 +86,10 @@ def test_rsf_card_never_invents_a_number(db, monkeypatch, rsf_open):
     assert rsf_state()["headline"] == "closed"
 
 
-def test_rsf_page_renders_fixed_height_no_js(client, db, rsf_open):
+def test_rsf_page_renders_fixed_height_no_js(client, db, rsf_open, monkeypatch):
+    import config
     from stat_cards import stat_token
+    monkeypatch.setattr(config, "CARD_THEME_ENABLED", False)   # on, the trial list's page carries one scheme report
     _reading(db, 18)
     u = make_user(db)
     r = client.get(f"/card/stat/rsf?t={stat_token('rsf', u.id)}&v=1")

@@ -16,6 +16,7 @@ import config
 from models import get_session, User, WorkoutSession, SetLog, Workout
 from card_page import apply_set_update, build_state
 from workouts.parse import parse_set_text, SetUpdate
+from workouts.exercise_names import links_for
 
 logger = logging.getLogger("cued.workouts")
 
@@ -219,12 +220,17 @@ def _run_lengths(items: list[str]) -> str:
     return ", ".join(f"{n} of {it}" if n > 1 else it for it, n in out)
 
 
-def card_lines(session, ws_id: int) -> str:
+def card_lines(session, ws_id: int, *, closed: bool = False) -> str:
     """Every lift on a card as it stands: the sets they DID with the numbers they did, and what is still only a
     plan. An untouched lift reads as before ('bench press 3×8 @ 135').
 
     Production 2026-12-20 (user 51): the block carried only the plan and a count of finished sets, so the coach told
-    them they had done 4×8 at 45 when the card held 35×15, 35×10, 45×7 and 45×6."""
+    them they had done 4×8 at 45 when the card held 35×15, 35×10, 45×7 and 45×6.
+
+    closed=True is a card that has ended: nothing on it is still to come, so a lift with no set ticked reads as NOT
+    DONE and the sets left over read as skipped. Production 2026-12-30: a leg card ended with an incline walk row
+    nobody touched; it read like the plan of a lift ('incline walk (incline 12, speed 3.0) 1 × ...'), and the coach
+    told her she had done it, then, after she logged a real incline walk, that she had done two."""
     from workouts import kinds
     lifts: dict[str, dict] = {}
     for s in session.query(SetLog).filter(SetLog.session_id == ws_id).order_by(SetLog.id):
@@ -267,11 +273,15 @@ def card_lines(session, ws_id: int) -> str:
             label += f" (warm-up {', '.join(e['warm_done'])} done" + (f", {e['warm_todo']} to go)" if e["warm_todo"] else ")")
         elif e["warm_todo"]:
             label += f" ({e['warm_todo']} warm-up{'s' if e['warm_todo'] > 1 else ''} first)"
-        if not e["done"]:
+        if not e["done"] and closed:
+            out.append(f"{label} NOT DONE" + (f" (it was planned as {plan}; no set was ticked)" if plan else ""))
+        elif not e["done"]:
             out.append(f"{label} {plan}".rstrip())
+        elif closed:
+            out.append(f"{label} DID {_run_lengths(e['done'])}" + (f" (skipped: {plan})" if plan else ""))
         else:
             out.append(f"{label} DID {_run_lengths(e['done'])}" + (f" (still planned: {plan})" if plan else ""))
-    return ("; " if any(e["done"] for e in lifts.values()) else ", ").join(out)
+    return ("; " if closed or any(e["done"] for e in lifts.values()) else ", ").join(out)
 
 
 def active_session_brief(user) -> str | None:
@@ -362,7 +372,7 @@ def recent_close_brief(user, *, now=None) -> str | None:
         sid, key, via, fin, vol = ws.id, ws.template_key, ws.closed_via, ws.finished_at, ws.total_volume_lb
         status, prs = ws.status, ws.pr_count
         named = title_of(ws)
-        did = card_lines(session, ws.id) if n else ""
+        did = card_lines(session, ws.id, closed=True) if n else ""
         decided = {k: v for k, v in ((getattr(user, "training_decisions", None) or {}).items())
                    if isinstance(v, dict) and v.get("session_id") == sid and not v.get("consumed")}
     finally:
@@ -496,9 +506,10 @@ def _apply_text(user_id: int, text: str) -> str | None:
         session = get_session()
         try:
             known = _session_exercises(session, ws_id)
+            links = links_for(user_id, session)
         finally:
             session.close()
-        if any(parse_set_text(ln, known) is None for ln in lines):
+        if any(parse_set_text(ln, known, links) is None for ln in lines):
             logger.info("WORKOUT_TEXT_BURST_TO_COACH user=%s session=%s lines=%s", user_id, ws_id, len(lines))
             return None
         reply = None
@@ -514,7 +525,7 @@ def _apply_text(user_id: int, text: str) -> str | None:
         return reply
     session = get_session()
     try:
-        upd = parse_set_text(text, _session_exercises(session, ws_id))
+        upd = parse_set_text(text, _session_exercises(session, ws_id), links_for(user_id, session))
         if not upd:
             return None
         ws = session.get(WorkoutSession, ws_id)

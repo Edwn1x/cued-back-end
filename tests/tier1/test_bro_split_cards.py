@@ -213,7 +213,7 @@ def test_pasted_bro_split_routine_keeps_body_part_days_and_their_order(db, anthr
     assert r["days"] == {"back_triceps": 2, "chest_biceps": 2, "legs_shoulders": 1} and r["split"] == "bro_split"
     db.expire_all(); u = db.get(User, u.id)
     assert u.split_days == ["back_triceps", "chest_biceps", "legs_shoulders"]          # the order they pasted
-    assert [t.slug for t in day_template(u, "chest_biceps")] == ["bench_press", "hammer_curls"]
+    assert [t.slug for t in day_template(u, "chest_biceps")] == ["bench_press", "hammer_curl"]      # "Hammer curls" IS it
     assert "back_triceps: 2 exercises (lat pulldown, skullcrushers)" in describe_routine(u.custom_templates)
     # a split they already stated is not re-ordered by a later paste
     v = make_user(db, current_split="bro_split", split_days=ANGEL_DAYS)

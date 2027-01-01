@@ -142,7 +142,7 @@ def logged_exercises(session, user_id: int) -> list[tuple[str, str]]:
     return out
 
 
-def _resolve(name: str, logged: list[tuple[str, str]]) -> dict:
+def _resolve(name: str, logged: list[tuple[str, str]], links: dict | None = None) -> dict:
     """An exercise name → the row it is on their card: one they have logged under that name, else the slug a card
     would give the name (it gets a best once they log it)."""
     from workouts.templates import slug_for_name, exercise_id
@@ -153,7 +153,7 @@ def _resolve(name: str, logged: list[tuple[str, str]]) -> dict:
             if want and want in (_norm(label), _norm(slug)):
                 return {"slug": slug, "label": label}
     clean = re.sub(r"\s+", " ", str(name).strip().lower())[:60]
-    slug = slug_for_name(clean) or exercise_id(clean) or ""
+    slug = slug_for_name(clean, links) or exercise_id(clean) or ""
     return {"slug": slug, "label": clean}
 
 
@@ -189,10 +189,11 @@ def save(user_id: int, *, their_words, goal_line=None, benchmarks=None, timer=No
         if given.get("timer") and not kinds.intervals(user):
             return {"ok": False, "error": "the timer is not available for them yet"}
         logged = logged_exercises(session, user_id)
+        from workouts.exercise_names import links_of
         if names is not None:
             picked, seen = [], set()
             for n in names:
-                item = _resolve(n, logged)
+                item = _resolve(n, logged, links_of(user))
                 if item["slug"] and item["slug"] not in seen:
                     seen.add(item["slug"])
                     picked.append(item)

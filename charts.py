@@ -108,7 +108,8 @@ def _lift(session, user, days, exercise):
             .filter(WorkoutSession.user_id == user.id, WorkoutSession.status != "deleted", SetLog.done.is_(True), SetLog.warmup.isnot(True),
                     WorkoutSession.date >= days[0].start, WorkoutSession.date < days[-1].end).all())
     said = " ".join(re.sub(r"[^a-z0-9 ]", " ", exercise.lower()).split())
-    slug = slug_for_name(said) or exercise_id(said)
+    from workouts.exercise_names import links_of
+    slug = slug_for_name(said, links_of(user)) or exercise_id(said)
     out: dict = {}
     for s, at in rows:
         if s.exercise != slug and (s.exercise_label or "").lower() != said:
@@ -257,14 +258,15 @@ PAD = 56
 
 def _pen(height: int):
     from PIL import Image, ImageDraw
-    import stat_card_image as look
+    import stat_card_image
+    look = stat_card_image._pal()                   # the colours of this picture: dark, or the phone's light
     im = Image.new("RGB", (W * SS, height * SS), look.BG)
     d = ImageDraw.Draw(im)
 
     def font(weight, px):
         from PIL import ImageFont
         import os
-        return ImageFont.truetype(os.path.join(look._FONT_DIR, f"Inter-{weight}.ttf"), px * SS)
+        return ImageFont.truetype(os.path.join(stat_card_image._FONT_DIR, f"Inter-{weight}.ttf"), px * SS)
 
     def text(x, y, s, weight, px, fill, anchor="lm"):
         d.text((x * SS, y * SS), s, font=font(weight, px), fill=fill, anchor=anchor)
@@ -441,8 +443,10 @@ def _line(chart: dict) -> bytes:
     return _finish(im)
 
 
-def render(chart: dict) -> bytes:
-    return _bars(chart) if chart["view"] == "bars" else _line(chart)
+def render(chart: dict, theme: str | None = None) -> bytes:
+    from stat_card_image import palette
+    with palette(theme):
+        return _bars(chart) if chart["view"] == "bars" else _line(chart)
 
 
 # ── out the door ─────────────────────────────────────────────────────────────
@@ -477,7 +481,8 @@ def send(user_id: int, spec: dict) -> bool:
     finally:
         session.close()
     try:
-        sid = sms._send_imessage_attachment(phone, render(chart), "chart.png", "image/png")
+        from card_theme import theme_for
+        sid = sms._send_imessage_attachment(phone, render(chart, theme_for(user_id)), "chart.png", "image/png")
     except Exception as e:  # noqa: BLE001
         if "dispatch may have completed" not in str(e).lower():
             logger.warning("CHART_SEND_FAILED user=%s err=%s — numbers as text", user_id, e)

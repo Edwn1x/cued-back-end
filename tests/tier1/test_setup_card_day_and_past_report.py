@@ -113,7 +113,14 @@ def test_past_report_regex(text, past):
     assert bool(_PAST_REPORT_RE.search(text)) is past, text
 
 
-def test_a_morning_report_logs_on_its_own_and_replans_the_setup_card(db, setup_on, sidecar_ok, card_ok, sync_threads):
+@pytest.fixture
+def code_replans(monkeypatch):
+    import config
+    monkeypatch.setattr(config, "SETUP_CARD_REPLAN_BY_CODE_ENABLED", True)
+
+
+def test_a_morning_report_logs_on_its_own_and_replans_the_setup_card(db, setup_on, sidecar_ok, card_ok, sync_threads,
+                                                                     code_replans):
     """Alexey's turn, replayed: push setup card waiting (the old inference) → 'this morning I did
     3x10 of 135 on bench' → a standalone workout row, pointer push, the card re-planned to pull in
     the same bubble with one line; no extension reminder, no second tour, no set logged inside it.
@@ -156,7 +163,7 @@ def test_a_morning_report_logs_on_its_own_and_replans_the_setup_card(db, setup_o
     assert EXTENSION_REMINDER not in sidecar_ok and not any(b in BREAKDOWN_SETUP for b in sidecar_ok)
 
 
-def test_already_done_flag_works_without_past_words(db, setup_on, sidecar_ok, card_ok, sync_threads):
+def test_already_done_flag_works_without_past_words(db, setup_on, sidecar_ok, card_ok, sync_threads, code_replans):
     from workouts.start import start_workout_session
     from agent_tools import handle_log_workout
     from models import get_session, SetLog
@@ -217,6 +224,36 @@ def test_no_replan_when_the_waiting_card_is_already_the_right_day(db, setup_on, 
     assert out.startswith("ok: logged workout") and "re-planned" not in out
     assert sidecar_ok == [] and len(card_ok["updated"]) == 0
     assert [r[1] for r in _sessions(u.id)] == ["planned"]
+
+
+def test_the_coach_decides_about_the_waiting_card(db, setup_on, sidecar_ok, card_ok, sync_threads):
+    """Production 2026-12-30: a full body first card from three days before was still waiting; he logged legs, and
+    code re-planned it to upper and texted "You already got full body in today", naming the card's day as the one he
+    did. Now code logs the workout, changes no card and texts nothing; the coach is told what card is waiting, which
+    day the split points to next, and how to change it if it wants to."""
+    from workouts.start import start_workout_session
+    from agent_tools import handle_log_workout
+    u = _alexey(db, preferred_channel="imessage", split_pointer_day="legs", split_pointer_source="confirmed")
+    sid = start_workout_session(u.id, "push", setup=True)["session_id"]
+    del sidecar_ok[:]
+    sent_before, updated_before = len(card_ok["sent"]), len(card_ok["updated"])
+    out = handle_log_workout(u.id, {"exercises": [{"name": "bench press", "sets": 3, "reps": 10, "weight": 135}],
+                                    "already_done": True})
+    assert out.startswith("ok: logged workout"), out
+    assert f"untouched push day card (session #{sid}" in out, out
+    assert "the next day is pull day" in out and f"reuse_from={sid}" in out and "Code changed nothing" in out, out
+    assert "re-planned" not in out
+    assert sidecar_ok == [], "code texts nothing about the card"
+    assert len(card_ok["sent"]) == sent_before and len(card_ok["updated"]) == updated_before, "no card moves"
+    assert [r[:2] for r in _sessions(u.id)] == [(sid, "planned")], "the waiting card is left as it was"
+
+
+def test_no_note_when_no_card_is_waiting(db, setup_on, sidecar_ok, card_ok, sync_threads):
+    from agent_tools import handle_log_workout
+    u = _alexey(db, preferred_channel="imessage", split_pointer_day="legs", split_pointer_source="confirmed")
+    out = handle_log_workout(u.id, {"exercises": [{"name": "bench press", "sets": 3, "reps": 10, "weight": 135}],
+                                    "already_done": True})
+    assert out.startswith("ok: logged workout") and "card" not in out, out
 
 
 def test_tool_schema_and_copy():

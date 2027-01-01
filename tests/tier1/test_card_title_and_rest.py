@@ -76,8 +76,8 @@ def test_the_coach_names_the_card_plans_rests_and_the_page_is_told(db, coach_on,
     out = _start(climber, title="  Hangboard ")
     assert out.startswith("ok: pull session #") and 'The card is named "Hangboard"' in out, out
     # what the coach is told the card shows carries each rest it planned
-    assert ("The card shows: weighted pull up 4 × +35×5 (rest 120 s), dead hang (20 mm edge) 6 × 10 s (rest 180 s), "
-            "lock off (90°, each side) 3 × 8 s (rest 45 s), hanging knee raise 3×12.") in out, out
+    assert ("The card shows: weighted pull-up 4 × +35×5 (rest 120 s), dead hang (20 mm edge) 6 × 10 s (rest 180 s), "
+            "lock-off (90°, each side) 3 × 8 s (rest 45 s), hanging knee raise 3×12.") in out, out
     ws, tok = _token(db, climber)
     assert ws.title == "Hangboard" and ws.template_key == "pull"             # still filed under the day it counts as
     assert _rests(db, climber) == {"weighted_pull_up": [120] * 4, "dead_hang": [180] * 6, "lock_off": [45] * 3,
@@ -210,7 +210,7 @@ def test_the_coach_adds_swaps_and_edits_with_a_rest(db, coach_on, quiet, climber
     assert out.startswith("ok: added lock-off to their open card (3 sets of 8 s, rest 60 s)"), out
     out = dispatch_tool("swap_card_exercise", {"exercise": "weighted pull up", "to": "chin-up", "kind": "reps", "reps": 8,
                                                "rest": 90}, climber.id)
-    assert out.startswith("ok: swapped weighted pull up → ") and "rest 90 s" in out, out
+    assert out.startswith("ok: swapped weighted pull-up → ") and "rest 90 s" in out, out
     st = _state(client, tok)
     assert _ex(st, "lock_off")["rest_seconds"] == 60 and _ex(st, "dead_hang")["rest_seconds"] == 180
     chin = next(e for e in st["exercises"] if "chin" in e["slug"])
@@ -274,7 +274,7 @@ def test_a_title_and_rests_survive_the_wait_on_the_lift_question(db, coach_on, q
 
     v = person()                                    # a number: the lift-numbers tool sends the waiting card
     assert _start(v, mixed, title="hangboard").startswith("error: first card")
-    out = dispatch_tool("set_lift_anchors", {"lifts": [{"exercise": "row", "weight": 135, "reps": 8}]}, v.id)
+    out = dispatch_tool("set_lift_anchors", {"lifts": [{"exercise": "barbell row", "weight": 135, "reps": 8}]}, v.id)
     assert out.startswith("ok: saved"), out
     assert sent(v) == ("hangboard", {"weighted_pull_up": None, "dead_hang": 180, "barbell_row": 90})
 
@@ -290,8 +290,9 @@ def test_a_card_parked_until_they_head_out_keeps_its_title_and_rests(db, coach_o
     monkeypatch.setattr(config, "CARD_EARLY_SEND_GATE_ENABLED", True)
     park.park(climber.id, template_key="pull", exercises=HANGBOARD[:2], title="hangboard", reason="hours before their usual time")
     assert park.peek(climber.id)["title"] == "hangboard"
-    r = park.release_parked_card(climber.id, "heading to the gym now")
-    assert r and r["session_id"]
+    from agent_tools import handle_start_workout_session
+    r = handle_start_workout_session(climber.id, {})                  # they're heading out: the coach's next call
+    assert r.startswith("ok:"), r
     ws, rows = _rows(db, climber.id)
     assert ws.title == "hangboard" and {r.exercise: r.rest_seconds for r in rows} == {"weighted_pull_up": 120, "dead_hang": 180}
 

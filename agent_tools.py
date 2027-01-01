@@ -257,8 +257,8 @@ LOG_WORKOUT_TOOL = {
         "(e.g. 'i went' then 'bench 135x3x8') — you never need to delete and re-log. "
         "already_done=true when they REPORT a session they already finished ('this morning i did', "
         "'earlier', 'just got back from the gym') rather than logging live from the gym: a card "
-        "planned for later never absorbs a report — the report gets its own log and the waiting "
-        "card is re-planned to the next day (the result says so). "
+        "planned for later never absorbs a report — the report gets its own log, and the result tells "
+        "you about the waiting card so you decide whether it should change. "
         "A plain 'at the gym now / hitting upper' with no sets and no card: don't call this and don't "
         "ask for sets — code writes that session itself about 90 min later if no card opens. "
         "Anything they tell you they DID counts, however small or informal (10 minutes of abs at home, a few "
@@ -290,7 +290,7 @@ LOG_WORKOUT_TOOL = {
                 "items": {
                     "type": "object",
                     "properties": {
-                        "name": {"type": "string"},
+                        "name": {"type": "string", "description": "as their open card names it when it is on the card, else as they said it: it lands on a card row only by that row's name"},
                         "sets": {"type": "integer"},
                         "reps": {"type": "integer"},
                         "weight": {"type": "number"},
@@ -438,12 +438,18 @@ START_WORKOUT_SESSION_TOOL = {
         "saved as their routine (save_routine is for what they usually run). Do this INSTEAD of "
         "writing the plan out as text while a card is open: the card is where the plan lives. "
         "If a session is already open and untouched it's replaced; if it has logged sets, "
-        "reset_workout_session first."
+        "reset_workout_session first. "
+        "FOR LATER: when they're only telling you about a session hours off ('gym tonight', 'lifting after "
+        "class'), not going yet and not asking for it, set for_later: the card waits, and your next call "
+        "without for_later sends it, with nothing else needed. Never set it when they're going, starting, "
+        "at the gym, have a few minutes to train now, or asked for the card."
     ),
     "input_schema": {
         "type": "object",
         "properties": {
             "template_key": {"type": "string", "description": "only if they named the day"},
+            "for_later": {"type": "boolean",
+                          "description": "true only when they're telling you about a session hours off and aren't going yet: the card waits for your next call"},
             "no_anchors": {"type": "boolean",
                            "description": "true when they don't know their numbers or said to just start light — skips the lift ask and calibrates from their stats"},
             "exercises": {
@@ -452,10 +458,10 @@ START_WORKOUT_SESSION_TOOL = {
                 "items": {
                     "type": "object",
                     "properties": {
-                        "name": {"type": "string"},
+                        "name": {"type": "string", "description": "the exercise as they call it: the card shows these words. It is a library lift (its history, demo, starting weight) only when it is that lift's exact name (bench press, lat pulldown, romanian deadlift); any other name is their own exercise"},
                         "sets": {"type": "integer"},
                         "reps": {"type": "integer"},
-                        "weight": {"type": "number", "description": "starting load in lb. When THEY gave a weight for this exercise ('hip thrust 20lbs'), pass exactly that: their number beats any estimate. Omit only for bodyweight, or when they gave none and code should calibrate"},
+                        "weight": {"type": "number", "description": "starting load in lb. When THEY gave a weight for this exercise ('hip thrust 20lbs'), pass exactly that: their number beats any estimate. Omit only for bodyweight, or when they gave none: a library lift is then calibrated by code, their own exercise starts from their last time of it, else 0 for them to fill in"},
                     },
                     "required": ["name"],
                 },
@@ -634,38 +640,49 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
         held_setup = bool(held and tool_input.get("no_anchors") and one_off is None and peek_pending_setup(user_id))
     except Exception as e:  # noqa: BLE001
         logger.warning("HELD_FIRST_CARD_CHECK_FAILED user=%s err=%s", user_id, e)
-    # Going, not mentioning going (founder 2026-10-22): a statement hours before their usual
-    # start parks the card instead of sending it; an ask / arrival line always sends. A card held on the first-card
-    # question was already asked for, so answering the question sends it.
-    if config.CARD_EARLY_SEND_GATE_ENABLED and message_id and not held:
+    # Going, not mentioning going (founder 2026-10-22), and the coach is the one who tells them apart (founder
+    # 2026-12-29: a word list did, and held a card he was asking for). `for_later` parks the card; the next call
+    # without it sends. A card held on the first-card question was already asked for, so it is never parked.
+    if config.CARD_EARLY_SEND_GATE_ENABLED and tool_input.get("for_later") is True and not held:
+        in_progress = False
+        try:
+            from workouts.session_ops import session_in_progress
+            in_progress = bool(session_in_progress(user_id))
+        except Exception as e:  # noqa: BLE001
+            logger.warning("CARD_FOR_LATER_CHECK_FAILED user=%s err=%s", user_id, e)
+        if in_progress:
+            # A session already under way means they are training now. Production 2026-12-09 (user 110): an add
+            # request mid-session was parked for 1 pm.
+            logger.info("CARD_FOR_LATER_SKIPPED user=%s reason=session_in_progress", user_id)
+        else:
+            from workouts import park
+            from workouts.templates import clean_title
+            park.park(user_id, template_key=(tool_input.get("template_key") or "").strip() or None,
+                      no_anchors=bool(tool_input.get("no_anchors")), exercises=one_off, reason="the coach: for later",
+                      title=clean_title(tool_input.get("title")), place=tool_input.get("place"))
+            return ("NOT sent: parked for later, as you said. When they say they're going or ask for it, call "
+                    "start_workout_session without for_later and it goes out. Reply with ONE short line that nods at "
+                    "the plan (no exercise list, no weights, don't say a card is coming), e.g. \"bet, see u at the "
+                    "gym tonight\". Don't call this again this turn.")
+    # A parked card goes out now. Called with no day and no list, this sends what was parked, so "send it" can't
+    # turn into the next day of their split.
+    parked = None
+    if config.CARD_EARLY_SEND_GATE_ENABLED and not held:
         try:
             from workouts import park
-            from models import get_session, User
-            _s = get_session()
-            try:
-                _u = _s.get(User, user_id)
-                reason = park.hold_reason(_u, _inbound_body(message_id)) if _u else None
-                # A session already under way means they are at the gym, whatever the usual time says.
-                # Production 2026-12-09 (user 110): an add request mid-session was parked for 1 pm.
-                if reason:
-                    from workouts.session_ops import session_in_progress
-                    if session_in_progress(user_id, session=_s):
-                        logger.info("CARD_EARLY_GATE_SKIPPED user=%s reason=session_in_progress", user_id)
-                        reason = None
-            finally:
-                _s.close()
-        except Exception as e:  # noqa: BLE001 — the gate never blocks a card by accident
-            logger.warning("CARD_EARLY_GATE_FAILED user=%s err=%s", user_id, e)
-            reason = None
-        if reason:
-            key = (tool_input.get("template_key") or "").strip() or None
-            from workouts.templates import clean_title
-            park.park(user_id, template_key=key, no_anchors=bool(tool_input.get("no_anchors")),
-                      exercises=one_off, reason=reason, title=clean_title(tool_input.get("title")))
-            return (f"NOT sent — {reason}. The card is parked and goes out BY ITSELF when they say they're "
-                    f"heading out / at the gym / about to start, or if they ask for it. Reply with ONE short line "
-                    f"that nods at the plan (no exercise list, no weights, don't say a card is coming) — e.g. "
-                    f"\"bet, see u at the gym tonight\". Don't call this again this turn.")
+            parked = park.peek(user_id)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("CARD_PARKED_PEEK_FAILED user=%s err=%s", user_id, e)
+    if parked and not (tool_input.get("template_key") or "").strip() and one_off is None:
+        tool_input = dict(tool_input)
+        tool_input["template_key"] = parked.get("key") or ""
+        one_off = parked.get("exercises")
+        for field in ("title", "place"):
+            if not tool_input.get(field) and parked.get(field):
+                tool_input[field] = parked[field]
+        if parked.get("no_anchors"):
+            tool_input["no_anchors"] = True
+        logger.info("WORKOUT_CARD_UNPARKED user=%s key=%s one_off=%s", user_id, parked.get("key"), bool(one_off))
     if tool_input.get("place") and one_off is None:
         # A place with less than their usual equipment needs the coach's list (workouts.start._needs_list_for).
         try:
@@ -693,6 +710,12 @@ def handle_start_workout_session(user_id: int, tool_input: dict, *, message_id=N
     except Exception as e:  # noqa: BLE001 — a send failure must not crash the turn
         logger.error("START_WORKOUT_SESSION_FAILED user=%s err=%s", user_id, e, exc_info=True)
         return f"error: couldn't send the session ({e})"
+    if parked:
+        try:
+            from workouts import park
+            park.pop(user_id)                      # it went out (or a new card replaced it): nothing waits now
+        except Exception as e:  # noqa: BLE001
+            logger.warning("CARD_PARKED_POP_FAILED user=%s err=%s", user_id, e)
     how = "card" if r["surface"] == "card" else "one message per exercise"
     # The card-number guard (agent_loop._card_number_guard) reads this: only a session that actually went out
     # this turn is "the card speaking". A parked or refused one is not.
@@ -873,7 +896,6 @@ def handle_edit_card_exercise(user_id: int, tool_input: dict, *, message_id=None
     import re as _re
     from models import WorkoutSession, SetLog
     from workouts.session_ops import active_session_id
-    from workouts.templates import slug_for_name
     ex = str(tool_input.get("exercise") or "").strip()
     if not ex:
         return "error: exercise is required"
@@ -909,9 +931,8 @@ def handle_edit_card_exercise(user_id: int, tool_input: dict, *, message_id=None
             if r.exercise not in [x for x, _ in on_card]:
                 on_card.append((r.exercise, r.exercise_label or r.exercise.replace("_", " ")))
         low = _re.sub(r"\s+", " ", ex.lower())
-        free = _slugify_exercise(low)
-        slug = next((x for x, lbl in on_card if low in (x, lbl.lower()) or x in (free, slug_for_name(low))), None)
-        slug = slug or _row_named_with_its_detail(rows, low)
+        from workouts.exercise_names import on_card as _row_it_is, links_for
+        slug = _row_it_is(low, on_card, links_for(user_id, session)) or _row_named_with_its_detail(rows, low)
         if not slug:
             return f"error: '{ex}' isn't on the card. on the card: {', '.join(l for _, l in on_card)}"
         label = dict(on_card)[slug]
@@ -1128,7 +1149,6 @@ def handle_swap_card_exercise(user_id: int, tool_input: dict, *, message_id=None
     from card_page import swap_exercise
     from models import WorkoutSession, SetLog
     from workouts.session_ops import active_session_id
-    from workouts.templates import slug_for_name
     ex = str(tool_input.get("exercise") or "").strip()
     to = str(tool_input.get("to") or "").strip()
     if not ex or not to:
@@ -1155,10 +1175,8 @@ def handle_swap_card_exercise(user_id: int, tool_input: dict, *, message_id=None
             if slug not in [s for s, _ in on_card]:
                 on_card.append((slug, label or slug.replace("_", " ")))
         low = _re.sub(r"\s+", " ", ex.lower())
-        free = _slugify_exercise(low)
-        hinted = slug_for_name(low)
-        slug = next((s for s, lbl in on_card if low in (s, lbl.lower()) or s in (free, hinted)), None)
-        slug = slug or _row_named_with_its_detail(
+        from workouts.exercise_names import on_card as _row_it_is, links_for
+        slug = _row_it_is(low, on_card, links_for(user_id, session)) or _row_named_with_its_detail(
             session.query(SetLog).filter(SetLog.session_id == sid).order_by(SetLog.id).all(), low)
         if not slug:
             names = ", ".join(lbl for _, lbl in on_card)
@@ -1232,7 +1250,7 @@ SET_LIFT_ANCHORS_TOOL = {
                 "items": {
                     "type": "object",
                     "properties": {
-                        "exercise": {"type": "string", "description": "bench / squat / deadlift / ohp / row / rdl / leg press / incline / pulldown / curl"},
+                        "exercise": {"type": "string", "description": "the lift's full name (bench press, squat, deadlift, overhead press, barbell row, romanian deadlift, leg press, incline db press, lat pulldown, barbell curl) or a short name that can only be that lift (bench, ohp, rdl); a lift on their saved routine by its name there. A bare word that could be several lifts (row, curl, incline) is not saved"},
                         "weight": {"type": "number", "description": "lb, as they said it"},
                         "reps": {"type": "integer", "description": "only if they said it"},
                     },
@@ -1252,8 +1270,11 @@ def handle_set_lift_anchors(user_id: int, tool_input: dict, *, message_id=None) 
     if r.get("error"):
         return f"error: {r['error']}"
     if not r["saved"]:
-        return ("error: none of those mapped to a lift I know (bench, squat, deadlift, ohp, row, rdl, "
-                "leg press, incline, pulldown, curl) with a weight above 0")
+        return ("error: none of those was saved: each needs a weight above 0 and the lift's full name (bench press, "
+                "squat, deadlift, overhead press, barbell row, romanian deadlift, leg press, incline db press, lat "
+                "pulldown, barbell curl), a short name that can only be that lift (bench, ohp, rdl), or the name of a "
+                "lift on their saved routine. A bare word that could be several lifts (row, curl, incline) is not "
+                "saved: ask which one if you do not know")
     logger.info("LIFT_ANCHORS_SET user=%s saved=%s rejected=%s", user_id, r["saved"], r["rejected"])
     saved = ", ".join(f"{label_for_slug(s)} {v}" for s, v in r["saved"].items())
     # Live 2026-12-13 (user 108): this result said "(couldn't place: hip abduction machine, cable kickback)" and
@@ -1303,6 +1324,43 @@ def handle_set_lift_anchors(user_id: int, tool_input: dict, *, message_id=None) 
             logger.warning("LIFT_ANCHORS_PENDING_CARD_FAILED user=%s key=%s err=%s", user_id, pending, e)
             return f"ok: saved {saved}{rej} — but the card didn't send ({e}); call start_workout_session."
     return f"ok: saved {saved}{rej} — their next card starts from these. If they were about to lift, call start_workout_session now."
+
+
+# The coach's word on which exercise a name is, for one person (workouts/exercise_links.py, 2026-12-30).
+FIX_EXERCISE_MATCH_TOOL = {
+    "name": "fix_exercise_match",
+    "description": (
+        "Fix which exercise a name is for this person, when code has it wrong. Code treats a name as one of its "
+        "built-in lifts only when it is exactly that lift ('lat pulldown', 'ohp', 'rdl'); any other name is their "
+        "own exercise, kept in their words. When that is wrong for them, say what it is: link (their 'db incline' is "
+        "the built-in incline db press; their words stay on the card), unlink (their 'calf raise' is a seated "
+        "machine, not the built-in one), rename (the exercise they call this goes by another name from now "
+        "on), merge (two names in their log are one exercise; it shows under the name it joins). Code applies it "
+        "to everything of theirs: the open card, past sets, logged workouts, their saved routine, a stated weight "
+        "kept under the name. From then on that name is what you set for them, over code's own matching. Use it "
+        "when they tell you, or when it is clear from what they said; ask first when it is not. The result says "
+        "what code had, what it is now and what moved; tell them in a few words."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": ["link", "unlink", "rename", "merge"]},
+            "name": {"type": "string", "description": "the exercise's name as they say it or as it shows on their card"},
+            "to": {"type": "string", "description": "link: the built-in lift it is, by its name; rename: the new "
+                                                    "name; merge: the name of their other exercise it joins. Not "
+                                                    "used for unlink"},
+            "why": {"type": "string", "description": "a few words on what they said that makes this right; kept "
+                                                     "with the fix"},
+        },
+        "required": ["action", "name", "why"],
+    },
+}
+
+
+def handle_fix_exercise_match(user_id: int, tool_input: dict, *, message_id=None) -> str:
+    from workouts.exercise_links import fix
+    r = fix(user_id, tool_input.get("action"), tool_input.get("name"), tool_input.get("to"), tool_input.get("why"))
+    return r["text"]
 
 
 SET_TARGETS_TOOL = {
@@ -1484,7 +1542,8 @@ def _log_into_open_session(user_id: int, exercises: list, notes: str | None, *, 
     only open session is a PLANNED card nobody has started and this is a report of a session
     already done elsewhere (`past_report`): that card is for later, the report is its own log."""
     from workouts.session_ops import active_session_id, recently_closed_session_id
-    from workouts.templates import slug_for_name, machine_slug_for
+    from workouts.templates import slug_for_name
+    from workouts.exercise_names import on_card, links_for, coach_link
     from card_page import apply_set_update
     from models import WorkoutSession, SetLog
     ws_id = active_session_id(user_id)
@@ -1506,9 +1565,9 @@ def _log_into_open_session(user_id: int, exercises: list, notes: str | None, *, 
     session = get_session()
     try:
         ws = session.get(WorkoutSession, ws_id)
-        equipment = (session.query(User.equipment).filter(User.id == user_id).scalar() or "")
         rows = session.query(SetLog).filter(SetLog.session_id == ws_id).order_by(SetLog.id).all()
         labels = {r.exercise: (r.exercise_label or r.exercise) for r in rows}
+        links = links_for(user_id, session)     # the coach's fixes for their names (workouts/exercise_links.py)
         # Reconcile, don't append: when the coach re-logs an exercise (e.g. after the user
         # says the numbers are off), supersede this session's prior TEXT sets for it — the
         # fragile terse guesses — before the authoritative ones land. Card/tapback/coach
@@ -1518,7 +1577,7 @@ def _log_into_open_session(user_id: int, exercises: list, notes: str | None, *, 
         for e in exercises or []:
             if isinstance(e, dict) and e.get("name"):
                 nm = str(e["name"]).strip().lower()
-                sl = next((s0 for s0, lb in labels.items() if lb.lower() in nm or nm in lb.lower()), None) or slug_for_name(nm)
+                sl = on_card(nm, labels.items(), links) or slug_for_name(nm, links)
                 if sl:
                     provided.add(sl)
         for r in rows:
@@ -1531,12 +1590,12 @@ def _log_into_open_session(user_id: int, exercises: list, notes: str | None, *, 
             if not isinstance(e, dict):
                 continue
             name = (e.get("name") or "").strip().lower()
-            # An exercise that isn't on the card and isn't in the template library still
-            # gets a slug from its name ("pull ups" → pull_ups): the session is theirs, the
-            # set happened. Live 2026-10-08 02:17 (user 48): "pull ups … got 7" → slug None →
-            # nothing written, while the reply said "logged, 7 on pull ups".
-            slug = (next((sl for sl, lb in labels.items() if lb.lower() in name or name in lb.lower()), None)
-                    or machine_slug_for(equipment, slug_for_name(name)) or _slugify_exercise(name))
+            # The row on the card this name IS (its name, its id or the library lift it is: never a row that only
+            # shares a word with it, so "leg press wide" does not land on the card's "leg press"), else the library
+            # lift it is, else its own exercise under an id from its name ("pull ups" → pull_ups): the session is
+            # theirs, the set happened. Live 2026-10-08 02:17 (user 48): "pull ups … got 7" → slug None → nothing
+            # written, while the reply said "logged, 7 on pull ups".
+            slug = on_card(name, labels.items(), links) or slug_for_name(name, links) or _slugify_exercise(name)
             n_sets = int(e.get("sets") or 1)
             w, r = e.get("weight"), e.get("reps")
             mine = [x for x in rows if x.exercise == slug and not x.done]
@@ -1573,7 +1632,8 @@ def _log_into_open_session(user_id: int, exercises: list, notes: str | None, *, 
                     # weight optional: a bodyweight move (pull ups, dips) logs at 0 added load
                     load = w if w is not None else 0
                     like = next((x for x in rows if x.exercise == slug), None)     # an extra set is the row's own kind
-                    new = SetLog(session_id=ws_id, exercise=slug, exercise_label=labels.get(slug, name or slug)[:60],
+                    shown = labels.get(slug) or (coach_link(name, links) or {}).get("label") or name or slug
+                    new = SetLog(session_id=ws_id, exercise=slug, exercise_label=shown[:60],
                                  set_index=len([x for x in rows if x.exercise == slug]) + i, planned_weight=load, planned_reps=r,
                                  kind=like.kind if like is not None else None, detail=like.detail if like is not None else None,
                                  rest_seconds=like.rest_seconds if like is not None else None)
@@ -1839,7 +1899,7 @@ def handle_log_workout(user_id: int, tool_input: dict, *, message_id=None) -> st
     logger.info("LOG_WORKOUT_TOOL user=%s workout_id=%s split_day=%s pointer=%s",
                 user_id, wid, split_day, pointer)
     replan_note = ""
-    if is_today:
+    if is_today and getattr(config, "SETUP_CARD_REPLAN_BY_CODE_ENABLED", False):
         # A setup card waiting for a day they've now done is re-planned in place (one code line
         # goes out with the updated bubble) — the model adds nothing about the card.
         from workouts.start import replan_setup_card
@@ -1848,9 +1908,60 @@ def handle_log_workout(user_id: int, tool_input: dict, *, message_id=None) -> st
             from workouts.templates import day_label as _dl
             replan_note = (f"; their waiting setup card was {_dl(rp['replanned_from'])} day — code re-planned it to "
                            f"{_dl(rp['template_key'])} day and told them (bubble updated); don't repeat that")
+    elif is_today:
+        replan_note = _waiting_card_note(user_id)
     return (f"ok: logged workout (id={wid}, {len(exercises)} exercises"
             + (f", dated {date_str}" if when is not None else "") + ")"
             + (f", split pointer now {pointer['day']} ({pointer['source']})" if pointer else "") + replan_note)
+
+
+def _waiting_card_note(user_id: int) -> str:
+    """The untouched card they are still holding, told to the coach after a log of today's session: what day it is,
+    when it went out, and the day their split now points to. Code changes nothing and sends nothing; the coach decides
+    whether the card should change (start_workout_session with reuse_from updates the same bubble) and what to say.
+    Production 2026-12-30: code re-planned a three-day-old full body card on its own after a legs log and texted "You
+    already got full body in today", naming the card's day as the one he did."""
+    try:
+        from workouts.start import planned_untouched_session, infer_template
+        from workouts.templates import day_label as _dl
+        held = planned_untouched_session(user_id)
+        if not held:
+            return ""
+        sid, key = held
+        _s = get_session()
+        try:
+            from models import WorkoutSession as _WS
+            ws = _s.get(_WS, sid)
+            sent = ws.date if ws is not None else None
+            nxt = infer_template(_s.get(User, user_id))
+        finally:
+            _s.close()
+        when = ""
+        if sent is not None:
+            try:
+                from timefmt import render_time
+                when = f", sent {render_time(sent, _user_for_time(user_id), relative=True)}"
+            except Exception:  # noqa: BLE001
+                when = f", sent {sent:%b %-d}"
+        nxt_txt = (f" By their split the next day is {_dl(nxt)} day." if nxt and nxt != key
+                   else " It is still the day their split points to next." if nxt == key else "")
+        return (f"; they still hold an untouched {_dl(key)} day card (session #{sid}{when}).{nxt_txt} Code changed "
+                f"nothing and sent nothing about it. If a different card would help them, start_workout_session with "
+                f"reuse_from={sid} updates that same bubble; otherwise leave it. It is not what they just did")
+    except Exception as e:  # noqa: BLE001 — the log stands without the note
+        logger.warning("WAITING_CARD_NOTE_FAILED user=%s err=%s", user_id, e)
+        return ""
+
+
+def _user_for_time(user_id: int):
+    _s = get_session()
+    try:
+        u = _s.get(User, user_id)
+        if u is not None:
+            _s.expunge(u)
+        return u
+    finally:
+        _s.close()
 
 
 def _pointer_ser(p):
@@ -5586,6 +5697,8 @@ def handle_move_to_imessage(user_id: int, tool_input: dict, *, message_id=None) 
         body = _sms.normalize_for_sms(
             f"Tap this once and send the text it opens, I'll pick up over there: {link}\n\n"
             f"If my reply doesn't show up there, save that number as a contact, iPhone hides new numbers sometimes")
+    import language as _language                   # the code's words: in their language when they have one (language.py)
+    body = _sms.normalize_for_sms(_language.code_text(body, user_id, kind="imessage_invite"))
     try:
         sid = _sms._send_single(phone, body)
     except Exception as e:  # noqa: BLE001
@@ -6382,7 +6495,7 @@ def flush_after_reply(user_id: int, turn: dict) -> int:
                 if not str(out).startswith("ok"):
                     # The question still has to reach them: in words, the way a poll that cannot go always does.
                     logger.warning("POLL_AFTER_REPLY_FAILED user=%s out=%r", user_id, str(out)[:120])
-                    send_sms(phone, body["title"], user_id=user_id, message_type="freeform")
+                    send_sms(phone, body["title"], user_id=user_id, message_type="freeform", as_written=True)
             elif message_type == "chart":
                 import charts
                 charts.send(user_id, body)
@@ -8757,6 +8870,7 @@ _HANDLERS = {
     "send_share_card": handle_send_share_card,
     "send_chart": handle_send_chart,
     "set_day_reset": handle_set_day_reset,
+    "set_language": lambda user_id, tool_input, **kw: __import__("language").handle_set_language(user_id, tool_input, **kw),
     "save_menu": handle_save_menu,
     "stock_pantry": handle_stock_pantry,
     "get_weather": handle_get_weather,
@@ -8826,6 +8940,7 @@ _HANDLERS = {
     "adjust_program": handle_adjust_program,
     "reconstruct_routine_from_history": handle_reconstruct_routine_from_history,
     "set_lift_anchors": handle_set_lift_anchors,
+    "fix_exercise_match": handle_fix_exercise_match,
     "cancel_reminder": handle_cancel_reminder,
     "update_reminder": handle_update_reminder,
     "get_dining_menu": handle_get_dining_menu,

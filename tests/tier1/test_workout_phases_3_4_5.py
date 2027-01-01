@@ -404,12 +404,12 @@ def test_a_bodyweight_exercise_not_on_the_card_still_lands_in_the_open_session(d
     out = handle_log_workout(user.id, {"split_day": "push", "exercises": [{"name": "pull ups", "sets": 1, "reps": 7}]})
     assert out.startswith("ok: logged 1 sets into today's open session"), out
     rows = _sets(db, sid)
-    pu = [r for r in rows if r[0] == "pull_ups"]
+    pu = [r for r in rows if r[0] == "pull_up"]
     assert len(pu) == 1 and pu[0][2] is True and pu[0][3] == 0 and pu[0][4] == 7
     # a second set appends (set_index advances), still bodyweight
     out2 = handle_log_workout(user.id, {"split_day": "push", "exercises": [{"name": "pull ups", "sets": 2, "reps": 6}]})
     assert out2.startswith("ok: logged 2 sets")
-    assert len([r for r in _sets(db, sid) if r[0] == "pull_ups"]) == 2        # text sets reconcile, not pile up
+    assert len([r for r in _sets(db, sid) if r[0] == "pull_up"]) == 2        # text sets reconcile, not pile up
     # nothing readable → an explicit error, never "ok: logged 0"
     out3 = handle_log_workout(user.id, {"split_day": "push", "exercises": [{"name": "farmer carries"}]})
     assert out3.startswith("error: NOTHING was logged") and "farmer carries (no reps given)" in out3
@@ -428,16 +428,15 @@ ONE_OFF = [{"name": "incline db press", "sets": 3, "reps": 10, "weight": 50},
 
 def _expected_slugs():
     """Known movements map to the library slug (so the load is calibrated); unknown ones are
-    slugified from the name (pull ups → pull_ups)."""
-    from workouts.templates import slug_for_name
-    import re
-    return [slug_for_name(e["name"]) or re.sub(r"[^a-z0-9]+", "_", e["name"].lower()).strip("_") for e in ONE_OFF]
+    slugified from the name (pull ups → pull_up)."""
+    from workouts.templates import slug_for_name, exercise_id
+    return [slug_for_name(e["name"]) or exercise_id(e["name"]) for e in ONE_OFF]
 
 
 def test_one_off_templates_shape_rows():
     from workouts.start import one_off_templates
     t = one_off_templates(ONE_OFF + [{"sets": 3}, "junk", {"name": "", "reps": 5}])
-    assert [x.slug for x in t] == _expected_slugs() and t[0].slug == "incline_db_press" and t[3].slug == "pull_ups"
+    assert [x.slug for x in t] == _expected_slugs() and t[0].slug == "incline_db_press" and t[3].slug == "pull_up"
     assert t[0].default_weight == 50 and t[0].sets == 3 and t[0].reps == 10
     assert t[3].default_weight == 0.0 and t[3].rep_step == 2 and t[3].plate_step == 0.0     # bodyweight, reps progress
     assert one_off_templates([]) == []

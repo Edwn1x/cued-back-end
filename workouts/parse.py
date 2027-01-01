@@ -15,7 +15,6 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from workouts.templates import slug_for_name
 
 CLOSE_RE = re.compile(r"^\s*(done|finished|finish|that'?s it|thats it|all done|im done|i'?m done|wrapped|wrapped up)\W*$", re.I)
 SKIP_RE = re.compile(r"^\s*(skip(?:ped|ping)?|no|dropped)\s+(.+?)\W*$", re.I)
@@ -43,21 +42,48 @@ class SetUpdate:
     raw: str = ""
 
 
-def _exercise_in(text: str, known: list[tuple[str, str]]) -> str | None:
-    """Slug of an exercise mentioned in text: session labels first (exact-ish), then
-    the template hints."""
-    t = text.lower()
-    for slug, label in known:
-        if label and label.lower() in t:
-            return slug
-        head = (label or "").lower().split(" ")[0]
-        if head and len(head) >= 4 and re.search(rf"\b{re.escape(head)}\b", t):
-            return slug
-    return slug_for_name(text)
+# Words in a terse set report that are not an exercise's name: what is left once they and the numbers are gone is
+# the name, if one was given ("did squats with 135 for 3 sets 7 reps each" → "squats").
+_NOT_A_NAME = {"i", "im", "my", "me", "the", "a", "an", "and", "then", "also", "now", "today", "again", "more",
+               "did", "do", "done", "got", "get", "hit", "made", "managed", "only", "just", "barely", "on", "at", "for",
+               "with", "of", "each", "every", "x", "set", "sets", "rep", "reps", "lb", "lbs", "kg", "kgs", "pound",
+               "pounds", "last", "first", "second", "third", "fourth", "final", "next", "one", "another"}
+UNKNOWN = "?"          # a name was given that is neither on the card nor a library exercise: the coach reads it
 
 
-def parse_set_text(text: str, session_exercises: list[tuple[str, str]] | None = None) -> SetUpdate | None:
-    """`session_exercises`: [(slug, label)] of the active session, for name matching."""
+def _name_left(text: str) -> str:
+    words = re.findall(r"[a-z]+", re.sub(r"\d+(?:\.\d+)?", " ", (text or "").lower()))
+    return " ".join(w for w in words if w not in _NOT_A_NAME)
+
+
+def _exercise_in(text: str, known: list[tuple[str, str]], links: dict | None = None) -> str | None:
+    """The exercise a terse report names: None when it names none (the numbers go on the exercise in progress),
+    the id of a card row when it is that row (workouts.exercise_names.on_card), or when it is the first word of
+    exactly one row's name ("incline 40x10" with an incline db press on the card), else the library lift it is.
+    A name that is none of those is UNKNOWN: code does not guess, the coach reads it. Before 2026-12-30 any hint
+    word in the text picked a library lift ("dips 10" → chair dip). A name the coach fixed for them (their `links`,
+    workouts/exercise_links.py) is the exercise the coach made it."""
+    from workouts.exercise_names import on_card, coach_link
+    from workouts.templates import slug_for_name
+    name = _name_left(text)
+    if not name:
+        return None
+    hit = on_card(name, known, links)
+    if hit:
+        return hit
+    if coach_link(name, links):
+        return slug_for_name(name, links)
+    if " " not in name and len(name) >= 4:
+        heads = [slug for slug, label in known if (label or "").lower().split(" ")[:1] == [name]]
+        if len(heads) == 1:
+            return heads[0]
+    return slug_for_name(name) or UNKNOWN
+
+
+def parse_set_text(text: str, session_exercises: list[tuple[str, str]] | None = None,
+                   links: dict | None = None) -> SetUpdate | None:
+    """`session_exercises`: [(slug, label)] of the active session, for name matching. `links`: the person's
+    users.exercise_links (the coach's fixes for their names)."""
     if not text or len(text) > 120:
         return None
     t = text.strip()
@@ -66,11 +92,13 @@ def parse_set_text(text: str, session_exercises: list[tuple[str, str]] | None = 
         return SetUpdate("close", raw=t)
     m = SKIP_RE.match(t)
     if m:
-        ex = _exercise_in(m.group(2), known)
-        if ex:
+        ex = _exercise_in(m.group(2), known, links)
+        if ex and ex != UNKNOWN:
             return SetUpdate("skip", exercise=ex, raw=t)
         return None
-    ex = _exercise_in(t, known)
+    ex = _exercise_in(t, known, links)
+    if ex == UNKNOWN:
+        return None
     idx = SET_IDX_RE.search(t)
     set_index = int(idx.group(1)) - 1 if idx else None
     body = SET_IDX_RE.sub(" ", t)
