@@ -158,7 +158,7 @@ def _int_or_default(raw, default: int):
         return None
 
 
-def _row(ex: dict) -> dict | None:
+def _row(ex: dict, links: dict | None = None) -> dict | None:
     name = str(ex.get("name") or "").strip()
     if not name:
         return None
@@ -169,14 +169,17 @@ def _row(ex: dict) -> dict | None:
     if sets is None or reps is None or sets <= 0 or reps <= 0:
         return None
     alt = _alt_label(name, ex.get("options"))
-    label = alt or name.lower()
+    from workouts.exercise_names import coach_link
+    fixed = coach_link(name, links)          # the coach's fix for this name, for them (workouts/exercise_links.py)
+    label = alt or (fixed or {}).get("label") or name.lower()
     if timed and "sec" not in label:
         label = f"{label} (sec)"
     label = label[:60]                      # set_logs.exercise_label is VARCHAR(60); never overflow the card insert
     # A name that IS a library exercise (workouts/exercise_names.py: its exact name or a whole alias) keeps that
-    # exercise's history and plate step; any other name is their own exercise under an id from its words.
+    # exercise's history and plate step; any other name is their own exercise under an id from its words. A name the
+    # coach fixed for them is what the coach made it.
     from workouts.exercise_names import catalog_slug
-    slug = catalog_slug(name) or _slugify(name)
+    slug = (fixed or {}).get("id") or catalog_slug(name) or _slugify(name)
     if bodyweight or timed:
         return {"slug": slug, "label": label, "sets": sets, "reps": reps,
                 "default_weight": 0, "plate_step": 0, "rep_step": 10 if timed else 1}
@@ -329,12 +332,14 @@ def parse_routine(text: str, user_id: int | None = None) -> dict:
     days = data.get("days") if isinstance(data, dict) else None
     if not isinstance(days, dict):
         return {}
+    from workouts.exercise_names import links_for
+    links = links_for(user_id)
     out: dict[str, list] = {}
     for key, exs in days.items():
         k = normalize_template_key(key)
         if not k or not isinstance(exs, list) or k in out:
             continue
-        rows = [r for r in (_row(e) for e in exs if isinstance(e, dict)) if r]
+        rows = [r for r in (_row(e, links) for e in exs if isinstance(e, dict)) if r]
         if rows:
             out[k] = rows
     return out

@@ -931,8 +931,8 @@ def handle_edit_card_exercise(user_id: int, tool_input: dict, *, message_id=None
             if r.exercise not in [x for x, _ in on_card]:
                 on_card.append((r.exercise, r.exercise_label or r.exercise.replace("_", " ")))
         low = _re.sub(r"\s+", " ", ex.lower())
-        from workouts.exercise_names import on_card as _row_it_is
-        slug = _row_it_is(low, on_card) or _row_named_with_its_detail(rows, low)
+        from workouts.exercise_names import on_card as _row_it_is, links_for
+        slug = _row_it_is(low, on_card, links_for(user_id, session)) or _row_named_with_its_detail(rows, low)
         if not slug:
             return f"error: '{ex}' isn't on the card. on the card: {', '.join(l for _, l in on_card)}"
         label = dict(on_card)[slug]
@@ -1175,8 +1175,8 @@ def handle_swap_card_exercise(user_id: int, tool_input: dict, *, message_id=None
             if slug not in [s for s, _ in on_card]:
                 on_card.append((slug, label or slug.replace("_", " ")))
         low = _re.sub(r"\s+", " ", ex.lower())
-        from workouts.exercise_names import on_card as _row_it_is
-        slug = _row_it_is(low, on_card) or _row_named_with_its_detail(
+        from workouts.exercise_names import on_card as _row_it_is, links_for
+        slug = _row_it_is(low, on_card, links_for(user_id, session)) or _row_named_with_its_detail(
             session.query(SetLog).filter(SetLog.session_id == sid).order_by(SetLog.id).all(), low)
         if not slug:
             names = ", ".join(lbl for _, lbl in on_card)
@@ -1324,6 +1324,43 @@ def handle_set_lift_anchors(user_id: int, tool_input: dict, *, message_id=None) 
             logger.warning("LIFT_ANCHORS_PENDING_CARD_FAILED user=%s key=%s err=%s", user_id, pending, e)
             return f"ok: saved {saved}{rej} — but the card didn't send ({e}); call start_workout_session."
     return f"ok: saved {saved}{rej} — their next card starts from these. If they were about to lift, call start_workout_session now."
+
+
+# The coach's word on which exercise a name is, for one person (workouts/exercise_links.py, 2026-12-30).
+FIX_EXERCISE_MATCH_TOOL = {
+    "name": "fix_exercise_match",
+    "description": (
+        "Fix which exercise a name is for this person, when code has it wrong. Code treats a name as one of its "
+        "built-in lifts only when it is exactly that lift ('lat pulldown', 'ohp', 'rdl'); any other name is their "
+        "own exercise, kept in their words. When that is wrong for them, say what it is: link (their 'db incline' is "
+        "the built-in incline db press; their words stay on the card), unlink (their 'calf raise' is a seated "
+        "machine, not the built-in one), rename (the exercise they call this goes by another name from now "
+        "on), merge (two names in their log are one exercise; it shows under the name it joins). Code applies it "
+        "to everything of theirs: the open card, past sets, logged workouts, their saved routine, a stated weight "
+        "kept under the name. From then on that name is what you set for them, over code's own matching. Use it "
+        "when they tell you, or when it is clear from what they said; ask first when it is not. The result says "
+        "what code had, what it is now and what moved; tell them in a few words."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": ["link", "unlink", "rename", "merge"]},
+            "name": {"type": "string", "description": "the exercise's name as they say it or as it shows on their card"},
+            "to": {"type": "string", "description": "link: the built-in lift it is, by its name; rename: the new "
+                                                    "name; merge: the name of their other exercise it joins. Not "
+                                                    "used for unlink"},
+            "why": {"type": "string", "description": "a few words on what they said that makes this right; kept "
+                                                     "with the fix"},
+        },
+        "required": ["action", "name", "why"],
+    },
+}
+
+
+def handle_fix_exercise_match(user_id: int, tool_input: dict, *, message_id=None) -> str:
+    from workouts.exercise_links import fix
+    r = fix(user_id, tool_input.get("action"), tool_input.get("name"), tool_input.get("to"), tool_input.get("why"))
+    return r["text"]
 
 
 SET_TARGETS_TOOL = {
@@ -1506,7 +1543,7 @@ def _log_into_open_session(user_id: int, exercises: list, notes: str | None, *, 
     already done elsewhere (`past_report`): that card is for later, the report is its own log."""
     from workouts.session_ops import active_session_id, recently_closed_session_id
     from workouts.templates import slug_for_name
-    from workouts.exercise_names import on_card
+    from workouts.exercise_names import on_card, links_for, coach_link
     from card_page import apply_set_update
     from models import WorkoutSession, SetLog
     ws_id = active_session_id(user_id)
@@ -1530,6 +1567,7 @@ def _log_into_open_session(user_id: int, exercises: list, notes: str | None, *, 
         ws = session.get(WorkoutSession, ws_id)
         rows = session.query(SetLog).filter(SetLog.session_id == ws_id).order_by(SetLog.id).all()
         labels = {r.exercise: (r.exercise_label or r.exercise) for r in rows}
+        links = links_for(user_id, session)     # the coach's fixes for their names (workouts/exercise_links.py)
         # Reconcile, don't append: when the coach re-logs an exercise (e.g. after the user
         # says the numbers are off), supersede this session's prior TEXT sets for it — the
         # fragile terse guesses — before the authoritative ones land. Card/tapback/coach
@@ -1539,7 +1577,7 @@ def _log_into_open_session(user_id: int, exercises: list, notes: str | None, *, 
         for e in exercises or []:
             if isinstance(e, dict) and e.get("name"):
                 nm = str(e["name"]).strip().lower()
-                sl = on_card(nm, labels.items()) or slug_for_name(nm)
+                sl = on_card(nm, labels.items(), links) or slug_for_name(nm, links)
                 if sl:
                     provided.add(sl)
         for r in rows:
@@ -1557,7 +1595,7 @@ def _log_into_open_session(user_id: int, exercises: list, notes: str | None, *, 
             # lift it is, else its own exercise under an id from its name ("pull ups" → pull_ups): the session is
             # theirs, the set happened. Live 2026-10-08 02:17 (user 48): "pull ups … got 7" → slug None → nothing
             # written, while the reply said "logged, 7 on pull ups".
-            slug = on_card(name, labels.items()) or slug_for_name(name) or _slugify_exercise(name)
+            slug = on_card(name, labels.items(), links) or slug_for_name(name, links) or _slugify_exercise(name)
             n_sets = int(e.get("sets") or 1)
             w, r = e.get("weight"), e.get("reps")
             mine = [x for x in rows if x.exercise == slug and not x.done]
@@ -1594,7 +1632,8 @@ def _log_into_open_session(user_id: int, exercises: list, notes: str | None, *, 
                     # weight optional: a bodyweight move (pull ups, dips) logs at 0 added load
                     load = w if w is not None else 0
                     like = next((x for x in rows if x.exercise == slug), None)     # an extra set is the row's own kind
-                    new = SetLog(session_id=ws_id, exercise=slug, exercise_label=labels.get(slug, name or slug)[:60],
+                    shown = labels.get(slug) or (coach_link(name, links) or {}).get("label") or name or slug
+                    new = SetLog(session_id=ws_id, exercise=slug, exercise_label=shown[:60],
                                  set_index=len([x for x in rows if x.exercise == slug]) + i, planned_weight=load, planned_reps=r,
                                  kind=like.kind if like is not None else None, detail=like.detail if like is not None else None,
                                  rest_seconds=like.rest_seconds if like is not None else None)
@@ -8850,6 +8889,7 @@ _HANDLERS = {
     "adjust_program": handle_adjust_program,
     "reconstruct_routine_from_history": handle_reconstruct_routine_from_history,
     "set_lift_anchors": handle_set_lift_anchors,
+    "fix_exercise_match": handle_fix_exercise_match,
     "cancel_reminder": handle_cancel_reminder,
     "update_reminder": handle_update_reminder,
     "get_dining_menu": handle_get_dining_menu,

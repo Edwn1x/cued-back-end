@@ -276,6 +276,11 @@ class User(Base):
     # and for its family (bench → incline / fly / pushdown). Live 2026-09-15 (user 33):
     # a 137 lb never-trained woman got bench 135 on her first card and did 35.
     lift_anchors = Column(JSON, default=None)
+    # The coach's fixes for which exercise a name is, for this person (workouts/exercise_links.py, 2026-12-30):
+    # {key(name): {"name", "id", "label", "action", "code_had", "was", "why", "at"}}. The one matcher
+    # (workouts/exercise_names.py) reads these before its own: "db bench" is their dumbbell bench press, their
+    # "calf raise" is their own seated one and not the library's. None = no fixes.
+    exercise_links = Column(JSON, default=None)
     # Exercise demos already shown to this user (exercise_demos.py): {canonical_key: true}.
     # A movement's one-time form link is offered only if its key isn't in here yet, then
     # marked so it never repeats. Null → nothing shown yet.

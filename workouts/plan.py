@@ -68,11 +68,14 @@ def _legacy_baseline(session, user_id: int, exercise: str):
     exercise with a weight, or None."""
     rows = (active(session, Workout, user_id=user_id).filter(Workout.exercises.isnot(None))
             .order_by(Workout.date.desc(), Workout.id.desc()).limit(20).all())
+    from workouts.exercise_names import links_for
+    links = links_for(user_id, session) if rows else {}
     for w in rows:
         for e in (w.exercises or []):
             if not isinstance(e, dict):
                 continue
-            if slug_for_name(e.get("name")) == exercise and e.get("weight") and e.get("reps"):
+            # the id the coach's fix wrote on the entry first (workouts/exercise_links.py), else the name read now
+            if (e.get("slug") or slug_for_name(e.get("name"), links)) == exercise and e.get("weight") and e.get("reps"):
                 return float(e["weight"]), int(e["reps"]), True
     return None
 

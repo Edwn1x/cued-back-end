@@ -653,18 +653,20 @@ def card_api_remove_set(set_id):
         session.close()
 
 
-def resolve_exercise_name(name: str, present: set, *, equipment: str | None = None) -> tuple[str, str]:
+def resolve_exercise_name(name: str, present: set, *, equipment: str | None = None,
+                          links: dict | None = None) -> tuple[str, str]:
     """(id, label) for a name typed on the card or passed by the coach. The id is the library exercise the name IS
     (workouts/exercise_names.py: its exact name or a whole alias), else one made from their words; the label is
     always their words. `present` and `equipment` no longer change the answer: a name that is not exactly a library
     lift is its own exercise whatever else is on the card ("dumbbell bench" beside bench press, "leg press wide"
     beside leg press), and a machines-only person's "shoulder press" is their shoulder press, not a library lift
-    picked for their equipment. Kept as parameters so callers need not change."""
+    picked for their equipment. Kept as parameters so callers need not change. `links`: the person's
+    users.exercise_links; a name the coach fixed for them is what the coach made it (workouts/exercise_links.py)."""
     from workouts.templates import slug_for_name, their_label, exercise_id
     import re as _re
     name = _re.sub(r"\s+", " ", (name or "").strip().lower())[:60]
-    slug = slug_for_name(name) or exercise_id(name) or ""
-    return slug, their_label(name, slug)[:60]
+    slug = slug_for_name(name, links) or exercise_id(name) or ""
+    return slug, their_label(name, slug, links)[:60]
 
 
 def _typed_weight(session, ws: WorkoutSession, weight):
@@ -792,7 +794,8 @@ def add_exercise(session, ws, name: str, n_sets: int | None = None, w_in: float 
     present = {r[0] for r in session.query(SetLog.exercise).filter(SetLog.session_id == ws.id).distinct().all()}
     owner = session.get(User, ws.user_id)
     equipment = owner.equipment if owner else None
-    slug, label = resolve_exercise_name(name, present, equipment=equipment)
+    from workouts.exercise_names import links_of
+    slug, label = resolve_exercise_name(name, present, equipment=equipment, links=links_of(owner))
     slug, label = _own_for_kind(name, slug, label, spec, owner)
     if slug in present:
         return {"ok": False, "status": 409, "error": f"{label} is already in this session — add a set to it instead"}
@@ -887,7 +890,8 @@ def swap_exercise(session, ws, slug: str, name: str, n_in=None, w_in=None, r_in=
     if not rows:
         return {"ok": False, "error": "not found", "status": 404}
     present = {r[0] for r in session.query(SetLog.exercise).filter(SetLog.session_id == ws.id).distinct().all()} - {slug}
-    new_slug, label = resolve_exercise_name(name, present)
+    from workouts.exercise_names import links_of
+    new_slug, label = resolve_exercise_name(name, present, links=links_of(session.get(User, ws.user_id)))
     new_slug, label = _own_for_kind(name, new_slug, label, spec, session.get(User, ws.user_id))
     if new_slug in present:
         return {"ok": False, "error": f"{label} is already in this session", "status": 409}

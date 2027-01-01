@@ -1180,6 +1180,11 @@ RESET_SESSION_TOOL_ENABLED = os.getenv("RESET_SESSION_TOOL_ENABLED", "true").low
 # Live 2026-10-28 (user 77): "Can u swap it for me" → the coach finalized the card (a 3-set summary
 # went out) and built new ones, twice, because nothing else could change a lift.
 SWAP_CARD_EXERCISE_TOOL_ENABLED = os.getenv("SWAP_CARD_EXERCISE_TOOL_ENABLED", "true").lower() == "true"
+# fix_exercise_match: the coach fixes which exercise a name is, for one person (link to a built-in lift, unlink,
+# rename, merge), and code moves their history with it (workouts/exercise_links.py, 2026-12-30). Code links a name to
+# a built-in lift only when it is exactly that lift; this is the coach's word where that is wrong for someone. A
+# change to the tools sent: it ships in the daily batch.
+FIX_EXERCISE_MATCH_TOOL_ENABLED = os.getenv("FIX_EXERCISE_MATCH_TOOL_ENABLED", "true").lower() == "true"
 # The workout summary as a picture card on iMessage and a cleaner text on SMS (workouts/summary_card.py; founder
 # 2026-12-09). Off: the plain "Lower · wed · 38 min / Squat — 35×12 · …" text, as before.
 WORKOUT_SUMMARY_CARD_ENABLED = os.getenv("WORKOUT_SUMMARY_CARD_ENABLED", "false").lower() == "true"
