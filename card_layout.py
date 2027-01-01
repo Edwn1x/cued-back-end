@@ -145,7 +145,7 @@ def logged_exercises(session, user_id: int) -> list[tuple[str, str]]:
 def _resolve(name: str, logged: list[tuple[str, str]]) -> dict:
     """An exercise name → the row it is on their card: one they have logged under that name, else the slug a card
     would give the name (it gets a best once they log it)."""
-    from workouts.templates import slug_for_name
+    from workouts.templates import slug_for_name, exercise_id
     # as the coach reads the row on the card it may carry its detail: "dead hang (20 mm edge)" is their dead hang
     bare = re.sub(r"\s*\([^()]*\)\s*$", "", str(name or ""))
     for want in dict.fromkeys((_norm(name), _norm(bare))):
@@ -153,7 +153,7 @@ def _resolve(name: str, logged: list[tuple[str, str]]) -> dict:
             if want and want in (_norm(label), _norm(slug)):
                 return {"slug": slug, "label": label}
     clean = re.sub(r"\s+", " ", str(name).strip().lower())[:60]
-    slug = slug_for_name(clean) or re.sub(r"[^a-z0-9]+", "_", clean).strip("_")[:40].strip("_")
+    slug = slug_for_name(clean) or exercise_id(clean) or ""
     return {"slug": slug, "label": clean}
 
 

@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import pytest
 
+import config
+
 from tests.factories import make_user, TEMPLATE_ANCHORS
 
 FOUNDER = dict(name="Nau", onboarding_step=3, current_split="ppl", split_pointer_day="legs",
@@ -336,7 +338,8 @@ def test_text_done_and_stale_sweep_record_their_reasons(db, imessage_on, sidecar
     user = make_user(db, preferred_channel="imessage", **FOUNDER)
     sid = start_workout_session(user.id, "pull")["session_id"]
     apply_text_update(user.id, "135 x5")
-    assert apply_text_update(user.id, "done") == ""
+    expect = None if config.CARD_WORDS_FROM_COACH_ENABLED else ""   # with the coach's words on, the coach answers
+    assert apply_text_update(user.id, "done") == expect
     s = get_session()
     try:
         assert s.get(WorkoutSession, sid).closed_via == "text"

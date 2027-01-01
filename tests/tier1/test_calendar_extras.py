@@ -206,13 +206,17 @@ def test_create_all_day_skip_dates_use_value_date(db, monkeypatch):
     from agent_tools import handle_create_calendar_event
     u = _user(db)
     calls = _google(monkeypatch, instances=[])
+    # Dates counted from today: "tomorrow" is read on the real clock, and fixed December dates made this fail for
+    # every pull request from 2027-01-01 ("repeat_until is before the first occurrence").
+    from datetime import date, timedelta
+    skip, until = date.today() + timedelta(days=10), date.today() + timedelta(days=20)
     args = {"summary": "no-phone day", "all_day": True, "date": "tomorrow", "repeat": "daily",
-            "skip_dates": ["2026-12-25"], "repeat_until": "2026-12-31"}
+            "skip_dates": [skip.isoformat()], "repeat_until": until.isoformat()}
     handle_create_calendar_event(u.id, args, message_id="m1")
     out = handle_create_calendar_event(u.id, {**args, "confirmed": True}, message_id="m2")
     assert out.startswith("ok")
     body = [c for c in calls if c[0] == "POST"][0][2]
-    assert body["recurrence"] == ["RRULE:FREQ=DAILY;UNTIL=20261231", "EXDATE;VALUE=DATE:20261225"]
+    assert body["recurrence"] == [f"RRULE:FREQ=DAILY;UNTIL={until:%Y%m%d}", f"EXDATE;VALUE=DATE:{skip:%Y%m%d}"]
 
 
 def test_create_skip_dates_bad_format_is_an_error(db, monkeypatch):
