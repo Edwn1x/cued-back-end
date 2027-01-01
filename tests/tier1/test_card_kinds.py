@@ -371,6 +371,28 @@ def test_the_coach_sees_the_open_card_as_it_reads(db, client, climber):
     assert "hanging knee raise 3×12" in lines
 
 
+def test_a_finished_card_shows_the_coach_what_was_never_done(db, client, climber, monkeypatch):
+    """Production 2026-12-30: a leg card ended with an incline walk row nobody touched. The coach was shown it like
+    the plan of a lift, told her she had done it, and after she logged a real incline walk said she had done two."""
+    monkeypatch.setattr(config, "CARD_WORDS_FROM_COACH_ENABLED", True)
+    rows = HANG_DAY + [{"name": "stair climb", "kind": "dist", "detail": "level 6", "sets": 1}]
+    ws, tok = _session(climber, rows)
+    st = _state(client, tok)
+    _tap(client, tok, _ex(st, "dead_hang")["sets"][0]["id"], done=True, actual_seconds=12)
+    for s in _ex(st, "hanging_knee_raise")["sets"]:
+        _tap(client, tok, s["id"], done=True)
+    from workouts.session_ops import card_lines, recent_close_brief
+    assert "still planned" in card_lines(db, ws.id), "an open card still has its plan to come"
+    client.post("/card/api/finish", headers=_auth(tok), json={})
+    lines = card_lines(db, ws.id, closed=True)
+    assert "stair climb NOT DONE" in lines, lines
+    assert "weighted pull up NOT DONE (it was planned as 4 × +35×5; no set was ticked)" in lines, lines
+    assert "dead hang (20 mm edge) DID 12 s (skipped: 5 × 10 s)" in lines and "still planned" not in lines, lines
+    assert "hanging knee raise DID" in lines and "hanging knee raise NOT DONE" not in lines
+    brief = recent_close_brief(climber)
+    assert brief and "stair climb NOT DONE" in brief, brief
+
+
 def test_a_closed_hang_session_reaches_the_log_and_45_added_is_not_a_45_lb_lift(db, client, climber):
     ws, tok = _session(climber)
     _finish_all(client, tok, _state(client, tok))
