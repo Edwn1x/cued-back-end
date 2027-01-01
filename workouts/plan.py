@@ -20,20 +20,47 @@ def _utcnow():
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def _last_session_sets(session, user_id: int, exercise: str) -> list[SetLog]:
+def _last_session_sets(session, user_id: int, exercise: str, label: str | None = None) -> list[SetLog]:
     """All SetLogs for this exercise from the user's most recent session that has
     at least one DONE set of it (the plan reads a whole session, not a lone set). Working sets only: a warm-up is
-    not a lift of its weight, and one left unticked does not stop "hit every set, add weight" (workouts/warmups.py)."""
+    not a lift of its weight, and one left unticked does not stop "hit every set, add weight" (workouts/warmups.py).
+
+    `label`: the name on their card. For their own exercise (an id that is not a library lift's), sets logged under
+    the same name (workouts/exercise_names.key: case, punctuation and plurals aside) are its history too, whatever
+    id they were filed under: before 2026-12-30 a hint word filed "goblet squat" under the squat, and those rows keep
+    that id (no data was moved), so its weight still carries over to the next card that says "goblet squats"."""
     from workouts.warmups import WORK
+    same = _same_exercise(session, user_id, exercise, label)
     last = (session.query(WorkoutSession)
             .join(SetLog, SetLog.session_id == WorkoutSession.id)
-            .filter(WorkoutSession.user_id == user_id, SetLog.exercise == exercise, SetLog.done.is_(True), WORK,
+            .filter(WorkoutSession.user_id == user_id, same, SetLog.done.is_(True), WORK,
                     WorkoutSession.status != "deleted")          # a session they had deleted is not history
             .order_by(WorkoutSession.date.desc(), WorkoutSession.id.desc()).first())
     if not last:
         return []
-    return (session.query(SetLog).filter(SetLog.session_id == last.id, SetLog.exercise == exercise, WORK)
+    return (session.query(SetLog).filter(SetLog.session_id == last.id, same, WORK)
             .order_by(SetLog.set_index).all())
+
+
+def _same_exercise(session, user_id: int, exercise: str, label: str | None):
+    """Rows of this exercise: its id, and for their own exercise also the rows of theirs whose name is the same name
+    (see _last_session_sets). A library lift reads its own id only."""
+    import re
+    from sqlalchemy import and_, or_
+    from workouts.exercise_names import is_catalog, key
+
+    def bare(name):                    # a hold written the old way carries "(sec)" in its name
+        return key(re.sub(r"\s*\(sec\)\s*$", "", str(name or ""), flags=re.I))
+    want = bare(label)
+    if not want or is_catalog(exercise):
+        return SetLog.exercise == exercise
+    pairs = (session.query(SetLog.exercise, SetLog.exercise_label)
+             .join(WorkoutSession, SetLog.session_id == WorkoutSession.id)
+             .filter(WorkoutSession.user_id == user_id, SetLog.exercise != exercise).distinct().all())
+    same = [(e, lb) for e, lb in pairs if lb and bare(lb) == want]
+    if not same:
+        return SetLog.exercise == exercise
+    return or_(SetLog.exercise == exercise, *[and_(SetLog.exercise == e, SetLog.exercise_label == lb) for e, lb in same])
 
 
 def _legacy_baseline(session, user_id: int, exercise: str):
@@ -54,7 +81,7 @@ def _next_bodyweight_targets(session, user_id: int, tmpl) -> tuple[float, int, s
     """Bodyweight progression: reps, not plates. Hit every planned rep last time →
     +rep_step on the last plan; otherwise repeat it. A weight the user typed in
     (a vest, a backpack) is kept, never invented."""
-    sets = _last_session_sets(session, user_id, tmpl.slug)
+    sets = _last_session_sets(session, user_id, tmpl.slug, tmpl.label)
     done = [s for s in sets if s.done and s.actual_reps]
     if not done:
         return 0.0, tmpl.reps, "template"
@@ -72,7 +99,7 @@ def _as_they_do_it(session, user_id: int, tmpl):
     if tmpl.kind != "reps" or tmpl.given:
         return tmpl
     from dataclasses import replace
-    if any(s.done and (s.actual_weight or 0) > 0 and s.actual_reps for s in _last_session_sets(session, user_id, tmpl.slug)):
+    if any(s.done and (s.actual_weight or 0) > 0 and s.actual_reps for s in _last_session_sets(session, user_id, tmpl.slug, tmpl.label)):
         return replace(tmpl, kind="added", rep_step=0)
     return tmpl
 
@@ -98,10 +125,10 @@ def next_plan(session, user_id: int, tmpl, user=None) -> dict:
             "source": "coach" if tmpl.given else "template"}
     if tmpl.given:
         return plan
-    last = [s for s in _last_session_sets(session, user_id, tmpl.slug) if kinds.stored(s) == kind and kinds.did(s)]
+    last = [s for s in _last_session_sets(session, user_id, tmpl.slug, tmpl.label) if kinds.stored(s) == kind and kinds.did(s)]
     if kind == "added" and not last:
         # The same move logged before it was an added-weight row (weight typed onto a bodyweight row): still last time.
-        last = [s for s in _last_session_sets(session, user_id, tmpl.slug)
+        last = [s for s in _last_session_sets(session, user_id, tmpl.slug, tmpl.label)
                 if kinds.stored(s) in (None, "reps") and s.done and s.actual_reps]
     if kind == "dist" and tmpl.distance_m:       # a different distance is a different interval
         last = [s for s in last if abs(float(s.actual_distance_m or s.planned_distance_m or 0) - tmpl.distance_m) < 0.5]
@@ -130,7 +157,7 @@ def next_targets(session, user_id: int, tmpl, user=None) -> tuple[float, int, st
         d = pending_decision(user, tmpl.slug)
         if d and d.get("weight") is not None:
             return float(d["weight"]), int(d.get("reps") or tmpl.reps), "review"
-    sets = _last_session_sets(session, user_id, tmpl.slug)
+    sets = _last_session_sets(session, user_id, tmpl.slug, tmpl.label)
     done = [s for s in sets if s.done and s.actual_weight and s.actual_reps]
     if done:
         best = max(done, key=lambda s: (float(s.actual_weight), int(s.actual_reps)))

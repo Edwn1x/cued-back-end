@@ -290,7 +290,7 @@ LOG_WORKOUT_TOOL = {
                 "items": {
                     "type": "object",
                     "properties": {
-                        "name": {"type": "string"},
+                        "name": {"type": "string", "description": "as their open card names it when it is on the card, else as they said it: it lands on a card row only by that row's name"},
                         "sets": {"type": "integer"},
                         "reps": {"type": "integer"},
                         "weight": {"type": "number"},
@@ -458,10 +458,10 @@ START_WORKOUT_SESSION_TOOL = {
                 "items": {
                     "type": "object",
                     "properties": {
-                        "name": {"type": "string"},
+                        "name": {"type": "string", "description": "the exercise as they call it: the card shows these words. It is a library lift (its history, demo, starting weight) only when it is that lift's exact name (bench press, lat pulldown, romanian deadlift); any other name is their own exercise"},
                         "sets": {"type": "integer"},
                         "reps": {"type": "integer"},
-                        "weight": {"type": "number", "description": "starting load in lb. When THEY gave a weight for this exercise ('hip thrust 20lbs'), pass exactly that: their number beats any estimate. Omit only for bodyweight, or when they gave none and code should calibrate"},
+                        "weight": {"type": "number", "description": "starting load in lb. When THEY gave a weight for this exercise ('hip thrust 20lbs'), pass exactly that: their number beats any estimate. Omit only for bodyweight, or when they gave none: a library lift is then calibrated by code, their own exercise starts from their last time of it, else 0 for them to fill in"},
                     },
                     "required": ["name"],
                 },
@@ -896,7 +896,6 @@ def handle_edit_card_exercise(user_id: int, tool_input: dict, *, message_id=None
     import re as _re
     from models import WorkoutSession, SetLog
     from workouts.session_ops import active_session_id
-    from workouts.templates import slug_for_name
     ex = str(tool_input.get("exercise") or "").strip()
     if not ex:
         return "error: exercise is required"
@@ -932,9 +931,8 @@ def handle_edit_card_exercise(user_id: int, tool_input: dict, *, message_id=None
             if r.exercise not in [x for x, _ in on_card]:
                 on_card.append((r.exercise, r.exercise_label or r.exercise.replace("_", " ")))
         low = _re.sub(r"\s+", " ", ex.lower())
-        free = _slugify_exercise(low)
-        slug = next((x for x, lbl in on_card if low in (x, lbl.lower()) or x in (free, slug_for_name(low))), None)
-        slug = slug or _row_named_with_its_detail(rows, low)
+        from workouts.exercise_names import on_card as _row_it_is
+        slug = _row_it_is(low, on_card) or _row_named_with_its_detail(rows, low)
         if not slug:
             return f"error: '{ex}' isn't on the card. on the card: {', '.join(l for _, l in on_card)}"
         label = dict(on_card)[slug]
@@ -1151,7 +1149,6 @@ def handle_swap_card_exercise(user_id: int, tool_input: dict, *, message_id=None
     from card_page import swap_exercise
     from models import WorkoutSession, SetLog
     from workouts.session_ops import active_session_id
-    from workouts.templates import slug_for_name
     ex = str(tool_input.get("exercise") or "").strip()
     to = str(tool_input.get("to") or "").strip()
     if not ex or not to:
@@ -1178,10 +1175,8 @@ def handle_swap_card_exercise(user_id: int, tool_input: dict, *, message_id=None
             if slug not in [s for s, _ in on_card]:
                 on_card.append((slug, label or slug.replace("_", " ")))
         low = _re.sub(r"\s+", " ", ex.lower())
-        free = _slugify_exercise(low)
-        hinted = slug_for_name(low)
-        slug = next((s for s, lbl in on_card if low in (s, lbl.lower()) or s in (free, hinted)), None)
-        slug = slug or _row_named_with_its_detail(
+        from workouts.exercise_names import on_card as _row_it_is
+        slug = _row_it_is(low, on_card) or _row_named_with_its_detail(
             session.query(SetLog).filter(SetLog.session_id == sid).order_by(SetLog.id).all(), low)
         if not slug:
             names = ", ".join(lbl for _, lbl in on_card)
@@ -1255,7 +1250,7 @@ SET_LIFT_ANCHORS_TOOL = {
                 "items": {
                     "type": "object",
                     "properties": {
-                        "exercise": {"type": "string", "description": "bench / squat / deadlift / ohp / row / rdl / leg press / incline / pulldown / curl"},
+                        "exercise": {"type": "string", "description": "the lift's full name (bench press, squat, deadlift, overhead press, barbell row, romanian deadlift, leg press, incline db press, lat pulldown, barbell curl) or a short name that can only be that lift (bench, ohp, rdl); a lift on their saved routine by its name there. A bare word that could be several lifts (row, curl, incline) is not saved"},
                         "weight": {"type": "number", "description": "lb, as they said it"},
                         "reps": {"type": "integer", "description": "only if they said it"},
                     },
@@ -1275,8 +1270,11 @@ def handle_set_lift_anchors(user_id: int, tool_input: dict, *, message_id=None) 
     if r.get("error"):
         return f"error: {r['error']}"
     if not r["saved"]:
-        return ("error: none of those mapped to a lift I know (bench, squat, deadlift, ohp, row, rdl, "
-                "leg press, incline, pulldown, curl) with a weight above 0")
+        return ("error: none of those was saved: each needs a weight above 0 and the lift's full name (bench press, "
+                "squat, deadlift, overhead press, barbell row, romanian deadlift, leg press, incline db press, lat "
+                "pulldown, barbell curl), a short name that can only be that lift (bench, ohp, rdl), or the name of a "
+                "lift on their saved routine. A bare word that could be several lifts (row, curl, incline) is not "
+                "saved: ask which one if you do not know")
     logger.info("LIFT_ANCHORS_SET user=%s saved=%s rejected=%s", user_id, r["saved"], r["rejected"])
     saved = ", ".join(f"{label_for_slug(s)} {v}" for s, v in r["saved"].items())
     # Live 2026-12-13 (user 108): this result said "(couldn't place: hip abduction machine, cable kickback)" and
@@ -1507,7 +1505,8 @@ def _log_into_open_session(user_id: int, exercises: list, notes: str | None, *, 
     only open session is a PLANNED card nobody has started and this is a report of a session
     already done elsewhere (`past_report`): that card is for later, the report is its own log."""
     from workouts.session_ops import active_session_id, recently_closed_session_id
-    from workouts.templates import slug_for_name, machine_slug_for
+    from workouts.templates import slug_for_name
+    from workouts.exercise_names import on_card
     from card_page import apply_set_update
     from models import WorkoutSession, SetLog
     ws_id = active_session_id(user_id)
@@ -1529,7 +1528,6 @@ def _log_into_open_session(user_id: int, exercises: list, notes: str | None, *, 
     session = get_session()
     try:
         ws = session.get(WorkoutSession, ws_id)
-        equipment = (session.query(User.equipment).filter(User.id == user_id).scalar() or "")
         rows = session.query(SetLog).filter(SetLog.session_id == ws_id).order_by(SetLog.id).all()
         labels = {r.exercise: (r.exercise_label or r.exercise) for r in rows}
         # Reconcile, don't append: when the coach re-logs an exercise (e.g. after the user
@@ -1541,7 +1539,7 @@ def _log_into_open_session(user_id: int, exercises: list, notes: str | None, *, 
         for e in exercises or []:
             if isinstance(e, dict) and e.get("name"):
                 nm = str(e["name"]).strip().lower()
-                sl = next((s0 for s0, lb in labels.items() if lb.lower() in nm or nm in lb.lower()), None) or slug_for_name(nm)
+                sl = on_card(nm, labels.items()) or slug_for_name(nm)
                 if sl:
                     provided.add(sl)
         for r in rows:
@@ -1554,12 +1552,12 @@ def _log_into_open_session(user_id: int, exercises: list, notes: str | None, *, 
             if not isinstance(e, dict):
                 continue
             name = (e.get("name") or "").strip().lower()
-            # An exercise that isn't on the card and isn't in the template library still
-            # gets a slug from its name ("pull ups" → pull_ups): the session is theirs, the
-            # set happened. Live 2026-10-08 02:17 (user 48): "pull ups … got 7" → slug None →
-            # nothing written, while the reply said "logged, 7 on pull ups".
-            slug = (next((sl for sl, lb in labels.items() if lb.lower() in name or name in lb.lower()), None)
-                    or machine_slug_for(equipment, slug_for_name(name)) or _slugify_exercise(name))
+            # The row on the card this name IS (its name, its id or the library lift it is: never a row that only
+            # shares a word with it, so "leg press wide" does not land on the card's "leg press"), else the library
+            # lift it is, else its own exercise under an id from its name ("pull ups" → pull_ups): the session is
+            # theirs, the set happened. Live 2026-10-08 02:17 (user 48): "pull ups … got 7" → slug None → nothing
+            # written, while the reply said "logged, 7 on pull ups".
+            slug = on_card(name, labels.items()) or slug_for_name(name) or _slugify_exercise(name)
             n_sets = int(e.get("sets") or 1)
             w, r = e.get("weight"), e.get("reps")
             mine = [x for x in rows if x.exercise == slug and not x.done]

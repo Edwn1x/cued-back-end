@@ -343,10 +343,10 @@ def test_add_and_remove_sets(client, planned):
 
 def test_add_and_remove_exercises(client, planned):
     user, ws, tok = planned
-    # known name → template slug + label, history/template-planned, 3 sets by default
+    # known name → template slug, history/template-planned, 3 sets by default; the card shows their words
     d = client.post("/card/api/exercise", headers=_auth(tok), data=json.dumps({"name": "OHP"})).get_json()
     ohp = next(e for e in d["exercises"] if e["slug"] == "overhead_press")
-    assert ohp["label"] == "overhead press" and len(ohp["sets"]) == 3 and ohp["sets"][0]["planned_weight"] == 75
+    assert ohp["label"] == "ohp" and len(ohp["sets"]) == 3 and ohp["sets"][0]["planned_weight"] == 75
     # free-text name needs weight + reps; sets capped at 10
     r = client.post("/card/api/exercise", headers=_auth(tok), data=json.dumps({"name": "landmine press"}))
     assert r.status_code == 400

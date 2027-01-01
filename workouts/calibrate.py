@@ -110,8 +110,9 @@ _REFERENCE = ("male", "novice")
 _UNIT_STEP = {"barbell": 5.0, "barbell_light": 5.0, "dumbbell": 5.0, "stack": 5.0, "sled": 10.0}
 _UNIT_FLOOR = {"barbell": BAR, "barbell_light": 20.0, "dumbbell": 5.0, "stack": 10.0, "sled": BAR}
 
-# Name hints for movements outside _LIFTS (custom routine slugs): family for the
-# layer-2 scale. Longest hint wins.
+# A RELATED-LIFT step, not a name match: for a movement outside _LIFTS (their own exercise, a pasted routine's row),
+# the family whose strength a starting weight is estimated from, by a word in its id ("hip_thrust" → the deadlift
+# family). It only scales a first number (layer 2); the row keeps its own id and their name. Longest hint wins.
 _FAMILY_HINTS: list[tuple[str, str]] = [
     ("romanian", "deadlift"), ("rdl", "deadlift"), ("hip_thrust", "deadlift"), ("sumo", "deadlift"), ("deadlift", "deadlift"),
     ("leg_press", "squat"), ("hack", "squat"), ("goblet", "squat"), ("bulgarian", "squat"), ("split_squat", "squat"),
@@ -373,38 +374,27 @@ def has_any_lift_evidence(session, user) -> bool:
 
 # ─── stated anchors ("i bench 135") ─────────────────────────────────────────
 
-_ANCHOR_ALIASES: list[tuple[str, str]] = [
-    ("bench", "bench_press"), ("squat", "squat"), ("deadlift", "deadlift"), ("dl", "deadlift"),
-    ("ohp", "overhead_press"), ("overhead press", "overhead_press"), ("shoulder press", "overhead_press"),
-    ("military press", "overhead_press"), ("row", "barbell_row"), ("barbell row", "barbell_row"),
-    ("rdl", "romanian_deadlift"), ("romanian", "romanian_deadlift"), ("leg press", "leg_press"),
-    ("incline", "incline_db_press"), ("pulldown", "lat_pulldown"), ("curl", "barbell_curl"),
-]
-
-
 def anchor_slug(name: str) -> str | None:
-    """Free text → an anchor-able slug (the family barbell lifts + a few common accessories)."""
-    from workouts.templates import slug_for_name
+    """A lift they named → the library lift a stated weight is kept under, when the name IS one the weights are
+    reckoned from (_LIFTS): its exact name or a whole alias, through the one matcher (workouts/exercise_names.py).
+    "bench" and "back squat" are; "bulgarian split squat", "incline" and "row" are not (production 2026-12-13, user
+    108: "bulgarian split squat 40" went on file as her squat, over the 60 she had just said)."""
+    from workouts.exercise_names import catalog_slug
     n = (name or "").strip().lower()
     if not n:
         return None
     if n in _LIFTS:
         return n
-    # A variant is not the base lift (live 2026-12-13, user 108: "bulgarian split squat 40" went on file as her
-    # squat, over the 60 she had just said). Same blocker words routine capture uses for its aliases.
-    from workouts.routine import _ALIAS_BLOCKERS
-    words = set(re.findall(r"[a-z]+", n))
-    words |= {w[:-1] for w in words if w.endswith("s")}
+    s = catalog_slug(n)
+    return s if s in _LIFTS else None
 
-    def _variant_of(slug: str) -> bool:
-        return bool((words & _ALIAS_BLOCKERS) - set(slug.split("_")))
-    s = slug_for_name(n)
-    if s in _LIFTS and not _variant_of(s):
-        return s
-    for hint, slug in sorted(_ANCHOR_ALIASES, key=lambda h: -len(h[0])):
-        if hint in n and not _variant_of(slug):
-            return slug
-    return None
+
+# Words that make a name another movement than the one it shares its other words with. Used only to keep a stated
+# weight off a lift on their own routine that is not the one they named (_own_slug: "front squat" is not their squat).
+_VARIANT_WORDS = {"smith", "hack", "front", "goblet", "bulgarian", "split", "sumo", "pause", "paused",
+                  "pin", "box", "zercher", "landmine", "trap", "rkc", "weighted", "decline", "reverse",
+                  "hammer", "preacher", "spider", "overhead", "toe", "single", "one", "pistol", "sissy",
+                  "jump", "wall", "side", "copenhagen", "nordic", "glute", "seated", "lying", "kickback"}
 
 
 def _own_slugs(user_id: int) -> dict[str, str]:
@@ -439,10 +429,9 @@ def _own_slug(name: str, own: dict[str, str], *, exact: bool = False) -> str | N
         return slug if slug in own else by_sing[_sing(slug)]
     if exact:
         return None
-    from workouts.routine import _ALIAS_BLOCKERS
     words = set(_sing(slug).split("_"))
     hits = [k for k in own if words and (words <= set(_sing(k).split("_")) or set(_sing(k).split("_")) <= words)
-            and not ((words & _ALIAS_BLOCKERS) - set(_sing(k).split("_")))]      # a front squat is not their squat
+            and not ((words & _VARIANT_WORDS) - set(_sing(k).split("_")))]      # a front squat is not their squat
     return hits[0] if len(hits) == 1 else None
 
 

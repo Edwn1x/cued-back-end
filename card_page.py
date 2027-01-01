@@ -550,12 +550,17 @@ def _next_plan_for(session, ws: WorkoutSession, exercise: str, label: str):
             .order_by(SetLog.id.desc()).first())
     if last:
         return last.planned_weight, last.planned_reps
-    from workouts.templates import TEMPLATES, label_for_slug
-    from workouts.plan import next_targets
+    from workouts.templates import TEMPLATES
+    from workouts.plan import next_targets, _last_session_sets
     tmpl = next((e for exs in TEMPLATES.values() for e in exs if e.slug == exercise), None)
     if tmpl:
         w, r, _ = next_targets(session, ws.user_id, tmpl)
         return w, r
+    # Their own exercise: the best set of the last time they did it (under this id or these same words), as is.
+    done = [s for s in _last_session_sets(session, ws.user_id, exercise, label) if s.done and s.actual_reps]
+    if done:
+        best = max(done, key=lambda s: (float(s.actual_weight or 0), int(s.actual_reps or 0)))
+        return float(best.actual_weight or 0), int(best.actual_reps)
     return None, None
 
 
@@ -648,26 +653,18 @@ def card_api_remove_set(set_id):
         session.close()
 
 
-QUALIFIERS = ("dumbbell", "db", "incline", "decline", "seated", "standing", "machine", "cable", "smith",
-              "close", "wide", "paused", "pause", "tempo", "single", "one arm", "kettlebell", "banded",
-              "deficit", "front", "back", "sumo", "hack", "goblet", "bulgarian", "hammer", "preacher", "landmine")
-
-
 def resolve_exercise_name(name: str, present: set, *, equipment: str | None = None) -> tuple[str, str]:
-    """(slug, label) for a typed name. A hinted (template) slug already in the
-    session is the SAME lift only when the name has no qualifier ('ohp' → overhead
-    press); 'dumbbell bench' beside bench press is its own exercise. For a machines-only
-    user a barbell hint resolves to its machine counterpart (templates.machine_slug_for)."""
-    from workouts.templates import slug_for_name, label_for_slug, machine_slug_for, their_label, exercise_id
+    """(id, label) for a name typed on the card or passed by the coach. The id is the library exercise the name IS
+    (workouts/exercise_names.py: its exact name or a whole alias), else one made from their words; the label is
+    always their words. `present` and `equipment` no longer change the answer: a name that is not exactly a library
+    lift is its own exercise whatever else is on the card ("dumbbell bench" beside bench press, "leg press wide"
+    beside leg press), and a machines-only person's "shoulder press" is their shoulder press, not a library lift
+    picked for their equipment. Kept as parameters so callers need not change."""
+    from workouts.templates import slug_for_name, their_label, exercise_id
     import re as _re
     name = _re.sub(r"\s+", " ", (name or "").strip().lower())[:60]
-    free_slug = exercise_id(name) or ""
-    hinted = machine_slug_for(equipment, slug_for_name(name))
-    hinted_label = label_for_slug(hinted) if hinted else ""
-    qualified = any(q in name and q not in hinted_label for q in QUALIFIERS)
-    if hinted and (hinted not in present or not qualified):
-        return hinted, their_label(name, hinted)[:60]
-    return free_slug, name
+    slug = slug_for_name(name) or exercise_id(name) or ""
+    return slug, their_label(name, slug)[:60]
 
 
 def _typed_weight(session, ws: WorkoutSession, weight):
@@ -730,7 +727,7 @@ def kind_plan(session, ws, owner, slug: str, label: str, w_in, r_in, spec: dict 
     lib = template_for_slug(slug)
     lib = for_person(lib, owner) if lib else None
     if kind is None:
-        last = [x for x in _last_session_sets(session, ws.user_id, slug) if kinds.stored(x)]
+        last = [x for x in _last_session_sets(session, ws.user_id, slug, label) if kinds.stored(x)]
         kind = kinds.stored(last[0]) if last else (lib.kind if lib else None)
         if kind is None and (seconds is not None or distance_m is not None):
             kind = "dist" if distance_m is not None else "hold"
