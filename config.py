@@ -2635,6 +2635,12 @@ ONBOARDING_EMBEDDED_QUESTION_ENABLED = os.getenv("ONBOARDING_EMBEDDED_QUESTION_E
 # setup card — it logs on its own and the waiting card is re-planned to the next day in place.
 SETUP_CARD_PROGRAM_DAY_ENABLED = os.getenv("SETUP_CARD_PROGRAM_DAY_ENABLED", "true").lower() == "true"
 PAST_REPORT_SKIPS_PLANNED_CARD_ENABLED = os.getenv("PAST_REPORT_SKIPS_PLANNED_CARD_ENABLED", "true").lower() == "true"
+# Whether code itself re-plans that waiting card and texts a line about it when they log today's session (the
+# 2026-10-27 step above). Off: the coach is told the card is still waiting, what day it is and when it went out, and
+# decides whether to change it (start_workout_session with reuse_from) and what to say. Production 2026-12-30: a
+# full body card from three days before was still waiting; he logged legs, and code sent "You already got full body
+# in today, so your card's now upper day for 8am" with a new card he had not asked for.
+SETUP_CARD_REPLAN_BY_CODE_ENABLED = os.getenv("SETUP_CARD_REPLAN_BY_CODE_ENABLED", "false").lower() == "true"
 # Live 2026-10-27 (user 77): a lift text that REPORTS a finished session ("this morning I did 3x10…",
 # "all time PRs…") confirms the day's workout but no longer sets session_state at_gym; a mid-turn
 # "No… It's Tuesday lunch" is flagged to the coach as a CORRECTION to act on, never [silent].

@@ -257,8 +257,8 @@ LOG_WORKOUT_TOOL = {
         "(e.g. 'i went' then 'bench 135x3x8') — you never need to delete and re-log. "
         "already_done=true when they REPORT a session they already finished ('this morning i did', "
         "'earlier', 'just got back from the gym') rather than logging live from the gym: a card "
-        "planned for later never absorbs a report — the report gets its own log and the waiting "
-        "card is re-planned to the next day (the result says so). "
+        "planned for later never absorbs a report — the report gets its own log, and the result tells "
+        "you about the waiting card so you decide whether it should change. "
         "A plain 'at the gym now / hitting upper' with no sets and no card: don't call this and don't "
         "ask for sets — code writes that session itself about 90 min later if no card opens. "
         "Anything they tell you they DID counts, however small or informal (10 minutes of abs at home, a few "
@@ -1899,7 +1899,7 @@ def handle_log_workout(user_id: int, tool_input: dict, *, message_id=None) -> st
     logger.info("LOG_WORKOUT_TOOL user=%s workout_id=%s split_day=%s pointer=%s",
                 user_id, wid, split_day, pointer)
     replan_note = ""
-    if is_today:
+    if is_today and getattr(config, "SETUP_CARD_REPLAN_BY_CODE_ENABLED", False):
         # A setup card waiting for a day they've now done is re-planned in place (one code line
         # goes out with the updated bubble) — the model adds nothing about the card.
         from workouts.start import replan_setup_card
@@ -1908,9 +1908,60 @@ def handle_log_workout(user_id: int, tool_input: dict, *, message_id=None) -> st
             from workouts.templates import day_label as _dl
             replan_note = (f"; their waiting setup card was {_dl(rp['replanned_from'])} day — code re-planned it to "
                            f"{_dl(rp['template_key'])} day and told them (bubble updated); don't repeat that")
+    elif is_today:
+        replan_note = _waiting_card_note(user_id)
     return (f"ok: logged workout (id={wid}, {len(exercises)} exercises"
             + (f", dated {date_str}" if when is not None else "") + ")"
             + (f", split pointer now {pointer['day']} ({pointer['source']})" if pointer else "") + replan_note)
+
+
+def _waiting_card_note(user_id: int) -> str:
+    """The untouched card they are still holding, told to the coach after a log of today's session: what day it is,
+    when it went out, and the day their split now points to. Code changes nothing and sends nothing; the coach decides
+    whether the card should change (start_workout_session with reuse_from updates the same bubble) and what to say.
+    Production 2026-12-30: code re-planned a three-day-old full body card on its own after a legs log and texted "You
+    already got full body in today", naming the card's day as the one he did."""
+    try:
+        from workouts.start import planned_untouched_session, infer_template
+        from workouts.templates import day_label as _dl
+        held = planned_untouched_session(user_id)
+        if not held:
+            return ""
+        sid, key = held
+        _s = get_session()
+        try:
+            from models import WorkoutSession as _WS
+            ws = _s.get(_WS, sid)
+            sent = ws.date if ws is not None else None
+            nxt = infer_template(_s.get(User, user_id))
+        finally:
+            _s.close()
+        when = ""
+        if sent is not None:
+            try:
+                from timefmt import render_time
+                when = f", sent {render_time(sent, _user_for_time(user_id), relative=True)}"
+            except Exception:  # noqa: BLE001
+                when = f", sent {sent:%b %-d}"
+        nxt_txt = (f" By their split the next day is {_dl(nxt)} day." if nxt and nxt != key
+                   else " It is still the day their split points to next." if nxt == key else "")
+        return (f"; they still hold an untouched {_dl(key)} day card (session #{sid}{when}).{nxt_txt} Code changed "
+                f"nothing and sent nothing about it. If a different card would help them, start_workout_session with "
+                f"reuse_from={sid} updates that same bubble; otherwise leave it. It is not what they just did")
+    except Exception as e:  # noqa: BLE001 — the log stands without the note
+        logger.warning("WAITING_CARD_NOTE_FAILED user=%s err=%s", user_id, e)
+        return ""
+
+
+def _user_for_time(user_id: int):
+    _s = get_session()
+    try:
+        u = _s.get(User, user_id)
+        if u is not None:
+            _s.expunge(u)
+        return u
+    finally:
+        _s.close()
 
 
 def _pointer_ser(p):
