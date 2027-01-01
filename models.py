@@ -211,6 +211,8 @@ class User(Base):
     # The connect offers and the first card follow from here, in order, one at a time.
     onboarding_completed_at = Column(DateTime, default=None)
     card_opened_at = Column(DateTime, default=None)
+    # 'light' / 'dark': their phone's appearance, as a page of ours saw it (card_theme.py). Card pictures are drawn in it.
+    card_theme = Column(String(8), default=None)
     card_explained_at = Column(DateTime, default=None)
     # Layered wake model (wake_model.py): stamped (naive UTC) on EVERY inbound text or
     # tapback and EVERY workout-card open — the latest moment we saw them on their phone.

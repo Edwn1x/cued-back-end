@@ -175,7 +175,8 @@ def send(user_id: int, *, close: str | None = None, numbers: bool = True, now: d
     url = profile_page.profile_url(user)
     how = "sent"
     try:
-        r = send_card(user.phone, url, **_card_args("image", st))
+        from card_theme import theme_for
+        r = send_card(user.phone, url, **_card_args("image", st, theme=theme_for(user_id)))
     except CardError as e:
         logger.warning("PLAN_CARD_IMAGE_REFUSED user=%s err=%s — captions instead", user_id, e)
         try:
