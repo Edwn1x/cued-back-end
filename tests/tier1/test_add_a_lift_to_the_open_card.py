@@ -60,18 +60,19 @@ def test_a_lift_already_on_the_card_or_no_card_is_said_plainly(db, quiet_card):
 
 
 def test_a_session_under_way_is_never_parked_for_later(db, monkeypatch):
-    """Her usual time was 1 pm and it was 10:29 am: the gate read her add request as 'telling you the plan'."""
+    """Her usual time was 1 pm and it was 10:29 am: the gate read her add request as 'telling you the plan'. A session
+    under way means she is training, whatever a call says about later."""
     from agent_tools import dispatch_tool
     from workouts import park
     monkeypatch.setattr(config, "CARD_EARLY_SEND_GATE_ENABLED", True)
     monkeypatch.setattr(config, "START_WORKOUT_TOOL_ENABLED", True)
-    monkeypatch.setattr(park, "hold_reason", lambda user, text, now_utc=None: "it's 10:29am and they usually train around 1pm")
     u, ws = _at_the_gym(db)
     from models import Message
     m = Message(user_id=u.id, direction="in", body="can please add 25lbs hip thrust 12 rep 3 set", message_type="freeform")
     db.add(m)
     db.commit()
-    out = dispatch_tool("start_workout_session", {"exercises": [{"name": "hip thrust", "sets": 3, "reps": 12, "weight": 25}]},
+    out = dispatch_tool("start_workout_session", {"exercises": [{"name": "hip thrust", "sets": 3, "reps": 12, "weight": 25}],
+                                                  "for_later": True},
                         u.id, message_id=m.id)
     assert not out.startswith("NOT sent") and park.peek(u.id) is None
 

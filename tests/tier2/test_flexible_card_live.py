@@ -136,13 +136,12 @@ BY_CODE: list = []      # per turn: the code step that answered before the coach
 
 def _turn(db, user_id, text):
     """One text as app.process_buffered_message runs it for someone past setup: the code steps that can answer before
-    the coach (the held first card, a parked card, a texted set on an open card), then the coach's loop. A turn the
+    the coach (the held first card, a texted set on an open card), then the coach's loop. A turn the
     code answered returns "" and is named in BY_CODE: calling the loop directly would show a reply production
     never sends."""
     from agent_loop import run_agent_loop
     from models import Message, User, get_session
     from workouts.calibrate import handle_pending_card_reply, maybe_capture_equipment_preference
-    from workouts.park import release_parked_card
     from workouts.session_ops import apply_text_update
     m = Message(user_id=user_id, direction="in", body=text, message_type="freeform", created_at=_now())
     db.add(m)
@@ -151,8 +150,6 @@ def _turn(db, user_id, text):
     maybe_capture_equipment_preference(user_id, text, source="turn")
     if handle_pending_card_reply(user_id, text):
         by = "the held first card"
-    elif release_parked_card(user_id, text):
-        by = "a parked card"
     else:
         line = apply_text_update(user_id, text)
         if line is not None:
