@@ -402,8 +402,7 @@ def one_off_templates(rows: list[dict], user=None) -> list:
     For someone the coach's side of the card is on for, a row of any kind may carry `rest`: the seconds the coach
     planned between its sets (row_rest). One code cannot take is no rest, never an error."""
     from dataclasses import replace
-    from workouts.templates import ExerciseTemplate, slug_for_name, their_label, _all_templates
-    import re as _re
+    from workouts.templates import ExerciseTemplate, slug_for_name, their_label, _all_templates, exercise_id
     known = {}
     for group in _all_templates():          # yields each day's LIST of templates
         for t in (group if isinstance(group, (list, tuple)) else [group]):
@@ -415,8 +414,8 @@ def one_off_templates(rows: list[dict], user=None) -> list:
         name = str(r.get("name") or "").strip()
         if not name:
             continue
-        # [:40]/[:60] = the SetLog column widths (live 2026-10-28: a 41-char slug crashed the build)
-        slug = slug_for_name(name) or _re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")[:40].strip("_")
+        # exercise_id and [:60] = the SetLog column widths (live 2026-10-28: a 41-char slug crashed the build)
+        slug = slug_for_name(name) or exercise_id(name)
         if not slug:
             continue
         base = known.get(slug)
@@ -506,10 +505,9 @@ def _done_before(user, slug: str, kind: str) -> bool:
 
 def _row_slug(r: dict, user) -> tuple[str, str]:
     """(slug, label) a row of the coach's list lands on, with its kind taken into account."""
-    from workouts.templates import slug_for_name, their_label, own_name_for_kind
-    import re as _re
+    from workouts.templates import slug_for_name, their_label, own_name_for_kind, exercise_id
     name = str(r.get("name") or "").strip()
-    slug = slug_for_name(name) or _re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")[:40].strip("_")
+    slug = slug_for_name(name) or exercise_id(name) or ""
     label = their_label(name, slug)[:60]
     kind = str(r.get("kind") or "").strip().lower() or None
     return own_name_for_kind(name, slug, kind, user) or (slug, label)

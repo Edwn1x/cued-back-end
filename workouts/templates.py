@@ -30,6 +30,27 @@ class ExerciseTemplate:
     warmup: int = 0      # warm-up sets the coach planned before its working sets (workouts/warmups.py); 0 = none
 
 
+# The widths of set_logs.exercise and set_logs.exercise_label (models.SetLog). An id or a label longer than these does
+# not fit the row and the whole write fails.
+EXERCISE_ID_MAX = 40
+EXERCISE_LABEL_MAX = 60
+
+
+def exercise_id(name: str | None) -> str | None:
+    """The id an exercise the library does not have is stored under: its name in lowercase with every run of other
+    characters as one underscore ("Pull ups" → "pull_ups"), or None for a name with no letters or digits.
+
+    Never longer than set_logs.exercise holds. A longer name keeps its first words and ends in eight characters of a
+    hash of the whole name, so the same name always gets the same id and two long names that start alike stay two
+    exercises (cutting at 40 alone would file both under one id)."""
+    import hashlib
+    s = re.sub(r"[^a-z0-9]+", "_", (name or "").strip().lower()).strip("_")
+    if len(s) <= EXERCISE_ID_MAX:
+        return s or None
+    tail = hashlib.sha1(s.encode()).hexdigest()[:8]
+    return s[:EXERCISE_ID_MAX - len(tail) - 1].rstrip("_") + "_" + tail
+
+
 def _ex(slug, label, sets, reps, weight, step):
     return ExerciseTemplate(slug, label, sets, reps, float(weight), float(step))
 
@@ -389,6 +410,8 @@ def _custom_template(entry) -> ExerciseTemplate | None:
     slug = str(entry.get("slug") or "").strip().lower().replace("-", "_").replace(" ", "_")
     if not slug:
         return None
+    if len(slug) > EXERCISE_ID_MAX:
+        slug = exercise_id(slug)                    # a card row is written under it: it has to fit set_logs.exercise
     try:
         sets = int(entry.get("sets") or 0)
         reps = int(entry.get("reps") or 0)
@@ -397,7 +420,7 @@ def _custom_template(entry) -> ExerciseTemplate | None:
         rep_step = int(entry.get("rep_step") or 0)
     except (TypeError, ValueError):
         return None
-    label = str(entry.get("label") or slug.replace("_", " ")).strip()
+    label = str(entry.get("label") or slug.replace("_", " ")).strip()[:EXERCISE_LABEL_MAX]
     kind = entry.get("kind")
     from workouts import kinds as _kinds
     rest = _kinds.clean_rest(entry.get("rest")) or 0        # the rest saved with the row, when the coach planned one
@@ -468,9 +491,9 @@ def own_name_for_kind(name: str, slug: str, kind: str | None, user) -> tuple[str
     lib_kind = for_person(lib, user).kind or "load"
     if lib_kind == kind:
         return None
-    clean = re.sub(r"\s+", " ", (name or "").strip().lower())[:60]
-    own = re.sub(r"[^a-z0-9]+", "_", clean).strip("_")[:40].strip("_")
-    return (own, clean) if own and own != slug else None
+    clean = re.sub(r"\s+", " ", (name or "").strip().lower())
+    own = exercise_id(clean)
+    return (own, clean[:EXERCISE_LABEL_MAX]) if own and own != slug else None
 
 
 def template_for_slug(slug: str) -> ExerciseTemplate | None:
