@@ -471,10 +471,18 @@ def _target_set(session, ws_id: int, upd: SetUpdate) -> SetLog | None:
     return next((r for r in mine if not r.done), None) or (mine[-1] if mine else None)
 
 
+_FINISHED_FOR_COACH = "\x00finished-for-coach"
+
+
 def apply_text_update(user_id: int, text: str) -> str | None:
     """If the user has an open session and `text` is a set/skip/close, apply it and
     return the ONE reply line (or "" for a close, which sends its own summary).
-    None → not a workout input; the normal turn proceeds."""
+    None → not a workout input, or a finish the coach answers; the normal turn proceeds."""
+    out = _apply_text(user_id, text)
+    return None if out == _FINISHED_FOR_COACH else out
+
+
+def _apply_text(user_id: int, text: str) -> str | None:
     ws_id = active_session_id(user_id)
     if not ws_id:
         return None
@@ -495,7 +503,9 @@ def apply_text_update(user_id: int, text: str) -> str | None:
             return None
         reply = None
         for ln in lines:
-            r = apply_text_update(user_id, ln)
+            r = _apply_text(user_id, ln)
+            if r == _FINISHED_FOR_COACH:
+                return r         # the burst finished the card: the coach answers the whole burst, sets and finish
             if r is None:
                 break
             reply = r
@@ -509,8 +519,20 @@ def apply_text_update(user_id: int, text: str) -> str | None:
             return None
         ws = session.get(WorkoutSession, ws_id)
         if upd.kind == "close":
+            # A card with no set ticked has nothing to finish: "done" is the coach's to read (production 2026-12-30:
+            # the coach had asked him to say when he had finished his sister's leftovers; he texted "Done", and code
+            # closed an upper card he had never opened, logged nothing and nobody answered).
+            ticked = (session.query(SetLog.id).filter(SetLog.session_id == ws_id, SetLog.done.is_(True)).first()
+                      is not None)
             session.close()
+            if not ticked:
+                logger.info("WORKOUT_TEXT_CLOSE_TO_COACH user=%s session=%s reason=nothing_ticked", user_id, ws_id)
+                return None
             close_session(ws_id, via="text")
+            if getattr(config, "CARD_WORDS_FROM_COACH_ENABLED", False):
+                # Code sends no summary when a card finishes (the coach's words do), so the coach takes this turn:
+                # it sees the finished card and their "done". Before, a text finish went out to silence.
+                return _FINISHED_FOR_COACH
             return ""
         if upd.kind == "skip":
             n = 0
