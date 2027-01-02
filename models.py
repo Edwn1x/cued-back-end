@@ -438,6 +438,9 @@ class Message(Base):
     # Outbound: the tapback they put on this text, the latest one if they changed it (tapbacks.py).
     tapback = Column(String(16))
     tapback_at = Column(DateTime)
+    # Outbound: the part of Cued that sent it when its type does not say ('nightly_recap' on the progress card that
+    # follows a recap, 'heartbeat' on a check-in's poll). NULL = read by its type (went_out.py).
+    sender = Column(String(24))
 
     user = relationship("User", back_populates="messages")
 

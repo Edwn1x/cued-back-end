@@ -129,6 +129,8 @@ def test_week_ask_queues_the_card_and_the_rundown_becomes_reference(db, anthropi
     agent_loop.run_agent_loop(u, "What's my week look like", "freeform")
     seen = _seen_text(anthropic_stub.calls)
     assert "## STAT CARD (going out right after your reply" in seen
+    # The block says what each chip on the card holds, the lecture as much as the homework.
+    assert "Each day as drawn" in seen and "class 'CS 70 Lecture'" in seen and "due 'Homework 4 [CS70]'" in seen
     assert "the WEEK CARD is going out after your reply" in seen
     assert "do NOT list the days" in seen
     assert "relay it, don't rebuild it" not in seen          # the full-relay header is gone

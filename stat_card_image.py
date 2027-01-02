@@ -41,6 +41,8 @@ CHIP = {  # (background, text)
     "due": ((74, 53, 18), (245, 194, 107)),
     "lift": ((47, 107, 246), (255, 255, 255)),
     "done": ((23, 56, 38), (111, 211, 155)),
+    "class": ((55, 40, 80), (196, 170, 255)),
+    "event": ((58, 58, 60), (225, 225, 230)),
     "more": (CELL, MUTED),
 }
 BADGE = {"amber": CHIP["due"], "red": CHIP["exam"], "green": CHIP["done"]}
@@ -55,6 +57,8 @@ _L_CHIP = {
     "due": ((253, 241, 220), (168, 101, 10)),
     "lift": ((47, 107, 246), (255, 255, 255)),
     "done": ((223, 243, 231), (31, 122, 77)),
+    "class": ((236, 230, 251), (91, 63, 176)),
+    "event": ((230, 230, 234), (17, 17, 17)),
     "more": (_L_CELL, _L_MUTED),
 }
 LIGHT = SimpleNamespace(BG=(255, 255, 255), FG=(17, 17, 17), MUTED=_L_MUTED, TRACK=(236, 236, 239), CELL=_L_CELL,
@@ -184,16 +188,31 @@ def _draw_macros(d, s):
             _text(d, (W_PT - PAD, 24), "no targets set yet", "Regular", 11, P.MUTED, anchor="rs")
 
 
+WEEK_H_PT = 134               # the week card: 2:1 like the plan card, four chips a day
+WEEK_PAD = 10
+# The label row's key: each calendar colour on the card, named in its own colour ("exam due class event").
+WEEK_KEY = ("exam", "due", "class", "event")
+
+
 def _draw_week(d, s):
+    """Five days, one column each: exams, things due, classes and events from the top of the day, training at its
+    foot, '+N' for what did not fit. A label longer than its chip shrinks a point or two before it is cut."""
     P = _pal()
     _text(d, (LABEL_X, 24), s["label"], "Regular", 13, P.MUTED)
     days = s.get("week") or []
+    shown = {c["tone"] for day in days for c in day.get("items") or []}
+    x = W_PT - WEEK_PAD
+    for tone in reversed([t for t in WEEK_KEY if t in shown]):
+        x -= _width(tone, "Regular", 10)
+        _text(d, (x, 24), tone, "Regular", 10, P.CHIP[tone][1])
+        x -= 7
     n = max(len(days), 1)
-    gap = 4
-    col_w = (W_PT - 2 * PAD - gap * (n - 1)) / n
-    top, bottom = 44, H_PT - 10
+    gap = 3
+    col_w = (W_PT - 2 * WEEK_PAD - gap * (n - 1)) / n
+    top, bottom = 44, WEEK_H_PT - 10
+    ch, step = 15, 19
     for i, day in enumerate(days):
-        x = PAD + i * (col_w + gap)
+        x = WEEK_PAD + i * (col_w + gap)
         _text(d, (x + col_w / 2, 38), day["dow"], "SemiBold" if day.get("today") else "Regular", 11,
               P.TONE["blue"] if day.get("today") else P.MUTED, anchor="ms")
         d.rounded_rectangle((_p(x), _p(top), _p(x + col_w), _p(bottom)), radius=_p(7), fill=P.CELL)
@@ -201,27 +220,36 @@ def _draw_week(d, s):
         if day.get("more"):
             chips.append({"text": f"+{day['more']}", "tone": "more"})
         heads = [c for c in chips if c["tone"] not in ("lift", "done")]
-        feet = [c for c in chips if c["tone"] in ("lift", "done")]   # lifts sit at the bottom, like the page
-        ch = 15
+        feet = [c for c in chips if c["tone"] in ("lift", "done")]   # training sits at the foot of the day, like the page
         for j, c in enumerate(heads):
-            _chip(d, x + 2, top + 3 + j * (ch + 3), col_w - 4, ch, c)
+            _chip(d, x + 1, top + 3 + j * step, col_w - 2, ch, c)
         for j, c in enumerate(reversed(feet)):
-            _chip(d, x + 2, bottom - 3 - ch - j * (ch + 3), col_w - 4, ch, c)
+            _chip(d, x + 1, bottom - 3 - ch - j * step, col_w - 2, ch, c)
     if s.get("empty_note"):
         note = s["empty_note"]
         if _width(note, "Regular", 11) > W_PT - 2 * PAD - 16:
-            note = "nothing due · tell me your lift days" if "lift days" in note else _fit(note, "Regular", 11, W_PT - 2 * PAD - 16)
+            note = s.get("empty_short") or _fit(note, "Regular", 11, W_PT - 2 * PAD - 16)
         w = _width(note, "Regular", 11) + 16
         mid = (top + bottom) / 2
         d.rounded_rectangle((_p(W_PT / 2 - w / 2), _p(mid - 11), _p(W_PT / 2 + w / 2), _p(mid + 11)), radius=_p(11), fill=P.BG)
         _text(d, (W_PT / 2, mid), note, "Regular", 11, P.MUTED, anchor="mm")
 
 
+def chip_text(text: str, w: float) -> tuple[str, float]:
+    """(what a chip `w` points wide prints, at what size): 10pt, else 9 or 8 when that fits, else cut at 8."""
+    room = w - 2.5
+    for pt in (10, 9, 8):
+        if _width(text, "SemiBold", pt) <= room:
+            return text, pt
+    return _fit(text, "SemiBold", 8, room), 8
+
+
 def _chip(d, x, y, w, h, c):
     P = _pal()
     bg, fg = P.CHIP.get(c["tone"], P.CHIP["more"])
     d.rounded_rectangle((_p(x), _p(y), _p(x + w), _p(y + h)), radius=_p(4), fill=bg)
-    _text(d, (x + w / 2, y + h / 2), _fit(c["text"], "SemiBold", 10, w - 3), "SemiBold", 10, fg, anchor="mm")
+    text, pt = chip_text(c["text"], w)
+    _text(d, (x + w / 2, y + h / 2), text, "SemiBold", pt, fg, anchor="mm")
 
 
 # The goal's week at a glance (progress_card.py). One cell a day: a session (blue), food logged
@@ -323,7 +351,12 @@ def _draw_plan(d, s):
 
 
 DRAW = {"rsf": _draw_rsf, "macros": _draw_macros, "week": _draw_week, "progress": _draw_progress, "plan": _draw_plan}
-HEIGHT_PT = {"plan": PLAN_H_PT}
+HEIGHT_PT = {"plan": PLAN_H_PT, "week": WEEK_H_PT}
+
+
+def out_size(kind: str) -> tuple[int, int]:
+    """The picture's size in pixels for a card kind: 1200 wide, its height by the card's shape."""
+    return OUT_W, int(round(OUT_W * HEIGHT_PT.get(kind, H_PT) / W_PT))
 
 
 def _draw(state: dict, theme: str | None = None) -> Image.Image:
@@ -331,11 +364,12 @@ def _draw(state: dict, theme: str | None = None) -> Image.Image:
         h = HEIGHT_PT.get(state["kind"], H_PT)
         img = Image.new("RGB", (_p(W_PT), _p(h)), P.BG)
         DRAW[state["kind"]](ImageDraw.Draw(img), state)
-        return img.resize((OUT_W, int(round(OUT_W * h / W_PT))), Image.LANCZOS)
+        return img.resize(out_size(state["kind"]), Image.LANCZOS)
 
 
 def render_png(state: dict, theme: str | None = None) -> bytes:
-    """The card as a 1200×479 PNG: og:image / link previews. `theme` 'light' or 'dark' (default)."""
+    """The card as a PNG 1200 wide (1200×479, the week and plan cards 1200×600): og:image / link previews. `theme`
+    'light' or 'dark' (default)."""
     buf = io.BytesIO()
     _draw(state, theme).save(buf, "PNG", optimize=True)
     return buf.getvalue()

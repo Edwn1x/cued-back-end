@@ -47,6 +47,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import config
+import went_out
 from models import AgentTask, User, get_session
 
 logger = logging.getLogger("cued.tasks")
@@ -586,6 +587,7 @@ def _send(user, text: str) -> None:
     send_sms(user.phone, text, user_id=user.id, message_type="task")
 
 
+@went_out.sent_by("task")
 def run_task(task_id: int, now: datetime | None = None) -> bool:
     """Run one due task. Returns True when a text went out."""
     now = now or _utcnow()

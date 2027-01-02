@@ -102,9 +102,12 @@ def has_unanswered_outbound(user_id: int) -> bool:
 # A poll (polls.POLL_MESSAGE_TYPE) counts too: it is an ask sitting in the thread, whoever
 # sent it — a heartbeat tick, a reminder that went out as a poll, the coach. Without it a
 # nudge could land on top of an untapped poll (2026-11-26, before polls opened to everyone).
-PROACTIVE_MESSAGE_TYPES = {"heartbeat", "reminder", "water_offer", "task",
-                           "connect_offer", "connect_link", "card_setup", "poll",
-                           "follow_up"}      # commitments.py: a due commitment's follow-up
+# The list itself now lives in went_out.py (LEGACY_PROACTIVE), beside the one view every "should we text now?" check
+# reads. With SENT_VIEW_GATES_ENABLED on for someone the rule counts every text the coach started on its own
+# (went_out.counts_for_stack): the nightly recap and the card after it, the Sunday review, a gym beat, a workout
+# review, a setup step, a poll's question bubble... which this list did not know.
+from went_out import LEGACY_PROACTIVE as PROACTIVE_MESSAGE_TYPES  # noqa: E402  (heartbeat, reminder, water_offer,
+#   task, connect_offer, connect_link, card_setup, poll, follow_up — commitments.py: a due commitment's follow-up)
 
 # A standing interval ping — "drink water" every N hours (reminders.every_hours) — goes
 # out as WATER_REMINDER_TYPE and is deliberately NOT proactive here. It fires on its own
@@ -137,15 +140,17 @@ def has_unanswered_proactive(user_id: int, window_minutes: int) -> bool:
     fix for the unanswered_gap deadlock. A reactive reply or a legacy briefing as
     the most-recent outbound never blocks (they aren't PROACTIVE_MESSAGE_TYPES), so
     the coach answering the user can't mute its own initiation."""
+    import went_out
     session = get_session()
     try:
-        last_out = (
-            session.query(Message)
-            .filter(Message.user_id == user_id, Message.direction == "out", _landed())
-            .order_by(Message.created_at.desc())
-            .first()
-        )
-        if not last_out or last_out.message_type not in PROACTIVE_MESSAGE_TYPES:
+        last_out = went_out.latest(session, user_id)
+        if not last_out:
+            return False
+        if went_out.gates_on(user_id):
+            # The one view: any text the coach started on its own, by its type or by the job that sent it.
+            if not went_out.counts_for_stack(last_out):
+                return False
+        elif last_out.message_type not in PROACTIVE_MESSAGE_TYPES:
             return False
         # answered? any inbound after this proactive outbound clears the stack
         reply = (
