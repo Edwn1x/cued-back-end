@@ -2225,8 +2225,8 @@ def _week_ask_block(user, combined_body: str, session, *, card_queued: bool = Fa
     if card_queued:
         return (
             "\n\n## SCHEDULE RUNDOWN (built in code; the WEEK CARD is going out after your reply)\n"
-            "They asked about their week and the week card — a 5-day grid of their deadlines/exams "
-            "and planned lift days — goes out right after your reply. So do NOT list the days: the "
+            "They asked about their week and the week card — a 5-day grid of everything on their "
+            "calendar and their training days — goes out right after your reply. So do NOT list the days: the "
             "card has them. Your reply is one or two short bubbles around it — call out the one or "
             "two items that matter (a midterm, a quiz, a packed day) and point at the card ('tues is "
             "the one'). Don't call schedule_rundown or send_stat_card again. The full rundown is "
@@ -2316,6 +2316,9 @@ def _stat_card_ask(user, combined_body: str) -> tuple[str | None, str]:
         logger.info("STAT_CARD_ASK_SKIPPED user=%s kind=week why=empty_grid", user.id)
         return None, ""   # an empty grid isn't an answer; the schedule rundown block handles it
     says = " · ".join(x for x in (state.get("headline"), state.get("subline")) if x) or state.get("subcaption") or ""
+    if kind == "week":
+        # Day by day and chip by chip, so the line around it never names what the picture does not show.
+        says = f"{state['subcaption']}. Each day as drawn (\"chip\" = what it holds):\n{stat_cards.week_says(state)}\n"
     return kind, (
         f"\n\n## STAT CARD (going out right after your reply — the {state['label']} card)\n"
         f"They asked for it, so code is sending the {kind} card after your text. It shows: {says}. "

@@ -401,6 +401,14 @@ def _is_deadline(ev, user=None) -> tuple[bool, bool]:
     return is_dl, (is_dl and bool(_EXAM_RE.search(primary)))
 
 
+def is_class(title: str) -> bool:
+    """A standing class or meeting (lecture, discussion, section, lab, seminar, office hours, class, recitation), by
+    its primary title: the same rule _is_deadline uses to keep a lecture from being read as a deadline. Ask
+    _is_deadline first; an assignment's 'due: ' row on a class-typed title is a deadline, not a class."""
+    primary = _strip_annotations(display_title(title or ""))
+    return bool(primary and _CLASS_TYPE_RE.search(primary))
+
+
 def _all_day_due_instant(occurred_at: datetime, tz: ZoneInfo) -> datetime:
     """An all-day row's stored instant (00:00 local of its day, naive UTC) → the END of that
     LOCAL day (23:59:59) as naive UTC. The local DATE is taken in the user's zone so a

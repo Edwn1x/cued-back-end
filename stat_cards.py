@@ -3,14 +3,14 @@ Stat cards — small fixed-height bubbles the coach drops into the thread:
 
   rsf     "rsf right now"  18% full · basically empty. go. · fullness bar
   macros  "today"          calories + protein bars against targets, "low" badge; carbs + fat as numbers
-  week    "this week"      5-day grid: deadlines (calendar radar) + planned lift days
+  week    "this week"      5-day grid: their calendar (exams, due, classes, events) + training days (week_view.py)
 
 Unlike the workout card (static captions, tap → overlay), these are SHORT and never
 scroll, the shape a LIVE bubble handles well: the page renders inline in the thread.
 The page is server-rendered here (no JS to draw it, no API round trip) from the same readers the
 coach already uses: occupancy.now() for the meter, the active meals of the local
-nutrition day for totals, schedule.deadline_items() for deadlines, and the split cycle
-(workouts.start.infer_template) for lift days. Every render recomputes, so an in-place
+nutrition day for totals, and week_view.days() for the week (calendar rows and training days,
+the split cycle from workouts.start.infer_template). Every render recomputes, so an in-place
 update is just the same URL with a new `v`.
 
 No login: a signed, expiring token in the URL names (kind, user). Nothing here invents
@@ -39,7 +39,7 @@ KINDS = ("rsf", "macros", "week", "progress")
 TOKEN_TTL_S = 7 * 24 * 3600   # a bubble scrolled back to a few days later still renders
 _TOKEN_BYTES = 18
 WEEK_DAYS = 5
-MAX_CHIPS = 3
+MAX_CHIPS = 4
 
 
 class StatCardUnavailable(RuntimeError):
@@ -226,18 +226,74 @@ def _week_start(today_local):
 
 
 def _training_weekdays(user) -> set[int]:
-    days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
-    raw = (getattr(user, "confirmed_training_days", None) or "").lower()
-    return {days.index(d.strip()[:3]) for d in raw.split(",") if d.strip()[:3] in days}
+    from week_view import training_weekdays
+    return training_weekdays(user)
+
+
+# A day's chips, most important first: the order decides what goes into "+N" when a day has more than fits.
+# Lifts and training are drawn at the foot of the day whatever their place here.
+CHIP_ORDER = ("exam", "lift", "training", "due", "class", "event")
+CHIP_TONE = {"exam": "exam", "due": "due", "class": "class", "event": "event", "lift": "lift", "training": "lift"}
+# Several of one kind on a day fold into one chip: "3 class". Short words, so the chip fits a fifth of the card.
+CHIP_MANY = {"exam": "exams", "due": "due", "class": "class", "event": "events", "lift": "sessions",
+             "training": "sessions"}
+
+
+def _clock(hhmm: str | None) -> str:
+    """'19:00' → '7pm', '09:30' → '9:30am'; '' for None."""
+    if not hhmm:
+        return ""
+    h, m = (int(x) for x in hhmm.split(":"))
+    return f"{h % 12 or 12}{f':{m:02d}' if m else ''}{'am' if h < 12 else 'pm'}"
+
+
+def _said(item: dict, *, lifts: bool) -> str:
+    """One item as the coach reads it in the send result: what it is, its full name, its time."""
+    k, label, t = item["kind"], item["label"], _clock(item.get("time"))
+    if k in ("lift", "training"):
+        note = {"projected": "one of their training days, no card yet" if not lifts or k == "training"
+                else "next day in their split by their training days, no card yet",
+                "planned": "a card you planned", "active": "a card under way", "done": "done today"}.get(item["status"], "")
+        return f"{label}" + (f" at {t}" if t else "") + (f" ({note})" if note else "")
+    return f"{k} '{label}'" + (f" {t}" if t else " all day")
+
+
+def _chips_for(items: list[dict], *, lifts: bool) -> tuple[list[dict], list[dict], int, list[str]]:
+    """A day's items → (chips drawn, what each drawn chip holds, how many items went into '+N', those items).
+    Past calendar rows and rest days are not drawn. Like items fold into one chip."""
+    groups: dict[tuple, list[dict]] = {}
+    for it in items:
+        if it["kind"] == "rest" or it["status"] == "past":
+            continue
+        groups.setdefault((it["kind"], it["status"] == "done"), []).append(it)
+    order = sorted(groups, key=lambda g: (CHIP_ORDER.index(g[0]), not g[1]))
+    chips = []
+    for kind, done in order:
+        its = groups[(kind, done)]
+        if len(its) == 1:
+            one = its[0]
+            text = chip_label(one["label"]) if kind in ("exam", "due", "class", "event") else one["label"].lower()
+        else:
+            text = f"{len(its)} {CHIP_MANY[kind]}"
+        chips.append(({"text": text, "tone": "done" if done else CHIP_TONE[kind]}, its))
+    shown = chips if len(chips) <= MAX_CHIPS else chips[:MAX_CHIPS - 1]
+    hidden = [it for _c, its in chips[len(shown):] for it in its]
+    drawn = [{"chip": c["text"], "kind": its[0]["kind"], "what": [_said(it, lifts=lifts) for it in its]}
+             for c, its in shown]
+    return [c for c, _its in shown], drawn, len(hidden), [_said(it, lifts=lifts) for it in hidden]
+
+
+def _plural(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
 
 
 def week_state(user_id: int, *, now_utc: datetime | None = None) -> dict:
-    from models import get_session, User, WorkoutSession
-    from schedule import deadline_items
-    from split_pointer import cycle_for
+    """The week card: their next five days (the coming Mon–Fri on a weekend) from week_view.days, everything on their
+    calendar and their training, as chips. The drawing (stat_card_image._draw_week and the page's grid) reads only
+    `week[].items` ({text, tone}) and `more`; `drawn` / `hidden` say what each chip holds, for the coach."""
+    import week_view
+    from models import get_session, User
     from timefmt import resolve_tz
-    from workouts.start import infer_template
-    from workouts.templates import day_label, normalize_template_key
 
     now_utc = now_utc or datetime.now(timezone.utc)
     session = get_session()
@@ -248,65 +304,60 @@ def week_state(user_id: int, *, now_utc: datetime | None = None) -> dict:
         tz = resolve_tz(user)
         today = now_utc.astimezone(tz).date()
         start = _week_start(today)
-        dates = [start + timedelta(days=i) for i in range(WEEK_DAYS)]
-        cols = {d: [] for d in dates}
-
-        # Deadlines: the calendar radar, bucketed by LOCAL due date.
-        horizon = (dates[-1] - today).days + 1
-        for dl in deadline_items(user_id, session, days=horizon, now=now_utc.replace(tzinfo=None)):
-            d = dl.when.replace(tzinfo=timezone.utc).astimezone(tz).date()
-            if d in cols:
-                cols[d].append({"text": chip_label(dl.title), "tone": "exam" if dl.is_exam else "due"})
-
-        # Lift days. Today already trained (the pointer moved today) → that day, done.
-        # Then each training day ahead gets the next day in their cycle, starting from
-        # infer_template, the same answer the gym beat's "quick legs?" uses.
-        trained_today = bool(user.split_pointer_at and user.split_pointer_day and
-                             user.split_pointer_at.replace(tzinfo=timezone.utc).astimezone(tz).date() == today)
-        planned = {}
-        lo = datetime.combine(dates[0], datetime.min.time(), tz).astimezone(timezone.utc).replace(tzinfo=None)
-        hi = datetime.combine(dates[-1] + timedelta(days=1), datetime.min.time(), tz).astimezone(timezone.utc).replace(tzinfo=None)
-        for ws in (session.query(WorkoutSession)
-                   .filter(WorkoutSession.user_id == user_id, WorkoutSession.date >= lo, WorkoutSession.date < hi,
-                           WorkoutSession.status.in_(("planned", "active"))).all()):
-            planned[ws.date.replace(tzinfo=timezone.utc).astimezone(tz).date()] = ws.template_key
-        weekdays = _training_weekdays(user)
-        cycle = [k for k in (normalize_template_key(d) for d in cycle_for(user)) if k]
-        nxt = infer_template(user)
-        idx = cycle.index(nxt) if nxt in cycle else None
-        for d in dates:
-            if d == today and trained_today:
-                cols[d].append({"text": day_label(user.split_pointer_day), "tone": "done"})
-                continue
-            if d in planned:
-                cols[d].append({"text": day_label(planned[d]), "tone": "lift"})
-            elif d.weekday() in weekdays:
-                if idx is not None:
-                    key = cycle[idx % len(cycle)]
-                    idx += 1
-                else:
-                    key = nxt
-                cols[d].append({"text": day_label(key) if key else "lift", "tone": "lift"})
+        days = week_view.days(user, start, WEEK_DAYS, now=now_utc, session=session)
+        lifts = week_view.lifting(user)
+        weekdays = week_view.training_weekdays(user)
     finally:
         session.close()
 
     week = []
-    for d in dates:
-        # Deadlines before lifts, and never more chips than fit; the rest is "+N".
-        items = sorted(cols[d], key=lambda c: c["tone"] in ("lift", "done"))
-        shown = items if len(items) <= MAX_CHIPS else items[:MAX_CHIPS - 1]
-        week.append({"dow": d.strftime("%a").lower(), "date": d.isoformat(), "today": d == today,
-                     "items": shown, "more": len(items) - len(shown)})
-    n_dl = sum(1 for d in dates for c in cols[d] if c["tone"] in ("exam", "due"))
-    n_lift = sum(1 for d in dates for c in cols[d] if c["tone"] == "lift")
+    counts = {k: 0 for k in CHIP_ORDER}
+    for day in days:
+        items, drawn, more, hidden = _chips_for(day["items"], lifts=lifts)
+        d = day["date"]
+        week.append({"dow": d.strftime("%a").lower(), "date": d.isoformat(), "today": day["today"],
+                     "items": items, "more": more, "drawn": drawn, "hidden": hidden})
+        for it in day["items"]:
+            if it["kind"] in counts and it["status"] not in ("past", "done"):
+                counts[it["kind"]] += 1
     label = "this week" if start.weekday() == 0 else "next 5 days"
-    # An all-empty grid says why instead of looking broken.
-    empty_note = None
-    if not n_dl and not any(cols[d] for d in dates):
-        empty_note = "nothing due. tell me your lift days and they'll show here." if not weekdays else "nothing due."
+    # An all-empty grid says why instead of looking broken. Someone whose training is not a lifting program is never
+    # asked for lift days.
+    empty_note = empty_short = None
+    if not any(d["items"] for d in week):
+        if lifts and not weekdays:
+            empty_note = "nothing on the calendar. tell me your lift days and they'll show here."
+            empty_short = "nothing yet · tell me your lift days"
+        else:
+            empty_note = "nothing on the calendar."
+    n_train = counts["lift"] + counts["training"]
+    bits = [_plural(counts["exam"], "exam", "exams") if counts["exam"] else None,
+            f"{counts['due']} due" if counts["due"] else None,
+            _plural(counts["class"], "class", "classes") if counts["class"] else None,
+            _plural(counts["event"], "event", "events") if counts["event"] else None,
+            _plural(n_train, "lift day" if lifts else "training day", "lift days" if lifts else "training days")
+            if n_train else None]
+    sub = " · ".join(b for b in bits if b) or "nothing on these days"
     return {"kind": "week", "label": label, "available": True, "headline": None, "subline": None,
-            "bars": [], "week": week, "caption": label, "empty_note": empty_note,
-            "subcaption": f"{n_dl} due · {n_lift} lift day{'s' if n_lift != 1 else ''}"}
+            "bars": [], "week": week, "caption": label, "empty_note": empty_note, "empty_short": empty_short,
+            "subcaption": sub}
+
+
+def week_says(state: dict) -> str:
+    """What the week card shows, day by day and chip by chip, for the send result: so the coach's text never
+    says something the picture does not."""
+    lines = []
+    for d in state.get("week") or []:
+        dt = datetime.fromisoformat(d["date"])
+        head = f"{d['dow']} {dt.month}/{dt.day}" + (" (today)" if d.get("today") else "")
+        parts = [f"\"{c['chip']}\" = " + "; ".join(c["what"]) for c in d.get("drawn") or []]
+        if d.get("more"):
+            parts.append(f"\"+{d['more']}\" = " + "; ".join(d.get("hidden") or []))
+        lines.append(f"{head}: " + (" | ".join(parts) if parts else "nothing"))
+    out = "\n".join(lines)
+    if state.get("empty_note"):
+        out += f"\nThe empty card says: '{state['empty_note']}'"
+    return out
 
 
 def build_state(kind: str, user_id: int, *, now_utc: datetime | None = None) -> dict:
@@ -340,16 +391,18 @@ PAGE_HTML = """<!doctype html>
 <title>{{ s.label }}</title>
 <meta property="og:title" content="{{ s.label }}">
 {% if og_image %}<meta property="og:image" content="{{ og_image }}">
-<meta property="og:image:width" content="1200"><meta property="og:image:height" content="479">{% endif %}
+<meta property="og:image:width" content="1200"><meta property="og:image:height" content="{{ og_h or 479 }}">{% endif %}
 <style>
   :root { color-scheme: light dark; --fg: #111; --muted: #8a8a8e; --track: #ececef; --cell: #f4f4f6;
           --blue: #2f6bf6; --amber: #f2a93b; --red: #e5484d; --green: #30a46c;
           --amber-bg: #fdf1dc; --amber-fg: #a8650a; --red-bg: #fde4e4; --red-fg: #c2362f;
-          --green-bg: #dff3e7; --green-fg: #1f7a4d; }
+          --green-bg: #dff3e7; --green-fg: #1f7a4d; --purple-bg: #ece6fb; --purple-fg: #5b3fb0;
+          --event-bg: #e6e6ea; }
   @media (prefers-color-scheme: dark) {
     :root { --fg: #f5f5f7; --muted: #98989f; --track: #3a3a3c; --cell: #2c2c2e;
             --amber-bg: #4a3512; --amber-fg: #f5c26b; --red-bg: #4a1e1e; --red-fg: #ff8b85;
-            --green-bg: #173826; --green-fg: #6fd39b; }
+            --green-bg: #173826; --green-fg: #6fd39b; --purple-bg: #372850; --purple-fg: #c4aaff;
+            --event-bg: #3a3a3c; }
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
@@ -401,6 +454,8 @@ PAGE_HTML = """<!doctype html>
   .chip.due { background: var(--amber-bg); color: var(--amber-fg); }
   .chip.lift { background: var(--blue); color: #fff; }
   .chip.done { background: var(--green-bg); color: var(--green-fg); }
+  .chip.class { background: var(--purple-bg); color: var(--purple-fg); }
+  .chip.event { background: var(--event-bg); color: var(--fg); }
   .chip.more { color: var(--muted); font-weight: 500; }
   .spacer { flex: 1; }
   .empty { font-size: 13px; color: var(--muted); text-align: center; margin-top: 6px; flex: none; }
@@ -476,7 +531,11 @@ EXPIRED_HTML = """<!doctype html><html><head><meta charset="utf-8">
 
 
 def render(state: dict, *, og_image: str | None = None, scheme_url: str | None = None) -> str:
-    return render_template_string(PAGE_HTML, s=state, og_image=og_image, scheme_url=scheme_url)
+    og_h = None
+    if og_image:
+        from stat_card_image import out_size
+        og_h = out_size(state["kind"])[1]
+    return render_template_string(PAGE_HTML, s=state, og_image=og_image, og_h=og_h, scheme_url=scheme_url)
 
 
 @stat_bp.route("/card/stat/<kind>", methods=["GET"])
@@ -523,7 +582,7 @@ def stat_card_scheme(kind):
 
 @stat_bp.route("/card/stat/<kind>/image.png", methods=["GET"])
 def stat_card_image(kind):
-    """The card as a 2.5:1 PNG (stat_card_image.py), same token as the page."""
+    """The card as a PNG (stat_card_image.py: 2.5:1, the week card 2:1), same token as the page."""
     user_id = verify_stat_token(kind, request.args.get("t"))
     if user_id is None:
         return make_response("link expired", 401)
