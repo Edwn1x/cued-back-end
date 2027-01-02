@@ -1227,10 +1227,16 @@ def build_loop_context(user, session, *, answering=None) -> str:
         from tapbacks import is_event_id as _is_event_id
         import photo_notes as _photo_notes
         answers = _reply_notes(session, user.id, msgs)
+        # Which part sent a text the coach started, and when (went_out.py): "Coach (recap, Mon Dec 29 9:06pm): …".
+        # A reply, and a text typed by hand, stay "Coach:". The time is when it went, never "x ago", so the line is
+        # the same on every turn.
+        import went_out as _went_out
+        _who_sent = _went_out.labels_on(user)
 
         def _line(m):
             if m.direction == "out":
-                return f"Coach{f' [they reacted {m.tapback}]' if m.tapback else ''}: {m.body}"
+                _label = _went_out.label(m, user) if _who_sent else ""
+                return f"Coach{_label}{f' [they reacted {m.tapback}]' if m.tapback else ''}: {m.body}"
             # Their iMessages carry a ref the react/reply tools can target.
             tag = f" [m{m.id}]" if (m.channel == "imessage" and m.provider_sid and not _is_event_id(m.provider_sid)) else ""
             return f"{user.name}{tag}{answers.get(m.id, '')}: {_photo_notes.shown(m.body, m.image_note)}"

@@ -180,6 +180,29 @@ def is_tapback(row) -> bool:
     return getattr(row, "message_type", None) == "reaction"
 
 
+# ── how a text the coach started reads in the conversation ────────────────────
+
+LABELS_SWITCH = "CONVERSATION_WHO_SENT_ENABLED"
+
+
+def labels_on(user=None) -> bool:
+    """RECENT CONVERSATION says which part sent each text the coach started, and when (trial.py)."""
+    import trial
+    return trial.on(LABELS_SWITCH, user)
+
+
+def label(row, user) -> str:
+    """' (recap, Mon Dec 29 9:06pm)' for a text the coach started; '' for a reply, a hand-typed text or a tapback.
+    The day is always named, so the same text reads the same on every turn, today or a week on."""
+    k = kind(row)
+    at = getattr(row, "created_at", None)
+    if k == REPLY or not at:
+        return ""
+    from timefmt import resolve_tz
+    local = at.replace(tzinfo=timezone.utc).astimezone(resolve_tz(user))
+    return f" ({k}, {local:%a %b} {local.day} {local.strftime('%I:%M%p').lstrip('0').lower()})"
+
+
 # ── the texts ──────────────────────────────────────────────────────────────────
 
 @dataclass(frozen=True)

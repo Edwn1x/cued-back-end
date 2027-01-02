@@ -2412,6 +2412,10 @@ WEARABLE_FULL_BACKFILL_DAYS = int(os.getenv("WEARABLE_FULL_BACKFILL_DAYS", "30")
 # leaves out tapbacks and texts that never landed. Off = each check counts what it counted before. Off for everyone,
 # on for the list.
 SENT_VIEW_GATES_ENABLED = os.getenv("SENT_VIEW_GATES_ENABLED", "false").lower() == "true"
+# In RECENT CONVERSATION, each text the coach started says which part sent it and when: "Coach (recap, Mon Dec 29
+# 9:06pm): …" (went_out.label). Replies and texts typed by hand stay "Coach:". Every model call that reads the
+# conversation sees it: a reply, a check-in, a follow-up, a lookup. Off for everyone, on for the list.
+CONVERSATION_WHO_SENT_ENABLED = os.getenv("CONVERSATION_WHO_SENT_ENABLED", "false").lower() == "true"
 
 # The trial list: the founder's own account (user 51) gets every build that is merged and not yet on for everyone,
 # whatever its switch says. Founder, 2026-12-22, on these three: first "only turn them on for me", then "lets just
