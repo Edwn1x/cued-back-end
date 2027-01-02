@@ -35,6 +35,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import config
+import went_out
 from models import Message, Reminder, User, get_session
 from plain_voice import cap_first
 
@@ -1421,6 +1422,7 @@ def _quiet_checkin_text(row: Reminder) -> str:
     return f"Been a min. Still want {what}? 👍 and they stay, say stop and they're gone"
 
 
+@went_out.sent_by("reminder")
 def _fire_one(rid: int, now: datetime) -> bool:
     from sms import send_sms
     session = get_session()

@@ -82,9 +82,13 @@ def prompt(base: str) -> str:
     return base.replace(RATION, PERSON_FIRST).replace(UNWELCOME, "Generic warmth")
 
 
-def silence(session, user, now: datetime | None = None) -> dict | None:
+def silence(session, user, now: datetime | None = None, *, view: bool = False) -> dict | None:
     """Their silence, counted: when they last texted, and the texts Cued started since (reminders and pings they
-    set up themselves are not counted). None for someone who has never texted."""
+    set up themselves are not counted). None for someone who has never texted.
+
+    `view`: count from the one view of what went out (went_out.py) instead of the UNASKED list. The ceiling (held)
+    asks for it where SENT_VIEW_GATES_ENABLED is on; what the check-in is shown (silence_block) still counts the
+    list, so its words do not change with this switch."""
     from models import Message
     from person_page import THEIR_OWN, UNASKED
     now = now or _utcnow()
@@ -92,21 +96,37 @@ def silence(session, user, now: datetime | None = None) -> dict | None:
                .order_by(Message.created_at.desc()).first())
     if not last_in or not last_in[0]:
         return None
-    rows = (session.query(Message.message_type, Message.created_at)
-            .filter(Message.user_id == user.id, Message.direction == "out", Message.created_at > last_in[0],
-                    Message.message_type.in_([k for k in UNASKED if k not in THEIR_OWN]))
-            .order_by(Message.created_at).all())
+    import went_out
+    if view:
+        # The one view (went_out.py): every text the coach started on its own that reached them, by its type or by
+        # the job that sent it, less what they set up themselves. Adds what the list below did not know: a check-in
+        # sent as a poll, a gym beat other than the quiet-gym one, a setup step, a reminders notice; and a macros
+        # card counts only when a job sent it, not when they asked for it.
+        _, sent = went_out.since_last_inbound(session, user.id)
+        rows = [s for s in sent if s.started and not s.their_own]
+        names = [UNASKED.get(s.message_type or "") or s.kind for s in rows]
+    else:
+        rows = (session.query(Message.message_type, Message.created_at)
+                .filter(Message.user_id == user.id, Message.direction == "out", Message.created_at > last_in[0],
+                        Message.message_type.in_([k for k in UNASKED if k not in THEIR_OWN]))
+                .order_by(Message.created_at).all())
+        names = [UNASKED[r.message_type] for r in rows]
     kinds: dict[str, int] = {}
-    for r in rows:
-        kinds[UNASKED[r.message_type]] = kinds.get(UNASKED[r.message_type], 0) + 1
+    for name in names:
+        kinds[name] = kinds.get(name, 0) + 1
     days = (now - last_in[0]).total_seconds() / 86400.0
     stretch = next(((a, b) for a, b in STRETCHES if a <= days < b), None)
     in_stretch = 0
     if stretch:
         start = last_in[0] + timedelta(days=stretch[0])
-        in_stretch = sum(1 for r in rows if r.created_at and r.created_at >= start)
+        in_stretch = sum(1 for r in rows if _at(r) and _at(r) >= start)
     return {"last_in": last_in[0], "days": days, "started": len(rows), "kinds": kinds, "stretch": stretch,
             "in_stretch": in_stretch}
+
+
+def _at(r):
+    """When a counted text went: a row (created_at) or a went_out.Sent (at)."""
+    return getattr(r, "created_at", None) or getattr(r, "at", None)
 
 
 def held(session, user, now: datetime | None = None) -> str | None:
@@ -114,7 +134,8 @@ def held(session, user, now: datetime | None = None) -> str | None:
     if not enabled(user):
         return None
     try:
-        s = silence(session, user, now)
+        import went_out
+        s = silence(session, user, now, view=went_out.gates_on(user))
         if s and s["stretch"] and s["in_stretch"] >= 1:
             if s["stretch"][0] >= LAST:
                 import gone_quiet

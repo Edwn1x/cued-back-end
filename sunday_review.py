@@ -27,6 +27,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 import config
+import went_out
 
 logger = logging.getLogger("cued.sunday")
 
@@ -522,6 +523,7 @@ def _send_fallback(user_id: int, now: datetime) -> bool:
     return True
 
 
+@went_out.sent_by(MESSAGE_TYPE)
 def sweep(now: datetime | None = None) -> int:
     if not enabled():
         return 0

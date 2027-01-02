@@ -61,7 +61,15 @@ def facts(session, user, now: datetime | None = None) -> dict | None:
     unanswered = (session.query(Message.id)
                   .filter(Message.user_id == user.id, Message.direction == "out", Message.created_at > last_in[0],
                           Message.message_type.notin_(_THEIR_OWN_TYPES)).count())
-    return {"last_in": last_in[0], "days": (now - last_in[0]).total_seconds() / 86400.0, "unanswered": unanswered}
+    f = {"last_in": last_in[0], "days": (now - last_in[0]).total_seconds() / 86400.0, "unanswered": unanswered}
+    import went_out
+    if went_out.gates_on(user):
+        # What decides whether the last message is due, from the one view (went_out.py): texts that reached them. A
+        # tapback is not a text (engagement_tracker's rule for every count of silence), and a text that failed or is
+        # still held never reached them. The count the message is written from ("unanswered") stays as it was.
+        _, sent = went_out.since_last_inbound(session, user.id)
+        f["unanswered_landed"] = sum(1 for s in sent if (s.message_type or "") not in _THEIR_OWN_TYPES)
+    return f
 
 
 def due(session, user, now: datetime | None = None) -> dict | None:
@@ -79,7 +87,7 @@ def due(session, user, now: datetime | None = None) -> dict | None:
         need = checkin_person.last_message_after(need, user)     # one text at most per stretch of silence: six never pile up
     except Exception:  # noqa: BLE001
         pass
-    if f["days"] < float(config.GONE_QUIET_AFTER_DAYS) or f["unanswered"] < need:
+    if f["days"] < float(config.GONE_QUIET_AFTER_DAYS) or f.get("unanswered_landed", f["unanswered"]) < need:
         return None
     return f
 
