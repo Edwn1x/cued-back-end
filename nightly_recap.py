@@ -260,6 +260,12 @@ def due(session, user, now: datetime) -> tuple[bool, str]:
     if any(at >= d0 for at in _log(user)):
         return False, "sent_today"
     try:
+        import coach_recap
+        if coach_recap.declined_tonight(user, d0):
+            return False, "coach_declined_today"         # the coach read the evening and chose no recap (coach_recap.py)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
         import sunday_review
         if sunday_review.blocks_recap(user, d0):
             return False, "sunday_review_today"          # the Sunday ask or its card went today
@@ -426,6 +432,17 @@ def send(user_id: int, today_note: str, now: datetime) -> bool:
     import week_progress
     from models import get_session, User
     from sms import send_sms
+    # The coach writes it, for the people this is on for (coach_recap.py): with its whole context, or not at all.
+    # Only when no decision comes back (an error, a cut-off answer) is it written below, the way it always was.
+    try:
+        import coach_recap
+        if coach_recap.on(user_id):
+            done = coach_recap.send(user_id, now)
+            if done is not None:
+                return done
+            logger.info("NIGHTLY_RECAP_COACH_NO_DECISION user=%s — written the old way", user_id)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("NIGHTLY_RECAP_COACH_FAILED user=%s err=%s", user_id, e)
     session = get_session()
     try:
         user = session.get(User, user_id)

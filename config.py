@@ -2416,6 +2416,12 @@ SENT_VIEW_GATES_ENABLED = os.getenv("SENT_VIEW_GATES_ENABLED", "false").lower() 
 # 9:06pm): …" (went_out.label). Replies and texts typed by hand stay "Coach:". Every model call that reads the
 # conversation sees it: a reply, a check-in, a follow-up, a lookup. Off for everyone, on for the list.
 CONVERSATION_WHO_SENT_ENABLED = os.getenv("CONVERSATION_WHO_SENT_ENABLED", "false").lower() == "true"
+# The nightly recap is written by the coach (coach_recap.py): the recap job hands the coach the evening as an event, with
+# its whole context (what it remembers, its lessons, the conversation) and the day's facts (all four macros, tonight's
+# commitments with what was said and the follow-up time apart, every text that went today), and the coach writes it or
+# decides on none. A "how did it go" due within the hour of the recap rides in it. Off = the recap's own writer, as
+# before. Off for everyone, on for the list.
+RECAP_FROM_COACH_ENABLED = os.getenv("RECAP_FROM_COACH_ENABLED", "false").lower() == "true"
 
 # The trial list: the founder's own account (user 51) gets every build that is merged and not yet on for everyone,
 # whatever its switch says. Founder, 2026-12-22, on these three: first "only turn them on for me", then "lets just
